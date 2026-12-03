@@ -21,6 +21,50 @@ func TestReady_HealthyStore(t *testing.T) {
 // The 2026-09-19 incident: the database went corrupt and /readyz kept
 // answering 200 while every reconcile failed. Ready must see the damage.
 func TestReady_CorruptStoreIsNotReady(t *testing.T) {
+	path := corruptStoreFile(t)
+	ctx := t.Context()
+	db, err := Open(path)
+	if err != nil {
+		// Refusing to open is also "not ready"; nothing more to check.
+		t.Logf("Open refused the corrupt file: %v", err)
+		return
+	}
+	defer func() { _ = db.Close() }()
+	err = db.Ready(ctx)
+	if err == nil {
+		t.Fatal("Ready returned nil for a corrupt database")
+	}
+	t.Logf("Ready: %v", err)
+}
+
+func TestOpenChecked_RejectsCorruptStore(t *testing.T) {
+	path := corruptStoreFile(t)
+	db, err := OpenChecked(t.Context(), path)
+	if err == nil {
+		_ = db.Close()
+		t.Fatal("startup accepted a corrupt store")
+	}
+	if !strings.Contains(err.Error(), "integrity_check") {
+		t.Fatalf("startup error = %v, want integrity_check failure", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("corrupt store must remain available for recovery: %v", err)
+	}
+}
+
+func TestOpenChecked_CreatesHealthyStore(t *testing.T) {
+	db, err := OpenChecked(t.Context(), filepath.Join(t.TempDir(), "rollops.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Ready(t.Context()); err != nil {
+		t.Fatalf("startup store is unreadable: %v", err)
+	}
+}
+
+func corruptStoreFile(t *testing.T) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "rollops.db")
 	db, err := Open(path)
 	if err != nil {
@@ -51,18 +95,7 @@ func TestReady_CorruptStoreIsNotReady(t *testing.T) {
 	}
 	_ = f.Close()
 
-	db, err = Open(path)
-	if err != nil {
-		// Refusing to open is also "not ready"; nothing more to check.
-		t.Logf("Open refused the corrupt file: %v", err)
-		return
-	}
-	defer func() { _ = db.Close() }()
-	err = db.Ready(ctx)
-	if err == nil {
-		t.Fatal("Ready returned nil for a corrupt database")
-	}
-	t.Logf("Ready: %v", err)
+	return path
 }
 
 func TestReady_ClosedStoreIsNotReady(t *testing.T) {

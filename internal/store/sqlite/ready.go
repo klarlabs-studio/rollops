@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -14,16 +15,23 @@ import (
 // page but skips the slower index-consistency checks of integrity_check;
 // on a store of a few MB that costs milliseconds per probe.
 func (s *Store) Ready(ctx context.Context) error {
-	var result string
-	if err := s.db.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&result); err != nil {
-		return fmt.Errorf("sqlite: quick_check: %w", err)
-	}
-	if result != "ok" {
-		return fmt.Errorf("sqlite: quick_check: %s", result)
+	if err := checkIntegrity(s.db.QueryRowContext(ctx, "PRAGMA quick_check(1)"), "quick_check"); err != nil {
+		return err
 	}
 	var n int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM rollouts LIMIT 1)").Scan(&n); err != nil {
 		return fmt.Errorf("sqlite: read rollouts: %w", err)
+	}
+	return nil
+}
+
+func checkIntegrity(row *sql.Row, check string) error {
+	var result string
+	if err := row.Scan(&result); err != nil {
+		return fmt.Errorf("sqlite: %s: %w", check, err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("sqlite: %s: %s", check, result)
 	}
 	return nil
 }

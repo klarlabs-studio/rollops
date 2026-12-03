@@ -72,7 +72,7 @@ func run(args []string) error {
 		return err
 	}
 
-	db, err := sqlite.Open(dbPath)
+	db, err := sqlite.OpenChecked(context.Background(), dbPath)
 	if err != nil {
 		return err
 	}
