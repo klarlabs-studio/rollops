@@ -199,6 +199,7 @@ type RepoOutcome struct {
 	Changed bool // git HEAD moved this tick
 	Outcome Outcome
 	Err     error
+	held    bool // the previous failure is still within its retry delay
 }
 
 // Tick pulls and reconciles every watched repo once. Per-repo errors are
@@ -414,7 +415,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 	}
 	if w.preflight {
 		if msg, held := w.failures.held(r.spec.Name); held {
-			return []RepoOutcome{{Repo: r.spec.Name, Changed: changed, Err: fmt.Errorf("%s", msg)}}
+			return []RepoOutcome{{Repo: r.spec.Name, Changed: changed, Err: fmt.Errorf("%s", msg), held: true}}
 		}
 		// Opted-out targets reconcile once the remaining targets pass preflight.
 		gate := configsForPreflightGate(rootedConfigs(r.src.Dir(), ordered))
@@ -460,7 +461,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 		if msg, held := w.failures.held(key); held && !w.inFlight(ctx, p.cfg.Spec.Target.Ref) {
 			// An in-flight rollout is still stepped: holding it would keep the
 			// target busy for as long as the hold lasts.
-			out = append(out, RepoOutcome{Repo: key, Changed: changed, Err: fmt.Errorf("%s", msg)})
+			out = append(out, RepoOutcome{Repo: key, Changed: changed, Err: fmt.Errorf("%s", msg), held: true})
 			continue
 		}
 		root := configRoot(r.src.Dir(), p.nc.Path)
@@ -579,11 +580,13 @@ func (w *Watcher) logOutcomes(outcomes []RepoOutcome) {
 	w.ensureOrphanState()
 	for _, o := range outcomes {
 		switch {
+		case o.held:
+			// Reporting a held failure must not restart its retry delay.
 		case o.Err != nil && !errors.Is(o.Err, ErrNotLeader):
 			switch w.failures.note(o.Repo, o.Err.Error()) {
 			case failEscalate:
 				if permanentFailure(o.Err.Error()) {
-					w.logf("reconcile %s: PERMANENT — %v (not retrying until desired state changes or the process restarts)", o.Repo, o.Err)
+					w.logf("reconcile %s: PERMANENT — %v (retry delayed up to %s)", o.Repo, o.Err, permanentHoldFor)
 					w.reportPermanentFailure(o.Repo, o.Err.Error())
 				} else {
 					w.logf("reconcile %s: still failing after %d identical ticks — %v", o.Repo, stuckAfterCycles, o.Err)

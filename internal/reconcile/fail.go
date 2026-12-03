@@ -30,7 +30,7 @@ const (
 // failures need the same duration-vs-level distinction.
 //
 // Permanent failures (Forbidden, Unauthorized) escalate on the first tick and
-// then hold: further attempts are skipped until desired state changes or the
+// then hold until the retry delay expires, desired state changes, or the
 // process restarts. Other failures keep retrying, but escalate once at `after`
 // identical ticks and go quiet afterwards so a day of the same error is one
 // alert, not a day's worth.
