@@ -46,15 +46,18 @@ import (
 
 // Engine orchestrates rollouts over a Store and a target Registry.
 type Engine struct {
-	store    store.Store
-	reg      *itarget.Registry
-	locks    *keyedLocks
-	policy   step.Policy
-	smoke    SmokeRunner
-	now      func() time.Time
-	newID    func() string
-	owner    string
-	leaseTTL time.Duration
+	// healthRetryDelay is the wait between health checks that returned an
+	// error; see healthWithRetry.
+	healthRetryDelay time.Duration
+	store            store.Store
+	reg              *itarget.Registry
+	locks            *keyedLocks
+	policy           step.Policy
+	smoke            SmokeRunner
+	now              func() time.Time
+	newID            func() string
+	owner            string
+	leaseTTL         time.Duration
 
 	// Optional trust/delivery collaborators. When set, Apply enforces them in
 	// order; nil means that stage is skipped (keeps the bare engine simple for
@@ -83,6 +86,12 @@ type Option func(*Engine)
 
 // WithClock overrides the time source (deterministic tests).
 func WithClock(f func() time.Time) Option { return func(e *Engine) { e.now = f } }
+
+// WithHealthRetryDelay sets the wait between health checks that returned an
+// error (default 10s). Tests pass 0.
+func WithHealthRetryDelay(d time.Duration) Option {
+	return func(e *Engine) { e.healthRetryDelay = d }
+}
 
 // WithIDGen overrides the rollout id generator (deterministic tests).
 func WithIDGen(f func() string) Option { return func(e *Engine) { e.newID = f } }
@@ -284,18 +293,19 @@ func (e *Engine) build(t config.Target) (pt.Target, error) {
 // time.Now; both are injectable for tests.
 func New(st store.Store, reg *itarget.Registry, opts ...Option) *Engine {
 	e := &Engine{
-		store:        st,
-		reg:          reg,
-		locks:        newKeyedLocks(),
-		policy:       step.DefaultPolicy(),
-		smoke:        execSmoke{},
-		dbRollback:   execDBRollback{},
-		owner:        defaultOwner(),
-		leaseTTL:     2 * time.Minute,
-		flagBuild:    featureflags.BuildProvider,
-		routerBuild:  trafficrouting.BuildRouter,
-		metricsBuild: metricplugin.Build,
-		now:          func() time.Time { return time.Now().UTC() },
+		healthRetryDelay: 10 * time.Second,
+		store:            st,
+		reg:              reg,
+		locks:            newKeyedLocks(),
+		policy:           step.DefaultPolicy(),
+		smoke:            execSmoke{},
+		dbRollback:       execDBRollback{},
+		owner:            defaultOwner(),
+		leaseTTL:         2 * time.Minute,
+		flagBuild:        featureflags.BuildProvider,
+		routerBuild:      trafficrouting.BuildRouter,
+		metricsBuild:     metricplugin.Build,
+		now:              func() time.Time { return time.Now().UTC() },
 	}
 	e.newID = func() string { return "ro-" + e.now().Format("20060102T150405.000000000") }
 	for _, o := range opts {
@@ -315,6 +325,24 @@ func defaultOwner() string {
 // Plan computes what an apply would change without applying it: the desired
 // manifest, the target's current fingerprint, and whether they differ. Drift =
 // current fingerprint != desired checksum.
+// RootedConfig is a config paired with the directory its relative referenced
+// manifest sources (kustomize, helm, path) resolve against: the config file's
+// own directory. One batch can hold configs from different directories of a
+// repo, so the root travels with each config rather than once in the context.
+type RootedConfig struct {
+	Config *config.Config
+	// Root is empty for a config with no directory of its own; it then falls
+	// back to the context's root (see WithRoot).
+	Root string
+}
+
+func (rc RootedConfig) root(ctx context.Context) string {
+	if rc.Root != "" {
+		return rc.Root
+	}
+	return rootFromContext(ctx)
+}
+
 // Preflight reports whether every target in cs would apply, without applying
 // any of them. A nil error means none of them objected.
 //
@@ -330,10 +358,11 @@ func defaultOwner() string {
 // Targets that do not implement pt.Preflighter are skipped rather than assumed
 // good: they contribute nothing to the decision, which is precisely the
 // behaviour that existed before this method.
-func (e *Engine) Preflight(ctx context.Context, cs []*config.Config) []error {
+func (e *Engine) Preflight(ctx context.Context, cs []RootedConfig) []error {
 	var out []error
-	for _, c := range cs {
-		m, err := manifestFromConfig(c, rootFromContext(ctx))
+	for _, rc := range cs {
+		c := rc.Config
+		m, err := manifestFromConfig(c, rc.root(ctx))
 		if err != nil {
 			out = append(out, fmt.Errorf("%s: render: %w", c.Spec.Target.Ref, err))
 			continue
@@ -366,10 +395,11 @@ func (e *Engine) Preflight(ctx context.Context, cs []*config.Config) []error {
 //
 // Warn-only: a dangling reference is almost always a mistake, but refusing the
 // batch here would reinvent Preflight. Callers log the strings and continue.
-func (e *Engine) WarnDanglingMiddlewares(ctx context.Context, cs []*config.Config) []string {
+func (e *Engine) WarnDanglingMiddlewares(ctx context.Context, cs []RootedConfig) []string {
 	var docs [][]byte
-	for _, c := range cs {
-		m, err := manifestFromConfig(c, rootFromContext(ctx))
+	for _, rc := range cs {
+		c := rc.Config
+		m, err := manifestFromConfig(c, rc.root(ctx))
 		if err != nil {
 			continue
 		}
@@ -1187,16 +1217,45 @@ func (e *Engine) gateHealth(ctx context.Context, r rollout.Rollout) GateResult {
 		return GateResult{Gate: GateHealth, Status: GateFail, Detail: "health gate unavailable: " + err.Error()}
 	}
 	defer closeTarget(tgt)
-	hs, herr := tgt.Health(ctx)
+	hs, herr := e.healthWithRetry(ctx, tgt)
 	if herr != nil || hs.State == pt.HealthUnhealthy {
 		detail := "health check failed"
-		if hs.Reason != "" {
+		if herr != nil {
+			detail = "health check failed: " + herr.Error()
+		} else if hs.Reason != "" {
 			detail = "health check failed: " + hs.Reason
 		}
 		return GateResult{Gate: GateHealth, Status: GateFail, Detail: detail}
 	}
 	// A degraded target still passes (only Unhealthy fails), so report which.
 	return GateResult{Gate: GateHealth, Status: GatePass, Detail: healthStateName(hs.State)}
+}
+
+// healthAttempts is how many times a health check that errors is tried.
+const healthAttempts = 3
+
+// healthWithRetry asks for health, retrying only when the check returns an
+// error (it could not get a verdict, e.g. the API server did not answer).
+// An unhealthy verdict is returned at once. A transient error used to fail
+// the gate, and a failed gate auto-rolls-back.
+func (e *Engine) healthWithRetry(ctx context.Context, tgt pt.Target) (pt.HealthStatus, error) {
+	var (
+		hs  pt.HealthStatus
+		err error
+	)
+	for attempt := range healthAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return hs, err
+			case <-time.After(e.healthRetryDelay):
+			}
+		}
+		if hs, err = tgt.Health(ctx); err == nil {
+			return hs, nil
+		}
+	}
+	return hs, err
 }
 
 // healthStateName renders a health verdict for report output. Kept local rather
@@ -1837,19 +1896,27 @@ func (e *Engine) Resources(ctx context.Context, rolloutID string) ([]pt.Resource
 // roll back to. Shared by RollbackLast (manual/UI) and Apply's auto-rollback so
 // the prior-good selection is defined and tested in exactly one place.
 func (e *Engine) priorManifest(ctx context.Context, targetRef, excludeChecksum string) (pt.Manifest, bool) {
+	m, ok, _ := e.priorManifestErr(ctx, targetRef, excludeChecksum)
+	return m, ok
+}
+
+// priorManifestErr is priorManifest that tells "no prior state" apart from
+// "the store could not be read". Callers deciding whether a rollback is safe
+// must use it: treating a store error as "no prior" skips the baseline check.
+func (e *Engine) priorManifestErr(ctx context.Context, targetRef, excludeChecksum string) (pt.Manifest, bool, error) {
 	rs, err := e.store.ListRollouts(ctx, 0) // newest first
 	if err != nil {
-		return pt.Manifest{}, false
+		return pt.Manifest{}, false, fmt.Errorf("engine: read prior manifest: %w", err)
 	}
 	for i := range rs {
 		if rs[i].TargetRef != targetRef {
 			continue
 		}
 		if rs[i].Desired.Checksum != "" && rs[i].Desired.Checksum != excludeChecksum {
-			return rs[i].Desired, true
+			return rs[i].Desired, true, nil
 		}
 	}
-	return pt.Manifest{}, false
+	return pt.Manifest{}, false, nil
 }
 
 // rollbackBaseline reports why auto-rollback must not run for a rollout about
@@ -1865,7 +1932,10 @@ func (e *Engine) priorManifest(ctx context.Context, targetRef, excludeChecksum s
 // auto-rollback for this rollout. A target that cannot diff is trusted as
 // before, since there is nothing to compare with.
 func (e *Engine) rollbackBaseline(ctx context.Context, ref string, desired pt.Manifest) string {
-	prior, ok := e.priorManifest(ctx, ref, desired.Checksum)
+	prior, ok, err := e.priorManifestErr(ctx, ref, desired.Checksum)
+	if err != nil {
+		return "the recorded rollback target could not be read: " + err.Error()
+	}
 	if !ok {
 		return ""
 	}
@@ -1901,6 +1971,11 @@ func (e *Engine) rollbackBaseline(ctx context.Context, ref string, desired pt.Ma
 // manifest. Returns false when the target has no distinct prior state.
 func (e *Engine) PriorManifest(ctx context.Context, targetRef, excludeChecksum string) (pt.Manifest, bool) {
 	return e.priorManifest(ctx, targetRef, excludeChecksum)
+}
+
+// PriorManifestErr is PriorManifest that also reports a store read failure.
+func (e *Engine) PriorManifestErr(ctx context.Context, targetRef, excludeChecksum string) (pt.Manifest, bool, error) {
+	return e.priorManifestErr(ctx, targetRef, excludeChecksum)
 }
 
 // RollbackLast rolls a target back to its previous distinct desired state by
@@ -2028,6 +2103,7 @@ func (e *Engine) applyScheduled(ctx context.Context, s rollout.ScheduledRollout)
 	if _, err := tgt.Apply(ctx, s.Desired); err != nil {
 		r.Phase = rollout.PhaseRolledBack
 		r.UpdatedAt = e.now()
+		r.Note = "scheduled apply failed: " + err.Error()
 		_ = e.store.SaveRollout(ctx, r)
 		return r, fmt.Errorf("apply: %w", err)
 	}
