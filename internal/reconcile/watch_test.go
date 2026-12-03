@@ -714,3 +714,176 @@ func TestWatcher_ReportsVanishedConfig(t *testing.T) {
 		}
 	}
 }
+
+// The clone directory is a cache of the remote, not state. A directory left by
+// an interrupted clone must not wedge the repo: it used to fail every attempt
+// with "destination path already exists and is not an empty directory", and
+// because the node's /tmp outlives the container, a restart did not clear it.
+func TestNewWatcher_ReclonesOverStaleDirectory(t *testing.T) {
+	upstream := makeRepo(t, repoConfigV1)
+	w := newWatcher(t, &fakeTarget{fp: pt.Fingerprint{Value: "stale"}})
+
+	base := t.TempDir()
+	stale := filepath.Join(base, "demo")
+	if err := os.MkdirAll(filepath.Join(stale, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "leftover"), []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := RepoSpec{Name: "demo", URL: "file://" + upstream, Ref: config.RepoRef{Branch: "main", Path: "rollops.yaml"}}
+	got, err := NewWatcher(context.Background(), w.rec, base, []RepoSpec{spec})
+	if err != nil {
+		t.Fatalf("NewWatcher: %v", err)
+	}
+	if len(got.repos) != 1 {
+		t.Fatalf("repo skipped after a stale directory: %d watched", len(got.repos))
+	}
+	if _, err := os.Stat(filepath.Join(stale, "leftover")); !os.IsNotExist(err) {
+		t.Fatalf("stale content survived the re-clone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stale, "rollops.yaml")); err != nil {
+		t.Fatalf("fresh checkout missing: %v", err)
+	}
+}
+
+// A clone that fails leaves nothing behind that could block the next attempt.
+func TestNewWatcher_FailedCloneLeavesNoDirectory(t *testing.T) {
+	w := newWatcher(t, &fakeTarget{fp: pt.Fingerprint{Value: "stale"}})
+	base := t.TempDir()
+
+	spec := RepoSpec{Name: "gone", URL: "file://" + filepath.Join(base, "does-not-exist"), Ref: config.RepoRef{Branch: "main", Path: "rollops.yaml"}}
+	got, err := NewWatcher(context.Background(), w.rec, base, []RepoSpec{spec})
+	if err != nil {
+		t.Fatalf("NewWatcher: %v", err)
+	}
+	if len(got.repos) != 1 || got.repos[0].src != nil {
+		t.Fatalf("an unreachable repo should stay watched, uncloned: %+v", got.repos)
+	}
+	if _, err := os.Stat(filepath.Join(base, "gone")); !os.IsNotExist(err) {
+		t.Fatalf("failed clone left a directory behind: %v", err)
+	}
+}
+
+// A repo that cannot be cloned at startup is cloned on a later tick once it
+// can be. Before, it was dropped until the daemon restarted: a GitHub App
+// granted access to the repo after startup changed nothing, and the repo sat
+// absent with no line after the first saying so.
+func TestWatcher_RetriesAFailedCloneOnEveryTick(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	fake := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+	w := newWatcher(t, fake)
+	var logs []string
+	logf := func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+
+	upstream := filepath.Join(t.TempDir(), "later")
+	spec := RepoSpec{Name: "later", URL: "file://" + upstream, Ref: config.RepoRef{Branch: "main", Path: "rollops.yaml"}}
+	got, err := NewWatcher(context.Background(), w.rec, t.TempDir(), []RepoSpec{spec}, WithLogger(logf), WithoutPreflight())
+	if err != nil {
+		t.Fatalf("NewWatcher: %v", err)
+	}
+
+	// The failure is named every tick, like any transient error, until it has
+	// repeated stuckAfterCycles times; it is then escalated once and held quiet.
+	for i := range stuckAfterCycles + 1 {
+		out := got.Tick(context.Background())
+		if len(out) != 1 || out[0].Err == nil || !strings.Contains(out[0].Err.Error(), "clone") {
+			t.Fatalf("tick %d before the repo exists = %+v, want a clone error", i, out)
+		}
+		got.logOutcomes(out) // as tickAndRecord does
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "still failing") {
+		t.Errorf("a lasting clone failure was never escalated: %q", logs)
+	}
+	before := len(logs)
+	got.logOutcomes(got.Tick(context.Background()))
+	if len(logs) != before {
+		t.Errorf("an escalated clone failure is still logged every tick: %q", logs[before:])
+	}
+
+	if err := os.MkdirAll(upstream, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, upstream, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(upstream, "rollops.yaml"), []byte(repoConfigV1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, upstream, "add", ".")
+	gitRun(t, upstream, "commit", "-m", "init")
+
+	out := got.Tick(context.Background())
+	if len(out) != 1 || out[0].Err != nil {
+		t.Fatalf("tick after the repo appeared = %+v", out)
+	}
+	if !out[0].Changed || !out[0].Outcome.Reconciled {
+		t.Errorf("the fresh clone was not reconciled: %+v", out[0])
+	}
+	if len(fake.applied) != 1 {
+		t.Errorf("applied %d times, want 1", len(fake.applied))
+	}
+}
+
+// rootRecorder is a fakeTarget that also preflights, recording the root each
+// manifest was rendered against.
+type rootRecorder struct {
+	fakeTarget
+	preflightRoots []string
+}
+
+func (r *rootRecorder) Preflight(_ context.Context, m pt.Manifest) error {
+	r.preflightRoots = append(r.preflightRoots, m.Root)
+	return nil
+}
+
+// A config that is not at the checkout root (deploy/rollops.yaml) references
+// its manifests relative to its own directory. The batch preflight must render
+// it against that directory too: it once used the checkout root, so a
+// kustomize path that applied cleanly was refused before it could.
+func TestWatcher_PreflightResolvesAgainstTheConfigsDirectory(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	upstream := t.TempDir()
+	gitRun(t, upstream, "init", "-q", "-b", "main")
+	if err := os.MkdirAll(filepath.Join(upstream, "deploy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(upstream, "deploy", "rollops.yaml"), []byte(repoConfigV1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, upstream, "add", ".")
+	gitRun(t, upstream, "commit", "-m", "init")
+
+	rec := &rootRecorder{fakeTarget: fakeTarget{fp: pt.Fingerprint{Value: "stale"}}}
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "w.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	reg := itarget.NewRegistry()
+	reg.Register("fake", func(config.Target) (pt.Target, error) { return rec, nil })
+	eng := engine.New(db, reg, engine.WithIDGen(func() string { return "ro" }))
+	w := &Watcher{rec: New(eng, audit.New(io.Discard)), locks: newRepoLocks(), preflight: true}
+
+	co := filepath.Join(t.TempDir(), "co")
+	src, err := git.Clone(context.Background(), "file://"+upstream, "main", co, git.Auth{})
+	if err != nil {
+		t.Fatalf("clone: %v", err)
+	}
+	w.AddExisting(RepoSpec{Name: "demo", Ref: config.RepoRef{Branch: "main", Path: "deploy/rollops.yaml"}, Initiator: rollout.Identity{Kind: "ci", Name: "watcher"}}, src)
+
+	results := w.Tick(context.Background())
+	if len(results) != 1 || results[0].Err != nil {
+		t.Fatalf("tick = %+v", results)
+	}
+	want := filepath.Join(src.Dir(), "deploy")
+	if len(rec.preflightRoots) != 1 || rec.preflightRoots[0] != want {
+		t.Errorf("preflight rendered against %v, want [%s]", rec.preflightRoots, want)
+	}
+	if len(rec.applied) != 1 || rec.applied[0].Root != want {
+		t.Fatalf("applied = %+v, want one apply rendered against %s", rec.applied, want)
+	}
+}

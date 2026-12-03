@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+## v0.34.14 - Failed clones retried, PrometheusRules granted
+
+- **A repo that could not be cloned is retried, not dropped.** A clone failure
+  at startup removed the repo from the watch list until the next restart, so
+  access granted afterwards (a GitHub App installation, a deploy key) changed
+  nothing, and after the first line nothing said the repo was missing. It now
+  stays on the list and is cloned again on every tick; a lasting failure is
+  logged like any other, escalated after ten identical ticks, then held quiet
+  (#229).
+
+- **The daemon's ClusterRole can read and manage PrometheusRules.**
+  `rollopsd-infra.yaml` granted `podmonitors` and `servicemonitors` but not
+  `prometheusrules`, so re-applying the bootstrap withdrew a grant that had
+  been added to the live cluster by hand. A repository that ships a
+  PrometheusRule then failed the all-or-nothing preflight and none of its
+  targets applied, which fired `RollopsReconcileErrors`. No `delete`, as for
+  the other monitoring resources (#230).
+
+## v0.34.13 - Configs outside the repo root, and database hooks that take a dump
+
+- **A config outside the repo root can apply.** The batch preflight rendered a
+  config's referenced manifests (kustomize, helm, path) against the checkout
+  root, while its reconcile rendered them against the config file's own
+  directory. For a config at the root the two agree; for one in `deploy/` no
+  relative path satisfied both, so the batch was refused before anything
+  applied. Preflight and the dangling-middleware warning now use the config's
+  own directory, like the reconcile (#226).
+- **A database hook can take a dump, and a repo can ship its network
+  policies.** The daemon's ClusterRole may create Jobs (a `pre-deploy`
+  `database.migrate` can run `kubectl create job --from=cronjob/...`) and
+  manage NetworkPolicies, and Traefik `serverstransports` join `middlewares`.
+  Hook commands see `KUBERNETES_SERVICE_HOST`/`PORT` so an in-cluster `kubectl`
+  works under the confined environment. The ClusterRole is bootstrap: re-apply
+  `rollopsd-infra.yaml` (#225).
+- **A stale clone directory no longer wedges a repo.** The watcher cloned straight
+  into `<base>/<repo>`, so a directory left by an interrupted run made every
+  `git clone` fail with "destination path already exists and is not an empty
+  directory", and the repo was skipped until a restart that hit the same leftover
+  (#196, defect 3). The clone directory is a cache, so it is now cleared before
+  each clone and after a failed one.
+
 ## v0.34.12 - Readiness, alerts, and failures that say why
 
 - **`/readyz` checks the store.** It answered 200 unconditionally, so a pod with
