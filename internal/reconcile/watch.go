@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ type RepoSpec struct {
 type Watcher struct {
 	rec       *Reconciler
 	baseDir   string
-	repos     []watched
+	repos     []*watched
 	locks     *repoLocks
 	leases    store.LeaseStore
 	owner     string
@@ -96,6 +97,10 @@ type Watcher struct {
 // notices an article missing.
 const stuckAfterCycles = 10
 
+// watched is one repo of the watch list. src is nil until its clone succeeds:
+// a repo that could not be cloned stays on the list and is cloned again on
+// every tick, so access granted later (a GitHub App installation, a deploy
+// key) takes effect without a restart.
 type watched struct {
 	spec RepoSpec
 	src  *git.Source
@@ -134,7 +139,8 @@ func WithImageAutomation(ia *ImageAuto) WatcherOption {
 	return func(w *Watcher) { w.imageAuto = ia }
 }
 
-// NewWatcher clones each repo into baseDir and returns a ready watcher.
+// NewWatcher clones each repo into baseDir and returns a ready watcher. A repo
+// whose clone fails is kept and retried on every tick.
 func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []RepoSpec, opts ...WatcherOption) (*Watcher, error) {
 	// preflight defaults ON — see the field comment.
 	w := &Watcher{rec: rec, baseDir: baseDir, locks: newRepoLocks(), owner: "watcher", leaseTTL: 2 * time.Minute, now: time.Now, preflight: true,
@@ -144,26 +150,41 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 	}
 	for _, s := range specs {
 		s.Ref = s.Ref.WithDefaults()
-		dir := filepath.Join(baseDir, s.Name)
-		src, err := git.Clone(ctx, s.URL, s.Ref.Branch, dir, s.Auth)
-		if err != nil {
-			// One unreachable repo must not take the whole daemon down: log and
-			// skip it; the other repos still reconcile. It is retried at restart.
-			if w.logf != nil {
-				w.logf("watch: skip repo %q (clone failed): %v", s.Name, err)
-			}
-			continue
+		r := &watched{spec: s}
+		w.repos = append(w.repos, r)
+		// One unreachable repo must not take the whole daemon down: the other
+		// repos still reconcile, and this one is cloned again on every tick
+		// (tickOne), where a lasting failure is logged once and then held quiet.
+		if err := w.clone(ctx, r); err != nil && w.logf != nil {
+			w.logf("watch: repo %q not cloned, retrying every tick: %v", s.Name, err)
 		}
-		w.repos = append(w.repos, watched{spec: s, src: src})
 	}
 	return w, nil
+}
+
+// clone checks r out into its cache directory under baseDir.
+func (w *Watcher) clone(ctx context.Context, r *watched) error {
+	dir := filepath.Join(w.baseDir, r.spec.Name)
+	// The directory is a cache of the remote, owned by this watcher. Whatever
+	// an interrupted run left in it would make git refuse to clone, and as
+	// baseDir usually outlives the container, no restart would clear it.
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("clear stale clone directory: %w", err)
+	}
+	src, err := git.Clone(ctx, r.spec.URL, r.spec.Ref.Branch, dir, r.spec.Auth)
+	if err != nil {
+		_ = os.RemoveAll(dir) // a partial checkout must not block the next attempt
+		return err
+	}
+	r.src = src
+	return nil
 }
 
 // AddExisting registers a repo whose working tree is already present (used in
 // tests and for pre-cloned trees).
 func (w *Watcher) AddExisting(s RepoSpec, src *git.Source) {
 	s.Ref = s.Ref.WithDefaults()
-	w.repos = append(w.repos, watched{spec: s, src: src})
+	w.repos = append(w.repos, &watched{spec: s, src: src})
 }
 
 // RepoOutcome is the result of reconciling one watched repo on a tick.
@@ -201,11 +222,11 @@ func (w *Watcher) TickHint(ctx context.Context, repoHint string) []RepoOutcome {
 	return out
 }
 
-func (w *Watcher) matching(hint string) []watched {
+func (w *Watcher) matching(hint string) []*watched {
 	if strings.TrimSpace(hint) == "" {
 		return w.repos
 	}
-	matched := make([]watched, 0, 1)
+	matched := make([]*watched, 0, 1)
 	for _, r := range w.repos {
 		if git.SameRepo(r.spec.URL, hint) {
 			matched = append(matched, r)
@@ -217,17 +238,32 @@ func (w *Watcher) matching(hint string) []watched {
 	return matched
 }
 
-func (w *Watcher) tickOne(ctx context.Context, r watched) []RepoOutcome {
+func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 	release, ok := w.locks.tryAcquire(r.spec.Name)
 	if !ok {
 		return []RepoOutcome{{Repo: r.spec.Name, Err: fmt.Errorf("watch: repo %s busy", r.spec.Name)}}
 	}
 	defer release()
 
+	cloned := false
+	if r.src == nil {
+		// Logged by logOutcomes through failStreak: the first failure is named,
+		// identical ones after it are held quiet, so retrying every tick does
+		// not repeat the same line every interval.
+		if err := w.clone(ctx, r); err != nil {
+			return []RepoOutcome{{Repo: r.spec.Name, Err: fmt.Errorf("watch: clone: %w", err)}}
+		}
+		cloned = true
+		if w.logf != nil {
+			w.logf("watch: repo %q cloned", r.spec.Name)
+		}
+	}
 	changed, _, err := r.src.Pull(ctx)
 	if err != nil {
 		return []RepoOutcome{{Repo: r.spec.Name, Err: fmt.Errorf("watch: pull: %w", err)}}
 	}
+	// A fresh checkout is new desired state, however HEAD compares.
+	changed = changed || cloned
 	// A repo path may address a single config file or a directory of them
 	// (manage many apps from one repo). Each config reconciles independently.
 	configs, err := config.LoadAllFromDir(r.src.Dir(), r.spec.Ref)
@@ -381,12 +417,8 @@ func (w *Watcher) tickOne(ctx context.Context, r watched) []RepoOutcome {
 		if msg, held := w.failures.held(r.spec.Name); held {
 			return []RepoOutcome{{Repo: r.spec.Name, Changed: changed, Err: fmt.Errorf("%s", msg)}}
 		}
-		pcfgs := make([]*config.Config, 0, len(ordered))
-		for _, p := range ordered {
-			pcfgs = append(pcfgs, p.cfg)
-		}
-		root := r.src.Dir()
-		if errs := w.rec.eng.Preflight(engine.WithRoot(ctx, root), pcfgs); len(errs) > 0 {
+		pcfgs := rootedConfigs(r.src.Dir(), ordered)
+		if errs := w.rec.eng.Preflight(ctx, pcfgs); len(errs) > 0 {
 			msgs := make([]string, 0, len(errs))
 			for _, e := range errs {
 				msgs = append(msgs, e.Error())
@@ -405,12 +437,7 @@ func (w *Watcher) tickOne(ctx context.Context, r watched) []RepoOutcome {
 	// Soft only: Preflight already decided every target would apply; a dangling
 	// Traefik annotation is still almost always a mistake (#182 suggestion 4).
 	{
-		pcfgs := make([]*config.Config, 0, len(ordered))
-		for _, p := range ordered {
-			pcfgs = append(pcfgs, p.cfg)
-		}
-		root := r.src.Dir()
-		for _, warn := range w.rec.eng.WarnDanglingMiddlewares(engine.WithRoot(ctx, root), pcfgs) {
+		for _, warn := range w.rec.eng.WarnDanglingMiddlewares(ctx, rootedConfigs(r.src.Dir(), ordered)) {
 			if w.logf != nil {
 				w.logf("reconcile %s: warning: %s", r.spec.Name, warn)
 			}
@@ -436,10 +463,7 @@ func (w *Watcher) tickOne(ctx context.Context, r watched) []RepoOutcome {
 			out = append(out, RepoOutcome{Repo: key, Changed: changed, Err: fmt.Errorf("%s", msg)})
 			continue
 		}
-		// Relative referenced manifest sources resolve against the config file's
-		// own directory within the checkout — not the daemon CWD — so a rendered
-		// kustomize/helm/path points at the polled desired state.
-		root := filepath.Join(r.src.Dir(), filepath.Dir(p.nc.Path))
+		root := configRoot(r.src.Dir(), p.nc.Path)
 		o, rerr := w.rec.Reconcile(engine.WithRoot(ctx, root), p.cfg, r.spec.Initiator)
 		// Only an error-free reconcile says anything about drift. A failed one
 		// did not observe the target, so it must not extend OR reset a streak.
@@ -457,6 +481,24 @@ func (w *Watcher) tickOne(ctx context.Context, r watched) []RepoOutcome {
 type cfgPair struct {
 	nc  config.NamedConfig
 	cfg *config.Config
+}
+
+// configRoot is the directory a config's relative referenced manifest sources
+// resolve against: the config file's own directory within the checkout, not
+// the checkout root or the daemon CWD, so a rendered kustomize/helm/path points
+// at the polled desired state.
+func configRoot(checkout, configPath string) string {
+	return filepath.Join(checkout, filepath.Dir(configPath))
+}
+
+// rootedConfigs pairs each config with its own root, so the batch checks
+// render every config exactly as its reconcile will.
+func rootedConfigs(checkout string, ps []cfgPair) []engine.RootedConfig {
+	out := make([]engine.RootedConfig, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, engine.RootedConfig{Config: p.cfg, Root: configRoot(checkout, p.nc.Path)})
+	}
+	return out
 }
 
 // orderByDependsOn topological-sorts configs in a repo so a dependency is
