@@ -774,6 +774,168 @@
       "reason": "Not a credential: line 92 is the container image reference for the event collector, pinned by its content digest, the same pinned image the node log collector runs. The rule matches the vendor name followed by a long hex string, which is what any digest-pinned image from that registry namespace looks like. Removing the pin to silence it would trade a supply-chain control for a false positive, so it is waived instead. Two fingerprints are reported for the one line and both are waived. Fingerprints taken from the CI nox-results artifact of #219, not a local scan. Re-verify if that line ever holds anything other than an image reference.",
       "owner": "felixgeelhaar",
       "created_at": "2026-10-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "658e567cf6a6c8c361a038dba55e8bf4b1d93bfff109468a101b819f92d2ddf8",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-107493 (Alpine fix 3.5.9-r2). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "b1a3f6ce671fc3e30eef134af57b914352d44ee725d7000bfe66c6b6d28aa21d",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-107494 (Alpine fix 3.5.10-r0). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "a81c45ed519e99e43991102fef399e43d4ac7d8522077c25b0a0f61067cd0551",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-107496 (Alpine fix 3.5.9-r1). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "2769aa323dbe9da22f5f76ba33634e72910eb86bd7f7c9ab5173bcab20b8d155",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-121482 (Alpine fix 3.5.10-r0). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "4ba6894e31cd7622efd8e8f0f1b0b37c9ee806117346fd526295e996922f6e0a",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-124709 (Alpine fix 3.5.9-r2). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "ec08aaa6ee8e938507a5e08fee03c59159b1bebbb1f95266bac5291396b40cb2",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-84786 (Alpine fix 3.5.10-r0). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "9ee5f9d355c44f486a9fbf5b4136ba8348823c11fe94e2c673f5fea9530e8656",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-88823 (Alpine fix 3.5.9-r1). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "ed3664cac066d70a3acbdf9038f9912b34eb0bae0811cd427e0ae1503fedaf44",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-95691 (Alpine fix 3.5.9-r1). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "9a110e91cae3bfbc489b1f6c2c6202b4ae9067996e83e4d6d43c3d18d2e2c866",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-95692 (Alpine fix 3.5.9-r1). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "658e567cf6a6c8c361a038dba55e8bf4b1d93bfff109468a101b819f92d2ddf8",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-107493 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "b1a3f6ce671fc3e30eef134af57b914352d44ee725d7000bfe66c6b6d28aa21d",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-107494 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "a81c45ed519e99e43991102fef399e43d4ac7d8522077c25b0a0f61067cd0551",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-107496 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "2769aa323dbe9da22f5f76ba33634e72910eb86bd7f7c9ab5173bcab20b8d155",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-121482 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "4ba6894e31cd7622efd8e8f0f1b0b37c9ee806117346fd526295e996922f6e0a",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-124709 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "ec08aaa6ee8e938507a5e08fee03c59159b1bebbb1f95266bac5291396b40cb2",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-84786 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "9ee5f9d355c44f486a9fbf5b4136ba8348823c11fe94e2c673f5fea9530e8656",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-88823 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "ed3664cac066d70a3acbdf9038f9912b34eb0bae0811cd427e0ae1503fedaf44",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-95691 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "9a110e91cae3bfbc489b1f6c2c6202b4ae9067996e83e4d6d43c3d18d2e2c866",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-95692 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-03T00:00:00Z"
     }
   ]
 }
