@@ -383,7 +383,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 
 	ordered := orderByDependsOn(configs, cfgs)
 
-	// Preflight the WHOLE batch before applying any of it.
+	// Preflight the batch's gating targets before applying any target.
 	//
 	// Reconciling each target independently let a batch apply half of itself. A
 	// repository declared an Ingress and the Traefik Middleware its
@@ -417,7 +417,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 		if msg, held := w.failures.held(r.spec.Name); held {
 			return []RepoOutcome{{Repo: r.spec.Name, Changed: changed, Err: fmt.Errorf("%s", msg)}}
 		}
-		// Opted-out targets still reconcile independently of the batch gate.
+		// Opted-out targets reconcile once the remaining targets pass preflight.
 		gate := configsForPreflightGate(rootedConfigs(r.src.Dir(), ordered))
 		if errs := w.rec.eng.Preflight(ctx, gate); len(errs) > 0 {
 			msgs := make([]string, 0, len(errs))
@@ -435,8 +435,8 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 	}
 
 	// Warn on Ingress→Middleware refs that are neither in this batch nor live.
-	// Soft only: Preflight already decided every target would apply; a dangling
-	// Traefik annotation is still almost always a mistake (#182 suggestion 4).
+	// This warning is advisory. A dangling Traefik annotation can still break
+	// routing after the batch passes preflight (#182 suggestion 4).
 	{
 		for _, warn := range w.rec.eng.WarnDanglingMiddlewares(ctx, rootedConfigs(r.src.Dir(), ordered)) {
 			if w.logf != nil {
