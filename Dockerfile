@@ -29,7 +29,8 @@
 FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 WORKDIR /src
 # The APK repository has security fixes ahead of the published base layers.
-RUN apk upgrade --no-cache && apk add --no-cache git
+RUN apk upgrade --no-cache \
+ && apk add --no-cache git 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
