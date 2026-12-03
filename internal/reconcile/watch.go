@@ -238,7 +238,7 @@ func (w *Watcher) matching(hint string) []*watched {
 	return matched
 }
 
-func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
+func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 	release, ok := w.locks.tryAcquire(r.spec.Name)
 	if !ok {
 		return []RepoOutcome{{Repo: r.spec.Name, Err: fmt.Errorf("watch: repo %s busy", r.spec.Name)}}
@@ -318,32 +318,31 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 	// blocking ahead of it). Detecting a new tag and committing it to Git must not
 	// depend on any other target's rollout finishing.
 	cfgs := make([]*config.Config, len(configs))
-	// Per-config image-automation decisions for a coverage summary. Silence used to
-	// hide a starved config: an app that was never considered looked identical to
-	// one that was already current (both logged nothing). The summary names EVERY
-	// config and its outcome each tick, so a missing or stuck target is visible at
-	// a glance — while bumps/errors still get their own detailed line.
-	decisions := make([]string, 0, len(configs))
+	var imageStatuses []ImageStatus
+	if w.imageAuto != nil && w.logf != nil && len(configs) > 0 {
+		imageStatuses = make([]ImageStatus, len(configs))
+		defer func() { w.logImageSummary(r.spec.Name, configs, imageStatuses, out) }()
+	}
 	for i, nc := range configs {
 		cfg := nc.Config
-		name := nc.Config.Metadata.Name
-		if name == "" {
-			name = nc.Path
-		}
 		// Best-effort: a scan/push failure is logged but never blocks reconciling
 		// desired state (managing the app matters more than the image bump).
 		if w.imageAuto != nil {
 			bumped, ref, status, ierr := w.imageAuto.Process(ctx, r.src, nc)
+			if ierr != nil {
+				status.Outcome = ImageOutcomeError
+			}
+			if imageStatuses != nil {
+				imageStatuses[i] = status
+			}
 			switch {
 			case ierr != nil:
-				decisions = append(decisions, name+"="+string(ImageOutcomeError))
 				if w.logf != nil {
 					w.logf("image automation %s/%s: %v (continuing)", r.spec.Name, nc.Path, ierr)
 				}
-			case status.Outcome.Deployed():
+			case status.Outcome == ImageOutcomeBumped:
 				w.clearAwaiting(r.spec.Name, nc.Path)
 				cfg = bumped
-				decisions = append(decisions, name+"="+string(status.Outcome)+status.Short())
 				if w.logf != nil {
 					w.logf("image automation %s/%s: bumped to %s", r.spec.Name, nc.Path, ref)
 				}
@@ -354,7 +353,6 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 				// proposal that never merged looked identical to a healthy target
 				// for as long as nobody compared the running image by hand. Name it
 				// every cycle so the wait is visible while it is still short.
-				decisions = append(decisions, name+"="+string(status.Outcome)+status.Short())
 				if w.logf != nil {
 					w.logf("image automation %s/%s: %s — a newer image is waiting on Git, not deployed (registry offers %s, Git pins %s)",
 						r.spec.Name, nc.Path, status.Outcome, shortDigest(status.Resolved), shortDigest(status.Pinned))
@@ -372,15 +370,10 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 				// stale resolution is visible rather than implied: a verdict
 				// recorded without its observation cannot be checked later.
 				w.clearAwaiting(r.spec.Name, nc.Path)
-				decisions = append(decisions, name+"="+string(status.Outcome)+status.Short())
 			}
 		}
 		cfgs[i] = cfg
 	}
-	if w.imageAuto != nil && w.logf != nil && len(decisions) > 0 {
-		w.logf("image automation %s: %d config(s) [%s]", r.spec.Name, len(decisions), strings.Join(decisions, " "))
-	}
-
 	ordered := orderByDependsOn(configs, cfgs)
 
 	// Preflight the batch's gating targets before applying any target.
@@ -445,7 +438,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 		}
 	}
 
-	out := make([]RepoOutcome, 0, len(configs))
+	out = make([]RepoOutcome, 0, len(configs))
 	for _, p := range ordered {
 		key := r.spec.Name + "/" + p.nc.Path
 		if wait, werr := w.rec.waitingOn(ctx, p.cfg); werr != nil {
