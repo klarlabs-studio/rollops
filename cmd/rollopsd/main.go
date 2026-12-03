@@ -261,8 +261,8 @@ func run(args []string) error {
 		if d, err := time.ParseDuration(os.Getenv("ROLLOPS_RECONCILE_INTERVAL")); err == nil && d > 0 {
 			interval = d
 		}
+		fmt.Fprintf(os.Stderr, "rollopsd: watch poll interval %s\n", interval)
 		go watcher.Run(ctx, interval)
-		fmt.Fprintf(os.Stderr, "rollopsd: watching %d repo(s) every %s\n", len(specs), interval)
 	}
 	if os.Getenv("ROLLOPS_WEBHOOK_SECRET") != "" {
 		fmt.Fprintln(os.Stderr, "rollopsd: GitHub webhook on POST /v1/hooks/github (HMAC); poll remains the safety net")

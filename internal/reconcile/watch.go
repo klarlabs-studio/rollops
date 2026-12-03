@@ -148,6 +148,7 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 	for _, opt := range opts {
 		opt(w)
 	}
+	cloned := 0
 	for _, s := range specs {
 		s.Ref = s.Ref.WithDefaults()
 		r := &watched{spec: s}
@@ -155,9 +156,14 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 		// One unreachable repo must not take the whole daemon down: the other
 		// repos still reconcile, and this one is cloned again on every tick
 		// (tickOne), where a lasting failure is logged once and then held quiet.
-		if err := w.clone(ctx, r); err != nil && w.logf != nil {
+		if err := w.clone(ctx, r); err == nil {
+			cloned++
+		} else if w.logf != nil {
 			w.logf("watch: repo %q not cloned, retrying every tick: %v", s.Name, err)
 		}
+	}
+	if w.logf != nil {
+		w.logf("watch: %d of %d repo(s) cloned at startup; %d awaiting clone", cloned, len(specs), len(specs)-cloned)
 	}
 	return w, nil
 }
@@ -255,7 +261,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 		}
 		cloned = true
 		if w.logf != nil {
-			w.logf("watch: repo %q cloned", r.spec.Name)
+			w.logf("watch: repo %q clone retry succeeded", r.spec.Name)
 		}
 	}
 	changed, _, err := r.src.Pull(ctx)

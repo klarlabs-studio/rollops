@@ -821,6 +821,10 @@ func TestWatcher_RetriesAFailedCloneOnEveryTick(t *testing.T) {
 		t.Fatalf("NewWatcher: %v", err)
 	}
 
+	if !strings.Contains(strings.Join(logs, "\n"), "0 of 1 repo(s) cloned at startup; 1 awaiting clone") {
+		t.Errorf("startup log must report the failed clone: %q", logs)
+	}
+
 	// The failure is named every tick, like any transient error, until it has
 	// repeated stuckAfterCycles times; it is then escalated once and held quiet.
 	for i := range stuckAfterCycles + 1 {
@@ -852,6 +856,9 @@ func TestWatcher_RetriesAFailedCloneOnEveryTick(t *testing.T) {
 	out := got.Tick(context.Background())
 	if len(out) != 1 || out[0].Err != nil {
 		t.Fatalf("tick after the repo appeared = %+v", out)
+	}
+	if !strings.Contains(strings.Join(logs[before:], "\n"), `repo "later" clone retry succeeded`) {
+		t.Errorf("missing clone recovery in %v", logs[before:])
 	}
 	if !out[0].Changed || !out[0].Outcome.Reconciled {
 		t.Errorf("the fresh clone was not reconciled: %+v", out[0])
