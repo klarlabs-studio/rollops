@@ -26,9 +26,11 @@
 # With the tag present the updater can only move the digest WITHIN that tag, so
 # the distro cannot change underneath. Naming it also gives a reviewer something
 # to check; a bare digest swap is unreadable by design.
-FROM golang:1.27-alpine@sha256:4c9fe60190a2a3350ddc51de80d0224b8a6698d12bdfc999fee45ea9d6c46dbc AS build
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 WORKDIR /src
-RUN apk add --no-cache git
+# The APK repository has security fixes ahead of the published base layers.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache git 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
@@ -37,11 +39,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags "-s -w -X go.klarlabs.de/rollops/internal/version.Version=${VERSION}" \
     -o /out/rollopsd ./cmd/rollopsd
 
-# alpine:3.20
+# alpine:3.24
 # Tag + digest, same reasoning as the builder above. alpine:3.24 resolves to
 # exactly this digest today, so naming it changes nothing about what is built —
 # it only stops a future bump from moving the base somewhere else.
-FROM alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Supplied by BuildKit for the platform being built. Declared here because ARG scope is
 # per-stage: without this line TARGETARCH is empty in this stage and the kubectl download
 # below would silently build a URL with a missing path segment.
@@ -95,7 +97,11 @@ LABEL maintainer="klarlabs-studio"
 ARG KUBECTL_VERSION=v1.31.14
 ARG KUBECTL_SHA256_AMD64=8791ec7c8966b61420d55103a5fb948de9f0ca3d7306d789734975ad9704bdb0
 ARG KUBECTL_SHA256_ARM64=3abb0c2d7121e1833831f56fd857a93de386e76d14b64baf86220d0afe495209
-RUN apk add --no-cache ca-certificates curl git \
+# Keep the minimum fixed versions enforced even when rebuilding the same digest.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ca-certificates curl git \
+      'busybox>=1.37.0-r32' 'musl>=1.2.6-r3' 'zlib>=1.4-r0' \
+      'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
  && case "${TARGETARCH}" in \
       amd64) KUBECTL_SHA256="${KUBECTL_SHA256_AMD64}" ;; \
       arm64) KUBECTL_SHA256="${KUBECTL_SHA256_ARM64}" ;; \
