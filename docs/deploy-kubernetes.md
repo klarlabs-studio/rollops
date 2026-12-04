@@ -151,7 +151,9 @@ at startup when SQLite reports structural corruption. Enable it only when the
 daemon has exclusive use of this store. The daemon copies the database and
 any WAL to a private directory on the same volume and uses the SQLite CLI to
 salvage them. The container includes the CLI. For a native install, make a
-`sqlite3` with `.recover` and `-safe` support available on `PATH`.
+`sqlite3` 3.50 or newer with `.recover` and `-safe` support available on
+`PATH`. Older versions can emit recovery SQL that fails to restore the
+autoincrementing history table.
 
 A candidate is published as `<ROLLOPS_DB>.recovered` after SQLite integrity
 and foreign-key checks and checks for the core Rollops state tables. Startup

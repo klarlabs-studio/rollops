@@ -144,11 +144,20 @@ func TestOpenCheckedClassifiesNonDatabase(t *testing.T) {
 func requireRecoveryCLI(t *testing.T) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "probe.db")
-	if err := exec.Command("sqlite3", "-batch", "-init", os.DevNull, path, "CREATE TABLE probe(id);").Run(); err != nil {
+	if err := exec.Command("sqlite3", "-batch", "-init", os.DevNull, path, "CREATE TABLE probe(id INTEGER PRIMARY KEY AUTOINCREMENT); INSERT INTO probe DEFAULT VALUES;").Run(); err != nil {
 		t.Skipf("sqlite3 unavailable: %v", err)
 	}
 	cmd := exec.Command("sqlite3", "-batch", "-bail", "-safe", "-init", os.DevNull, path, ".recover --ignore-freelist")
-	if output, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(output, []byte("CREATE TABLE probe")) {
+	recovery, err := cmd.Output()
+	if err != nil {
 		t.Skipf("sqlite3 recovery unavailable: %v", err)
+	}
+	// Older recovery implementations can extract a database but emit SQL that
+	// fails to restore sqlite_sequence. Rollops history uses AUTOINCREMENT.
+	restored := filepath.Join(t.TempDir(), "probe-recovered.db")
+	importCmd := exec.Command("sqlite3", "-batch", "-bail", "-safe", "-init", os.DevNull, restored)
+	importCmd.Stdin = bytes.NewReader(recovery)
+	if output, err := importCmd.CombinedOutput(); err != nil {
+		t.Skipf("sqlite3 recovery cannot restore AUTOINCREMENT tables: %v: %s", err, output)
 	}
 }
