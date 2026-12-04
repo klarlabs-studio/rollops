@@ -162,7 +162,7 @@ state. Subsequent startups preserve an existing candidate. Move it aside
 before requesting another attempt. The private workspace needs room for the
 source copy, recovery SQL, and candidate.
 
-Prefer restoring a known-good backup. If one is unavailable, work from a copy
+Prefer [restoring a known-good backup](sqlite-backup.md). If one is unavailable, work from a copy
 of the preserved files in a private directory when no staged candidate is available. Use a SQLite CLI with
 `.recover` support and import the output into a fresh database.
 

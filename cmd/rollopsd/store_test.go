@@ -46,3 +46,22 @@ func TestStartupStoreDoesNotSalvageAnIOError(t *testing.T) {
 		t.Fatalf("openStartupStore = %v, %v, want an open error without recovery", db, err)
 	}
 }
+
+func TestRunBackupDoesNotStartDaemon(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "live.db")
+	destination := filepath.Join(t.TempDir(), "backup.db")
+	t.Setenv("ROLLOPS_DB", source)
+	t.Setenv("ROLLOPS_ADDR", "invalid")
+	db, err := sqlite.Open(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	if err := run([]string{"backup", destination}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(destination); err != nil {
+		t.Fatal(err)
+	}
+}
