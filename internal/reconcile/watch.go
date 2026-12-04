@@ -148,6 +148,7 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 	for _, opt := range opts {
 		opt(w)
 	}
+	cloned := 0
 	for _, s := range specs {
 		s.Ref = s.Ref.WithDefaults()
 		r := &watched{spec: s}
@@ -155,9 +156,14 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 		// One unreachable repo must not take the whole daemon down: the other
 		// repos still reconcile, and this one is cloned again on every tick
 		// (tickOne), where a lasting failure is logged once and then held quiet.
-		if err := w.clone(ctx, r); err != nil && w.logf != nil {
+		if err := w.clone(ctx, r); err == nil {
+			cloned++
+		} else if w.logf != nil {
 			w.logf("watch: repo %q not cloned, retrying every tick: %v", s.Name, err)
 		}
+	}
+	if w.logf != nil {
+		w.logf("watch: %d of %d repo(s) cloned at startup; %d awaiting clone", cloned, len(specs), len(specs)-cloned)
 	}
 	return w, nil
 }
@@ -193,6 +199,7 @@ type RepoOutcome struct {
 	Changed bool // git HEAD moved this tick
 	Outcome Outcome
 	Err     error
+	held    bool // the previous failure is still within its retry delay
 }
 
 // Tick pulls and reconciles every watched repo once. Per-repo errors are
@@ -238,7 +245,7 @@ func (w *Watcher) matching(hint string) []*watched {
 	return matched
 }
 
-func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
+func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 	release, ok := w.locks.tryAcquire(r.spec.Name)
 	if !ok {
 		return []RepoOutcome{{Repo: r.spec.Name, Err: fmt.Errorf("watch: repo %s busy", r.spec.Name)}}
@@ -255,7 +262,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 		}
 		cloned = true
 		if w.logf != nil {
-			w.logf("watch: repo %q cloned", r.spec.Name)
+			w.logf("watch: repo %q clone retry succeeded", r.spec.Name)
 		}
 	}
 	changed, _, err := r.src.Pull(ctx)
@@ -318,32 +325,31 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 	// blocking ahead of it). Detecting a new tag and committing it to Git must not
 	// depend on any other target's rollout finishing.
 	cfgs := make([]*config.Config, len(configs))
-	// Per-config image-automation decisions for a coverage summary. Silence used to
-	// hide a starved config: an app that was never considered looked identical to
-	// one that was already current (both logged nothing). The summary names EVERY
-	// config and its outcome each tick, so a missing or stuck target is visible at
-	// a glance — while bumps/errors still get their own detailed line.
-	decisions := make([]string, 0, len(configs))
+	var imageStatuses []ImageStatus
+	if w.imageAuto != nil && w.logf != nil && len(configs) > 0 {
+		imageStatuses = make([]ImageStatus, len(configs))
+		defer func() { w.logImageSummary(r.spec.Name, configs, imageStatuses, out) }()
+	}
 	for i, nc := range configs {
 		cfg := nc.Config
-		name := nc.Config.Metadata.Name
-		if name == "" {
-			name = nc.Path
-		}
 		// Best-effort: a scan/push failure is logged but never blocks reconciling
 		// desired state (managing the app matters more than the image bump).
 		if w.imageAuto != nil {
 			bumped, ref, status, ierr := w.imageAuto.Process(ctx, r.src, nc)
+			if ierr != nil {
+				status.Outcome = ImageOutcomeError
+			}
+			if imageStatuses != nil {
+				imageStatuses[i] = status
+			}
 			switch {
 			case ierr != nil:
-				decisions = append(decisions, name+"="+string(ImageOutcomeError))
 				if w.logf != nil {
 					w.logf("image automation %s/%s: %v (continuing)", r.spec.Name, nc.Path, ierr)
 				}
-			case status.Outcome.Deployed():
+			case status.Outcome == ImageOutcomeBumped:
 				w.clearAwaiting(r.spec.Name, nc.Path)
 				cfg = bumped
-				decisions = append(decisions, name+"="+string(status.Outcome)+status.Short())
 				if w.logf != nil {
 					w.logf("image automation %s/%s: bumped to %s", r.spec.Name, nc.Path, ref)
 				}
@@ -354,7 +360,6 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 				// proposal that never merged looked identical to a healthy target
 				// for as long as nobody compared the running image by hand. Name it
 				// every cycle so the wait is visible while it is still short.
-				decisions = append(decisions, name+"="+string(status.Outcome)+status.Short())
 				if w.logf != nil {
 					w.logf("image automation %s/%s: %s — a newer image is waiting on Git, not deployed (registry offers %s, Git pins %s)",
 						r.spec.Name, nc.Path, status.Outcome, shortDigest(status.Resolved), shortDigest(status.Pinned))
@@ -372,15 +377,10 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 				// stale resolution is visible rather than implied: a verdict
 				// recorded without its observation cannot be checked later.
 				w.clearAwaiting(r.spec.Name, nc.Path)
-				decisions = append(decisions, name+"="+string(status.Outcome)+status.Short())
 			}
 		}
 		cfgs[i] = cfg
 	}
-	if w.imageAuto != nil && w.logf != nil && len(decisions) > 0 {
-		w.logf("image automation %s: %d config(s) [%s]", r.spec.Name, len(decisions), strings.Join(decisions, " "))
-	}
-
 	ordered := orderByDependsOn(configs, cfgs)
 
 	// Preflight the batch's gating targets before applying any target.
@@ -415,7 +415,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 	}
 	if w.preflight {
 		if msg, held := w.failures.held(r.spec.Name); held {
-			return []RepoOutcome{{Repo: r.spec.Name, Changed: changed, Err: fmt.Errorf("%s", msg)}}
+			return []RepoOutcome{{Repo: r.spec.Name, Changed: changed, Err: fmt.Errorf("%s", msg), held: true}}
 		}
 		// Opted-out targets reconcile once the remaining targets pass preflight.
 		gate := configsForPreflightGate(rootedConfigs(r.src.Dir(), ordered))
@@ -445,7 +445,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 		}
 	}
 
-	out := make([]RepoOutcome, 0, len(configs))
+	out = make([]RepoOutcome, 0, len(configs))
 	for _, p := range ordered {
 		key := r.spec.Name + "/" + p.nc.Path
 		if wait, werr := w.rec.waitingOn(ctx, p.cfg); werr != nil {
@@ -461,7 +461,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) []RepoOutcome {
 		if msg, held := w.failures.held(key); held && !w.inFlight(ctx, p.cfg.Spec.Target.Ref) {
 			// An in-flight rollout is still stepped: holding it would keep the
 			// target busy for as long as the hold lasts.
-			out = append(out, RepoOutcome{Repo: key, Changed: changed, Err: fmt.Errorf("%s", msg)})
+			out = append(out, RepoOutcome{Repo: key, Changed: changed, Err: fmt.Errorf("%s", msg), held: true})
 			continue
 		}
 		root := configRoot(r.src.Dir(), p.nc.Path)
@@ -580,11 +580,13 @@ func (w *Watcher) logOutcomes(outcomes []RepoOutcome) {
 	w.ensureOrphanState()
 	for _, o := range outcomes {
 		switch {
+		case o.held:
+			// Reporting a held failure must not restart its retry delay.
 		case o.Err != nil && !errors.Is(o.Err, ErrNotLeader):
 			switch w.failures.note(o.Repo, o.Err.Error()) {
 			case failEscalate:
 				if permanentFailure(o.Err.Error()) {
-					w.logf("reconcile %s: PERMANENT — %v (not retrying until desired state changes or the process restarts)", o.Repo, o.Err)
+					w.logf("reconcile %s: PERMANENT — %v (retry delayed up to %s)", o.Repo, o.Err, permanentHoldFor)
 					w.reportPermanentFailure(o.Repo, o.Err.Error())
 				} else {
 					w.logf("reconcile %s: still failing after %d identical ticks — %v", o.Repo, stuckAfterCycles, o.Err)

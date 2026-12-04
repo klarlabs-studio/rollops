@@ -229,3 +229,12 @@ is tried and only a real signature passes.
 Setting builders or gates with no key is refused at startup rather
 than accepted: a verifier with nothing to authenticate against would fail every
 deploy, which reads as a broken pipeline rather than the misconfiguration it is.
+
+### Reconcile logs
+
+Each tick's image automation summary pairs the Git image decision with the
+reconcile result for the same config. For example,
+`web{image=git-current(v1.2.3),reconcile=failed}` means Git already pins the
+registry selection and the reconcile failed. A batch preflight refusal is
+reported as `reconcile=blocked`. If a rollout is in progress, the summary
+shows its recorded phase.

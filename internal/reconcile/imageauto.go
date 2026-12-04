@@ -37,8 +37,7 @@ const (
 	// ImageOutcomeCurrent: the registry offers nothing Git does not already pin.
 	// This is the only outcome that means "nothing to do".
 	ImageOutcomeCurrent ImageOutcome = "current"
-	// ImageOutcomeBumped: the tracked branch now carries the bump; it deploys this
-	// cycle.
+	// ImageOutcomeBumped: the tracked branch now carries the bump.
 	ImageOutcomeBumped ImageOutcome = "bumped"
 	// ImageOutcomeProposed: a pull request carrying the bump was opened or
 	// refreshed. Git has NOT adopted it yet, so the deploy waits on the merge —
@@ -54,9 +53,6 @@ const (
 	// ImageOutcomeError: the cycle failed; see the accompanying error.
 	ImageOutcomeError ImageOutcome = "error"
 )
-
-// Deployed reports whether the tracked branch now carries the bump.
-func (o ImageOutcome) Deployed() bool { return o == ImageOutcomeBumped }
 
 // AwaitingGit reports whether a newer image exists that Git has not adopted.
 // These are the outcomes that look idle but are not: left unattended they mean

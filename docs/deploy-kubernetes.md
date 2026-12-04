@@ -135,10 +135,36 @@ kubectl -n rollops-system rollout status deploy/rollopsd
 kubectl -n rollops-system port-forward svc/rollopsd 8080:80   # open http://localhost:8080
 ```
 
-Probes: `/readyz` means the process is up; `/livez` means the cgroup still has
-process-slot headroom. Liveness uses `/livez` so a PID leak that fills
-`pids.max` (the v0.34.3 class of failure) restarts the pod instead of sitting
-`1/1 Ready` while every reconcile fails with cannot-fork.
+`/readyz` checks that the SQLite store is readable and returns HTTP 503
+when the check fails. `/livez` checks for process-slot headroom. It lets
+Kubernetes restart a pod whose cgroup has exhausted its PID allowance.
+
+### Recover a corrupt SQLite store
+
+At startup, rollopsd checks database integrity before applying migrations or
+starting reconciliation. If startup reports an integrity error, stop all
+processes that use the database. Preserve the database and any `-wal` and
+`-shm` files together before attempting recovery.
+
+Prefer restoring a known-good backup. If one is unavailable, work from a copy
+of the preserved files in a private directory. Use a SQLite CLI with
+`.recover` support and import the output into a fresh database.
+
+```sh
+umask 077
+sqlite3 -bail copy.db '.recover --ignore-freelist' > recovered.sql
+sqlite3 -bail recovered.db < recovered.sql
+sqlite3 -bail recovered.db 'PRAGMA integrity_check; PRAGMA foreign_key_check;'
+```
+
+Check for an `ok` result and no foreign-key violations. Review the recovered
+rollout, history, and target-state records against the previous store and
+deployment history. Review any `lost_and_found` rows before putting the
+database into service. A structurally valid result can still contain missing
+or changed data. With all writers stopped, move the old database and sidecars
+aside together, install the validated replacement at `ROLLOPS_DB` with the
+daemon's file ownership and permissions, then restart and verify `/readyz` and
+reconciliation. [SQLite recovery documentation](https://www.sqlite.org/recovery.html)
 
 ## Configuration (env)
 

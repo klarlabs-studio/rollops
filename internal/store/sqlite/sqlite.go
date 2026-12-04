@@ -71,6 +71,16 @@ type Store struct {
 // Open opens (creating if needed) the database at path and applies migrations.
 // It is safe to call on an existing database; migrations are idempotent.
 func Open(path string) (*Store, error) {
+	return open(context.Background(), path, false)
+}
+
+// OpenChecked checks the existing database before applying migrations. A
+// failed check leaves the database at its original path for operator recovery.
+func OpenChecked(ctx context.Context, path string) (*Store, error) {
+	return open(ctx, path, true)
+}
+
+func open(ctx context.Context, path string, verify bool) (*Store, error) {
 	// Busy timeout + WAL keep the single-writer daemon and one-shot CLI from
 	// tripping over each other on the same file.
 	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(on)", path)
@@ -78,8 +88,15 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open: %w", err)
 	}
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: ping: %w", err)
+	}
+	if verify {
+		if err := checkIntegrity(db.QueryRowContext(ctx, "PRAGMA integrity_check(1)"), "integrity_check"); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	if _, err := db.Exec(migration0001); err != nil {
 		_ = db.Close()

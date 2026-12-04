@@ -596,6 +596,41 @@ func TestWatcher_ImageAutoLogsCoverageSummary(t *testing.T) {
 	}
 }
 
+func TestWatcher_ImageSummaryReportsFailedReconcile(t *testing.T) {
+	upstream := makeRepo(t, imgConfig("app", "ghcr.io/acme/app:v1.1.0"))
+	w := newWatcher(t, &fakeTarget{})
+	w.imageAuto = &ImageAuto{Scanner: &fakeScanner{log: &orderLog{}}}
+	var summary string
+	w.logf = func(format string, args ...any) {
+		if strings.HasPrefix(format, "image automation %s:") && strings.Contains(format, "config(s)") {
+			summary = fmt.Sprintf(format, args...)
+		}
+	}
+	src, err := git.Clone(t.Context(), "file://"+upstream, "main", filepath.Join(t.TempDir(), "co"), git.Auth{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := RepoSpec{URL: "file://" + upstream, Name: "demo", Ref: config.RepoRef{Branch: "main", Path: "."}}
+	w.AddExisting(spec, src)
+	// A store failure occurs before planning or applying the target.
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "closed.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w.rec = New(engine.New(db, itarget.NewRegistry()), nil)
+
+	out := w.Tick(t.Context())
+	if len(out) != 1 || out[0].Err == nil || !strings.Contains(out[0].Err.Error(), "database is closed") {
+		t.Fatalf("tick = %+v, want store failure", out)
+	}
+	if !strings.Contains(summary, "app{image=git-current(v1.1.0),reconcile=failed}") {
+		t.Fatalf("summary = %q, want distinct Git and failed reconcile states", summary)
+	}
+}
+
 // #98: a target reported the same idle-looking verdict for ~1,100 consecutive
 // reconciles over 18.5 hours while serving a stale image. Naming the wait every
 // cycle makes it visible; it does not make cycle 1,100 distinguishable from
@@ -786,6 +821,10 @@ func TestWatcher_RetriesAFailedCloneOnEveryTick(t *testing.T) {
 		t.Fatalf("NewWatcher: %v", err)
 	}
 
+	if !strings.Contains(strings.Join(logs, "\n"), "0 of 1 repo(s) cloned at startup; 1 awaiting clone") {
+		t.Errorf("startup log must report the failed clone: %q", logs)
+	}
+
 	// The failure is named every tick, like any transient error, until it has
 	// repeated stuckAfterCycles times; it is then escalated once and held quiet.
 	for i := range stuckAfterCycles + 1 {
@@ -817,6 +856,9 @@ func TestWatcher_RetriesAFailedCloneOnEveryTick(t *testing.T) {
 	out := got.Tick(context.Background())
 	if len(out) != 1 || out[0].Err != nil {
 		t.Fatalf("tick after the repo appeared = %+v", out)
+	}
+	if !strings.Contains(strings.Join(logs[before:], "\n"), `repo "later" clone retry succeeded`) {
+		t.Errorf("missing clone recovery in %v", logs[before:])
 	}
 	if !out[0].Changed || !out[0].Outcome.Reconciled {
 		t.Errorf("the fresh clone was not reconciled: %+v", out[0])
