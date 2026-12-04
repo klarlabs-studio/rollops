@@ -280,7 +280,15 @@ func closeTarget(b *targetv2.Bound) { _ = b.Close() }
 
 // build resolves a target by kind and wraps it in the fortify resilience
 // envelope so every engine-driven target operation is retried/circuit-broken.
-func (e *Engine) build(t config.Target) (*targetv2.Bound, error) {
+func (e *Engine) build(ctx context.Context, t config.Target) (*targetv2.Bound, error) {
+	resolved, err := e.resolveSecrets(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return e.buildResolved(resolved)
+}
+
+func (e *Engine) buildResolved(t config.Target) (*targetv2.Bound, error) {
 	inner, err := e.reg.Build(t)
 	if err != nil {
 		return nil, err
@@ -392,7 +400,7 @@ func (e *Engine) Preflight(ctx context.Context, cs []RootedConfig) []error {
 			out = append(out, fmt.Errorf("%s: render: %w", c.Spec.Target.Ref, err))
 			continue
 		}
-		tgt, err := e.BuildTarget(c.Spec.Target)
+		tgt, err := e.BuildTarget(ctx, c.Spec.Target)
 		if err != nil {
 			out = append(out, fmt.Errorf("%s: build target: %w", c.Spec.Target.Ref, err))
 			continue
@@ -423,7 +431,7 @@ func (e *Engine) WarnDanglingMiddlewares(ctx context.Context, cs []RootedConfig)
 		if err != nil {
 			continue
 		}
-		tgt, err := e.BuildTarget(c.Spec.Target)
+		tgt, err := e.BuildTarget(ctx, c.Spec.Target)
 		if err != nil {
 			continue
 		}
@@ -446,7 +454,7 @@ func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	tgt, err := e.build(c.Spec.Target)
+	tgt, err := e.build(ctx, c.Spec.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -971,7 +979,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	if err != nil {
 		return nil, err
 	}
-	tgt, err := e.build(tcfg)
+	tgt, err := e.buildResolved(tcfg)
 	if err != nil {
 		return nil, err
 	}
@@ -1268,7 +1276,7 @@ func gateNameOf(i int) string {
 }
 
 func (e *Engine) gateHealth(ctx context.Context, r rollout.Rollout) GateResult {
-	tgt, err := e.buildTarget(r.TargetRef, r.Desired)
+	tgt, err := e.buildTarget(ctx, r.TargetRef, r.Desired)
 	if err != nil {
 		// Fail CLOSED: a health gate we cannot even build is not a pass. Letting
 		// a build error fall through would promote an unverified deploy, the
@@ -1472,7 +1480,7 @@ func (e *Engine) Approve(ctx context.Context, rolloutID string, by rollout.Ident
 	if _, err := lc.Send(rollout.EventApprove); err != nil {
 		return r, err // not awaiting approval
 	}
-	tgt, err := e.buildTarget(r.TargetRef, r.Desired)
+	tgt, err := e.buildTarget(ctx, r.TargetRef, r.Desired)
 	if err != nil {
 		return r, err
 	}
@@ -1545,7 +1553,7 @@ func (e *Engine) Reject(ctx context.Context, rolloutID string, by rollout.Identi
 // Observe queries the target's live fingerprint and records it for drift
 // detection. Returns the fingerprint observed.
 func (e *Engine) Observe(ctx context.Context, t config.Target) (pt.Fingerprint, error) {
-	tgt, err := e.build(t)
+	tgt, err := e.build(ctx, t)
 	if err != nil {
 		return pt.Fingerprint{}, err
 	}
@@ -1793,7 +1801,7 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 	if _, err := lc.Send(rollout.EventRollback); err != nil {
 		return *r, err // not in a rollbackable phase
 	}
-	tgt, err := e.buildTarget(r.TargetRef, prior)
+	tgt, err := e.buildTarget(ctx, r.TargetRef, prior)
 	if err != nil {
 		return *r, err
 	}
@@ -1904,14 +1912,14 @@ var ErrUnsupported = errors.New("engine: target does not support this operation"
 
 // rawTarget builds a target without the resilience envelope, for the read-only
 // paths that have nothing to retry.
-func (e *Engine) rawTarget(ref string, m pt.Manifest) (*targetv2.Bound, error) {
+func (e *Engine) rawTarget(ctx context.Context, ref string, m pt.Manifest) (*targetv2.Bound, error) {
 	var spec map[string]any
 	if len(m.Spec) > 0 {
 		if err := json.Unmarshal(m.Spec, &spec); err != nil {
 			return nil, fmt.Errorf("engine: decode manifest spec: %w", err)
 		}
 	}
-	return e.reg.Build(config.Target{Kind: m.Kind, Ref: ref, Spec: spec})
+	return e.BuildTarget(ctx, config.Target{Kind: m.Kind, Ref: ref, Spec: spec})
 }
 
 // Diff returns the difference between a rollout's desired state and live state,
@@ -1921,7 +1929,7 @@ func (e *Engine) Diff(ctx context.Context, rolloutID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tgt, err := e.rawTarget(r.TargetRef, r.Desired)
+	tgt, err := e.rawTarget(ctx, r.TargetRef, r.Desired)
 	if err != nil {
 		return "", err
 	}
@@ -1946,7 +1954,7 @@ func (e *Engine) Resources(ctx context.Context, rolloutID string) ([]pt.Resource
 	if err != nil {
 		return nil, err
 	}
-	tgt, err := e.rawTarget(r.TargetRef, r.Desired)
+	tgt, err := e.rawTarget(ctx, r.TargetRef, r.Desired)
 	if err != nil {
 		return nil, err
 	}
@@ -2018,7 +2026,7 @@ func (e *Engine) rollbackBaseline(ctx context.Context, ref string, desired pt.Ma
 	}
 	// Differ lives on the raw target, not the fortify wrapper Apply deploys
 	// through: asserting it on the wrapper never matches.
-	raw, err := e.rawTarget(ref, desired)
+	raw, err := e.rawTarget(ctx, ref, desired)
 	if err != nil {
 		return "the live state could not be compared with the recorded rollback target: " + err.Error()
 	}
@@ -2162,7 +2170,7 @@ func (e *Engine) applyScheduled(ctx context.Context, s rollout.ScheduledRollout)
 		}
 	}
 
-	tgt, err := e.buildTarget(s.TargetRef, s.Desired)
+	tgt, err := e.buildTarget(ctx, s.TargetRef, s.Desired)
 	if err != nil {
 		return rollout.Rollout{}, err
 	}
@@ -2200,14 +2208,14 @@ func (e *Engine) applyScheduled(ctx context.Context, s rollout.ScheduledRollout)
 }
 
 // buildTarget reconstructs a bound Target from a persisted manifest.
-func (e *Engine) buildTarget(ref string, m pt.Manifest) (*targetv2.Bound, error) {
+func (e *Engine) buildTarget(ctx context.Context, ref string, m pt.Manifest) (*targetv2.Bound, error) {
 	var spec map[string]any
 	if len(m.Spec) > 0 {
 		if err := json.Unmarshal(m.Spec, &spec); err != nil {
 			return nil, fmt.Errorf("engine: decode manifest spec: %w", err)
 		}
 	}
-	return e.build(config.Target{Kind: m.Kind, Ref: ref, Spec: spec})
+	return e.build(ctx, config.Target{Kind: m.Kind, Ref: ref, Spec: spec})
 }
 
 // record emits an audit entry when an audit logger is configured.
@@ -2316,7 +2324,7 @@ func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv2.Boun
 // will not build is not reported here: it fails louder a few lines later, from
 // the caller that needed it for more than a checksum.
 func (e *Engine) stampVia(ctx context.Context, ref string, m *pt.Manifest) error {
-	raw, err := e.rawTarget(ref, *m)
+	raw, err := e.rawTarget(ctx, ref, *m)
 	if err != nil {
 		return nil
 	}
@@ -2342,6 +2350,10 @@ func strategyFrom(c *config.Config) rollout.Strategy {
 // path, which starts from a config that still exists. The registry is otherwise
 // private to the engine and stays that way; this hands back a built target and
 // nothing else.
-func (e *Engine) BuildTarget(t config.Target) (*targetv2.Bound, error) {
-	return e.reg.Build(t)
+func (e *Engine) BuildTarget(ctx context.Context, t config.Target) (*targetv2.Bound, error) {
+	resolved, err := e.resolveSecrets(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return e.reg.Build(resolved)
 }

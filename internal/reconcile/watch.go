@@ -317,7 +317,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 		w.lastSeen[r.spec.Name+"/"+nc.Path] = nc.Config
 	}
 	for _, v := range w.orphans.observe(r.spec.Name, keys, nil) {
-		w.reportOrphan(v)
+		w.reportOrphan(ctx, v)
 	}
 
 	// Two phases, deliberately DECOUPLED. Image automation for EVERY config first

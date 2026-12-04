@@ -153,7 +153,7 @@ func (w *Watcher) ensureOrphanState() {
 // rollops.klarlabs.de/target regardless of prune, so they are identifiable
 // after the config is gone. Pre-label leftovers (never applied, or applied
 // before that change with prune:false) still need a manual cluster check.
-func (w *Watcher) reportOrphan(v verdict) {
+func (w *Watcher) reportOrphan(ctx context.Context, v verdict) {
 	cfg := w.lastSeen[v.Key]
 	ref := "unknown"
 	marker := ""
@@ -193,7 +193,7 @@ func (w *Watcher) reportOrphan(v verdict) {
 	// everything when I stop declaring the target at all". The second does not
 	// follow from the first, so it is its own opt-in.
 	if reapOnDelete(cfg) {
-		w.reapOrphan(v, cfg, ref)
+		w.reapOrphan(ctx, v, cfg, ref)
 	}
 	// Reported once; stop tracking so a long-retired target does not sit in the
 	// maps for the life of the process.
@@ -256,11 +256,11 @@ func reapOnDelete(c *config.Config) bool {
 // to the marker rollops applied. A failure is recorded and left alone rather
 // than retried: the orphan report already named the target, and a reap that
 // keeps failing should be read by a person, not hammered.
-func (w *Watcher) reapOrphan(v verdict, cfg *config.Config, ref string) {
+func (w *Watcher) reapOrphan(ctx context.Context, v verdict, cfg *config.Config, ref string) {
 	if w.rec == nil || w.rec.eng == nil {
 		return
 	}
-	tgt, err := w.rec.eng.BuildTarget(cfg.Spec.Target)
+	tgt, err := w.rec.eng.BuildTarget(ctx, cfg.Spec.Target)
 	if err != nil {
 		w.logOrphanReap(v, ref, 0, fmt.Errorf("build target: %w", err))
 		return
@@ -270,7 +270,7 @@ func (w *Watcher) reapOrphan(v verdict, cfg *config.Config, ref string) {
 		w.logOrphanReap(v, ref, 0, fmt.Errorf("target kind %q cannot reap", cfg.Spec.Target.Kind))
 		return
 	}
-	res, err := tgt.Prune(context.Background(), targetv2.PruneRequest{})
+	res, err := tgt.Prune(ctx, targetv2.PruneRequest{})
 	w.logOrphanReap(v, ref, res.Removed, err)
 }
 

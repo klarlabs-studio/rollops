@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"go.klarlabs.de/rollops/internal/config"
 	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // Conn stores and retrieves files on an FTP server and reports reachability.
@@ -57,33 +59,58 @@ func newWith(conn Conn, s spec) *Target {
 
 // Apply uploads the payload and stamps the checksum. Idempotent.
 func (t *Target) Apply(ctx context.Context, m pt.Manifest) (pt.Result, error) {
-	if cur, _ := t.readStamp(ctx); cur == m.Checksum && m.Checksum != "" {
+	cur, err := t.Observe(ctx)
+	if err != nil {
+		return pt.Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return pt.Result{}, err
+	}
+	if cur.Value == m.Checksum && m.Checksum != "" {
 		return pt.Result{Changed: false, Detail: "already at desired checksum"}, nil
 	}
 	if err := t.conn.Store(ctx, t.deployPath, m.Spec); err != nil {
-		return pt.Result{}, fmt.Errorf("ftp: store payload: %w", err)
+		return pt.Result{}, targetv2.Failf(targetv2.KindOf(err), "apply", err, "FTP payload write failed")
+	}
+	if err := ctx.Err(); err != nil {
+		return pt.Result{}, err
 	}
 	if err := t.conn.Store(ctx, t.stampPath, []byte(m.Checksum)); err != nil {
-		return pt.Result{}, fmt.Errorf("ftp: store stamp: %w", err)
+		return pt.Result{}, targetv2.Failf(targetv2.KindOf(err), "apply", err, "FTP checksum stamp write failed")
 	}
-	return pt.Result{Changed: true, Detail: "uploaded " + t.deployPath}, nil
+	return pt.Result{Changed: true, Detail: "uploaded FTP payload"}, nil
 }
 
 // Observe returns the stamped checksum (empty if never deployed).
 func (t *Target) Observe(ctx context.Context) (pt.Fingerprint, error) {
 	cur, err := t.readStamp(ctx)
 	if err != nil && !errors.Is(err, ErrNotFound) {
-		return pt.Fingerprint{}, fmt.Errorf("ftp: observe: %w", err)
+		return pt.Fingerprint{}, targetv2.Failf(targetv2.KindOf(err), "observe", err, "FTP checksum stamp could not be read")
 	}
 	return pt.Fingerprint{Value: cur}, nil
 }
 
 // Health reports the server reachable.
 func (t *Target) Health(ctx context.Context) (pt.HealthStatus, error) {
-	if err := t.conn.Ping(ctx); err != nil {
-		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: err.Error()}, nil
+	err := t.conn.Ping(ctx)
+	if ctx.Err() != nil {
+		return pt.HealthStatus{}, ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return pt.HealthStatus{}, err
+	}
+	if err != nil {
+		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "FTP server unreachable"}, nil
 	}
 	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+}
+
+// Close releases the connection owned by this binding.
+func (t *Target) Close() error {
+	if conn, ok := t.conn.(io.Closer); ok {
+		return conn.Close()
+	}
+	return nil
 }
 
 func (t *Target) readStamp(ctx context.Context) (string, error) {

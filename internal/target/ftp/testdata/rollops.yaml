@@ -1,0 +1,16 @@
+apiVersion: rollops.klarlabs.de/v1
+kind: RolloutConfig
+metadata:
+  name: legacy-site
+spec:
+  target:
+    kind: ftp
+    criticality: medium
+    ref: website/prod/public
+    spec:
+      host: ftp.example.invalid
+      user: publisher
+      password: secret:legacy-site-password
+      deployPath: public/index.html
+  strategy:
+    type: rolling
