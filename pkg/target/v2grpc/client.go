@@ -46,8 +46,8 @@ func (c *Client) Capabilities(ctx context.Context) (targetv2.Capabilities, error
 	return caps, nil
 }
 
-func (c *Client) Inspect(ctx context.Context, _ targetv2.InspectRequest) (targetv2.ObservedState, error) {
-	res, err := c.remote.Inspect(ctx, &pb.InspectRequest{})
+func (c *Client) Inspect(ctx context.Context, req targetv2.InspectRequest) (targetv2.ObservedState, error) {
+	res, err := c.remote.Inspect(ctx, &pb.InspectRequest{FingerprintOnly: req.FingerprintOnly})
 	if err != nil {
 		return targetv2.ObservedState{}, fromStatus("Inspect", err)
 	}
@@ -65,7 +65,10 @@ func (c *Client) Inspect(ctx context.Context, _ targetv2.InspectRequest) (target
 }
 
 func (c *Client) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.PlanResult, error) {
-	res, err := c.remote.Plan(ctx, &pb.PlanRequest{Desired: desiredToWire(req.Desired)})
+	if err := req.Validate(); err != nil {
+		return targetv2.PlanResult{}, err
+	}
+	res, err := c.remote.Plan(ctx, &pb.PlanRequest{Desired: desiredToWire(req.Desired), Mode: pb.PlanMode(req.Mode)})
 	if err != nil {
 		return targetv2.PlanResult{}, fromStatus("Plan", err)
 	}
@@ -100,7 +103,7 @@ func (c *Client) Apply(ctx context.Context, req targetv2.ApplyRequest) (targetv2
 }
 
 func (c *Client) Observe(ctx context.Context, req targetv2.ObserveRequest) (targetv2.Observation, error) {
-	res, err := c.remote.Observe(ctx, &pb.ObserveRequest{Handle: req.Handle})
+	res, err := c.remote.Observe(ctx, &pb.ObserveRequest{Handle: req.Handle, HealthOnly: req.HealthOnly})
 	if err != nil {
 		return targetv2.Observation{}, fromStatus("Observe", err)
 	}

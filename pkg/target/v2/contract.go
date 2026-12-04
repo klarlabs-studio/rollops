@@ -94,10 +94,10 @@ type DesiredState struct {
 	Rendered []byte
 }
 
-// InspectRequest has no fields yet. It exists so that Inspect can grow one
-// without changing its signature or the wire — the reason RPC contracts take
-// a request message even when there is nothing to say.
-type InspectRequest struct{}
+// InspectRequest selects whether to read only the live fingerprint.
+type InspectRequest struct {
+	FingerprintOnly bool
+}
 
 // ObservedState is the live inventory. Meta is diagnostic detail and never
 // carries secrets (INV-012).
@@ -120,6 +120,24 @@ type Resource struct {
 // PlanRequest asks what applying Desired would do.
 type PlanRequest struct {
 	Desired DesiredState
+	Mode    PlanMode
+}
+
+// PlanMode selects the information to gather without mutating the target.
+type PlanMode int32
+
+const (
+	PlanFull       PlanMode = iota // Render, diff, and check admission when supported.
+	PlanRenderOnly                 // Resolve desired bytes without querying live state.
+	PlanPreflight                  // Resolve desired bytes and check admission without diffing.
+)
+
+// Validate rejects unknown planning modes.
+func (req PlanRequest) Validate() error {
+	if req.Mode < PlanFull || req.Mode > PlanPreflight {
+		return Failf(KindInvalid, "Plan", nil, "unknown planning mode")
+	}
+	return nil
 }
 
 // PlanResult is what Apply would do. Blockers names the reasons Apply would
@@ -168,7 +186,8 @@ type ApplyResult struct {
 // ObserveRequest watches one apply. An empty Handle asks about the target's
 // current state, which is what a target that mints no handles always answers.
 type ObserveRequest struct {
-	Handle string
+	Handle     string
+	HealthOnly bool
 }
 
 // Observation is how an apply is going.

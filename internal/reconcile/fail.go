@@ -1,10 +1,12 @@
 package reconcile
 
 import (
+	"errors"
 	"strings"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/audit"
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // failVerdict is what a consecutive identical failure means for this tick's
@@ -82,17 +84,39 @@ func permanentFailure(errText string) bool {
 	}
 }
 
-// note records one failure for key and returns how this tick should be logged.
-// An empty errText clears the streak (success).
-func (f *failStreak) note(key, errText string) failVerdict {
+func isPermanentFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch e := err.(type) {
+	case *targetv2.Error:
+		return e.Kind == targetv2.KindDenied || (e.Kind == targetv2.KindInternal && isPermanentFailure(e.Unwrap()))
+	case interface{ Unwrap() []error }:
+		for _, cause := range e.Unwrap() {
+			if isPermanentFailure(cause) {
+				return true
+			}
+		}
+		return false
+	default:
+		if cause := errors.Unwrap(e); cause != nil {
+			return isPermanentFailure(cause)
+		}
+		return permanentFailure(e.Error())
+	}
+}
+
+// noteError records a failure or clears the streak when err is nil.
+func (f *failStreak) noteError(key string, err error) failVerdict {
 	if f == nil {
 		return failFresh
 	}
-	if errText == "" {
+	if err == nil {
 		f.clear(key)
 		return failFresh
 	}
-	perm := permanentFailure(errText)
+	errText := err.Error()
+	perm := isPermanentFailure(err)
 	if perm {
 		f.heldAt[key] = f.now()
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -37,26 +36,26 @@ func engineWithTarget(t *testing.T, tgt pt.Target) *Engine {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", func(config.Target) (pt.Target, error) { return tgt, nil })
+	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return tgt, nil }))
 	clock := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 	return New(db, reg, WithClock(func() time.Time { return clock }), WithIDGen(func() string { return "ro-test" }))
 }
 
 // Engine.Preflight must call Preflight on a Preflighter even though build()
 // wraps the target in step.Guarded (which does not implement the capability).
-func TestPreflight_ReachesThroughFortifyWrapper(t *testing.T) {
+func TestPreflight_ReportsRefusal(t *testing.T) {
 	fake := &preflightFake{err: errors.New(`Forbidden: middlewares.traefik.io "x" is forbidden`)}
 	e := engineWithTarget(t, fake)
 
 	errs := e.Preflight(context.Background(), []RootedConfig{{Config: loadConfig(t)}})
 	if fake.n != 1 {
-		t.Fatalf("Preflight called %d times, want 1 — capability was dropped by the fortify wrapper", fake.n)
+		t.Fatalf("Preflight called %d times, want one admission check", fake.n)
 	}
 	if len(errs) != 1 {
 		t.Fatalf("errs = %d, want 1 refusal", len(errs))
 	}
-	if !strings.Contains(errs[0].Error(), "Forbidden") {
-		t.Errorf("error = %v, want Forbidden named", errs[0])
+	if !errors.Is(errs[0], fake.err) {
+		t.Errorf("error = %v, want the original refusal in the error chain", errs[0])
 	}
 	if len(fake.applied) != 0 {
 		t.Errorf("Apply ran %d times during Preflight; must change nothing", len(fake.applied))

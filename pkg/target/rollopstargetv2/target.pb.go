@@ -76,6 +76,55 @@ func (HealthState) EnumDescriptor() ([]byte, []int) {
 	return file_rollops_target_v2_target_proto_rawDescGZIP(), []int{0}
 }
 
+type PlanMode int32
+
+const (
+	PlanMode_PLAN_MODE_FULL        PlanMode = 0
+	PlanMode_PLAN_MODE_RENDER_ONLY PlanMode = 1
+	PlanMode_PLAN_MODE_PREFLIGHT   PlanMode = 2
+)
+
+// Enum value maps for PlanMode.
+var (
+	PlanMode_name = map[int32]string{
+		0: "PLAN_MODE_FULL",
+		1: "PLAN_MODE_RENDER_ONLY",
+		2: "PLAN_MODE_PREFLIGHT",
+	}
+	PlanMode_value = map[string]int32{
+		"PLAN_MODE_FULL":        0,
+		"PLAN_MODE_RENDER_ONLY": 1,
+		"PLAN_MODE_PREFLIGHT":   2,
+	}
+)
+
+func (x PlanMode) Enum() *PlanMode {
+	p := new(PlanMode)
+	*p = x
+	return p
+}
+
+func (x PlanMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PlanMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_rollops_target_v2_target_proto_enumTypes[1].Descriptor()
+}
+
+func (PlanMode) Type() protoreflect.EnumType {
+	return &file_rollops_target_v2_target_proto_enumTypes[1]
+}
+
+func (x PlanMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PlanMode.Descriptor instead.
+func (PlanMode) EnumDescriptor() ([]byte, []int) {
+	return file_rollops_target_v2_target_proto_rawDescGZIP(), []int{1}
+}
+
 // DesiredState is what the target should converge on. Spec is opaque to
 // everything but the target that declared kind, which is what keeps the host
 // ignorant of any particular substrate (INV-007).
@@ -453,9 +502,10 @@ func (x *GetCapabilitiesResponse) GetCapabilities() []string {
 }
 
 type InspectRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	FingerprintOnly bool                   `protobuf:"varint,1,opt,name=fingerprint_only,json=fingerprintOnly,proto3" json:"fingerprint_only,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *InspectRequest) Reset() {
@@ -486,6 +536,13 @@ func (x *InspectRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use InspectRequest.ProtoReflect.Descriptor instead.
 func (*InspectRequest) Descriptor() ([]byte, []int) {
 	return file_rollops_target_v2_target_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *InspectRequest) GetFingerprintOnly() bool {
+	if x != nil {
+		return x.FingerprintOnly
+	}
+	return false
 }
 
 // InspectResponse is the live inventory. meta is diagnostic detail and never
@@ -552,6 +609,7 @@ func (x *InspectResponse) GetMeta() map[string]string {
 
 type PlanRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mode          PlanMode               `protobuf:"varint,2,opt,name=mode,proto3,enum=rollops.target.v2.PlanMode" json:"mode,omitempty"`
 	Desired       *DesiredState          `protobuf:"bytes,1,opt,name=desired,proto3" json:"desired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -585,6 +643,13 @@ func (x *PlanRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use PlanRequest.ProtoReflect.Descriptor instead.
 func (*PlanRequest) Descriptor() ([]byte, []int) {
 	return file_rollops_target_v2_target_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *PlanRequest) GetMode() PlanMode {
+	if x != nil {
+		return x.Mode
+	}
+	return PlanMode_PLAN_MODE_FULL
 }
 
 func (x *PlanRequest) GetDesired() *DesiredState {
@@ -801,6 +866,7 @@ func (x *ApplyResponse) GetHandle() string {
 // current state, which is what a target that mints no handles always answers.
 type ObserveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	HealthOnly    bool                   `protobuf:"varint,2,opt,name=health_only,json=healthOnly,proto3" json:"health_only,omitempty"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -834,6 +900,13 @@ func (x *ObserveRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ObserveRequest.ProtoReflect.Descriptor instead.
 func (*ObserveRequest) Descriptor() ([]byte, []int) {
 	return file_rollops_target_v2_target_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ObserveRequest) GetHealthOnly() bool {
+	if x != nil {
+		return x.HealthOnly
+	}
+	return false
 }
 
 func (x *ObserveRequest) GetHandle() string {
@@ -1301,16 +1374,18 @@ const file_rollops_target_v2_target_proto_rawDesc = "" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x18\n" +
 	"\x16GetCapabilitiesRequest\"=\n" +
 	"\x17GetCapabilitiesResponse\x12\"\n" +
-	"\fcapabilities\x18\x01 \x03(\tR\fcapabilities\"\x10\n" +
-	"\x0eInspectRequest\"\xe9\x01\n" +
+	"\fcapabilities\x18\x01 \x03(\tR\fcapabilities\";\n" +
+	"\x0eInspectRequest\x12)\n" +
+	"\x10fingerprint_only\x18\x01 \x01(\bR\x0ffingerprintOnly\"\xe9\x01\n" +
 	"\x0fInspectResponse\x12 \n" +
 	"\vfingerprint\x18\x01 \x01(\tR\vfingerprint\x129\n" +
 	"\tresources\x18\x02 \x03(\v2\x1b.rollops.target.v2.ResourceR\tresources\x12@\n" +
 	"\x04meta\x18\x03 \x03(\v2,.rollops.target.v2.InspectResponse.MetaEntryR\x04meta\x1a7\n" +
 	"\tMetaEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"H\n" +
-	"\vPlanRequest\x129\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"y\n" +
+	"\vPlanRequest\x12/\n" +
+	"\x04mode\x18\x02 \x01(\x0e2\x1b.rollops.target.v2.PlanModeR\x04mode\x129\n" +
 	"\adesired\x18\x01 \x01(\v2\x1f.rollops.target.v2.DesiredStateR\adesired\"\xa1\x01\n" +
 	"\fPlanResponse\x12\x18\n" +
 	"\achanges\x18\x01 \x01(\bR\achanges\x12\x12\n" +
@@ -1324,8 +1399,10 @@ const file_rollops_target_v2_target_proto_rawDesc = "" +
 	"\rApplyResponse\x12\x18\n" +
 	"\achanged\x18\x01 \x01(\bR\achanged\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12\x16\n" +
-	"\x06handle\x18\x03 \x01(\tR\x06handle\"(\n" +
-	"\x0eObserveRequest\x12\x16\n" +
+	"\x06handle\x18\x03 \x01(\tR\x06handle\"I\n" +
+	"\x0eObserveRequest\x12\x1f\n" +
+	"\vhealth_only\x18\x02 \x01(\bR\n" +
+	"healthOnly\x12\x16\n" +
 	"\x06handle\x18\x01 \x01(\tR\x06handle\"\xe7\x01\n" +
 	"\x0fObserveResponse\x12 \n" +
 	"\vfingerprint\x18\x01 \x01(\tR\vfingerprint\x127\n" +
@@ -1355,7 +1432,11 @@ const file_rollops_target_v2_target_proto_rawDesc = "" +
 	"\x18HEALTH_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14HEALTH_STATE_HEALTHY\x10\x01\x12\x19\n" +
 	"\x15HEALTH_STATE_DEGRADED\x10\x02\x12\x1a\n" +
-	"\x16HEALTH_STATE_UNHEALTHY\x10\x032\xfc\x05\n" +
+	"\x16HEALTH_STATE_UNHEALTHY\x10\x03*R\n" +
+	"\bPlanMode\x12\x12\n" +
+	"\x0ePLAN_MODE_FULL\x10\x00\x12\x19\n" +
+	"\x15PLAN_MODE_RENDER_ONLY\x10\x01\x12\x17\n" +
+	"\x13PLAN_MODE_PREFLIGHT\x10\x022\xfc\x05\n" +
 	"\x06Target\x12h\n" +
 	"\x0fGetCapabilities\x12).rollops.target.v2.GetCapabilitiesRequest\x1a*.rollops.target.v2.GetCapabilitiesResponse\x12P\n" +
 	"\aInspect\x12!.rollops.target.v2.InspectRequest\x1a\".rollops.target.v2.InspectResponse\x12G\n" +
@@ -1379,69 +1460,71 @@ func file_rollops_target_v2_target_proto_rawDescGZIP() []byte {
 	return file_rollops_target_v2_target_proto_rawDescData
 }
 
-var file_rollops_target_v2_target_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_rollops_target_v2_target_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_rollops_target_v2_target_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_rollops_target_v2_target_proto_goTypes = []any{
 	(HealthState)(0),                // 0: rollops.target.v2.HealthState
-	(*DesiredState)(nil),            // 1: rollops.target.v2.DesiredState
-	(*TargetError)(nil),             // 2: rollops.target.v2.TargetError
-	(*Resource)(nil),                // 3: rollops.target.v2.Resource
-	(*HealthStatus)(nil),            // 4: rollops.target.v2.HealthStatus
-	(*GetCapabilitiesRequest)(nil),  // 5: rollops.target.v2.GetCapabilitiesRequest
-	(*GetCapabilitiesResponse)(nil), // 6: rollops.target.v2.GetCapabilitiesResponse
-	(*InspectRequest)(nil),          // 7: rollops.target.v2.InspectRequest
-	(*InspectResponse)(nil),         // 8: rollops.target.v2.InspectResponse
-	(*PlanRequest)(nil),             // 9: rollops.target.v2.PlanRequest
-	(*PlanResponse)(nil),            // 10: rollops.target.v2.PlanResponse
-	(*ApplyRequest)(nil),            // 11: rollops.target.v2.ApplyRequest
-	(*ApplyResponse)(nil),           // 12: rollops.target.v2.ApplyResponse
-	(*ObserveRequest)(nil),          // 13: rollops.target.v2.ObserveRequest
-	(*ObserveResponse)(nil),         // 14: rollops.target.v2.ObserveResponse
-	(*RollbackRequest)(nil),         // 15: rollops.target.v2.RollbackRequest
-	(*RollbackResponse)(nil),        // 16: rollops.target.v2.RollbackResponse
-	(*PromoteRequest)(nil),          // 17: rollops.target.v2.PromoteRequest
-	(*PromoteResponse)(nil),         // 18: rollops.target.v2.PromoteResponse
-	(*DetectDriftRequest)(nil),      // 19: rollops.target.v2.DetectDriftRequest
-	(*DetectDriftResponse)(nil),     // 20: rollops.target.v2.DetectDriftResponse
-	(*PruneRequest)(nil),            // 21: rollops.target.v2.PruneRequest
-	(*PruneResponse)(nil),           // 22: rollops.target.v2.PruneResponse
-	nil,                             // 23: rollops.target.v2.DesiredState.LabelsEntry
-	nil,                             // 24: rollops.target.v2.InspectResponse.MetaEntry
-	nil,                             // 25: rollops.target.v2.ObserveResponse.MetaEntry
+	(PlanMode)(0),                   // 1: rollops.target.v2.PlanMode
+	(*DesiredState)(nil),            // 2: rollops.target.v2.DesiredState
+	(*TargetError)(nil),             // 3: rollops.target.v2.TargetError
+	(*Resource)(nil),                // 4: rollops.target.v2.Resource
+	(*HealthStatus)(nil),            // 5: rollops.target.v2.HealthStatus
+	(*GetCapabilitiesRequest)(nil),  // 6: rollops.target.v2.GetCapabilitiesRequest
+	(*GetCapabilitiesResponse)(nil), // 7: rollops.target.v2.GetCapabilitiesResponse
+	(*InspectRequest)(nil),          // 8: rollops.target.v2.InspectRequest
+	(*InspectResponse)(nil),         // 9: rollops.target.v2.InspectResponse
+	(*PlanRequest)(nil),             // 10: rollops.target.v2.PlanRequest
+	(*PlanResponse)(nil),            // 11: rollops.target.v2.PlanResponse
+	(*ApplyRequest)(nil),            // 12: rollops.target.v2.ApplyRequest
+	(*ApplyResponse)(nil),           // 13: rollops.target.v2.ApplyResponse
+	(*ObserveRequest)(nil),          // 14: rollops.target.v2.ObserveRequest
+	(*ObserveResponse)(nil),         // 15: rollops.target.v2.ObserveResponse
+	(*RollbackRequest)(nil),         // 16: rollops.target.v2.RollbackRequest
+	(*RollbackResponse)(nil),        // 17: rollops.target.v2.RollbackResponse
+	(*PromoteRequest)(nil),          // 18: rollops.target.v2.PromoteRequest
+	(*PromoteResponse)(nil),         // 19: rollops.target.v2.PromoteResponse
+	(*DetectDriftRequest)(nil),      // 20: rollops.target.v2.DetectDriftRequest
+	(*DetectDriftResponse)(nil),     // 21: rollops.target.v2.DetectDriftResponse
+	(*PruneRequest)(nil),            // 22: rollops.target.v2.PruneRequest
+	(*PruneResponse)(nil),           // 23: rollops.target.v2.PruneResponse
+	nil,                             // 24: rollops.target.v2.DesiredState.LabelsEntry
+	nil,                             // 25: rollops.target.v2.InspectResponse.MetaEntry
+	nil,                             // 26: rollops.target.v2.ObserveResponse.MetaEntry
 }
 var file_rollops_target_v2_target_proto_depIdxs = []int32{
-	23, // 0: rollops.target.v2.DesiredState.labels:type_name -> rollops.target.v2.DesiredState.LabelsEntry
+	24, // 0: rollops.target.v2.DesiredState.labels:type_name -> rollops.target.v2.DesiredState.LabelsEntry
 	0,  // 1: rollops.target.v2.HealthStatus.state:type_name -> rollops.target.v2.HealthState
-	3,  // 2: rollops.target.v2.InspectResponse.resources:type_name -> rollops.target.v2.Resource
-	24, // 3: rollops.target.v2.InspectResponse.meta:type_name -> rollops.target.v2.InspectResponse.MetaEntry
-	1,  // 4: rollops.target.v2.PlanRequest.desired:type_name -> rollops.target.v2.DesiredState
-	1,  // 5: rollops.target.v2.ApplyRequest.desired:type_name -> rollops.target.v2.DesiredState
-	4,  // 6: rollops.target.v2.ObserveResponse.health:type_name -> rollops.target.v2.HealthStatus
-	25, // 7: rollops.target.v2.ObserveResponse.meta:type_name -> rollops.target.v2.ObserveResponse.MetaEntry
-	1,  // 8: rollops.target.v2.DetectDriftRequest.desired:type_name -> rollops.target.v2.DesiredState
-	5,  // 9: rollops.target.v2.Target.GetCapabilities:input_type -> rollops.target.v2.GetCapabilitiesRequest
-	7,  // 10: rollops.target.v2.Target.Inspect:input_type -> rollops.target.v2.InspectRequest
-	9,  // 11: rollops.target.v2.Target.Plan:input_type -> rollops.target.v2.PlanRequest
-	11, // 12: rollops.target.v2.Target.Apply:input_type -> rollops.target.v2.ApplyRequest
-	13, // 13: rollops.target.v2.Target.Observe:input_type -> rollops.target.v2.ObserveRequest
-	15, // 14: rollops.target.v2.Target.Rollback:input_type -> rollops.target.v2.RollbackRequest
-	17, // 15: rollops.target.v2.Target.Promote:input_type -> rollops.target.v2.PromoteRequest
-	19, // 16: rollops.target.v2.Target.DetectDrift:input_type -> rollops.target.v2.DetectDriftRequest
-	21, // 17: rollops.target.v2.Target.Prune:input_type -> rollops.target.v2.PruneRequest
-	6,  // 18: rollops.target.v2.Target.GetCapabilities:output_type -> rollops.target.v2.GetCapabilitiesResponse
-	8,  // 19: rollops.target.v2.Target.Inspect:output_type -> rollops.target.v2.InspectResponse
-	10, // 20: rollops.target.v2.Target.Plan:output_type -> rollops.target.v2.PlanResponse
-	12, // 21: rollops.target.v2.Target.Apply:output_type -> rollops.target.v2.ApplyResponse
-	14, // 22: rollops.target.v2.Target.Observe:output_type -> rollops.target.v2.ObserveResponse
-	16, // 23: rollops.target.v2.Target.Rollback:output_type -> rollops.target.v2.RollbackResponse
-	18, // 24: rollops.target.v2.Target.Promote:output_type -> rollops.target.v2.PromoteResponse
-	20, // 25: rollops.target.v2.Target.DetectDrift:output_type -> rollops.target.v2.DetectDriftResponse
-	22, // 26: rollops.target.v2.Target.Prune:output_type -> rollops.target.v2.PruneResponse
-	18, // [18:27] is the sub-list for method output_type
-	9,  // [9:18] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	4,  // 2: rollops.target.v2.InspectResponse.resources:type_name -> rollops.target.v2.Resource
+	25, // 3: rollops.target.v2.InspectResponse.meta:type_name -> rollops.target.v2.InspectResponse.MetaEntry
+	1,  // 4: rollops.target.v2.PlanRequest.mode:type_name -> rollops.target.v2.PlanMode
+	2,  // 5: rollops.target.v2.PlanRequest.desired:type_name -> rollops.target.v2.DesiredState
+	2,  // 6: rollops.target.v2.ApplyRequest.desired:type_name -> rollops.target.v2.DesiredState
+	5,  // 7: rollops.target.v2.ObserveResponse.health:type_name -> rollops.target.v2.HealthStatus
+	26, // 8: rollops.target.v2.ObserveResponse.meta:type_name -> rollops.target.v2.ObserveResponse.MetaEntry
+	2,  // 9: rollops.target.v2.DetectDriftRequest.desired:type_name -> rollops.target.v2.DesiredState
+	6,  // 10: rollops.target.v2.Target.GetCapabilities:input_type -> rollops.target.v2.GetCapabilitiesRequest
+	8,  // 11: rollops.target.v2.Target.Inspect:input_type -> rollops.target.v2.InspectRequest
+	10, // 12: rollops.target.v2.Target.Plan:input_type -> rollops.target.v2.PlanRequest
+	12, // 13: rollops.target.v2.Target.Apply:input_type -> rollops.target.v2.ApplyRequest
+	14, // 14: rollops.target.v2.Target.Observe:input_type -> rollops.target.v2.ObserveRequest
+	16, // 15: rollops.target.v2.Target.Rollback:input_type -> rollops.target.v2.RollbackRequest
+	18, // 16: rollops.target.v2.Target.Promote:input_type -> rollops.target.v2.PromoteRequest
+	20, // 17: rollops.target.v2.Target.DetectDrift:input_type -> rollops.target.v2.DetectDriftRequest
+	22, // 18: rollops.target.v2.Target.Prune:input_type -> rollops.target.v2.PruneRequest
+	7,  // 19: rollops.target.v2.Target.GetCapabilities:output_type -> rollops.target.v2.GetCapabilitiesResponse
+	9,  // 20: rollops.target.v2.Target.Inspect:output_type -> rollops.target.v2.InspectResponse
+	11, // 21: rollops.target.v2.Target.Plan:output_type -> rollops.target.v2.PlanResponse
+	13, // 22: rollops.target.v2.Target.Apply:output_type -> rollops.target.v2.ApplyResponse
+	15, // 23: rollops.target.v2.Target.Observe:output_type -> rollops.target.v2.ObserveResponse
+	17, // 24: rollops.target.v2.Target.Rollback:output_type -> rollops.target.v2.RollbackResponse
+	19, // 25: rollops.target.v2.Target.Promote:output_type -> rollops.target.v2.PromoteResponse
+	21, // 26: rollops.target.v2.Target.DetectDrift:output_type -> rollops.target.v2.DetectDriftResponse
+	23, // 27: rollops.target.v2.Target.Prune:output_type -> rollops.target.v2.PruneResponse
+	19, // [19:28] is the sub-list for method output_type
+	10, // [10:19] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_rollops_target_v2_target_proto_init() }
@@ -1454,7 +1537,7 @@ func file_rollops_target_v2_target_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rollops_target_v2_target_proto_rawDesc), len(file_rollops_target_v2_target_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,

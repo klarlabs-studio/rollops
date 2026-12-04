@@ -57,12 +57,12 @@ func TestWatcher_BatchPreflight(t *testing.T) {
 			ingress := &fakeTarget{fp: pt.Fingerprint{Value: "existing-ingress"}}
 			rejected := &refusingPreflightTarget{refuses: true}
 			reg := itarget.NewRegistry()
-			reg.Register("fake", func(c config.Target) (pt.Target, error) {
+			reg.Register("fake", itarget.FromV1("fake", func(c config.Target) (pt.Target, error) {
 				if c.Ref == "demo/prod/middleware" {
 					return rejected, nil
 				}
 				return ingress, nil
-			})
+			}))
 			spec := RepoSpec{Name: "demo", URL: "file://" + upstream, Ref: config.RepoRef{Branch: "main", Path: "."}, Initiator: rollout.Identity{Kind: "ci", Name: "watcher"}}
 			permanentLogs := 0
 			w, err := NewWatcher(t.Context(), New(engine.New(db, reg), nil), t.TempDir(), []RepoSpec{spec}, WithLogger(func(format string, _ ...any) {
@@ -85,7 +85,7 @@ func TestWatcher_BatchPreflight(t *testing.T) {
 				}
 				return
 			}
-			if len(out) != 1 || out[0].Err == nil || !strings.Contains(out[0].Err.Error(), "demo/prod/middleware: (Forbidden)") {
+			if len(out) != 1 || out[0].Err == nil || !errors.Is(out[0].Err, errMiddlewareForbidden) {
 				t.Fatalf("expected batch refusal naming required RBAC, got %+v", out)
 			}
 			now = start.Add(permanentHoldFor - time.Minute)

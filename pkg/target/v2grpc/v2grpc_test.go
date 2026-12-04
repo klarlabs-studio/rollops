@@ -506,3 +506,39 @@ func TestCancellationReachesAnInFlightProvider(t *testing.T) {
 		t.Fatal("cancellation did not reach provider")
 	}
 }
+
+type scopeCheckingTarget struct{ bare }
+
+func (*scopeCheckingTarget) Inspect(_ context.Context, req targetv2.InspectRequest) (targetv2.ObservedState, error) {
+	if !req.FingerprintOnly {
+		return targetv2.ObservedState{}, targetv2.Failf(targetv2.KindInvalid, "Inspect", nil, "expected fingerprint only")
+	}
+	return targetv2.ObservedState{}, nil
+}
+
+func (*scopeCheckingTarget) Plan(_ context.Context, req targetv2.PlanRequest) (targetv2.PlanResult, error) {
+	if req.Mode != targetv2.PlanPreflight {
+		return targetv2.PlanResult{}, targetv2.Failf(targetv2.KindInvalid, "Plan", nil, "expected preflight")
+	}
+	return targetv2.PlanResult{}, nil
+}
+
+func (*scopeCheckingTarget) Observe(_ context.Context, req targetv2.ObserveRequest) (targetv2.Observation, error) {
+	if !req.HealthOnly {
+		return targetv2.Observation{}, targetv2.Failf(targetv2.KindInvalid, "Observe", nil, "expected health only")
+	}
+	return targetv2.Observation{}, nil
+}
+
+func TestRequestScopesCrossTheWire(t *testing.T) {
+	client := dial(t, &scopeCheckingTarget{})
+	if _, err := client.Inspect(t.Context(), targetv2.InspectRequest{FingerprintOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Plan(t.Context(), targetv2.PlanRequest{Mode: targetv2.PlanPreflight}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Observe(t.Context(), targetv2.ObserveRequest{HealthOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+}
