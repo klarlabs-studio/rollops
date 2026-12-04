@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## v0.34.15 - Clear reconcile status and recoverable preflight holds
+
+- **SQLite corruption is detected at daemon startup.** Rollops checks
+  integrity before running migrations or starting reconciliation. It leaves
+  the database available for offline recovery.
+- **Image automation logs include the reconcile result.** A Git pin that
+  matches the registry can now be reported alongside an apply failure or
+  a batch preflight refusal.
+- **Watch startup reports how many repositories actually cloned.** Failed
+  clones remain eligible for retry, and successful retries are logged.
+- **A held preflight refusal can expire.** Reporting a cached refusal no
+  longer restarts the retry delay. A config with `spec.continueOnFailure: true`
+  is excluded from the repository's batch gate. The default still blocks a
+  batch before applying any target if a gating target fails preflight.
+- **Security and build updates.** Updated Alpine and Go build dependencies,
+  Gorilla WebSocket, OpenTelemetry SDK modules, and `golang.org/x/crypto`.
+
 ## v0.34.14 - Failed clones retried, PrometheusRules granted
 
 - **A repo that could not be cloned is retried, not dropped.** A clone failure
