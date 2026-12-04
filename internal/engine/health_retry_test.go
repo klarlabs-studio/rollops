@@ -9,6 +9,7 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/step"
 	pt "go.klarlabs.de/rollops/pkg/target"
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 var errAPIDown = errors.New("kubernetes: health: Unable to connect to the server: connection refused")
@@ -28,8 +29,12 @@ func errs(n int) []error {
 func TestGateHealth_RetriesATransientError(t *testing.T) {
 	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, healthErrs: errs(5)}
 	e, _ := newEngine(t, fake, WithHealthRetryDelay(0), WithPolicy(fastRetry()))
-	got := e.gateHealth(context.Background(), rollout.Rollout{TargetRef: "demo/prod/app", Desired: pt.Manifest{Kind: "fake"}})
-	if got.Status != GatePass {
+	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: pt.Manifest{Kind: "fake"}}
+	got, err := e.verifyRollout(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.verdict != verifyv1.VerdictPass {
 		t.Fatalf("gate = %+v; want a pass after two transient errors", got)
 	}
 }
@@ -37,9 +42,13 @@ func TestGateHealth_RetriesATransientError(t *testing.T) {
 func TestGateHealth_FailsWhenTheErrorPersists(t *testing.T) {
 	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, healthErrs: errs(50)}
 	e, _ := newEngine(t, fake, WithHealthRetryDelay(0), WithPolicy(fastRetry()))
-	got := e.gateHealth(context.Background(), rollout.Rollout{TargetRef: "demo/prod/app", Desired: pt.Manifest{Kind: "fake"}})
-	if got.Status != GateFail {
-		t.Fatalf("gate = %+v; want a fail when the health check never answers", got)
+	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: pt.Manifest{Kind: "fake"}}
+	got, err := e.verifyRollout(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.verdict != verifyv1.VerdictError {
+		t.Fatalf("gate = %+v; want an error verdict when the health check never answers", got)
 	}
 }
 

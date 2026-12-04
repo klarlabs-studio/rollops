@@ -8,7 +8,6 @@ import (
 
 	"go.klarlabs.de/rollops/internal/audit"
 
-	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
@@ -176,8 +175,8 @@ func TestVerify_UnreadableDescriptorFailsClosed(t *testing.T) {
 	}
 }
 
-// TestVerify_DegradedTargetStillPasses pins the health verdict boundary: only
-// Unhealthy fails, and the report names the state that passed.
+// TestVerify_DegradedTargetStillPasses keeps the existing policy that
+// degraded health is sufficient evidence and appears in the report.
 func TestVerify_DegradedTargetStillPasses(t *testing.T) {
 	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthDegraded, Reason: "1/2 replicas"}}
 	e, _ := newEngine(t, fake)
@@ -383,29 +382,6 @@ func TestVerify_MatchesAutoPathVerdict(t *testing.T) {
 			// gate paths drifting apart.
 			if rep.OK == out.RolledBack {
 				t.Errorf("dry run OK=%v but auto path rolledBack=%v — the paths disagree", rep.OK, out.RolledBack)
-			}
-		})
-	}
-}
-
-// TestGatesFromConfig_HealthEnablement pins when the auto path runs the health
-// gate: a configured health check, or auto-rollback being on.
-func TestGatesFromConfig_HealthEnablement(t *testing.T) {
-	e, _ := newEngine(t, &fakeTarget{})
-	for _, tc := range []struct {
-		name string
-		spec config.Rollback
-		want bool
-	}{
-		{"health check configured", config.Rollback{HealthCheck: &config.HealthCheck{HTTP: "https://x/healthz"}}, true},
-		{"auto rollback on", config.Rollback{Auto: true}, true},
-		{"neither", config.Rollback{}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := &config.Config{}
-			c.Spec.Rollback = tc.spec
-			if got := e.gatesFromConfig(c).health; got != tc.want {
-				t.Errorf("health enabled = %v, want %v", got, tc.want)
 			}
 		})
 	}

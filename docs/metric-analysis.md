@@ -41,7 +41,7 @@ Fields:
 - `condition`: CEL boolean expression over metric names. `true` means healthy.
 - `interval`: Go duration between measurements.
 - `count`: number of measurements. Defaults to one.
-- `failureLimit`: consecutive failed measurements tolerated before rollback.
+- `failureLimit`: consecutive non-passing samples tolerated during a run.
 
 Malformed providers, missing Prometheus addresses, bad durations, invalid metric
 conditions, unknown aggregations, and non-boolean CEL conditions fail during
@@ -52,13 +52,16 @@ config load.
 Metric analysis only runs when the engine is configured with metric analysis.
 When enabled:
 
-- A passing condition lets the rollout promote.
-- A failing condition participates in auto-rollback when `rollback.auto: true`.
-- The rollout history note records `analysis passed: ...` or
-  `analysis failed: ...`, which the UI timeline surfaces.
+- A passing analysis lets the rollout promote after the other checks pass.
+- A measured threshold breach can trigger auto-rollback when
+  `rollback.auto: true`.
+- Empty, non-finite, or unavailable samples are inconclusive. A healthy sample
+  can clear a transient gap within the failure limit. If evidence remains
+  incomplete, the rollout stays in `verifying` and can be checked again.
+- Promotion and rollback history preserve the analysis outcome in the note.
 
-If `rollback.auto` is false and analysis fails, verification fails loudly without
-rolling the target back.
+A measured failure also keeps the rollout in `verifying` when auto-rollback
+is disabled.
 
 ## Provider Boundary
 

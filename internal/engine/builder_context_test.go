@@ -7,6 +7,7 @@ import (
 	"go.klarlabs.de/rollops/internal/analysis"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/trafficrouting"
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 // All three plugin builders — feature flags, traffic routing, metrics — hardcoded
@@ -66,7 +67,7 @@ func TestTheMetricsBuilderReceivesTheCallersContext(t *testing.T) {
 		}))
 
 	ctx := context.WithValue(context.Background(), marker, "yes")
-	_, _ = e.runAnalysis(ctx, &config.Analysis{Plugin: "/nonexistent/metrics-plugin"})
+	_, _ = e.runAnalysis(ctx, verifyv1.VerificationRequest{}, &config.Analysis{Plugin: "/nonexistent/metrics-plugin"})
 
 	if got == nil {
 		t.Fatal("the metrics builder was never called")

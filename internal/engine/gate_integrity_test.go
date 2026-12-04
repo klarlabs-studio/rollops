@@ -11,22 +11,25 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	pt "go.klarlabs.de/rollops/pkg/target"
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 // Fix D: a post-deploy health gate that cannot even build its target must fail
 // CLOSED (treat as a failed gate), never fall through to promote.
-func TestRunPostDeployChecks_BuildErrorFailsClosed(t *testing.T) {
+func TestVerifyRollout_BuildErrorFailsClosed(t *testing.T) {
 	e, _ := newEngine(t, &fakeTarget{})
-	c := loadAutoRollback(t) // rollback.auto true → the health gate runs
 	// A manifest whose Kind is not registered makes buildTarget fail.
 	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: pt.Manifest{Kind: "not-a-registered-kind"}}
 
-	failed, reason, _ := e.runPostDeployChecks(context.Background(), r, c)
-	if !failed {
+	got, err := e.verifyRollout(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.verdict != verifyv1.VerdictError {
 		t.Fatal("a health gate that cannot build its target must fail closed")
 	}
-	if !strings.Contains(reason, "health gate unavailable") {
-		t.Errorf("reason = %q, want 'health gate unavailable: ...'", reason)
+	if !strings.Contains(got.reason, "health gate unavailable") {
+		t.Errorf("reason = %q, want 'health gate unavailable: ...'", got.reason)
 	}
 }
 

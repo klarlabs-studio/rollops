@@ -44,6 +44,7 @@ import (
 	"go.klarlabs.de/rollops/internal/trafficrouting"
 	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 // Engine orchestrates rollouts over a Store and a target Registry.
@@ -1055,23 +1056,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 			r.DeliveryFlag = b
 		}
 	}
-	// Capture the metric-analysis descriptor so a later manual Verify — and the
-	// Promote that follows — can run the same analysis gate as the auto path,
-	// which still holds the config. Empty means no analysis was configured.
-	// Mirrors the delivery-descriptor capture above; opaque JSON keeps this model
-	// decoupled from the config package.
-	if an := cfg.Spec.Analysis; an != nil {
-		if b, mErr := json.Marshal(an); mErr == nil {
-			r.Analysis = b
-		}
-	}
-	// Same for the smoke test, so manual Verify/Promote run the same gate as the
-	// auto path. Empty means no smoke test was configured.
-	if st := cfg.Spec.Rollback.SmokeTest; st != nil && len(st.Command) > 0 {
-		if b, mErr := json.Marshal(st); mErr == nil {
-			r.SmokeTest = b
-		}
-	}
+	captureVerificationChecks(&r, cfg)
 	// Decide now, while the prior state is still observable, whether a failure
 	// may be auto-rolled back. Once the new manifest is applied, what was live
 	// before can no longer be compared.
@@ -1110,15 +1095,12 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 type VerifyOutcome struct {
 	Rollout    rollout.Rollout
 	RolledBack bool
-	Reason     string // why it rolled back (empty on success)
+	Reason     string // why verification blocked or rolled back
 }
 
-// VerifyOrRollback runs the observability-free post-deploy gate: the target
-// Health() check and an optional smoke test (run-this-expect-exit-0). If either
-// fails and the config opts into auto-rollback, it re-applies the prior manifest
-// and the rollout ends rolled-back; otherwise it promotes. A step error/timeout
-// during the deploy itself is handled earlier in Apply — this covers the other
-// two v1 auto-rollback signals.
+// VerifyOrRollback runs the captured post-deploy checks. Passing checks allow
+// promotion, and a failed check can trigger the configured auto-rollback.
+// Missing evidence, check errors and cancellation leave verification pending.
 func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior pt.Manifest, c *config.Config) (VerifyOutcome, error) {
 	r, err := e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
@@ -1133,8 +1115,20 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior p
 	}
 	auto := c.Spec.Rollback.Auto
 
-	failed, reason, successNote := e.runPostDeployChecks(ctx, r, c)
-	if failed {
+	// Older and scheduled rollouts may have no captured descriptors. Keep
+	// evaluating checks supplied by the caller for those missing descriptors.
+	checks := r
+	captureVerificationChecks(&checks, c)
+	result, err := e.verifyRollout(ctx, checks)
+	if err != nil {
+		return VerifyOutcome{Rollout: r}, fmt.Errorf("engine: verify: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return VerifyOutcome{Rollout: r, Reason: result.reason}, err
+	}
+	reason := result.reason
+	switch result.verdict {
+	case verifyv1.VerdictFail:
 		if !auto {
 			return VerifyOutcome{Rollout: r, Reason: reason}, fmt.Errorf("engine: verify failed (auto-rollback disabled): %s", reason)
 		}
@@ -1149,8 +1143,11 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior p
 		}
 		e.notifyDeployment(ctx, notify.RolledBack, rb, reason)
 		return VerifyOutcome{Rollout: rb, RolledBack: true, Reason: reason}, nil
+	case verifyv1.VerdictPass:
+	default:
+		return VerifyOutcome{Rollout: r, Reason: reason}, fmt.Errorf("engine: verification %s: %s", result.verdict, reason)
 	}
-	promoted, err := e.promoteWithNote(ctx, rolloutID, successNote, r.Initiator)
+	promoted, err := e.promoteWithNote(ctx, rolloutID, result.analysisNote, r.Initiator)
 	if err != nil {
 		return VerifyOutcome{}, err
 	}
@@ -1160,281 +1157,6 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior p
 	}
 	e.notifyDeployment(ctx, notify.Promoted, promoted, "")
 	return VerifyOutcome{Rollout: promoted}, nil
-}
-
-// Post-deploy gate names, stable identifiers in VerifyReport output.
-const (
-	GateHealth   = "health"
-	GateSmoke    = "smoke"
-	GateAnalysis = "analysis"
-)
-
-// Post-deploy gate outcomes.
-const (
-	GatePass    = "pass"
-	GateFail    = "fail"
-	GateSkipped = "skipped" // not configured (or analysis not enabled)
-	GateNotRun  = "not-run" // short-circuited by an earlier failure
-)
-
-// GateResult is one post-deploy gate's outcome.
-type GateResult struct {
-	Gate   string `json:"gate"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
-}
-
-// gateSet is the resolved set of post-deploy gates to run. It is built either
-// from the live config (the auto path, which still holds it) or from the
-// descriptors captured on the rollout at deploy time (the manual paths), so
-// both drive the SAME gate implementations and cannot drift apart.
-type gateSet struct {
-	health   bool
-	smoke    *config.SmokeTest
-	analysis *config.Analysis
-}
-
-// gatesFromConfig resolves the gate set for the auto path. The health gate runs
-// when a health check is configured or auto-rollback is on, matching the
-// original post-deploy behaviour.
-func (e *Engine) gatesFromConfig(c *config.Config) gateSet {
-	gs := gateSet{
-		health: c.Spec.Rollback.HealthCheck != nil || c.Spec.Rollback.Auto,
-		smoke:  c.Spec.Rollback.SmokeTest,
-	}
-	// Metric-based analysis is a stable Phase 2 feature. It remains opt-in at
-	// engine construction so v1 rollback stays observability-free by default.
-	if e.analysis {
-		gs.analysis = c.Spec.Analysis
-	}
-	return gs
-}
-
-// gatesFromRollout resolves the gate set from the descriptors captured on the
-// rollout at deploy time, for the manual paths that do not hold the config.
-// Health always runs — a manual verification with no health signal is not a
-// verification. Fails CLOSED on an undecodable descriptor: a gate that cannot
-// be read is not a pass.
-func (e *Engine) gatesFromRollout(r rollout.Rollout) (gateSet, error) {
-	gs := gateSet{health: true}
-	if len(r.SmokeTest) > 0 {
-		var st config.SmokeTest
-		if err := json.Unmarshal(r.SmokeTest, &st); err != nil {
-			return gateSet{}, fmt.Errorf("smoke test descriptor unreadable: %w", err)
-		}
-		gs.smoke = &st
-	}
-	if e.analysis && len(r.Analysis) > 0 {
-		var a config.Analysis
-		if err := json.Unmarshal(r.Analysis, &a); err != nil {
-			return gateSet{}, fmt.Errorf("analysis descriptor unreadable: %w", err)
-		}
-		gs.analysis = &a
-	}
-	return gs, nil
-}
-
-// runGates runs the post-deploy gates in order (health → smoke → analysis) and
-// reports every one. It short-circuits on the first failure — the same order and
-// stopping behaviour as the deploy path, so a dry-run predicts what a real
-// verification would do — marking the gates it never reached as not-run.
-func (e *Engine) runGates(ctx context.Context, r rollout.Rollout, gs gateSet) []GateResult {
-	out := make([]GateResult, 0, 3)
-	failed := false
-	run := func(enabled bool, skipDetail string, gate func() GateResult) {
-		switch {
-		case failed:
-			out = append(out, GateResult{Gate: gateNameOf(len(out)), Status: GateNotRun})
-		case !enabled:
-			out = append(out, GateResult{Gate: gateNameOf(len(out)), Status: GateSkipped, Detail: skipDetail})
-		default:
-			res := gate()
-			out = append(out, res)
-			failed = res.Status == GateFail
-		}
-	}
-	run(gs.health, "no health check configured", func() GateResult { return e.gateHealth(ctx, r) })
-	run(gs.smoke != nil && len(gs.smoke.Command) > 0, "no smoke test configured", func() GateResult {
-		return e.gateSmoke(ctx, gs.smoke)
-	})
-	run(gs.analysis != nil, "no metric analysis configured", func() GateResult {
-		return e.gateAnalysis(ctx, gs.analysis)
-	})
-	return out
-}
-
-// gateNameOf maps a gate's position in the fixed run order to its name.
-func gateNameOf(i int) string {
-	switch i {
-	case 0:
-		return GateHealth
-	case 1:
-		return GateSmoke
-	default:
-		return GateAnalysis
-	}
-}
-
-func (e *Engine) gateHealth(ctx context.Context, r rollout.Rollout) GateResult {
-	tgt, err := e.buildTarget(ctx, r.TargetRef, r.Desired)
-	if err != nil {
-		// Fail CLOSED: a health gate we cannot even build is not a pass. Letting
-		// a build error fall through would promote an unverified deploy, the
-		// same failure mode the step gate already guards against.
-		return GateResult{Gate: GateHealth, Status: GateFail, Detail: "health gate unavailable: " + err.Error()}
-	}
-	defer closeTarget(tgt)
-	hs, herr := e.healthWithRetry(ctx, tgt)
-	if herr != nil || hs.State == targetv2.HealthUnhealthy {
-		detail := "health check failed"
-		if herr != nil {
-			detail = "health check failed: " + herr.Error()
-		} else if hs.Reason != "" {
-			detail = "health check failed: " + hs.Reason
-		}
-		return GateResult{Gate: GateHealth, Status: GateFail, Detail: detail}
-	}
-	// A degraded target still passes (only Unhealthy fails), so report which.
-	return GateResult{Gate: GateHealth, Status: GatePass, Detail: healthStateName(hs.State)}
-}
-
-// healthAttempts is how many times a health check that errors is tried.
-const healthAttempts = 3
-
-// healthWithRetry asks for health, retrying only when the check returns an
-// error (it could not get a verdict, e.g. the API server did not answer).
-// An unhealthy verdict is returned at once. A transient error used to fail
-// the gate, and a failed gate auto-rolls-back.
-func (e *Engine) healthWithRetry(ctx context.Context, tgt *targetv2.Bound) (targetv2.HealthStatus, error) {
-	if !tgt.Can(targetv2.CapabilityHealthObservation) {
-		return targetv2.HealthStatus{}, targetv2.Unsupported("Observe", targetv2.CapabilityHealthObservation)
-	}
-	var (
-		hs  targetv2.HealthStatus
-		err error
-	)
-	for attempt := range healthAttempts {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return hs, err
-			case <-time.After(e.healthRetryDelay):
-			}
-		}
-		observation, observeErr := tgt.Observe(ctx, targetv2.ObserveRequest{HealthOnly: true})
-		hs, err = observation.Health, observeErr
-		if err == nil {
-			return hs, nil
-		}
-	}
-	return hs, err
-}
-
-// healthStateName renders a health verdict for report output. Kept local rather
-// than a String() on the contract type, which would change how the state
-// formats everywhere it is already logged.
-func healthStateName(s targetv2.HealthState) string {
-	switch s {
-	case targetv2.HealthHealthy:
-		return "healthy"
-	case targetv2.HealthDegraded:
-		return "degraded"
-	case targetv2.HealthUnhealthy:
-		return "unhealthy"
-	default:
-		return "unknown"
-	}
-}
-
-func (e *Engine) gateSmoke(ctx context.Context, st *config.SmokeTest) GateResult {
-	code, err := e.smoke.Run(ctx, st.Command)
-	if err != nil {
-		return GateResult{Gate: GateSmoke, Status: GateFail, Detail: "smoke test error: " + err.Error()}
-	}
-	if code != st.ExpectExit {
-		return GateResult{Gate: GateSmoke, Status: GateFail, Detail: fmt.Sprintf("smoke test exit %d (expected %d)", code, st.ExpectExit)}
-	}
-	return GateResult{Gate: GateSmoke, Status: GatePass}
-}
-
-func (e *Engine) gateAnalysis(ctx context.Context, a *config.Analysis) GateResult {
-	ok, note := e.runAnalysis(ctx, a)
-	if !ok {
-		return GateResult{Gate: GateAnalysis, Status: GateFail, Detail: note}
-	}
-	return GateResult{Gate: GateAnalysis, Status: GatePass, Detail: note}
-}
-
-// firstFailure returns the detail of the first failed gate, or "" if all passed.
-func firstFailure(gates []GateResult) string {
-	for _, g := range gates {
-		if g.Status == GateFail {
-			return g.Detail
-		}
-	}
-	return ""
-}
-
-// runPostDeployChecks returns (failed, failure reason, success note) for the
-// health, smoke, and optional metric-analysis gates. It is the auto path's view
-// of the shared gate runner.
-func (e *Engine) runPostDeployChecks(ctx context.Context, r rollout.Rollout, c *config.Config) (bool, string, string) {
-	gates := e.runGates(ctx, r, e.gatesFromConfig(c))
-	if reason := firstFailure(gates); reason != "" {
-		return true, reason, ""
-	}
-	// A passing analysis may carry a note worth persisting on the promotion.
-	for _, g := range gates {
-		if g.Gate == GateAnalysis && g.Status == GatePass && g.Detail != "" {
-			return false, "", g.Detail
-		}
-	}
-	return false, "", ""
-}
-
-// runAnalysis builds an analyzer from config (using the injected metrics
-// provider, or a Prometheus provider from the config address) and runs it.
-func (e *Engine) runAnalysis(ctx context.Context, a *config.Analysis) (bool, string) {
-	provider := e.metrics
-	if provider == nil {
-		switch {
-		case a.Plugin != "":
-			// A metricprovider plugin supplies the backend (Datadog, CloudWatch,
-			// a custom metrics service). Launched per analysis run, then closed.
-			p, err := e.metricsBuild(ctx, a)
-			if err != nil {
-				return false, "analysis: " + err.Error()
-			}
-			if c, ok := p.(interface{ Close() error }); ok {
-				defer func() { _ = c.Close() }()
-			}
-			provider = p
-		case a.Provider == "prometheus":
-			provider = analysis.Prometheus{Addr: a.Address}
-		default:
-			return false, fmt.Sprintf("analysis: no metrics provider for %q", a.Provider)
-		}
-	}
-	metrics := make([]analysis.Metric, 0, len(a.Metrics))
-	for _, m := range a.Metrics {
-		metrics = append(metrics, analysis.Metric{Name: m.Name, Query: m.Query, Aggregation: m.Aggregation})
-	}
-	interval, _ := time.ParseDuration(a.Interval)
-	an, err := analysis.New(provider, analysis.Template{
-		Metrics:      metrics,
-		Condition:    a.Condition,
-		Interval:     interval,
-		Count:        a.Count,
-		FailureLimit: a.FailureLimit,
-	})
-	if err != nil {
-		return false, "analysis: " + err.Error()
-	}
-	res := an.Run(ctx)
-	if !res.Passed {
-		return false, "analysis failed: " + res.Reason
-	}
-	return true, fmt.Sprintf("analysis passed: %d measurement(s)", len(res.Measurements))
 }
 
 // Approve resolves an awaiting-approval rollout: it deploys to the target and
@@ -1581,7 +1303,7 @@ type VerifyReport struct {
 	TargetRef string          `json:"targetRef"`
 	Phase     string          `json:"phase"`
 	OK        bool            `json:"ok"`
-	Reason    string          `json:"reason,omitempty"` // first failing gate's detail
+	Reason    string          `json:"reason,omitempty"` // first blocking gate's detail
 	Gates     []GateResult    `json:"gates"`
 	Rollout   rollout.Rollout `json:"-"`
 }
@@ -1606,19 +1328,17 @@ func (e *Engine) Verify(ctx context.Context, rolloutID string) (VerifyReport, er
 	if err != nil {
 		return VerifyReport{}, err
 	}
-	gs, err := e.gatesFromRollout(r)
+	result, err := e.verifyRollout(ctx, r)
 	if err != nil {
 		return VerifyReport{}, fmt.Errorf("engine: verify: %w", err)
 	}
-	gates := e.runGates(ctx, r, gs)
-	reason := firstFailure(gates)
 	return VerifyReport{
 		RolloutID: r.ID,
 		TargetRef: r.TargetRef,
 		Phase:     string(r.Phase),
-		OK:        reason == "",
-		Reason:    reason,
-		Gates:     gates,
+		OK:        result.verdict == verifyv1.VerdictPass,
+		Reason:    result.reason,
+		Gates:     result.gates,
 		Rollout:   r,
 	}, nil
 }
@@ -1647,12 +1367,15 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 	if force {
 		note = "promote: post-deploy gates bypassed (forced)"
 	} else {
-		gs, gErr := e.gatesFromRollout(r)
-		if gErr != nil {
-			return r, fmt.Errorf("engine: promote: %w", gErr)
+		result, err := e.verifyRollout(ctx, r)
+		if err != nil {
+			return r, fmt.Errorf("engine: promote: %w", err)
 		}
-		if reason := firstFailure(e.runGates(ctx, r, gs)); reason != "" {
-			return r, fmt.Errorf("engine: promote: %s; force the promote to override", reason)
+		if err := ctx.Err(); err != nil {
+			return r, err
+		}
+		if result.verdict != verifyv1.VerdictPass {
+			return r, fmt.Errorf("engine: promote: %s; force the promote to override", result.reason)
 		}
 	}
 	promoted, err := e.promoteWithNote(ctx, rolloutID, note, by)

@@ -1,0 +1,291 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"go.klarlabs.de/rollops/internal/analysis"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/verification"
+	"go.klarlabs.de/rollops/internal/rollout"
+	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
+)
+
+// Post-deploy gate names in VerifyReport.
+const (
+	GateHealth   = "health"
+	GateSmoke    = "smoke"
+	GateAnalysis = "analysis"
+)
+
+// Post-deploy gate statuses in VerifyReport.
+const (
+	GatePass         = string(verifyv1.VerdictPass)
+	GateFail         = string(verifyv1.VerdictFail)
+	GateInconclusive = string(verifyv1.VerdictInconclusive)
+	GateError        = string(verifyv1.VerdictError)
+	GateCancelled    = string(verifyv1.VerdictCancelled)
+	GateSkipped      = "skipped"
+	GateNotRun       = "not-run"
+)
+
+// GateResult is the report status and safe diagnostic for one check.
+type GateResult struct {
+	Gate   string `json:"gate"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// rolloutCheck adapts a check bound to an existing rollout and its config.
+type rolloutCheck struct {
+	name       string
+	skipDetail string
+	run        func(context.Context, verifyv1.VerificationRequest) (verifyv1.VerificationResult, error)
+}
+
+func (c rolloutCheck) Metadata() verifyv1.VerifierMetadata {
+	return verifyv1.VerifierMetadata{Name: c.name}
+}
+
+func (c rolloutCheck) Verify(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+	return c.run(ctx, req)
+}
+
+type postDeployVerification struct {
+	gates        []GateResult
+	verdict      verifyv1.Verdict
+	reason       string
+	analysisNote string
+}
+
+// captureVerificationChecks fills missing legacy descriptors without changing
+// checks that were captured earlier for this deployment.
+func captureVerificationChecks(r *rollout.Rollout, cfg *config.Config) {
+	if an := cfg.Spec.Analysis; len(r.Analysis) == 0 && an != nil {
+		r.Analysis, _ = json.Marshal(an)
+	}
+	if st := cfg.Spec.Rollback.SmokeTest; len(r.SmokeTest) == 0 && st != nil && len(st.Command) > 0 {
+		r.SmokeTest, _ = json.Marshal(st)
+	}
+}
+
+// verifyRollout runs the same checks for automatic and manual verification.
+// The smoke and analysis descriptors belong to the rollout under observation.
+func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout) (postDeployVerification, error) {
+	health := rolloutCheck{name: GateHealth, run: func(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+		return e.verifyHealth(ctx, req.TargetRef, r.Desired)
+	}}
+	smoke := rolloutCheck{name: GateSmoke, skipDetail: "no smoke test configured"}
+	metrics := rolloutCheck{name: GateAnalysis, skipDetail: "no metric analysis configured"}
+	if len(r.SmokeTest) > 0 {
+		var st config.SmokeTest
+		if err := json.Unmarshal(r.SmokeTest, &st); err != nil {
+			return postDeployVerification{}, errors.New("smoke test descriptor unreadable")
+		}
+		if len(st.Command) > 0 {
+			smoke.run = func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+				return e.verifySmoke(ctx, st)
+			}
+		}
+	}
+	if e.analysis && len(r.Analysis) > 0 {
+		var cfg config.Analysis
+		if err := json.Unmarshal(r.Analysis, &cfg); err != nil {
+			return postDeployVerification{}, errors.New("analysis descriptor unreadable")
+		}
+		metrics.run = func(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+			return e.runAnalysis(ctx, req, &cfg)
+		}
+	}
+	req := verifyv1.VerificationRequest{DeploymentID: r.ID, TargetRef: r.TargetRef}
+	return runVerification(ctx, req, health, smoke, metrics), nil
+}
+
+// runVerification retains the legacy report order. A non-passing check stops
+// the run, and skipped and unreached checks supply no evidence.
+func runVerification(ctx context.Context, req verifyv1.VerificationRequest, checks ...rolloutCheck) postDeployVerification {
+	report := postDeployVerification{gates: make([]GateResult, 0, len(checks))}
+	verdicts := make([]verifyv1.Verdict, 0, len(checks))
+	passed := true
+	for _, check := range checks {
+		gate := GateResult{Gate: check.Metadata().Name}
+		switch {
+		case !passed:
+			gate.Status = GateNotRun
+		case check.run == nil:
+			gate.Status = GateSkipped
+			gate.Detail = check.skipDetail
+		default:
+			result := executeCheck(ctx, req, check)
+			verdicts = append(verdicts, result.Verdict)
+			gate.Status, gate.Detail = string(result.Verdict), result.Reason
+			passed = result.Verdict == verifyv1.VerdictPass
+			if !passed {
+				report.reason = result.Reason
+			} else if gate.Gate == GateAnalysis {
+				report.analysisNote = result.Reason
+			}
+		}
+		report.gates = append(report.gates, gate)
+	}
+	report.verdict = verification.Combine(verdicts)
+	if len(verdicts) == 0 {
+		report.reason = "no verification checks ran"
+	}
+	return report
+}
+
+func executeCheck(ctx context.Context, req verifyv1.VerificationRequest, check verifyv1.Verifier) verifyv1.VerificationResult {
+	name := check.Metadata().Name
+	if ctx.Err() != nil {
+		return verificationResult(verifyv1.VerdictCancelled, name+" check cancelled")
+	}
+	result, err := check.Verify(ctx, req)
+	switch {
+	case ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		return verificationResult(verifyv1.VerdictCancelled, name+" check cancelled")
+	case err != nil:
+		return verificationResult(verifyv1.VerdictError, name+" check could not run")
+	}
+	switch result.Verdict {
+	case verifyv1.VerdictPass:
+		return result
+	case verifyv1.VerdictFail, verifyv1.VerdictInconclusive, verifyv1.VerdictError, verifyv1.VerdictCancelled:
+		if result.Reason == "" {
+			result.Reason = name + " check reported " + string(result.Verdict)
+		}
+		return result
+	default:
+		return verificationResult(verifyv1.VerdictError, name+" check returned an unknown verdict")
+	}
+}
+
+func verificationResult(verdict verifyv1.Verdict, reason string) verifyv1.VerificationResult {
+	return verifyv1.VerificationResult{Verdict: verdict, Reason: reason}
+}
+
+func (e *Engine) verifyHealth(ctx context.Context, ref string, desired pt.Manifest) (verifyv1.VerificationResult, error) {
+	tgt, err := e.buildTarget(ctx, ref, desired)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return verifyv1.VerificationResult{}, err
+		}
+		return verificationResult(verifyv1.VerdictError, "health gate unavailable"), nil
+	}
+	defer closeTarget(tgt)
+	if !tgt.Can(targetv2.CapabilityHealthObservation) {
+		return verificationResult(verifyv1.VerdictInconclusive, "target does not provide health observations"), nil
+	}
+	status, err := e.healthWithRetry(ctx, tgt)
+	if err != nil {
+		return verifyv1.VerificationResult{}, err
+	}
+	switch status.State {
+	case targetv2.HealthHealthy:
+		return verificationResult(verifyv1.VerdictPass, "healthy"), nil
+	case targetv2.HealthDegraded:
+		return verificationResult(verifyv1.VerdictPass, "degraded"), nil
+	case targetv2.HealthUnhealthy:
+		return verificationResult(verifyv1.VerdictFail, "health check failed: target is unhealthy"), nil
+	default:
+		return verificationResult(verifyv1.VerdictInconclusive, "target health is unknown"), nil
+	}
+}
+
+// healthAttempts is how many times a health check that errors is tried.
+const healthAttempts = 3
+
+// healthWithRetry asks for health, retrying only when the check returns an
+// error (it could not get a verdict, e.g. the API server did not answer).
+// An unhealthy verdict is returned at once. A transient error used to fail
+// the gate, and a failed gate auto-rolls-back.
+func (e *Engine) healthWithRetry(ctx context.Context, tgt *targetv2.Bound) (targetv2.HealthStatus, error) {
+	if !tgt.Can(targetv2.CapabilityHealthObservation) {
+		return targetv2.HealthStatus{}, targetv2.Unsupported("Observe", targetv2.CapabilityHealthObservation)
+	}
+	var (
+		hs  targetv2.HealthStatus
+		err error
+	)
+	for attempt := range healthAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return targetv2.HealthStatus{}, ctx.Err()
+			case <-time.After(e.healthRetryDelay):
+			}
+		}
+		observation, observeErr := tgt.Observe(ctx, targetv2.ObserveRequest{HealthOnly: true})
+		hs, err = observation.Health, observeErr
+		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return hs, err
+		}
+	}
+	return hs, err
+}
+
+func (e *Engine) verifySmoke(ctx context.Context, st config.SmokeTest) (verifyv1.VerificationResult, error) {
+	code, err := e.smoke.Run(ctx, st.Command)
+	if err != nil {
+		return verifyv1.VerificationResult{}, err
+	}
+	if code != st.ExpectExit {
+		return verificationResult(verifyv1.VerdictFail, fmt.Sprintf("smoke test exit %d (expected %d)", code, st.ExpectExit)), nil
+	}
+	return verificationResult(verifyv1.VerdictPass, ""), nil
+}
+
+// runAnalysis binds the configured provider and observes the deployment through
+// the same verifier contract as the other post-deploy checks.
+func (e *Engine) runAnalysis(ctx context.Context, req verifyv1.VerificationRequest, a *config.Analysis) (verifyv1.VerificationResult, error) {
+	provider := e.metrics
+	if provider == nil {
+		switch {
+		case a.Plugin != "":
+			p, err := e.metricsBuild(ctx, a)
+			if err != nil {
+				return verifyv1.VerificationResult{}, err
+			}
+			if c, ok := p.(interface{ Close() error }); ok {
+				defer func() { _ = c.Close() }()
+			}
+			provider = p
+		case a.Provider == "prometheus":
+			provider = analysis.Prometheus{Addr: a.Address}
+		default:
+			return verificationResult(verifyv1.VerdictError, "analysis has no configured metrics provider"), nil
+		}
+	}
+	metrics := make([]analysis.Metric, 0, len(a.Metrics))
+	for _, m := range a.Metrics {
+		metrics = append(metrics, analysis.Metric{Name: m.Name, Query: m.Query, Aggregation: m.Aggregation})
+	}
+	interval, _ := time.ParseDuration(a.Interval)
+	an, err := analysis.New(provider, analysis.Template{
+		Metrics:      metrics,
+		Condition:    a.Condition,
+		Interval:     interval,
+		Count:        a.Count,
+		FailureLimit: a.FailureLimit,
+	})
+	if err != nil {
+		return verificationResult(verifyv1.VerdictError, "analysis configuration is invalid"), nil
+	}
+	result, err := an.Verify(ctx, req)
+	if err == nil {
+		prefix := string(result.Verdict)
+		switch result.Verdict {
+		case verifyv1.VerdictPass:
+			prefix = "passed"
+		case verifyv1.VerdictFail:
+			prefix = "failed"
+		}
+		result.Reason = "analysis " + prefix + ": " + result.Reason
+	}
+	return result, err
+}
