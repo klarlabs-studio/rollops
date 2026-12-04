@@ -46,34 +46,35 @@ the daemon host.
 
 ## Gate statuses
 
-| Status    | Meaning                                                     |
-| --------- | ----------------------------------------------------------- |
-| `pass`    | The gate ran and passed.                                     |
-| `fail`    | The gate ran and failed. The first one sets the verdict.     |
-| `skipped` | Not configured (or metric analysis is not enabled).          |
-| `not-run` | Short-circuited by an earlier failure — it never executed.   |
+| Status         | Meaning                                      |
+| -------------- | -------------------------------------------- |
+| `pass`         | The check produced sufficient evidence.      |
+| `fail`         | The observed result breached the check.      |
+| `inconclusive` | Evidence is missing, for example unknown health or an empty metric response. |
+| `error`        | The check could not run or evaluate its result. |
+| `cancelled`    | Verification was interrupted.                |
+| `skipped`      | The check is unconfigured or disabled.       |
+| `not-run`      | An earlier check stopped the run.            |
 
-Gates run in a fixed order — **health → smoke → analysis** — and stop at the
-first failure, exactly as the automatic path does. That is deliberate: a dry run
-that kept going past a failure would not predict the real verification. Gates
-that never ran are reported as `not-run` rather than omitted, so the report can
-never imply a gate passed when it did not execute.
+Checks run in order **health → smoke → analysis**. The first blocking result
+stops verification and determines the reason in the report. Promotion requires
+at least one passing check and no blocking result. Completing apply leaves
+verification pending.
 
 ## Where the gate config comes from
 
-The descriptors are captured **on the rollout at deploy time**, not re-read from
-config. A verification therefore checks the rollout as it was actually deployed,
-and works from any surface — including ones with no checkout at hand.
+The rollout stores its smoke and analysis descriptors at deploy time. Verify
+and promote use those descriptors. The automatic path also honors captured
+checks across config updates and uses the supplied config to fill missing
+descriptors on older and scheduled rollouts. Target health always runs.
 
-Rollouts deployed before this capture existed report their smoke and analysis
-gates as `skipped`; the health gate always runs.
+## Blocking results
 
-## Failing closed
-
-An unreadable captured descriptor is an *error*, not a passing gate — a gate
-that cannot be read is not a pass. A failing gate, by contrast, is a normal
-result: the report comes back with `ok: false` and a reason (HTTP 200, not an
-error status).
+An unreadable descriptor returns an error. When a check reports a blocking
+result, the report returns `ok: false` and a reason. The HTTP response is 200.
+The automatic path keeps inconclusive, errored, or cancelled verification in
+`verifying` for another attempt. An observed failure can trigger the configured
+auto-rollback.
 
 ## Surfaces
 
@@ -97,7 +98,7 @@ rollops promote ro-7f31c2
 ```
 
 ```
-Error: engine: promote: health check failed: 503; force the promote to override
+Error: engine: promote: health check failed: target is unhealthy; force the promote to override
 ```
 
 The rollout stays in `verifying`. Nothing partial happened.

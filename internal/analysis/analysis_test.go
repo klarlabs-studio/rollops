@@ -6,7 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
+
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 // scriptProvider returns scripted values per query; each query string advances
@@ -44,15 +45,23 @@ func newAnalyzer(t *testing.T, p MetricsProvider, tm Template) *Analyzer {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	a.sleep = func(time.Duration) {} // no real waits in tests
 	return a
+}
+
+func verifyAnalysis(t *testing.T, a *Analyzer) verifyv1.VerificationResult {
+	t.Helper()
+	r, err := a.Verify(t.Context(), verifyv1.VerificationRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 func TestAnalyzer_PassesWhenHealthy(t *testing.T) {
 	p := &scriptProvider{series: map[string][]float64{"err": {0.01, 0.02, 0.01}, "lat": {120, 130, 110}}}
 	a := newAnalyzer(t, p, tmpl("errorRate < 0.05 && p99 < 500", 3, 0))
-	r := a.Run(context.Background())
-	if !r.Passed {
+	r := verifyAnalysis(t, a)
+	if r.Verdict != verifyv1.VerdictPass {
 		t.Fatalf("expected pass; reason=%q measurements=%d", r.Reason, len(r.Measurements))
 	}
 }
@@ -61,8 +70,8 @@ func TestAnalyzer_FailsWhenConditionBreaches(t *testing.T) {
 	// errorRate spikes above threshold every measurement → exceeds FailureLimit.
 	p := &scriptProvider{series: map[string][]float64{"err": {0.2, 0.2, 0.2}, "lat": {120, 120, 120}}}
 	a := newAnalyzer(t, p, tmpl("errorRate < 0.05 && p99 < 500", 3, 1))
-	r := a.Run(context.Background())
-	if r.Passed {
+	r := verifyAnalysis(t, a)
+	if r.Verdict != verifyv1.VerdictFail {
 		t.Fatal("expected fail when error rate breaches threshold")
 	}
 	if !strings.Contains(r.Reason, "failed") {
@@ -74,7 +83,7 @@ func TestAnalyzer_ToleratesTransientWithinLimit(t *testing.T) {
 	// One bad sample then recovery; FailureLimit=1 tolerates a single failure.
 	p := &scriptProvider{series: map[string][]float64{"err": {0.2, 0.01, 0.01}, "lat": {120, 120, 120}}}
 	a := newAnalyzer(t, p, tmpl("errorRate < 0.05", 3, 1))
-	if r := a.Run(context.Background()); !r.Passed {
+	if r := verifyAnalysis(t, a); r.Verdict != verifyv1.VerdictPass {
 		t.Fatalf("single transient failure should be tolerated; reason=%q", r.Reason)
 	}
 }
@@ -215,8 +224,8 @@ func TestAnalyzer_AggregatesMultiSeries(t *testing.T) {
 			Condition: "suppressionRate == 0.0",
 			Count:     1,
 		})
-	r := a.Run(context.Background())
-	if r.Passed {
+	r := verifyAnalysis(t, a)
+	if r.Verdict != verifyv1.VerdictFail {
 		t.Fatal("max aggregation must surface the broken series; gate must fail")
 	}
 }
@@ -230,8 +239,8 @@ func TestAnalyzer_AggregationRequiresSeriesProvider(t *testing.T) {
 			Condition: "x == 0.0",
 			Count:     1,
 		})
-	r := a.Run(context.Background())
-	if r.Passed {
+	r := verifyAnalysis(t, a)
+	if r.Verdict != verifyv1.VerdictInconclusive {
 		t.Fatal("aggregation without a series provider must fail the measurement")
 	}
 	if !strings.Contains(r.Reason, "aggregation") {
@@ -244,7 +253,19 @@ func TestAnalyzer_WithPrometheus(t *testing.T) {
 	body := `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"0.01"]}]}}`
 	a := newAnalyzer(t, Prometheus{Addr: "http://prom", Client: rt{body: body}},
 		Template{Metrics: []Metric{{Name: "errorRate", Query: "rate(err[1m])"}}, Condition: "errorRate < 0.05", Count: 2})
-	if r := a.Run(context.Background()); !r.Passed {
+	if r := verifyAnalysis(t, a); r.Verdict != verifyv1.VerdictPass {
 		t.Fatalf("prometheus-fed analysis should pass; reason=%q", r.Reason)
+	}
+}
+
+func TestAnalyzer_EmptyPrometheusVectorIsInconclusive(t *testing.T) {
+	provider := Prometheus{Addr: "http://prom", Client: rt{body: `{"status":"success","data":{"resultType":"vector","result":[]}}`}}
+	a := newAnalyzer(t, provider, Template{
+		Metrics:   []Metric{{Name: "errorRate", Query: "err"}},
+		Condition: "true",
+	})
+	result := verifyAnalysis(t, a)
+	if result.Verdict != verifyv1.VerdictInconclusive {
+		t.Fatalf("verdict = %q, want inconclusive", result.Verdict)
 	}
 }

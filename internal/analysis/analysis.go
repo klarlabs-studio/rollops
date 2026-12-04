@@ -2,7 +2,7 @@
 // analysis seam (TDD Phase 2, decoupled from any specific observability stack).
 // A MetricsProvider answers scalar queries; an analysis Template declares named
 // metrics plus a CEL success condition over them. The Analyzer measures
-// repeatedly during a canary bake and reports pass/fail — a fourth post-deploy
+// repeatedly during a canary bake and reports a typed verdict — a fourth post-deploy
 // signal alongside health, smoke, and step error. It is opt-in: with no
 // analysis configured, rollouts stay observability-free.
 package analysis
@@ -10,9 +10,12 @@ package analysis
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/cel-go/cel"
+
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 // MetricsProvider answers a provider-specific query with a single scalar value
@@ -48,6 +51,11 @@ var ValidAggregation = map[string]bool{
 func Aggregate(samples []SeriesSample, agg string) (float64, error) {
 	if len(samples) == 0 {
 		return 0, fmt.Errorf("analysis: aggregation %q over empty result", agg)
+	}
+	for _, sample := range samples {
+		if !finite(sample.Value) {
+			return 0, fmt.Errorf("analysis: aggregation received a non-finite sample")
+		}
 	}
 	switch agg {
 	case "any":
@@ -95,26 +103,13 @@ type Template struct {
 	FailureLimit int           // consecutive failing measurements tolerated before failing the run
 }
 
-// Measurement is one sampling of all metrics + the condition verdict.
-type Measurement struct {
-	Values map[string]float64
-	Passed bool
-	Err    error
-}
-
-// Result is the outcome of an analysis run.
-type Result struct {
-	Passed       bool
-	Measurements []Measurement
-	Reason       string
-}
-
 // Analyzer evaluates a Template against a provider.
+var _ verifyv1.Verifier = (*Analyzer)(nil)
+
 type Analyzer struct {
 	provider MetricsProvider
 	tmpl     Template
 	prog     cel.Program
-	sleep    func(time.Duration)
 }
 
 // New compiles the template's CEL condition against its metric names.
@@ -125,12 +120,12 @@ func New(provider MetricsProvider, t Template) (*Analyzer, error) {
 	if len(t.Metrics) == 0 {
 		return nil, fmt.Errorf("analysis: at least one metric is required")
 	}
-	// Fail CLOSED at construction: Run fails the analysis only once the
+	// Fail CLOSED at construction: Verify fails the analysis only once the
 	// consecutive-failure streak EXCEEDS FailureLimit, so a FailureLimit at or
 	// above the measurement count can never trip — a canary that fails every
 	// sample (or whose provider errors every time) would be reported Passed.
 	// Reject that impossible-to-fail configuration outright. Count defaults to 1
-	// in Run, so mirror that default here.
+	// in Verify, so mirror that default here.
 	count := t.Count
 	if count <= 0 {
 		count = 1
@@ -162,66 +157,101 @@ func New(provider MetricsProvider, t Template) (*Analyzer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("analysis: program: %w", err)
 	}
-	return &Analyzer{provider: provider, tmpl: t, prog: prog, sleep: time.Sleep}, nil
+	return &Analyzer{provider: provider, tmpl: t, prog: prog}, nil
 }
 
-// measure samples every metric once and evaluates the condition.
-func (a *Analyzer) measure(ctx context.Context) Measurement {
-	vals := make(map[string]float64, len(a.tmpl.Metrics))
-	for _, m := range a.tmpl.Metrics {
-		v, err := a.queryMetric(ctx, m)
-		if err != nil {
-			return Measurement{Values: vals, Err: fmt.Errorf("metric %q: %w", m.Name, err)}
+// Metadata identifies the metric analysis check.
+func (*Analyzer) Metadata() verifyv1.VerifierMetadata {
+	return verifyv1.VerifierMetadata{Name: "analysis"}
+}
+
+// measure evaluates the condition after collecting one complete, finite sample.
+func (a *Analyzer) measure(ctx context.Context) (verifyv1.Measurement, string) {
+	sample := verifyv1.Measurement{ObservedAt: time.Now(), Values: make(map[string]float64, len(a.tmpl.Metrics))}
+	for _, metric := range a.tmpl.Metrics {
+		if ctx.Err() != nil {
+			break
 		}
-		vals[m.Name] = v
+		value, err := a.queryMetric(ctx, metric)
+		if err != nil || !finite(value) {
+			sample.Verdict = verifyv1.VerdictInconclusive
+			return sample, fmt.Sprintf("metric %q did not yield a finite value; check the provider, query and aggregation", metric.Name)
+		}
+		sample.Values[metric.Name] = value
 	}
-	out, _, err := a.prog.Eval(toAny(vals))
+	if ctx.Err() != nil {
+		return sample, ""
+	}
+	out, _, err := a.prog.Eval(toAny(sample.Values))
 	if err != nil {
-		return Measurement{Values: vals, Err: err}
+		sample.Verdict = verifyv1.VerdictError
+		return sample, "could not evaluate the metric condition"
 	}
-	passed, _ := out.Value().(bool)
-	return Measurement{Values: vals, Passed: passed}
+	sample.Verdict = verifyv1.VerdictFail
+	if passed, _ := out.Value().(bool); passed {
+		sample.Verdict = verifyv1.VerdictPass
+	}
+	return sample, ""
 }
 
-// Run measures Count times (waiting Interval between), failing the run once
-// consecutive failing measurements exceed FailureLimit.
-func (a *Analyzer) Run(ctx context.Context) Result {
-	count := a.tmpl.Count
-	if count <= 0 {
-		count = 1
-	}
-	var res Result
-	consecutiveFail := 0
+// Verify samples the configured window. The failure limit tolerates transient
+// readings. Missing evidence only clears once a healthy reading follows it.
+func (a *Analyzer) Verify(ctx context.Context, _ verifyv1.VerificationRequest) (res verifyv1.VerificationResult, err error) {
+	res.StartedAt = time.Now()
+	defer func() { res.FinishedAt = time.Now() }()
+	count := max(1, a.tmpl.Count)
+	nonPassing := 0
+	missingReason := ""
 	for i := 0; i < count; i++ {
 		if i > 0 && a.tmpl.Interval > 0 {
-			a.sleep(a.tmpl.Interval)
-		}
-		mm := a.measure(ctx)
-		res.Measurements = append(res.Measurements, mm)
-		if mm.Err != nil || !mm.Passed {
-			consecutiveFail++
-			if consecutiveFail > a.tmpl.FailureLimit {
-				res.Passed = false
-				if mm.Err != nil {
-					res.Reason = mm.Err.Error()
-				} else {
-					res.Reason = fmt.Sprintf("condition %q failed %d consecutive times", a.tmpl.Condition, consecutiveFail)
-				}
-				return res
+			timer := time.NewTimer(a.tmpl.Interval)
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
 			}
-			continue
+			timer.Stop()
 		}
-		consecutiveFail = 0
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		sample, reason := a.measure(ctx)
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		res.Measurements = append(res.Measurements, sample)
+		switch sample.Verdict {
+		case verifyv1.VerdictPass:
+			nonPassing = 0
+			missingReason = ""
+			continue
+		case verifyv1.VerdictInconclusive:
+			missingReason = reason
+		case verifyv1.VerdictError:
+			res.Verdict, res.Reason = sample.Verdict, reason
+			return res, nil
+		}
+		nonPassing++
+		if nonPassing > a.tmpl.FailureLimit {
+			if missingReason != "" {
+				res.Verdict, res.Reason = verifyv1.VerdictInconclusive, missingReason
+			} else {
+				res.Verdict = verifyv1.VerdictFail
+				res.Reason = fmt.Sprintf("condition failed %d consecutive times", nonPassing)
+			}
+			return res, nil
+		}
 	}
-	// Errors are missing evidence, not tolerated failures, once nothing came
-	// after them: a run that ends unable to measure (Prometheus down), or
-	// never measured at all, says nothing about the canary.
-	if last := res.Measurements[len(res.Measurements)-1]; last.Err != nil {
-		res.Reason = "the last measurement could not be taken: " + last.Err.Error()
-		return res
+	if missingReason != "" {
+		res.Verdict, res.Reason = verifyv1.VerdictInconclusive, missingReason
+		return res, nil
 	}
-	res.Passed = true
-	return res
+	res.Verdict = verifyv1.VerdictPass
+	res.Reason = fmt.Sprintf("%d measurement(s)", len(res.Measurements))
+	return res, nil
+}
+
+func finite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 // queryMetric resolves one metric to a scalar. With Aggregation set, the

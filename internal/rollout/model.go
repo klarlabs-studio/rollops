@@ -99,12 +99,8 @@ type Rollout struct {
 	// the config package, mirroring the DB-hook capture above.
 	DeliveryTraffic []byte
 	DeliveryFlag    []byte
-	// Metric-analysis descriptor captured at deploy time as opaque JSON
-	// (config.Analysis), so a later manual Verify — and the Promote that follows
-	// it — can run the same metric-analysis gate as the auto path, which still
-	// holds the config. Empty means no analysis was configured. Opaque bytes
-	// keep this model decoupled from the config package, mirroring the
-	// delivery-descriptor capture above.
+	// Analysis holds the captured metric-analysis descriptor (config.Analysis)
+	// as JSON for the post-deploy verification check.
 	Analysis []byte
 	// RollbackBlocked says why auto-rollback must not run for this rollout, or
 	// is empty when it may. Decided before deploying, while the prior state is
@@ -113,11 +109,8 @@ type Rollout struct {
 	// was not what was running — restoring it would replace a working service
 	// with an old one. A blocked rollout that fails is left for a human.
 	RollbackBlocked string
-	// Smoke-test descriptor captured at deploy time as opaque JSON
-	// (config.SmokeTest), so a later manual Verify — and the Promote that follows
-	// it — can run the same smoke gate as the auto path, which still holds the
-	// config. Empty means no smoke test was configured. Mirrors the analysis
-	// capture above.
+	// SmokeTest holds the captured smoke-test descriptor (config.SmokeTest)
+	// as JSON for the post-deploy verification check.
 	SmokeTest []byte
 	// StepperSnap is opaque JSON of an in-flight canary machine (resolved plan,
 	// statekit snapshot, step entered-at). Empty when the rollout is not

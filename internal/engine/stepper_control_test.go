@@ -154,7 +154,7 @@ func TestAbort_WithPriorReappliesPrior(t *testing.T) {
 }
 
 func TestPauseResumeAbort_IllegalPhase(t *testing.T) {
-	fake := &fakeTarget{}
+	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
 	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 	e, _ := newEngine(t, fake, WithClock(func() time.Time { return now }), WithIDGen(incIDs()))
 	ctx := context.Background()
