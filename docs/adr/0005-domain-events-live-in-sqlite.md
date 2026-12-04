@@ -75,10 +75,10 @@ update or a delete. There is no method to call, so there is no call site to
 review. A rewritten event is the one thing a timeline cannot survive, and a
 convention that only holds while everyone remembers it is not a guarantee.
 
-### The event schema lands as migration 0014.
+### The event schema lands as migration 0015.
 
 Migrations are versioned per ADR-0003 (`schema_migrations`, `applyVersioned`),
-and 0012 and 0013 are taken.
+and 0014 stores deployment plans.
 
 ## Consequences
 

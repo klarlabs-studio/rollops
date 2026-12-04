@@ -1525,6 +1525,13 @@ pipeline.run.completed
 plan/apply/verify.
 • Causation IDs **MUST** permit causal timeline reconstruction.
 
+In R5, migration 0015 adds the SQLite event log. Stored-plan creation and
+deployment transitions append events in the same transaction as their state
+writes. The application timeline follows the plan's correlation ID with an
+exclusive sequence cursor. A plan saved before R5 starts its timeline at the
+first recorded deployment transition. Legacy rollout history and operational
+audit remain available through their existing interfaces.
+
 ### 16.5 Projection model
 
 Use projections for:

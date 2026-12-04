@@ -125,6 +125,16 @@ func NewDeploymentID(g Generator) (DeploymentID, error) {
 	return DeploymentID(s), err
 }
 
+// DeploymentIDForPlan maps the existing engine's one rollout per stored plan
+// to the corresponding deployment aggregate ID.
+func DeploymentIDForPlan(id PlanID) (DeploymentID, error) {
+	parsed, err := ParsePlanID(string(id))
+	if err != nil {
+		return "", err
+	}
+	return DeploymentID(prefixDeployment + strings.TrimPrefix(string(parsed), prefixPlan)), nil
+}
+
 func NewPlanID(g Generator) (PlanID, error) {
 	s, err := newID(g, prefixPlan)
 	return PlanID(s), err

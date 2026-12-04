@@ -204,13 +204,9 @@ func (s *Store) SaveRollout(ctx context.Context, r rollout.Rollout) error {
 	if err != nil {
 		return fmt.Errorf("sqlite: marshal db migrate cmd: %w", err)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("sqlite: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	_, err = tx.ExecContext(ctx, `
+	return s.WithinTransaction(ctx, func(ctx context.Context) error {
+		tx := s.conn(ctx)
+		_, err := tx.ExecContext(ctx, `
 		INSERT INTO rollouts (id, target_ref, phase, strategy, manifest, risk_score, initiator_kind, initiator_name, step_index, step_total, step_weight, db_rollback_cmd, db_rollback_timeout, db_migrate_cmd, db_backward_compatible, db_migrate_timeout, db_migrate_when, delivery_traffic, delivery_flag, analysis, smoke_test, stepper_snap, rollback_blocked, note, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -224,26 +220,24 @@ func (s *Store) SaveRollout(ctx context.Context, r rollout.Rollout) error {
 			analysis=excluded.analysis, smoke_test=excluded.smoke_test,
 			stepper_snap=excluded.stepper_snap, rollback_blocked=excluded.rollback_blocked,
 			note=excluded.note, updated_at=excluded.updated_at`,
-		r.ID, r.TargetRef, string(r.Phase), string(r.Strategy), manifest, r.RiskScore,
-		r.Initiator.Kind, r.Initiator.Name, r.StepIndex, r.StepTotal, r.StepWeight,
-		dbCmd, r.DBRollbackTimeout, migCmd, r.DBBackwardCompatible, r.DBMigrateTimeout, r.DBMigrateWhen,
-		string(r.DeliveryTraffic), string(r.DeliveryFlag), string(r.Analysis), string(r.SmokeTest),
-		string(r.StepperSnap), r.RollbackBlocked,
-		r.Note, r.CreatedAt.Format(timeFormat), r.UpdatedAt.Format(timeFormat))
-	if err != nil {
-		return fmt.Errorf("sqlite: save rollout: %w", err)
-	}
-	_, err = tx.ExecContext(ctx, `
+			r.ID, r.TargetRef, string(r.Phase), string(r.Strategy), manifest, r.RiskScore,
+			r.Initiator.Kind, r.Initiator.Name, r.StepIndex, r.StepTotal, r.StepWeight,
+			dbCmd, r.DBRollbackTimeout, migCmd, r.DBBackwardCompatible, r.DBMigrateTimeout, r.DBMigrateWhen,
+			string(r.DeliveryTraffic), string(r.DeliveryFlag), string(r.Analysis), string(r.SmokeTest),
+			string(r.StepperSnap), r.RollbackBlocked,
+			r.Note, r.CreatedAt.Format(timeFormat), r.UpdatedAt.Format(timeFormat))
+		if err != nil {
+			return fmt.Errorf("sqlite: save rollout: %w", err)
+		}
+		_, err = tx.ExecContext(ctx, `
 		INSERT INTO history (rollout_id, target_ref, phase, note, initiator_kind, initiator_name, at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.TargetRef, string(r.Phase), r.Note, r.Initiator.Kind, r.Initiator.Name, r.UpdatedAt.Format(timeFormat))
-	if err != nil {
-		return fmt.Errorf("sqlite: append history: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("sqlite: commit: %w", err)
-	}
-	return nil
+			r.ID, r.TargetRef, string(r.Phase), r.Note, r.Initiator.Kind, r.Initiator.Name, r.UpdatedAt.Format(timeFormat))
+		if err != nil {
+			return fmt.Errorf("sqlite: append history: %w", err)
+		}
+		return nil
+	})
 }
 
 // encodeDBCmd marshals a database rollback argv to a JSON column value; an empty
@@ -293,7 +287,7 @@ func (s *Store) LoadRollout(ctx context.Context, id string) (rollout.Rollout, er
 		stepperSnap                   string
 		created, updated              string
 	)
-	err := s.db.QueryRowContext(ctx, `
+	err := s.conn(ctx).QueryRowContext(ctx, `
 		SELECT id, target_ref, phase, strategy, manifest, risk_score, initiator_kind, initiator_name, step_index, step_total, step_weight, db_rollback_cmd, db_rollback_timeout, db_migrate_cmd, db_backward_compatible, db_migrate_timeout, db_migrate_when, delivery_traffic, delivery_flag, analysis, smoke_test, stepper_snap, rollback_blocked, note, created_at, updated_at
 		FROM rollouts WHERE id = ?`, id).
 		Scan(&r.ID, &r.TargetRef, &phase, &strategy, &manifest, &r.RiskScore, &r.Initiator.Kind, &r.Initiator.Name, &r.StepIndex, &r.StepTotal, &r.StepWeight, &dbCmd, &r.DBRollbackTimeout, &migCmd, &r.DBBackwardCompatible, &r.DBMigrateTimeout, &r.DBMigrateWhen, &deliveryTraffic, &deliveryFlag, &analysis, &smokeTest, &stepperSnap, &r.RollbackBlocked, &r.Note, &created, &updated)

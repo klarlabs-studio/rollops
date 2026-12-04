@@ -28,6 +28,7 @@ import (
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/depgraph"
+	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/featureflags"
 	"go.klarlabs.de/rollops/internal/governance"
@@ -1089,7 +1090,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 			return nil, err
 		}
 	}
-	if err := e.store.SaveRollout(ctx, r); err != nil {
+	if err := e.saveTransition(ctx, r, req.Initiator, event.DeploymentStarted); err != nil {
 		return nil, err
 	}
 	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: ref, Phase: string(r.Phase), Actor: req.Initiator})
@@ -1149,14 +1150,14 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior p
 		}
 		// Auto-rollback forces past the backward-compatibility gate: the deploy
 		// already failed, so recovering to the prior state beats leaving it up.
-		rb, err := e.rollbackWithDatabase(ctx, rolloutID, prior, reason, c.Spec.DatabaseRollbackHook(), true)
+		rb, err := e.rollbackWithDatabase(ctx, rolloutID, prior, reason, c.Spec.DatabaseRollbackHook(), true, r.Initiator)
 		if err != nil {
 			return VerifyOutcome{Rollout: r, Reason: reason}, fmt.Errorf("engine: auto-rollback after %q: %w", reason, err)
 		}
 		e.notifyDeployment(ctx, notify.RolledBack, rb, reason)
 		return VerifyOutcome{Rollout: rb, RolledBack: true, Reason: reason}, nil
 	}
-	promoted, err := e.promoteWithNote(ctx, rolloutID, successNote)
+	promoted, err := e.promoteWithNote(ctx, rolloutID, successNote, r.Initiator)
 	if err != nil {
 		return VerifyOutcome{}, err
 	}
@@ -1655,7 +1656,7 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 			return r, fmt.Errorf("engine: promote: %s; force the promote to override", reason)
 		}
 	}
-	promoted, err := e.promoteWithNote(ctx, rolloutID, note)
+	promoted, err := e.promoteWithNote(ctx, rolloutID, note, by)
 	if err != nil {
 		return promoted, err
 	}
@@ -1708,7 +1709,7 @@ func (e *Engine) FreezeStatus() (active bool, reason string) {
 	return e.guardrails.Freeze.Active()
 }
 
-func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string) (rollout.Rollout, error) {
+func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string, actor rollout.Identity) (rollout.Rollout, error) {
 	r, err := e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
 		return rollout.Rollout{}, err
@@ -1729,14 +1730,14 @@ func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string) (r
 		if err := e.runDatabaseCommand(ctx, mig); err != nil {
 			r.Note = appendNote(note, "database migrate (post-promote): failed: "+err.Error())
 			r.UpdatedAt = e.now()
-			_ = e.store.SaveRollout(ctx, r)
-			return r, fmt.Errorf("database migrate (post-promote): %w", err)
+			saveErr := e.saveTransition(ctx, r, actor, event.DeploymentPromoted)
+			return r, errors.Join(fmt.Errorf("database migrate (post-promote): %w", err), saveErr)
 		}
 		note = appendNote(note, "database migrate (post-promote): succeeded")
 	}
 	r.Note = note
 	r.UpdatedAt = e.now()
-	if err := e.store.SaveRollout(ctx, r); err != nil {
+	if err := e.saveTransition(ctx, r, actor, event.DeploymentPromoted); err != nil {
 		return rollout.Rollout{}, err
 	}
 	return r, nil
@@ -1748,14 +1749,10 @@ func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string) (r
 // was not declared backward-compatible and carries no reverse command (see the
 // gate in rollbackWithDatabase); force overrides that guard.
 func (e *Engine) Rollback(ctx context.Context, rolloutID string, prior pt.Manifest, force bool) (rollout.Rollout, error) {
-	return e.rollbackWithNote(ctx, rolloutID, prior, "", force)
+	return e.rollbackWithDatabase(ctx, rolloutID, prior, "", nil, force, rollout.Identity{Kind: "system", Name: "rollops"})
 }
 
-func (e *Engine) rollbackWithNote(ctx context.Context, rolloutID string, prior pt.Manifest, note string, force bool) (rollout.Rollout, error) {
-	return e.rollbackWithDatabase(ctx, rolloutID, prior, note, nil, force)
-}
-
-func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, prior pt.Manifest, note string, db *config.DatabaseRollback, force bool) (rollout.Rollout, error) {
+func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, prior pt.Manifest, note string, db *config.DatabaseRollback, force bool, actor rollout.Identity) (rollout.Rollout, error) {
 	r, err := e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
 		return rollout.Rollout{}, err
@@ -1768,7 +1765,7 @@ func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, pri
 		return r, ErrTargetBusy
 	}
 	defer release()
-	return e.applyRollback(ctx, &r, prior, note, db, force)
+	return e.applyRollback(ctx, &r, prior, note, db, force, actor)
 }
 
 // applyRollback is the lock-free rollback core: the backward-compatibility gate,
@@ -1781,7 +1778,7 @@ func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, pri
 // This helper never acquires the lock itself, so it can run from a path that
 // already holds it without re-entering acquireTarget and deadlocking on
 // ErrTargetBusy.
-func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt.Manifest, note string, db *config.DatabaseRollback, force bool) (rollout.Rollout, error) {
+func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt.Manifest, note string, db *config.DatabaseRollback, force bool, actor rollout.Identity) (rollout.Rollout, error) {
 	// When no explicit hook was passed (manual or agent rollback), fall back to
 	// the command captured on the rollout at deploy time, so every rollback path —
 	// not only auto — reverses the database.
@@ -1824,14 +1821,14 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 	if db != nil && len(db.Command) > 0 {
 		if err := e.runDatabaseCommand(ctx, db); err != nil {
 			r.Note = appendNote(note, "database rollback: failed: "+err.Error())
-			_ = e.store.SaveRollout(ctx, *r)
-			return *r, fmt.Errorf("database rollback: %w", err)
+			saveErr := e.saveTransition(ctx, *r, actor, event.RollbackFailed)
+			return *r, errors.Join(fmt.Errorf("database rollback: %w", err), saveErr)
 		}
 		r.Note = appendNote(note, "database rollback: succeeded")
 	} else {
 		r.Note = note
 	}
-	if err := e.store.SaveRollout(ctx, *r); err != nil {
+	if err := e.saveTransition(ctx, *r, actor, event.RollbackCompleted); err != nil {
 		return rollout.Rollout{}, err
 	}
 	return *r, nil
@@ -2055,6 +2052,11 @@ func (e *Engine) PriorManifestErr(ctx context.Context, targetRef, excludeChecksu
 // re-applying the prior rollout's manifest — the UI "Rollback" action. force
 // overrides the backward-compatibility gate (see Rollback).
 func (e *Engine) RollbackLast(ctx context.Context, targetRef string, force bool) (rollout.Rollout, error) {
+	return e.RollbackLastBy(ctx, targetRef, force, rollout.Identity{Kind: "system", Name: "rollops"})
+}
+
+// RollbackLastBy rolls back the latest rollout and attributes the transition to actor.
+func (e *Engine) RollbackLastBy(ctx context.Context, targetRef string, force bool, actor rollout.Identity) (rollout.Rollout, error) {
 	rs, err := e.store.ListRollouts(ctx, 0) // newest first
 	if err != nil {
 		return rollout.Rollout{}, err
@@ -2081,7 +2083,7 @@ func (e *Engine) RollbackLast(ctx context.Context, targetRef string, force bool)
 		return rollout.Rollout{}, fmt.Errorf("engine: rollback: the manifest rollops would restore was not live when %s started (%s); "+
 			"force the rollback to apply it anyway", current.ID, current.RollbackBlocked)
 	}
-	return e.Rollback(ctx, current.ID, prior, force)
+	return e.rollbackWithDatabase(ctx, current.ID, prior, "", nil, force, actor)
 }
 
 // List returns the most recent rollouts, newest first.

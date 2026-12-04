@@ -11,10 +11,12 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/project"
@@ -35,6 +37,7 @@ func New() *Store {
 }
 
 type state struct {
+	events       []event.Event
 	projects     map[identity.ProjectID]project.Project
 	environments map[identity.EnvironmentID]environment.Environment
 	artifacts    map[identity.ArtifactID]artifact.Artifact
@@ -57,6 +60,7 @@ func newState() *state {
 func (s *state) clone() *state {
 	return &state{
 		projects:     maps.Clone(s.projects),
+		events:       s.events[:len(s.events):len(s.events)],
 		environments: maps.Clone(s.environments),
 		artifacts:    maps.Clone(s.artifacts),
 		releases:     maps.Clone(s.releases),
@@ -64,25 +68,35 @@ func (s *state) clone() *state {
 	}
 }
 
-type txKey struct{}
+type txKey struct{ store *Store }
 
-func txFrom(ctx context.Context) (*state, bool) {
-	st, ok := ctx.Value(txKey{}).(*state)
-	return st, ok
+type transaction struct {
+	state  *state
+	closed atomic.Bool
+}
+
+func (s *Store) txFrom(ctx context.Context) (*state, bool) {
+	tx, ok := ctx.Value(txKey{s}).(*transaction)
+	if !ok || tx.closed.Load() {
+		return nil, false
+	}
+	return tx.state, true
 }
 
 // WithinTransaction runs fn against a working copy and adopts it only if fn
 // succeeds. Nesting reuses the open transaction rather than opening a nested
 // one, so an inner failure rolls the whole unit back (ADR-0003).
 func (s *Store) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
-	if _, open := txFrom(ctx); open {
+	if _, open := s.txFrom(ctx); open {
 		return fn(ctx)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	working := s.committed.clone()
-	if err := fn(context.WithValue(ctx, txKey{}, working)); err != nil {
+	tx := &transaction{state: working}
+	defer tx.closed.Store(true)
+	if err := fn(context.WithValue(ctx, txKey{s}, tx)); err != nil {
 		return err
 	}
 	s.committed = working
@@ -92,7 +106,7 @@ func (s *Store) WithinTransaction(ctx context.Context, fn func(context.Context) 
 // read runs fn against the state the caller should see: the open transaction's
 // if there is one, the committed state otherwise.
 func (s *Store) read(ctx context.Context, fn func(*state) error) error {
-	if st, open := txFrom(ctx); open {
+	if st, open := s.txFrom(ctx); open {
 		return fn(st)
 	}
 	s.mu.Lock()
@@ -104,7 +118,7 @@ func (s *Store) read(ctx context.Context, fn func(*state) error) error {
 // own unit of work, so a failure leaves the committed state untouched exactly
 // as it would inside one.
 func (s *Store) write(ctx context.Context, fn func(*state) error) error {
-	if st, open := txFrom(ctx); open {
+	if st, open := s.txFrom(ctx); open {
 		return fn(st)
 	}
 	s.mu.Lock()

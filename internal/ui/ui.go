@@ -41,7 +41,7 @@ type Backend interface {
 	Pause(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
 	Resume(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
 	Abort(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
-	RollbackLast(ctx context.Context, targetRef string, force bool) (rollout.Rollout, error)
+	RollbackLastBy(ctx context.Context, targetRef string, force bool, actor rollout.Identity) (rollout.Rollout, error)
 	Freeze(ctx context.Context, on bool, by rollout.Identity, reason string) (bool, string, error)
 	FreezeStatus() (active bool, reason string)
 }
@@ -472,7 +472,7 @@ func (s *Server) apiRollback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	if _, err := s.be.RollbackLast(r.Context(), body.Target, body.Force); err != nil {
+	if _, err := s.be.RollbackLastBy(r.Context(), body.Target, body.Force, id); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

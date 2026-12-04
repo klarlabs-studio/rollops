@@ -3,11 +3,13 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/notify"
 	"go.klarlabs.de/rollops/internal/progressive"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -140,7 +142,7 @@ func (e *Engine) recoverInterrupted(ctx context.Context, r rollout.Rollout, why 
 		r.RollbackBlocked = why + ": what reached the target is unknown, so the recorded prior state is not a verified baseline"
 	}
 	r.UpdatedAt = e.now()
-	if err := e.store.SaveRollout(ctx, r); err != nil {
+	if err := e.saveTransition(ctx, r, r.Initiator, event.DeploymentVerificationStarted); err != nil {
 		return &r, fmt.Errorf("engine: tick: recover interrupted rollout %s: %w", r.ID, err)
 	}
 	e.record(audit.Entry{
@@ -300,7 +302,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 			return nil, err
 		}
 		r.Phase = lc.Phase()
-		if err := e.store.SaveRollout(ctx, *r); err != nil {
+		if err := e.saveTransition(ctx, *r, actor, event.DeploymentVerificationStarted); err != nil {
 			return nil, err
 		}
 		e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: actor, Detail: "deployed (" + plan.Strategy + ")"})
@@ -323,11 +325,14 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 	} else if cfg.Spec.Rollback.Auto {
 		if prior, ok := e.priorManifest(ctx, r.TargetRef, m.Checksum); ok {
 			prior.Root = m.Root
-			rb, rbErr := e.applyRollback(ctx, r, prior, "auto-rollback on deploy failure: "+runErr.Error(), cfg.Spec.DatabaseRollbackHook(), true)
+			rb, rbErr := e.applyRollback(ctx, r, prior, "auto-rollback on deploy failure: "+runErr.Error(), cfg.Spec.DatabaseRollbackHook(), true, actor)
 			if rbErr == nil {
 				e.record(audit.Entry{Action: audit.ActionRollback, RolloutID: rb.ID, TargetRef: r.TargetRef, Phase: string(rb.Phase), Actor: actor, Detail: "auto-rollback: " + runErr.Error()})
 				e.notifyDeployment(ctx, notify.RolledBack, rb, runErr.Error())
 				return &rb, fmt.Errorf("engine: apply: %w (auto-rolled back to prior manifest)", runErr)
+			}
+			if r.Phase == rollout.PhaseRolledBack {
+				return r, errors.Join(fmt.Errorf("engine: apply: %w", runErr), rbErr)
 			}
 		}
 	}
@@ -337,10 +342,10 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 	// The rollout row and its history are the durable record; the audit line
 	// below only reaches the container log, which rotates within hours.
 	r.Note = appendNote(r.Note, "deploy failed: "+runErr.Error())
-	_ = e.store.SaveRollout(ctx, *r)
+	saveErr := e.saveTransition(ctx, *r, actor, event.DeploymentFailed)
 	e.record(audit.Entry{Action: audit.ActionRollback, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: actor, Detail: runErr.Error()})
 	e.notifyDeployment(ctx, notify.Failed, *r, runErr.Error())
-	return r, fmt.Errorf("engine: apply: %w", runErr)
+	return r, errors.Join(fmt.Errorf("engine: apply: %w", runErr), saveErr)
 }
 
 // Pause holds an in-flight canary at its current step. Tick is a no-op until
@@ -435,7 +440,7 @@ func (e *Engine) Abort(ctx context.Context, rolloutID string, by rollout.Identit
 		r.Phase = lc.Phase()
 		r.Note = "aborted by operator; nothing re-applied because " + r.RollbackBlocked
 		r.UpdatedAt = e.now()
-		if err := e.store.SaveRollout(ctx, r); err != nil {
+		if err := e.saveTransition(ctx, r, by, event.DeploymentCancelled); err != nil {
 			return r, err
 		}
 		e.record(audit.Entry{Action: audit.ActionRollback, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: by, Detail: r.Note})
@@ -444,7 +449,7 @@ func (e *Engine) Abort(ctx context.Context, rolloutID string, by rollout.Identit
 	}
 	if prior, ok := e.priorManifest(ctx, r.TargetRef, r.Desired.Checksum); ok {
 		prior.Root = r.Desired.Root
-		rb, rbErr := e.applyRollback(ctx, &r, prior, "aborted by operator", nil, true)
+		rb, rbErr := e.applyRollback(ctx, &r, prior, "aborted by operator", nil, true, by)
 		if rbErr != nil {
 			return rb, rbErr
 		}
@@ -463,7 +468,7 @@ func (e *Engine) Abort(ctx context.Context, rolloutID string, by rollout.Identit
 	r.Phase = lc.Phase()
 	r.Note = "aborted by operator"
 	r.UpdatedAt = e.now()
-	if err := e.store.SaveRollout(ctx, r); err != nil {
+	if err := e.saveTransition(ctx, r, by, event.DeploymentCancelled); err != nil {
 		return r, err
 	}
 	e.record(audit.Entry{Action: audit.ActionRollback, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: by, Detail: "aborted"})
@@ -518,7 +523,12 @@ func (e *Engine) saveControl(ctx context.Context, r *rollout.Rollout, lc *rollou
 	r.Phase = lc.Phase()
 	r.Note = detail
 	r.UpdatedAt = e.now()
-	if err := e.store.SaveRollout(ctx, *r); err != nil {
+	if r.Phase == rollout.PhasePaused {
+		err = e.saveTransition(ctx, *r, by, event.DeploymentPaused)
+	} else {
+		err = e.store.SaveRollout(ctx, *r)
+	}
+	if err != nil {
 		return *r, err
 	}
 	e.record(audit.Entry{Action: action, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: by, Detail: detail})
