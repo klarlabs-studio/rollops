@@ -119,7 +119,16 @@ func (c *Client) Apply(ctx context.Context, req engine.ApplyRequest) (*rollout.R
 	if err != nil {
 		return nil, err
 	}
-	r, err := c.rpc.Apply(c.ctx(ctx), &rollopsv1.ApplyRequest{Config: string(y)})
+	return c.apply(ctx, &rollopsv1.ApplyRequest{Config: string(y)})
+}
+
+// ApplyStoredPlan applies a persisted plan using the daemon's authenticated identity.
+func (c *Client) ApplyStoredPlan(ctx context.Context, id string) (*rollout.Rollout, error) {
+	return c.apply(ctx, &rollopsv1.ApplyRequest{PlanId: id})
+}
+
+func (c *Client) apply(ctx context.Context, req *rollopsv1.ApplyRequest) (*rollout.Rollout, error) {
+	r, err := c.rpc.Apply(c.ctx(ctx), req)
 	if err != nil {
 		return nil, err
 	}

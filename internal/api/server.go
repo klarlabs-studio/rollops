@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -56,6 +57,7 @@ func (t TokenAuth) Identify(token string) (rollout.Identity, bool) {
 
 // Server is the HTTP handler over the engine.
 type Server struct {
+	deploy deploy.DeploymentService
 	eng    *engine.Engine
 	auth   Authenticator
 	policy *security.Policy
@@ -63,7 +65,7 @@ type Server struct {
 
 // New builds the API server.
 func New(eng *engine.Engine, auth Authenticator, policy *security.Policy) *Server {
-	return &Server{eng: eng, auth: auth, policy: policy}
+	return &Server{deploy: deploy.DeploymentService{Engine: eng}, eng: eng, auth: auth, policy: policy}
 }
 
 // Handler returns the routed, authenticated http.Handler.
@@ -143,7 +145,7 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusForbidden, err.Error())
 			return
 		}
-		p, err := s.eng.Plan(r.Context(), d.Config)
+		p, err := s.deploy.Plan(r.Context(), d.Config)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -200,13 +202,9 @@ func (s *Server) handleApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
-	if _, err := s.eng.Plan(r.Context(), c); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	rl, err := s.eng.Apply(r.Context(), engine.ApplyRequest{Config: c, Initiator: id, Planned: true, Risk: engine.RiskFromConfig(c)})
+	rl, err := s.deploy.ApplyConfig(r.Context(), engine.ApplyRequest{Config: c, Initiator: id})
 	if err != nil {
-		if errors.Is(err, engine.ErrTargetBusy) {
+		if errors.Is(err, engine.ErrTargetBusy) || errors.Is(err, engine.ErrPlanChanged) {
 			writeErr(w, http.StatusConflict, err.Error())
 			return
 		}

@@ -15,6 +15,7 @@ import (
 
 	mcpserver "go.klarlabs.de/mcp"
 
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -27,6 +28,7 @@ import (
 // than as one fixed identity shared by every connection. Tool handlers are
 // methods on it.
 type Tools struct {
+	deploy deploy.DeploymentService
 	eng    *engine.Engine
 	policy *security.Policy
 }
@@ -34,7 +36,7 @@ type Tools struct {
 // NewTools binds the engine and policy. Every handler derives its caller from
 // the request context and is fail-closed when none is present.
 func NewTools(eng *engine.Engine, policy *security.Policy) *Tools {
-	return &Tools{eng: eng, policy: policy}
+	return &Tools{deploy: deploy.DeploymentService{Engine: eng}, eng: eng, policy: policy}
 }
 
 // --- tool I/O ---
@@ -126,7 +128,7 @@ func (t *Tools) Plan(ctx context.Context, in PlanInput) (PlanOutput, error) {
 		if err := t.authz(id, security.PermPlan, d.Config); err != nil {
 			return PlanOutput{}, err
 		}
-		p, err := t.eng.Plan(ctx, d.Config)
+		p, err := t.deploy.Plan(ctx, d.Config)
 		if err != nil {
 			return PlanOutput{}, err
 		}
@@ -181,10 +183,7 @@ func (t *Tools) Apply(ctx context.Context, in ApplyInput) (ApplyOutput, error) {
 	if err := t.authz(id, security.PermApply, c); err != nil {
 		return ApplyOutput{}, err
 	}
-	if _, err := t.eng.Plan(ctx, c); err != nil {
-		return ApplyOutput{}, err
-	}
-	r, err := t.eng.Apply(ctx, engine.ApplyRequest{Config: c, Initiator: id, Planned: true, Risk: engine.RiskFromConfig(c)})
+	r, err := t.deploy.ApplyConfig(ctx, engine.ApplyRequest{Config: c, Initiator: id})
 	if err != nil {
 		return ApplyOutput{}, err
 	}

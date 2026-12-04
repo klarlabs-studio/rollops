@@ -28,6 +28,7 @@ import (
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/depgraph"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/featureflags"
 	"go.klarlabs.de/rollops/internal/governance"
 	"go.klarlabs.de/rollops/internal/metricplugin"
@@ -619,6 +620,17 @@ type Plan struct {
 	RiskReason     string
 }
 
+// ObservedDigest is suitable for persisted plans, which never store a
+// provider's raw fingerprint marker.
+func (p Plan) ObservedDigest() string {
+	return observedDigest(p.Current.Value)
+}
+
+func observedDigest(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
 func newPlan(ref string, desired pt.Manifest, current pt.Fingerprint, deepDrift bool) *Plan {
 	changed := current.Value != desired.Checksum || deepDrift
 	action := PlanNoop
@@ -794,6 +806,12 @@ func (e *Engine) riskWeights(ctx context.Context, c *config.Config) (risk.Weight
 	return w, recentFailures, nil
 }
 
+// ErrPlanChanged reports that the desired or observed state changed after planning.
+var ErrPlanChanged = errors.New("engine: rollout plan is stale")
+
+// ErrStoredPlanApproval reports an approval requirement on a persisted plan.
+var ErrStoredPlanApproval = errors.New("engine: stored plan requires plan-bound approval")
+
 // ApplyRequest drives Apply.
 type ApplyRequest struct {
 	Config    *config.Config
@@ -806,6 +824,13 @@ type ApplyRequest struct {
 	// Planned records that a plan/diff was produced first. Agent-driven
 	// rollouts must set this — an agent cannot apply blind.
 	Planned bool
+	// ExpectedPlan binds execution to the desired and observed fingerprints.
+	// When StoredPlanID is set, Current.Value holds ObservedDigest.
+	ExpectedPlan *Plan
+	// StoredPlanID correlates a persisted plan with one legacy rollout record.
+	StoredPlanID identity.PlanID
+	// CheckPlanRevision checks the stored plan under the target lease.
+	CheckPlanRevision func(context.Context) error
 	// NeedsApproval forces the approval gate regardless of the computed risk
 	// (callers may pre-decide; the engine also computes risk when configured).
 	NeedsApproval bool
@@ -894,6 +919,27 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	}
 	defer release()
 
+	rolloutID := string(req.StoredPlanID)
+	if rolloutID != "" {
+		if req.ExpectedPlan == nil || req.CheckPlanRevision == nil {
+			return nil, ErrPlanChanged
+		}
+		prior, err := e.store.LoadRollout(ctx, rolloutID)
+		if err == nil {
+			if prior.TargetRef != ref {
+				return nil, ErrPlanChanged
+			}
+			return &prior, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		if needApproval {
+			e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Actor: req.Initiator, Detail: ErrStoredPlanApproval.Error()})
+			return nil, ErrStoredPlanApproval
+		}
+	}
+
 	if _, found, err := e.InFlight(ctx, ref); err != nil {
 		return nil, err
 	} else if found {
@@ -913,6 +959,25 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	// must be computed before the manifest is applied.
 	if _, err := e.stampReferencedChecksum(ctx, ref, &m); err != nil {
 		return nil, err
+	}
+
+	if expected := req.ExpectedPlan; expected != nil {
+		if expected.TargetRef != ref || expected.Desired.Kind != m.Kind ||
+			expected.Desired.Checksum != m.Checksum {
+			return nil, ErrPlanChanged
+		}
+		// Check under the same target lease that protects the rollout.
+		current, err := e.Observe(ctx, cfg.Spec.Target)
+		if err != nil {
+			return nil, err
+		}
+		actual := current.Value
+		if req.StoredPlanID != "" {
+			actual = observedDigest(actual)
+		}
+		if actual != expected.Current.Value {
+			return nil, ErrPlanChanged
+		}
 	}
 
 	// 3. Resolve secret references in the target spec, then build the target.
@@ -953,9 +1018,12 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		return nil, err
 	}
 
+	if rolloutID == "" {
+		rolloutID = e.newID()
+	}
 	now := e.now()
 	r := rollout.Rollout{
-		ID:        e.newID(),
+		ID:        rolloutID,
 		TargetRef: ref,
 		Phase:     lc.Phase(), // deploying, or awaiting-approval if gated
 		Strategy:  strategyFrom(cfg),
@@ -1015,6 +1083,11 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	// before can no longer be compared.
 	if cfg.Spec.Rollback.Auto {
 		r.RollbackBlocked = e.rollbackBaseline(ctx, ref, m)
+	}
+	if req.CheckPlanRevision != nil {
+		if err := req.CheckPlanRevision(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.store.SaveRollout(ctx, r); err != nil {
 		return nil, err

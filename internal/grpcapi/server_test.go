@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"go.klarlabs.de/rollops/internal/api"
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
@@ -84,6 +85,10 @@ func dialBufWith(t *testing.T, idgen func() string, extra ...grpc.DialOption) ro
 		return time.Unix(int64(tick), 0)
 	}), engine.WithIDGen(idgen))
 
+	return dialServer(t, serverFor(eng, nil), extra...)
+}
+
+func serverFor(eng *engine.Engine, svc *deploy.DeploymentService) *Server {
 	pol := security.NewPolicy()
 	pol.DefineRole(security.Role{Name: "op", Grants: []security.Grant{
 		{Perm: security.PermPlan}, {Perm: security.PermApply}, {Perm: security.PermStatus}, {Perm: security.PermRollback}, {Perm: security.PermPromote}, {Perm: security.PermApprove},
@@ -93,8 +98,17 @@ func dialBufWith(t *testing.T, idgen func() string, extra ...grpc.DialOption) ro
 	pol.Bind("ci:bot", "viewer")
 	auth := api.TokenAuth{"t-felix": {Kind: "human", Name: "felix"}, "t-bot": {Kind: "ci", Name: "bot"}}
 
+	server := New(eng, auth, pol)
+	if svc != nil {
+		server.WithDeployments(*svc)
+	}
+	return server
+}
+
+func dialServer(t *testing.T, server *Server, extra ...grpc.DialOption) rollopsv1.RolloutServiceClient {
+	t.Helper()
 	lis := bufconn.Listen(1 << 20)
-	gs := NewGRPCServer(New(eng, auth, pol))
+	gs := NewGRPCServer(server)
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
 
