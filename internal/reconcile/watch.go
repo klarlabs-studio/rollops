@@ -195,11 +195,12 @@ func (w *Watcher) AddExisting(s RepoSpec, src *git.Source) {
 
 // RepoOutcome is the result of reconciling one watched repo on a tick.
 type RepoOutcome struct {
-	Repo    string
-	Changed bool // git HEAD moved this tick
-	Outcome Outcome
-	Err     error
-	held    bool // the previous failure is still within its retry delay
+	Repo      string
+	Changed   bool // git HEAD moved this tick
+	Outcome   Outcome
+	WaitingOn string // dependency target ref that is not yet promoted
+	Err       error
+	held      bool // the previous failure is still within its retry delay
 }
 
 // Tick pulls and reconciles every watched repo once. Per-repo errors are
@@ -301,6 +302,10 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 		deduped = append(deduped, nc)
 	}
 	configs = deduped
+	order, err := orderByDependsOn(configs)
+	if err != nil {
+		return []RepoOutcome{{Repo: r.spec.Name, Changed: changed, Err: fmt.Errorf("watch: invalid dependsOn graph: %w", err)}}
+	}
 
 	// Orphan check on the COMPLETE, deduped set: what this repo declares now.
 	// Runs before reconciling so a retirement is named on the same tick it is
@@ -381,7 +386,10 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 		}
 		cfgs[i] = cfg
 	}
-	ordered := orderByDependsOn(configs, cfgs)
+	ordered := make([]cfgPair, 0, len(order))
+	for _, i := range order {
+		ordered = append(ordered, cfgPair{nc: configs[i], cfg: cfgs[i]})
+	}
 
 	// Preflight the batch's gating targets before applying any target.
 	//
@@ -455,7 +463,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 			if w.logf != nil {
 				w.logf("reconcile %s/%s: skipping this tick — dependsOn %q is not promoted", r.spec.Name, p.nc.Path, wait)
 			}
-			out = append(out, RepoOutcome{Repo: key, Changed: changed})
+			out = append(out, RepoOutcome{Repo: key, Changed: changed, WaitingOn: wait})
 			continue
 		}
 		if msg, held := w.failures.held(key); held && !w.inFlight(ctx, p.cfg.Spec.Target.Ref) {
@@ -502,48 +510,38 @@ func rootedConfigs(checkout string, ps []cfgPair) []engine.RootedConfig {
 	return out
 }
 
-// orderByDependsOn topological-sorts configs in a repo so a dependency is
-// reconciled before its dependents in the same tick. A cycle keeps file order.
-func orderByDependsOn(ncs []config.NamedConfig, cfgs []*config.Config) []cfgPair {
-	pairs := make([]cfgPair, 0, len(ncs))
-	byRef := make(map[string]cfgPair, len(ncs))
-	nodes := make([]string, 0, len(ncs))
+// orderByDependsOn puts declared dependencies before their dependents and
+// rejects cycles before the watcher can write back or apply anything.
+func orderByDependsOn(configs []config.NamedConfig) ([]int, error) {
+	order := make([]int, 0, len(configs))
+	byRef := make(map[string]int, len(configs))
+	nodes := make([]string, 0, len(configs))
 	var deps []rollout.Dependency
-	for i, nc := range ncs {
-		p := cfgPair{nc: nc, cfg: cfgs[i]}
-		pairs = append(pairs, p)
-		ref := cfgs[i].Spec.Target.Ref
-		byRef[ref] = p
+	for i, nc := range configs {
+		order = append(order, i)
+		ref := nc.Config.Spec.Target.Ref
+		byRef[ref] = i
 		nodes = append(nodes, ref)
-		for _, d := range cfgs[i].Spec.DependsOn {
-			deps = append(deps, rollout.Dependency{From: d, To: ref})
+		for _, dep := range nc.Config.Spec.DependsOn {
+			deps = append(deps, rollout.Dependency{From: dep, To: ref})
 		}
 	}
 	if len(deps) == 0 {
-		return pairs
+		return order, nil
 	}
 	layers, err := depgraph.New(nodes, deps).Layers()
 	if err != nil {
-		return pairs
+		return nil, err
 	}
-	out := make([]cfgPair, 0, len(pairs))
-	seen := make(map[string]bool, len(pairs))
+	order = order[:0]
 	for _, layer := range layers {
 		for _, ref := range layer {
-			p, ok := byRef[ref]
-			if !ok || seen[ref] {
-				continue
+			if i, ok := byRef[ref]; ok {
+				order = append(order, i)
 			}
-			out = append(out, p)
-			seen[ref] = true
 		}
 	}
-	for _, p := range pairs {
-		if !seen[p.cfg.Spec.Target.Ref] {
-			out = append(out, p)
-		}
-	}
-	return out
+	return order, nil
 }
 
 // Run reconciles all repos on each interval tick until ctx is cancelled.

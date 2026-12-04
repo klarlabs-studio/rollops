@@ -58,28 +58,32 @@ func StageRecovery(ctx context.Context, path string) (string, error) {
 	if err := importRecoverySQL(ctx, staged, sqlFile.Name()); err != nil {
 		return "", err
 	}
-	if err := validateRecovery(ctx, staged); err != nil {
-		return "", err
+	if err := validateSnapshot(ctx, staged); err != nil {
+		return "", fmt.Errorf("validate recovery candidate: %w", err)
 	}
-	if err := os.Chmod(staged, 0600); err != nil {
-		return "", err
-	}
-	file, err := os.Open(staged)
-	if err != nil {
-		return "", err
-	}
-	if err := errors.Join(file.Sync(), file.Close()); err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	// Link publishes the completed file atomically and refuses to overwrite a
-	// candidate if another startup finishes recovery first.
-	if err := os.Link(staged, candidate); err != nil {
+	if err := publishSnapshot(ctx, staged, candidate); err != nil {
 		return "", fmt.Errorf("publish recovery candidate: %w", err)
 	}
 	return candidate, nil
+}
+
+func publishSnapshot(ctx context.Context, staged, destination string) error {
+	if err := os.Chmod(staged, 0600); err != nil {
+		return err
+	}
+	file, err := os.Open(staged)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Link publishes the completed file atomically and refuses to overwrite a
+	// destination if another process finishes first.
+	return os.Link(staged, destination)
 }
 
 func recoveryCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
@@ -136,7 +140,7 @@ func (r recoveryReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-func validateRecovery(ctx context.Context, path string) error {
+func validateSnapshot(ctx context.Context, path string) error {
 	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw"}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -146,14 +150,14 @@ func validateRecovery(ctx context.Context, path string) error {
 	// Publish one self-contained file, including anything written to its WAL.
 	var journal string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode=DELETE").Scan(&journal); err != nil || journal != "delete" {
-		return errors.New("recovery candidate could not be finalized as a single database file")
+		return errors.New("snapshot could not be finalized as a single database file")
 	}
 	if err := checkIntegrity(db.QueryRowContext(ctx, "PRAGMA integrity_check(1)"), "integrity_check"); err != nil {
-		return errors.New("recovery candidate failed SQLite integrity check")
+		return errors.New("snapshot failed SQLite integrity check")
 	}
 	var violation string
 	if err := db.QueryRowContext(ctx, "SELECT \"table\" FROM pragma_foreign_key_check LIMIT 1").Scan(&violation); !errors.Is(err, sql.ErrNoRows) {
-		return errors.New("recovery candidate failed SQLite foreign-key check")
+		return errors.New("snapshot failed SQLite foreign-key check")
 	}
 	for _, query := range []string{
 		"SELECT count(*) FROM (SELECT id FROM rollouts LIMIT 1)",
@@ -162,7 +166,7 @@ func validateRecovery(ctx context.Context, path string) error {
 	} {
 		var count int
 		if err := db.QueryRowContext(ctx, query).Scan(&count); err != nil {
-			return errors.New("recovery candidate is missing required Rollops history or state tables")
+			return errors.New("snapshot is missing required Rollops history or state tables")
 		}
 	}
 	return db.Close()

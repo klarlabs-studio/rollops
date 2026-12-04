@@ -9,6 +9,7 @@ package depgraph
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"go.klarlabs.de/rollops/internal/rollout"
 )
@@ -71,7 +72,14 @@ func (g *Graph) Layers() ([][]string, error) {
 			}
 		}
 		if len(layer) == 0 {
-			return nil, fmt.Errorf("depgraph: cycle detected among %d unresolved nodes", remaining)
+			unresolved := make([]string, 0, remaining)
+			for ref, degree := range indeg {
+				if degree > 0 {
+					unresolved = append(unresolved, ref)
+				}
+			}
+			sort.Strings(unresolved)
+			return nil, fmt.Errorf("depgraph: cycle leaves targets unresolved: %s", strings.Join(unresolved, ", "))
 		}
 		sort.Strings(layer) // deterministic order within a layer
 		for _, n := range layer {

@@ -25,7 +25,7 @@ func WithMetrics(sink MetricsSink) WatcherOption {
 }
 
 // recordTick counts one tick's outcomes by result: insync, drift (detected,
-// not corrected), reconciled, or error. A follower's ErrNotLeader is not an
+// not corrected), reconciled, waiting_dependency, or error. A follower's ErrNotLeader is not an
 // outcome and counts as nothing.
 func recordTick(sink MetricsSink, d time.Duration, outcomes []RepoOutcome) {
 	if sink == nil {
@@ -38,6 +38,8 @@ func recordTick(sink MetricsSink, d time.Duration, outcomes []RepoOutcome) {
 			continue
 		case o.Err != nil:
 			sink.CountReconcile("error")
+		case o.WaitingOn != "":
+			sink.CountReconcile("waiting_dependency")
 		case o.Outcome.Reconciled:
 			sink.CountReconcile("reconciled")
 		case o.Outcome.Drift:
