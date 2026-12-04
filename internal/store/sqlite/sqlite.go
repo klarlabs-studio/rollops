@@ -102,9 +102,25 @@ func open(ctx context.Context, path string, verify bool) (*Store, error) {
 			return nil, err
 		}
 	}
-	if _, err := db.Exec(migration0001); err != nil {
+	if err := applyLegacySchema(ctx, db); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("sqlite: migrate: %w", err)
+		return nil, err
+	}
+	if err := baselineLegacySchema(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := applyVersioned(ctx, db, domainMigrations); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+// applyLegacySchema upgrades the rollout tables used by released binaries.
+func applyLegacySchema(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, migration0001); err != nil {
+		return fmt.Errorf("sqlite: migrate: %w", err)
 	}
 	// 0002+ add columns. ALTER TABLE ADD COLUMN is not idempotent in SQLite, so
 	// each statement runs separately and "duplicate column" is ignored.
@@ -120,24 +136,20 @@ func open(ctx context.Context, path string, verify bool) (*Store, error) {
 		{"0008", migration0008},
 		{"0009", migration0009},
 	} {
-		if err := applyAddColumns(db, m.sql); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("sqlite: migrate %s: %w", m.name, err)
+		if err := applyAddColumns(ctx, db, m.sql); err != nil {
+			return fmt.Errorf("sqlite: migrate %s: %w", m.name, err)
 		}
 	}
-	if _, err := db.Exec(migration0010); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("sqlite: migrate 0010: %w", err)
+	if _, err := db.ExecContext(ctx, migration0010); err != nil {
+		return fmt.Errorf("sqlite: migrate 0010: %w", err)
 	}
-	if err := applyAddColumns(db, migration0011); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("sqlite: migrate 0011: %w", err)
+	if err := applyAddColumns(ctx, db, migration0011); err != nil {
+		return fmt.Errorf("sqlite: migrate 0011: %w", err)
 	}
-	if err := applyAddColumns(db, migration0012); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("sqlite: migrate 0012: %w", err)
+	if err := applyAddColumns(ctx, db, migration0012); err != nil {
+		return fmt.Errorf("sqlite: migrate 0012: %w", err)
 	}
-	return &Store{db: db}, nil
+	return nil
 }
 
 func classifyCorruption(err error) error {
@@ -153,7 +165,7 @@ func classifyCorruption(err error) error {
 
 // applyAddColumns runs each statement in an ADD COLUMN migration separately,
 // ignoring "duplicate column" so re-running on an existing database is a no-op.
-func applyAddColumns(db *sql.DB, migration string) error {
+func applyAddColumns(ctx context.Context, db *sql.DB, migration string) error {
 	// Drop comment lines first, so a stray ';' inside a comment can't split a
 	// statement, then execute each ';'-terminated statement on its own.
 	var sb strings.Builder
@@ -168,7 +180,7 @@ func applyAddColumns(db *sql.DB, migration string) error {
 		if stmt == "" {
 			continue
 		}
-		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		if _, err := db.ExecContext(ctx, stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
 		}
 	}

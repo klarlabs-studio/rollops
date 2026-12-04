@@ -1,0 +1,165 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"fmt"
+)
+
+// legacySchemaVersion is the highest migration that predates the version
+// table. The legacy path still applies versions 1 through 12 on open. The
+// version table records their baseline after that path completes (ADR-0003).
+const legacySchemaVersion = 12
+
+// migration is one ordered schema change. Unlike the legacy migrations it runs
+// exactly once, so it need not be idempotent.
+type migration struct {
+	version int
+	name    string
+	sql     string
+}
+
+//go:embed migrations/0013_domain_model.sql
+var migration0013 string
+
+// domainMigrations holds the schema for the domain model, starting above the
+// legacy baseline.
+var domainMigrations = []migration{
+	{version: 13, name: "domain_model", sql: migration0013},
+}
+
+// applyVersioned brings db up to the last migration in ms. Each migration runs
+// in its own transaction with its version record, so both roll back on failure.
+func applyVersioned(ctx context.Context, db *sql.DB, ms []migration) error {
+	if err := validateMigrations(ms); err != nil {
+		return err
+	}
+	if err := ensureMigrationTable(ctx, db); err != nil {
+		return err
+	}
+	applied, err := appliedSet(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, m := range ms {
+		if name, done := applied[m.version]; done {
+			if name != m.name {
+				return fmt.Errorf("sqlite: migration %d recorded under a different name", m.version)
+			}
+			continue
+		}
+		if err := applyOne(ctx, db, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// baselineLegacySchema records versions 1..12 as applied. It is called only
+// after the legacy path has run, so the schema it claims is a fact rather than
+// an inference about what an older build might have shipped.
+func baselineLegacySchema(ctx context.Context, db *sql.DB) error {
+	if err := ensureMigrationTable(ctx, db); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `
+		WITH RECURSIVE legacy(version) AS (
+			SELECT 1
+			UNION ALL SELECT version + 1 FROM legacy WHERE version < ?
+		)
+		INSERT INTO schema_migrations (version, name)
+		SELECT version, printf('legacy-%04d', version) FROM legacy WHERE true
+		ON CONFLICT (version) DO NOTHING`, legacySchemaVersion); err != nil {
+		return fmt.Errorf("sqlite: baseline legacy schema: %w", err)
+	}
+	return nil
+}
+
+func ensureMigrationTable(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version    INTEGER PRIMARY KEY,
+			name       TEXT NOT NULL,
+			applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+		)`); err != nil {
+		return fmt.Errorf("sqlite: create schema_migrations: %w", err)
+	}
+	return nil
+}
+
+func validateMigrations(ms []migration) error {
+	previous := legacySchemaVersion
+	for _, m := range ms {
+		if m.version <= previous {
+			return fmt.Errorf(
+				"sqlite: migration %q has version %d, which is not above %d",
+				m.name, m.version, previous,
+			)
+		}
+		previous = m.version
+	}
+	return nil
+}
+
+func appliedSet(ctx context.Context, db *sql.DB) (map[int]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT version, name FROM schema_migrations`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: read schema_migrations: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	applied := map[int]string{}
+	for rows.Next() {
+		var v int
+		var name string
+		if err := rows.Scan(&v, &name); err != nil {
+			return nil, fmt.Errorf("sqlite: read schema_migrations: %w", err)
+		}
+		applied[v] = name
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: read schema_migrations: %w", err)
+	}
+	return applied, nil
+}
+
+func applyOne(ctx context.Context, db *sql.DB, m migration) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: migrate %d %q: begin: %w", m.version, m.name, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// The first statement takes SQLite's writer lock. A concurrent opener
+	// that saw the same missing version waits here and observes the commit.
+	claim, err := tx.ExecContext(ctx,
+		`INSERT INTO schema_migrations (version, name) VALUES (?, ?)
+		 ON CONFLICT (version) DO NOTHING`,
+		m.version, m.name,
+	)
+	if err != nil {
+		return fmt.Errorf("sqlite: migrate %d %q: record: %w", m.version, m.name, err)
+	}
+	inserted, err := claim.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("sqlite: migrate %d %q: claim: %w", m.version, m.name, err)
+	}
+	if inserted == 0 {
+		var name string
+		if err := tx.QueryRowContext(ctx, `SELECT name FROM schema_migrations WHERE version = ?`, m.version).Scan(&name); err != nil {
+			return fmt.Errorf("sqlite: read migration %d: %w", m.version, err)
+		}
+		if name != m.name {
+			return fmt.Errorf("sqlite: migration %d recorded under a different name", m.version)
+		}
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
+		return fmt.Errorf("sqlite: migrate %d %q: %w", m.version, m.name, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlite: migrate %d %q: commit: %w", m.version, m.name, err)
+	}
+	return nil
+}
