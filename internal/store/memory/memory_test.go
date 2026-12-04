@@ -16,6 +16,7 @@ func TestMemoryStoreSatisfiesThePorts(t *testing.T) {
 			Artifacts:    s.Artifacts(),
 			Releases:     s.Releases(),
 			Plans:        s.Plans(),
+			Events:       s.Events(),
 			Tx:           s,
 		}
 	})

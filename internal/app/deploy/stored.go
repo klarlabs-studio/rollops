@@ -9,6 +9,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/policy"
@@ -29,6 +30,8 @@ var (
 
 // Repositories supplies the persisted inputs for the existing-engine adapter.
 type Repositories interface {
+	port.Transactor
+	Events() port.EventLog
 	Plans() port.PlanRepository
 	Environments() port.EnvironmentRepository
 	Releases() port.ReleaseRepository
@@ -105,7 +108,19 @@ func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, 
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	if err := s.repos.Plans().Create(ctx, p); err != nil {
+	created, err := event.New(s.ids, s.clock, cmd.Actor, event.Event{
+		Type: event.DeploymentPlanCreated, AggregateType: event.AggregatePlan, AggregateID: string(p.ID),
+	})
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if err := s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
+		if err := s.repos.Plans().Create(ctx, p); err != nil {
+			return err
+		}
+		_, err := s.repos.Events().Append(ctx, created)
+		return err
+	}); err != nil {
 		return plan.DeploymentPlan{}, err
 	}
 	return p, nil

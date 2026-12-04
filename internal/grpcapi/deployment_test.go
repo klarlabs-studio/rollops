@@ -3,6 +3,7 @@ package grpcapi
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -13,12 +14,14 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/cli"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/policy"
@@ -99,6 +102,36 @@ func TestStoredDeploymentPlanThroughCLI(t *testing.T) {
 			if !strings.Contains(out.String(), "verifying") {
 				t.Fatalf("apply output = %q, want verifying", &out)
 			}
+			root, err := svc.Timeline(ctx, p.ID, port.Page{Limit: 1})
+			mustDeploy(t, err)
+			if len(root) != 1 || root[0].Type != event.DeploymentPlanCreated || root[0].Principal.ID != principal.ID {
+				t.Fatalf("plan timeline root = %+v", root)
+			}
+			rest, err := svc.Timeline(ctx, p.ID, port.Page{After: root[0].Sequence})
+			mustDeploy(t, err)
+			if len(rest) != 2 || rest[0].Type != event.DeploymentStarted || rest[1].Type != event.DeploymentVerificationStarted {
+				t.Fatalf("deployment timeline = %+v", rest)
+			}
+			if rest[0].AggregateType != event.AggregateDeployment || rest[0].Principal.ID != actor.Name ||
+				rest[0].CorrelationID != root[0].ID || rest[0].CausationID != root[0].ID ||
+				rest[1].CorrelationID != root[0].ID || rest[1].CausationID != rest[0].ID {
+				t.Fatalf("uncorrelated deployment events = %+v", rest)
+			}
+			promoter := rollout.Identity{Kind: "human", Name: "release-operator"}
+			promoted, err := eng.Promote(ctx, string(p.ID), promoter, false)
+			mustDeploy(t, err)
+			final, err := svc.Timeline(ctx, p.ID, port.Page{After: rest[1].Sequence})
+			mustDeploy(t, err)
+			if promoted.Phase != rollout.PhasePromoted || len(final) != 1 || final[0].Type != event.DeploymentPromoted ||
+				final[0].Principal.ID != promoter.Name || final[0].CausationID != rest[1].ID || final[0].CorrelationID != root[0].ID {
+				t.Fatalf("promotion = %s, events = %+v", promoted.Phase, final)
+			}
+			history, err := db.History(ctx, promoted.TargetRef)
+			mustDeploy(t, err)
+			if len(history) == 0 || history[0].Phase != rollout.PhasePromoted {
+				t.Fatalf("legacy history = %+v", history)
+			}
+
 		})
 	}
 }
@@ -178,9 +211,104 @@ func TestStoredDeploymentPlanRefusals(t *testing.T) {
 	}
 }
 
+func TestStoredDeploymentStartsTimelineForPreEventPlan(t *testing.T) {
+	ctx := t.Context()
+	db, _, eng := deploymentEngine(t)
+	svc := deploy.New(eng, db)
+	principal := identity.Principal{ID: "builder", Type: identity.PrincipalService}
+	env, rel, _ := seedDeployment(t, db, principal)
+	template, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
+		EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyRolling,
+		Actor: principal, Lifetime: time.Hour,
+	}, func(context.Context, deploy.PolicyRequest) (policy.Decision, error) {
+		return policy.Decision{Allowed: true, Risk: policy.RiskAssessment{Level: policy.RiskLow}}, nil
+	})
+	mustDeploy(t, err)
+	p, err := plan.New(identity.NewGenerator(), identity.NewSystemClock(), principal, time.Hour, template)
+	mustDeploy(t, err)
+	mustDeploy(t, db.Plans().Create(ctx, p))
+
+	empty, err := svc.Timeline(ctx, p.ID, port.Page{})
+	mustDeploy(t, err)
+	if len(empty) != 0 {
+		t.Fatalf("pre-event plan already has a timeline: %+v", empty)
+	}
+	_, err = svc.ApplyStoredPlan(ctx, p.ID, rollout.Identity{Kind: "ci", Name: principal.ID}, func(config.Target) error { return nil })
+	mustDeploy(t, err)
+	got, err := svc.Timeline(ctx, p.ID, port.Page{})
+	mustDeploy(t, err)
+	if len(got) != 2 || got[0].Type != event.DeploymentStarted || got[0].Principal.Type != identity.PrincipalService ||
+		got[0].CorrelationID != got[0].ID || got[0].CausationID != "" || got[1].CorrelationID != got[0].ID || got[1].CausationID != got[0].ID {
+		t.Fatalf("pre-event plan timeline after apply = %+v", got)
+	}
+}
+
+func TestStoredDeploymentEventFailureRollsBackState(t *testing.T) {
+	for _, kind := range []event.Type{event.DeploymentPlanCreated, event.DeploymentStarted} {
+		t.Run(string(kind), func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "migration.db")
+			db, target, eng := deploymentEngineAt(t, path)
+			maintenance, err := sql.Open("sqlite", path)
+			mustDeploy(t, err)
+			defer func() { _ = maintenance.Close() }()
+			_, err = maintenance.ExecContext(ctx, `CREATE TRIGGER reject_event BEFORE INSERT ON events
+				WHEN new.type = '`+string(kind)+`'
+				BEGIN SELECT RAISE(ABORT, 'event write failed'); END`)
+			mustDeploy(t, err)
+
+			svc := deploy.New(eng, db)
+			principal := identity.Principal{ID: "felix", Type: identity.PrincipalHuman}
+			env, rel, _ := seedDeployment(t, db, principal)
+			p, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
+				EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyRolling,
+				Actor: principal, Lifetime: time.Hour,
+			}, func(context.Context, deploy.PolicyRequest) (policy.Decision, error) {
+				return policy.Decision{Allowed: true, Risk: policy.RiskAssessment{Level: policy.RiskLow}}, nil
+			})
+			if kind == event.DeploymentPlanCreated {
+				if err == nil || !strings.Contains(err.Error(), "event write failed") {
+					t.Fatalf("plan mutation error = %v", err)
+				}
+				var count int
+				mustDeploy(t, maintenance.QueryRowContext(ctx, "SELECT count(*) FROM plans").Scan(&count))
+				entries, err := db.Events().Timeline(ctx, port.Page{})
+				mustDeploy(t, err)
+				if count != 0 || len(entries) != 0 {
+					t.Fatalf("failed plan left %d plans and %d events", count, len(entries))
+				}
+			} else {
+				mustDeploy(t, err)
+				_, err = svc.ApplyStoredPlan(ctx, p.ID, rollout.Identity{Kind: "human", Name: "felix"}, func(config.Target) error { return nil })
+				if err == nil || !strings.Contains(err.Error(), "event write failed") {
+					t.Fatalf("apply mutation error = %v", err)
+				}
+				if _, err := db.LoadRollout(ctx, string(p.ID)); !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("failed apply left a rollout: %v", err)
+				}
+				history, err := db.History(ctx, "checkout/dev/app")
+				mustDeploy(t, err)
+				entries, err := svc.Timeline(ctx, p.ID, port.Page{})
+				mustDeploy(t, err)
+				if len(history) != 0 || len(entries) != 1 || entries[0].Type != event.DeploymentPlanCreated {
+					t.Fatalf("failed apply left %d history rows and %d timeline events", len(history), len(entries))
+				}
+			}
+			if len(target.applied) != 0 {
+				t.Fatal("target applied after durable transition failed")
+			}
+		})
+	}
+}
+
 func deploymentEngine(t *testing.T, opts ...engine.Option) (*sqlite.Store, *recordingDeploymentTarget, *engine.Engine) {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "deploy.db"))
+	return deploymentEngineAt(t, filepath.Join(t.TempDir(), "deploy.db"), opts...)
+}
+
+func deploymentEngineAt(t *testing.T, path string, opts ...engine.Option) (*sqlite.Store, *recordingDeploymentTarget, *engine.Engine) {
+	t.Helper()
+	db, err := sqlite.Open(path)
 	mustDeploy(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	target := &recordingDeploymentTarget{}

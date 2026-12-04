@@ -15,10 +15,10 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-type txKey struct{}
+type txKey struct{ store *Store }
 
-func txFrom(ctx context.Context) (*sql.Tx, bool) {
-	tx, ok := ctx.Value(txKey{}).(*sql.Tx)
+func (s *Store) txFrom(ctx context.Context) (*sql.Tx, bool) {
+	tx, ok := ctx.Value(txKey{s}).(*sql.Tx)
 	return tx, ok
 }
 
@@ -30,7 +30,7 @@ func txFrom(ctx context.Context) (*sql.Tx, bool) {
 // rollback of half a command is not a behaviour any use case has asked for, and
 // simulating it invites the bug it looks like it prevents.
 func (s *Store) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
-	if _, open := txFrom(ctx); open {
+	if _, open := s.txFrom(ctx); open {
 		return fn(ctx)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -39,7 +39,7 @@ func (s *Store) WithinTransaction(ctx context.Context, fn func(context.Context) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
+	if err := fn(context.WithValue(ctx, txKey{s}, tx)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -52,7 +52,7 @@ func (s *Store) WithinTransaction(ctx context.Context, fn func(context.Context) 
 // read may fall back to the pool; a write must not, which is why every write
 // below goes through WithinTransaction rather than calling this directly.
 func (s *Store) conn(ctx context.Context) querier {
-	if tx, open := txFrom(ctx); open {
+	if tx, open := s.txFrom(ctx); open {
 		return tx
 	}
 	return s.db

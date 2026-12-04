@@ -390,7 +390,7 @@ func (t *Tools) Rollback(ctx context.Context, in RollbackInput) (RollbackOutput,
 	if err := t.policy.Authorize(id, security.PermRollback, security.Scope{TargetRef: in.TargetRef}); err != nil {
 		return RollbackOutput{}, err
 	}
-	r, err := t.eng.RollbackLast(ctx, in.TargetRef, in.Force)
+	r, err := t.eng.RollbackLastBy(ctx, in.TargetRef, in.Force, id)
 	if err != nil {
 		return RollbackOutput{}, err
 	}

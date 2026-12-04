@@ -89,7 +89,7 @@ func (b *stubBackend) Resume(_ context.Context, id string, _ rollout.Identity) (
 func (b *stubBackend) Abort(_ context.Context, id string, _ rollout.Identity) (rollout.Rollout, error) {
 	return rollout.Rollout{ID: id}, nil
 }
-func (b *stubBackend) RollbackLast(_ context.Context, ref string, _ bool) (rollout.Rollout, error) {
+func (b *stubBackend) RollbackLastBy(_ context.Context, ref string, _ bool, _ rollout.Identity) (rollout.Rollout, error) {
 	return rollout.Rollout{TargetRef: ref}, nil
 }
 func (b *stubBackend) Freeze(_ context.Context, on bool, _ rollout.Identity, reason string) (bool, string, error) {

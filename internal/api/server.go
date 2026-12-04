@@ -393,7 +393,7 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
-	rl, err := s.eng.RollbackLast(r.Context(), body.Target, body.Force)
+	rl, err := s.eng.RollbackLastBy(r.Context(), body.Target, body.Force, id)
 	if err != nil {
 		writeErr(w, http.StatusPreconditionFailed, err.Error())
 		return

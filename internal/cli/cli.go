@@ -111,6 +111,11 @@ func (o EngineOps) Drive(ctx context.Context, c *config.Config, id string) (roll
 	return r, nil
 }
 
+// RollbackLast restores the previous rollout, attributed to the local actor.
+func (o EngineOps) RollbackLast(ctx context.Context, targetRef string, force bool) (rollout.Rollout, error) {
+	return o.RollbackLastBy(ctx, targetRef, force, o.Actor)
+}
+
 // Promote promotes a rollout, attributed to the local actor. force overrides
 // the post-deploy gates.
 func (o EngineOps) Promote(ctx context.Context, id string, force bool) (rollout.Rollout, error) {
