@@ -1001,6 +1001,18 @@ Target v1 → targetv1adapter → Target v2
 
 Do not force all target implementations to migrate in one release.
 
+The Go SDK is in `pkg/target/v2`. Native targets run `pkg/conformance/v2`
+against a disposable fixture. Existing v1 targets can use `SuiteForV1` to run
+the same checks through `pkg/target/v1adapter`. The adapter serializes replay
+of a key within one binding. After a process restart, it relies on the v1
+provider's convergence behaviour.
+
+Typed plugins can register their target with `plugin.NewTargetV2Server`. The
+plugin manifest declares the capability ceiling, and the typed service
+reports the capabilities available at runtime. The host can bind their
+intersection with `targetv2.NewNarrowedBound` and inspect overclaims through
+`Overclaimed`. R7 connects this binding to the rollout engine.
+
 Deprecation sequence:
 
 1. introduce v2 alongside v1;
