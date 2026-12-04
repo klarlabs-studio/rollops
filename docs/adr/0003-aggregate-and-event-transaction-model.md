@@ -119,14 +119,14 @@ Existing databases are **baselined, not re-migrated** — but the baseline is
 established by running the legacy path first, not by inferring it.
 
 The tempting shortcut is to look at the database, conclude "this has the
-legacy tables, so it is at schema 11", and record that. It is not safe. A
+legacy tables, so it is at schema 12", and record that. It is not safe. A
 database last opened by a build that shipped only nine migrations is at nine,
-and nothing in it says so; baselining it to eleven would skip two migrations
+and nothing in it says so; baselining it to twelve would skip three migrations
 and leave columns missing. The legacy path is idempotent by construction and
-brings any such database up to eleven, so running it first turns schema 11
-from an inference into a fact. Only then are versions 1–11 recorded.
+brings any such database up to twelve, so running it first turns schema 12
+from an inference into a fact. Only then are versions 1–12 recorded.
 
-New migrations start at 12, run once each, in order, in their own
+New migrations start at 13, run once each, in order, in their own
 transaction. Per §36 each carries an up migration, a documented rollback
 strategy, and a test that upgrades from the previous released schema. The
 ad-hoc `applyAddColumns` path is retained solely to serve that baseline and
