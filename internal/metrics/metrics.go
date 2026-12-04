@@ -42,7 +42,7 @@ func New() *Metrics {
 		}, []string{"outcome"}),
 		reconcileTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "rollops_reconcile_total",
-			Help: "Per-repo reconcile results by tick (insync, drift, reconciled, error).",
+			Help: "Per-repo reconcile results by tick (insync, drift, reconciled, waiting_dependency, error).",
 		}, []string{"result"}),
 		oldestInFlight: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "rollops_rollout_inflight_oldest_seconds",

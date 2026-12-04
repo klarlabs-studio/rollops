@@ -43,7 +43,11 @@ spec:
 Each target's reconcile, drift detection, progressive steps, health gates, and
 rollback run independently against its own cluster. Cross-cluster (and
 in-repo) ordering: if B `dependsOn` A, reconcile skips B this tick until A is
-promoted — logged, not fatal to the rest of the repo.
+promoted. The watcher logs the dependency and exports
+`rollops_reconcile_total{result="waiting_dependency"}` for the skipped target.
+A dependency cycle among targets declared in the same repository rejects that
+repository's batch before image writeback or apply. The error lists unresolved
+target refs. Other watched repositories still reconcile.
 
 ## RolloutSet list generator
 

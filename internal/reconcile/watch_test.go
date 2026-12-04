@@ -298,6 +298,11 @@ spec:
 	if out[0].Err != nil {
 		t.Fatalf("skip must not be fatal: %v", out[0].Err)
 	}
+	sink := newFakeSink()
+	recordTick(sink, 0, out)
+	if sink.results["waiting_dependency"] != 1 || sink.results["insync"] != 0 {
+		t.Fatalf("dependency wait metrics = %v", sink.results)
+	}
 	if len(appTgt.applied) != 0 {
 		t.Fatalf("app must not apply while db is not promoted, applied=%d", len(appTgt.applied))
 	}
@@ -309,6 +314,40 @@ spec:
 	}
 	if !found {
 		t.Errorf("skip must be logged, got %v", logs)
+	}
+}
+
+func TestWatcher_RejectsDependencyCycles(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		dependencies map[string]string
+		diagnostic   string
+	}{
+		{name: "self", dependencies: map[string]string{"app": "app"}, diagnostic: "depend on itself"},
+		{name: "mutual", dependencies: map[string]string{"app": "db", "db": "app"}, diagnostic: "cycle"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{"unrelated.yaml": strings.ReplaceAll(repoConfigV1, "/app", "/unrelated")}
+			for target, dependency := range tc.dependencies {
+				files[target+".yaml"] = strings.ReplaceAll(repoConfigV1, "/app", "/"+target) +
+					"  dependsOn: [demo/prod/" + dependency + "]\n"
+			}
+			upstream := makeRepoFiles(t, files)
+			fake := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+			w := newWatcher(t, fake)
+			src, err := git.Clone(t.Context(), "file://"+upstream, "main", filepath.Join(t.TempDir(), "co"), git.Auth{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.AddExisting(RepoSpec{Name: "demo", Ref: config.RepoRef{Path: "."}}, src)
+			out := w.Tick(t.Context())
+			if len(out) != 1 || out[0].Err == nil || !strings.Contains(out[0].Err.Error(), tc.diagnostic) {
+				t.Fatalf("want actionable dependency cycle error, got %+v", out)
+			}
+			if len(fake.applied) != 0 {
+				t.Fatalf("invalid repository batch applied %d targets", len(fake.applied))
+			}
+		})
 	}
 }
 
