@@ -63,11 +63,7 @@ func (e *Engine) Tick(ctx context.Context, rolloutID string, cfg *config.Config)
 		return e.recoverInterrupted(ctx, r, "the rollout was interrupted before it recorded progress")
 	}
 
-	tcfg, err := e.resolveSecrets(ctx, cfg.Spec.Target)
-	if err != nil {
-		return &r, err
-	}
-	tgt, err := e.build(tcfg)
+	tgt, err := e.build(ctx, cfg.Spec.Target)
 	if err != nil {
 		return &r, err
 	}

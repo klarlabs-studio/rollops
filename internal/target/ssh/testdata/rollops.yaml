@@ -1,0 +1,19 @@
+apiVersion: rollops.klarlabs.de/v1
+kind: RolloutConfig
+metadata:
+  name: edge-api
+spec:
+  target:
+    kind: ssh
+    criticality: medium
+    ref: edge/prod/api
+    spec:
+      host: edge.example.invalid
+      user: deploy
+      port: "2222"
+      privateKeyPath: secret:edge-key-path
+      deployPath: "/srv/edge/api"
+      stampPath: "/srv/edge/deployed"
+      healthCmd: "systemctl is-active edge-api"
+  strategy:
+    type: rolling

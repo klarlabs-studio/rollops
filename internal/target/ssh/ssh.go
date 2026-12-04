@@ -12,9 +12,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"go.klarlabs.de/rollops/internal/config"
 	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // Transport executes commands and moves files on a host. Implementations:
@@ -70,16 +72,26 @@ func newWith(tr Transport, s spec) *Target {
 // Apply writes the payload and stamps the checksum. Idempotent: if the host
 // already carries the desired checksum, it is a no-op.
 func (t *Target) Apply(ctx context.Context, m pt.Manifest) (pt.Result, error) {
-	if cur, _ := t.readStamp(ctx); cur == m.Checksum && m.Checksum != "" {
+	cur, err := t.Observe(ctx)
+	if err != nil {
+		return pt.Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return pt.Result{}, err
+	}
+	if cur.Value == m.Checksum && m.Checksum != "" {
 		return pt.Result{Changed: false, Detail: "already at desired checksum"}, nil
 	}
 	if err := t.tr.WriteFile(ctx, t.deployPath, m.Spec); err != nil {
-		return pt.Result{}, fmt.Errorf("ssh: write payload: %w", err)
+		return pt.Result{}, targetv2.Failf(targetv2.KindOf(err), "apply", err, "SSH payload write failed")
+	}
+	if err := ctx.Err(); err != nil {
+		return pt.Result{}, err
 	}
 	if err := t.tr.WriteFile(ctx, t.stampPath, []byte(m.Checksum)); err != nil {
-		return pt.Result{}, fmt.Errorf("ssh: write stamp: %w", err)
+		return pt.Result{}, targetv2.Failf(targetv2.KindOf(err), "apply", err, "SSH checksum stamp write failed")
 	}
-	return pt.Result{Changed: true, Detail: "deployed " + t.deployPath}, nil
+	return pt.Result{Changed: true, Detail: "deployed SSH payload"}, nil
 }
 
 // Observe returns the stamped checksum as the fingerprint (empty if never
@@ -87,7 +99,7 @@ func (t *Target) Apply(ctx context.Context, m pt.Manifest) (pt.Result, error) {
 func (t *Target) Observe(ctx context.Context) (pt.Fingerprint, error) {
 	cur, err := t.readStamp(ctx)
 	if err != nil && !errors.Is(err, ErrNotFound) {
-		return pt.Fingerprint{}, fmt.Errorf("ssh: observe: %w", err)
+		return pt.Fingerprint{}, targetv2.Failf(targetv2.KindOf(err), "observe", err, "SSH checksum stamp could not be read")
 	}
 	return pt.Fingerprint{Value: cur}, nil
 }
@@ -95,20 +107,32 @@ func (t *Target) Observe(ctx context.Context) (pt.Fingerprint, error) {
 // Health runs the configured command (exit 0 == healthy). With no command, a
 // reachable transport is reported healthy.
 func (t *Target) Health(ctx context.Context) (pt.HealthStatus, error) {
-	if t.healthCmd == "" {
-		if _, _, err := t.tr.Run(ctx, "true"); err != nil {
-			return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "host unreachable"}, nil
-		}
-		return pt.HealthStatus{State: pt.HealthHealthy}, nil
+	cmd := t.healthCmd
+	if cmd == "" {
+		cmd = "true"
 	}
-	code, out, err := t.tr.Run(ctx, t.healthCmd)
+	code, _, err := t.tr.Run(ctx, cmd)
+	if ctx.Err() != nil {
+		return pt.HealthStatus{}, ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return pt.HealthStatus{}, err
+	}
 	if err != nil {
-		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: err.Error()}, nil
+		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "host health check unavailable"}, nil
 	}
 	if code != 0 {
-		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: fmt.Sprintf("health command exit %d: %s", code, out)}, nil
+		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: fmt.Sprintf("health command exit %d", code)}, nil
 	}
 	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+}
+
+// Close releases the connection owned by this binding.
+func (t *Target) Close() error {
+	if conn, ok := t.tr.(io.Closer); ok {
+		return conn.Close()
+	}
+	return nil
 }
 
 func (t *Target) readStamp(ctx context.Context) (string, error) {

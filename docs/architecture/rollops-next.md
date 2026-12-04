@@ -1012,6 +1012,10 @@ plugin manifest declares the capability ceiling, and the typed service
 reports the capabilities available at runtime. The rollout engine uses the
 resolved binding for built-in targets and plugins. Kubernetes implements the
 v2 contract directly. SSH, FTP, and v1 plugins enter through the adapter.
+SSH and FTP retain their v1 payload and checksum marker paths. Existing stamps
+remain valid across bindings. New bindings use the stamp to confirm convergence
+after a restart. Connection credentials are resolved when the target is opened,
+and saved desired state keeps the original secret references.
 
 Routine rollout planning reads the fingerprint without waiting for readiness.
 Readiness gates observe health independently and preserve probe failures as

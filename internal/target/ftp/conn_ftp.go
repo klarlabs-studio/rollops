@@ -8,15 +8,21 @@ import (
 	"io"
 	"net"
 	"net/textproto"
+	"sync"
 	"time"
 
 	goftp "github.com/jlaffaye/ftp"
+
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // ftpConn is the real FTP implementation of Conn. Credentials are supplied at
 // execution time (SecretProvider); Rollops never stores them locally.
 type ftpConn struct {
-	c *goftp.ServerConn
+	c       *goftp.ServerConn
+	control net.Conn
+	mu      sync.Mutex
+	opCtx   context.Context // accessed by the data dialer during a locked operation
 }
 
 func dialFTP(s spec) (Conn, error) {
@@ -26,31 +32,96 @@ func dialFTP(s spec) (Conn, error) {
 		port = "21"
 	}
 	addr := net.JoinHostPort(host, port)
-	c, err := goftp.Dial(addr, goftp.DialWithTimeout(15*time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var dialer net.Dialer
+	control, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("ftp: dial %s: %w", addr, err)
+		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "FTP endpoint could not be reached")
+	}
+	f := &ftpConn{control: control}
+	stop := context.AfterFunc(ctx, func() { _ = f.Close() })
+	defer stop()
+
+	first := true
+	c, err := goftp.Dial(addr, goftp.DialWithDialFunc(func(network, address string) (net.Conn, error) {
+		if first {
+			first = false
+			return control, nil
+		}
+		return f.dialData(network, address)
+	}))
+	if err != nil {
+		_ = f.Close()
+		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "FTP connection could not be initialized")
 	}
 	user := s.str("user")
 	if user == "" {
 		user = "anonymous"
 	}
 	if err := c.Login(user, s.str("password")); err != nil {
-		return nil, fmt.Errorf("ftp: login: %w", err)
+		_ = f.Close()
+		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "FTP login failed")
 	}
-	return &ftpConn{c: c}, nil
+	f.c = c
+	return f, nil
 }
 
-func (f *ftpConn) Store(_ context.Context, path string, content []byte) error {
-	return f.c.Stor(path, bytes.NewReader(content))
-}
+func (f *ftpConn) Close() error { return f.control.Close() }
 
-func (f *ftpConn) Retrieve(_ context.Context, path string) ([]byte, error) {
-	r, err := f.c.Retr(path)
+func (f *ftpConn) dialData(network, address string) (net.Conn, error) {
+	ctx := f.opCtx
+	dialer := net.Dialer{Timeout: 15 * time.Second}
+	conn, err := dialer.DialContext(ctx, network, address)
 	if err != nil {
-		return nil, retrieveError(err)
+		return nil, err
 	}
-	defer func() { _ = r.Close() }()
-	return io.ReadAll(r)
+	return &ftpDataConn{Conn: conn, stop: context.AfterFunc(ctx, func() { _ = conn.Close() })}, nil
+}
+
+type ftpDataConn struct {
+	net.Conn
+	stop func() bool
+}
+
+func (c *ftpDataConn) Close() error {
+	c.stop()
+	return c.Conn.Close()
+}
+
+func (f *ftpConn) operate(ctx context.Context, call func() error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.opCtx = ctx
+	defer func() { f.opCtx = nil }()
+	// Cancellation invalidates the control session since a reply may still be pending.
+	stop := context.AfterFunc(ctx, func() { _ = f.Close() })
+	defer stop()
+	err := call()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+func (f *ftpConn) Store(ctx context.Context, path string, content []byte) error {
+	return f.operate(ctx, func() error { return f.c.Stor(path, bytes.NewReader(content)) })
+}
+
+func (f *ftpConn) Retrieve(ctx context.Context, path string) (contents []byte, err error) {
+	err = f.operate(ctx, func() error {
+		r, err := f.c.Retr(path)
+		if err != nil {
+			return retrieveError(err)
+		}
+		contents, err = io.ReadAll(r)
+		return errors.Join(err, r.Close())
+	})
+	return contents, err
 }
 
 // retrieveError maps a RETR failure: reply 550 (file unavailable) means the
@@ -64,6 +135,6 @@ func retrieveError(err error) error {
 	return fmt.Errorf("ftp: retrieve: %w", err)
 }
 
-func (f *ftpConn) Ping(_ context.Context) error {
-	return f.c.NoOp()
+func (f *ftpConn) Ping(ctx context.Context) error {
+	return f.operate(ctx, f.c.NoOp)
 }

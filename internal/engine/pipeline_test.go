@@ -312,3 +312,33 @@ func TestPipeline_PolicyFloorForcesApproval(t *testing.T) {
 		t.Error("floored rollout must not deploy")
 	}
 }
+
+func TestPipeline_ResolvesCredentialsWhenReadingAndRebuildingTargets(t *testing.T) {
+	const credential = "test-only-resolved-credential"
+	t.Setenv("ACME_PROD_API_TOKEN", credential)
+	e, capture, auditLog := wiredEngine(t, WithSecrets(secrets.EnvProvider{}))
+	cfg := loadPipe(t)
+	ctx := t.Context()
+	if _, err := e.Plan(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if capture.spec["token"] != credential {
+		t.Fatal("plan target did not receive the resolved credential")
+	}
+	result, err := e.Apply(ctx, ApplyRequest{Config: cfg, NeedsApproval: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(result.Desired.Spec), credential) || !bytes.Contains(result.Desired.Spec, []byte("secret:acme/prod/api.token")) {
+		t.Fatal("saved desired state must contain the reference only")
+	}
+	if _, err := e.Approve(ctx, result.ID, rollout.Identity{Kind: "human", Name: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	if capture.spec["token"] != credential {
+		t.Fatal("target rebuilt after approval did not receive the resolved credential")
+	}
+	if strings.Contains(auditLog.String(), credential) {
+		t.Fatal("audit trail contains the resolved credential")
+	}
+}

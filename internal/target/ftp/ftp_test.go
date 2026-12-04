@@ -9,8 +9,11 @@ import (
 )
 
 type fakeConn struct {
-	files map[string][]byte
-	down  bool
+	closed    bool
+	files     map[string][]byte
+	down      bool
+	healthErr error
+	readErr   error
 }
 
 func newFakeConn() *fakeConn { return &fakeConn{files: map[string][]byte{}} }
@@ -22,6 +25,9 @@ func (f *fakeConn) Store(_ context.Context, path string, content []byte) error {
 	return nil
 }
 func (f *fakeConn) Retrieve(_ context.Context, path string) ([]byte, error) {
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
 	b, ok := f.files[path]
 	if !ok {
 		return nil, ErrNotFound
@@ -29,11 +35,16 @@ func (f *fakeConn) Retrieve(_ context.Context, path string) ([]byte, error) {
 	return b, nil
 }
 func (f *fakeConn) Ping(context.Context) error {
+	if f.healthErr != nil {
+		return f.healthErr
+	}
 	if f.down {
 		return ErrNotFound
 	}
 	return nil
 }
+
+func (f *fakeConn) Close() error { f.closed = true; return nil }
 
 var sample = pt.Manifest{Kind: "ftp", Spec: []byte("<html>v2</html>"), Checksum: "sum-ftp-v2"}
 

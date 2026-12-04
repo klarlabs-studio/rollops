@@ -262,7 +262,7 @@ func TestReportOrphan_ReapsWhenOptedIn(t *testing.T) {
 	w.lastSeen["demo/app.yaml"] = cfg
 	w.orphans.seen["demo"] = map[string]bool{"demo/app.yaml": true}
 
-	w.reportOrphan(verdict{Repo: "demo", Key: "demo/app.yaml", Ticks: 10})
+	w.reportOrphan(t.Context(), verdict{Repo: "demo", Key: "demo/app.yaml", Ticks: 10})
 
 	if reaper.calls != 1 {
 		t.Fatalf("ReapTarget calls = %d, want 1", reaper.calls)
@@ -299,7 +299,7 @@ func TestReportOrphan_DoesNotReapWithoutOptIn(t *testing.T) {
 	w.lastSeen["demo/app.yaml"] = cfg
 	w.orphans.seen["demo"] = map[string]bool{"demo/app.yaml": true}
 
-	w.reportOrphan(verdict{Repo: "demo", Key: "demo/app.yaml", Ticks: 10})
+	w.reportOrphan(t.Context(), verdict{Repo: "demo", Key: "demo/app.yaml", Ticks: 10})
 	if reaper.calls != 0 {
 		t.Fatalf("ReapTarget calls = %d, want 0 when reapOnDelete unset", reaper.calls)
 	}

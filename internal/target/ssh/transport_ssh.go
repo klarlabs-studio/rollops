@@ -3,13 +3,17 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // sshTransport is the real SSH implementation of Transport. File moves use the
@@ -45,7 +49,7 @@ func dialSSH(s spec) (Transport, error) {
 	addr := net.JoinHostPort(host, port)
 	client, err := ssh.Dial("tcp", addr, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("ssh: dial %s: %w", addr, err)
+		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "SSH connection failed; check the endpoint, authentication and spec.hostKey")
 	}
 	return &sshTransport{client: client}, nil
 }
@@ -57,11 +61,11 @@ func authMethods(s spec) ([]ssh.AuthMethod, error) {
 	}
 	pem, err := os.ReadFile(keyPath)
 	if err != nil {
-		return nil, fmt.Errorf("ssh: read key: %w", err)
+		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "SSH private key could not be read")
 	}
 	signer, err := ssh.ParsePrivateKey(pem)
 	if err != nil {
-		return nil, fmt.Errorf("ssh: parse key: %w", err)
+		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "SSH private key could not be parsed")
 	}
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 }
@@ -93,47 +97,45 @@ func hostKeyCallback(s spec) ssh.HostKeyCallback {
 	}
 }
 
-func (t *sshTransport) Run(ctx context.Context, cmd string) (int, string, error) {
-	sess, err := t.client.NewSession()
-	if err != nil {
-		return -1, "", err
-	}
-	defer func() { _ = sess.Close() }()
+func (t *sshTransport) Close() error { return t.client.Close() }
 
-	// Separate buffers: x/crypto/ssh copies stdout and stderr in concurrent
-	// goroutines, so sharing one bytes.Buffer is a data race that corrupts or
-	// empties the captured output.
-	var stdout, stderr bytes.Buffer
-	sess.Stdout = &stdout
-	sess.Stderr = &stderr
-	done := make(chan error, 1)
-	go func() { done <- sess.Run(cmd) }()
-	select {
-	case <-ctx.Done():
-		_ = sess.Signal(ssh.SIGKILL)
-		return -1, stdout.String(), ctx.Err()
-	case err := <-done:
-		if err == nil {
-			return 0, stdout.String(), nil
-		}
-		if ee, ok := err.(*ssh.ExitError); ok {
-			return ee.ExitStatus(), stdout.String(), nil
-		}
-		return -1, stdout.String() + stderr.String(), err
+func (t *sshTransport) Run(ctx context.Context, cmd string) (int, string, error) {
+	var stdout bytes.Buffer
+	err := t.runSession(ctx, cmd, nil, &stdout)
+	if err == nil {
+		return 0, stdout.String(), nil
 	}
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitStatus(), stdout.String(), nil
+	}
+	return -1, "", err
 }
 
 func (t *sshTransport) WriteFile(ctx context.Context, path string, content []byte) error {
-	sess, err := t.client.NewSession()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = sess.Close() }()
-	sess.Stdin = bytes.NewReader(content)
-	if err := sess.Run("cat > " + shellQuote(path)); err != nil {
-		return fmt.Errorf("ssh: write %s: %w", path, err)
+	if err := t.runSession(ctx, "cat > "+shellQuote(path), bytes.NewReader(content), io.Discard); err != nil {
+		return fmt.Errorf("ssh: write payload: %w", err)
 	}
 	return nil
+}
+
+func (t *sshTransport) runSession(ctx context.Context, cmd string, stdin io.Reader, stdout io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Closing this binding's connection also interrupts a blocked session open.
+	stop := context.AfterFunc(ctx, func() { _ = t.Close() })
+	defer stop()
+	sess, err := t.client.NewSession()
+	if err == nil {
+		defer func() { _ = sess.Close() }()
+		sess.Stdin, sess.Stdout = stdin, stdout
+		err = sess.Run(cmd)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 func (t *sshTransport) ReadFile(ctx context.Context, path string) ([]byte, error) {

@@ -11,16 +11,25 @@ import (
 
 // fakeTransport is an in-memory host: a file map plus a command runner.
 type fakeTransport struct {
-	mu    sync.Mutex
-	files map[string][]byte
-	fail  bool // make Run/commands fail
+	closed       bool
+	mu           sync.Mutex
+	files        map[string][]byte
+	fail         bool // make Run/commands fail
+	healthOutput string
+	healthErr    error
+	readErr      error
+	command      string
 }
 
 func newFakeTransport() *fakeTransport { return &fakeTransport{files: map[string][]byte{}} }
 
-func (f *fakeTransport) Run(_ context.Context, _ string) (int, string, error) {
+func (f *fakeTransport) Run(_ context.Context, cmd string) (int, string, error) {
+	f.command = cmd
+	if f.healthErr != nil {
+		return -1, "", f.healthErr
+	}
 	if f.fail {
-		return 1, "boom", nil
+		return 1, f.healthOutput, nil
 	}
 	return 0, "", nil
 }
@@ -35,12 +44,17 @@ func (f *fakeTransport) WriteFile(_ context.Context, path string, content []byte
 func (f *fakeTransport) ReadFile(_ context.Context, path string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
 	b, ok := f.files[path]
 	if !ok {
 		return nil, ErrNotFound
 	}
 	return b, nil
 }
+
+func (f *fakeTransport) Close() error { f.closed = true; return nil }
 
 var sample = pt.Manifest{Kind: "ssh", Spec: []byte(`{"app":"api","ver":3}`), Checksum: "sum-ssh-v3"}
 
