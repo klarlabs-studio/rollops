@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/release"
 )
@@ -112,4 +113,19 @@ type ReleaseRepository interface {
 	// is recomputed from the stored release rather than trusted, so a row whose
 	// recorded fingerprint disagrees with its content is not returned.
 	FindByFingerprint(ctx context.Context, p identity.ProjectID, f string) ([]release.Release, error)
+}
+
+// PlanRepository persists deployment plans.
+//
+// There is no Update. A plan is what was reviewed and approved, and the whole
+// point of hashing it is that the stored copy cannot change; a method that
+// wrote over one would be the tamper path the hash exists to detect.
+type PlanRepository interface {
+	// Create stores a redacted plan after checking its hash and references.
+	Create(ctx context.Context, p plan.DeploymentPlan) error
+
+	// Get returns the stored plan. It does not verify the hash — that is the
+	// caller's decision, because a plan is also fetched to be explained, and
+	// refusing to show a tampered plan would hide the evidence.
+	Get(ctx context.Context, id identity.PlanID) (plan.DeploymentPlan, error)
 }

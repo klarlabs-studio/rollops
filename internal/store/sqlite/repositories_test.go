@@ -19,6 +19,7 @@ func TestSQLiteStoreSatisfiesThePorts(t *testing.T) {
 			Environments: s.Environments(),
 			Artifacts:    s.Artifacts(),
 			Releases:     s.Releases(),
+			Plans:        s.Plans(),
 			Tx:           s,
 		}
 	})

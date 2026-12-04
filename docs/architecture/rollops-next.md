@@ -525,6 +525,17 @@ Apply **MUST** validate:
 If state changed, return a typed `PlanStale` error. Never silently
 re-plan during apply.
 
+The R3 record binds the planned release and environment revision to the
+rollout strategy, ordered operations and dependencies, structured diffs,
+policy decision, rollback, attribution, and deadline. Plan construction
+removes sensitive diff values and redacts principal claims before hashing.
+SQLite stores the resulting record in the create-only `plans` repository
+introduced by migration 0014. The in-memory repository follows the same contract.
+
+The applicability check returns distinct errors for hash mismatch, expiry,
+and a changed environment revision. Deployment admission must also evaluate
+authorization and approval requirements before the existing engine acts.
+
 ### 4.10 Principal
 
 Every operation **MUST** have an attributable principal.

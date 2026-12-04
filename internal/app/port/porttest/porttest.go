@@ -16,9 +16,12 @@ import (
 
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
+	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/provenance"
 	"go.klarlabs.de/rollops/internal/domain/release"
@@ -32,6 +35,7 @@ type Repositories struct {
 	Environments port.EnvironmentRepository
 	Artifacts    port.ArtifactRepository
 	Releases     port.ReleaseRepository
+	Plans        port.PlanRepository
 	Tx           port.Transactor
 }
 
@@ -46,6 +50,7 @@ func Run(t *testing.T, newRepos Factory) {
 		"environments": runEnvironments,
 		"artifacts":    runArtifacts,
 		"releases":     runReleases,
+		"plans":        runPlans,
 		"transactions": runTransactions,
 	}
 	for name, run := range suites {
@@ -942,6 +947,402 @@ func runTransactions(t *testing.T, newRepos Factory) {
 		// The inner failure rolls the whole unit back rather than a savepoint:
 		// a nested call is not a partial rollback point (ADR-0003).
 		if _, err := r.Projects.Get(ctx, p.ID); !errors.Is(err, port.ErrNotFound) {
+			t.Errorf("Get = %v, want ErrNotFound", err)
+		}
+	})
+}
+
+func (f *fixture) plan(t *testing.T, e environment.Environment, prev, next release.Release) plan.DeploymentPlan {
+	t.Helper()
+	return f.planWith(t, e, prev, next, deployment.StrategyCanary)
+}
+
+// planWith is plan with the rollout named, for the cases that have to vary it.
+func (f *fixture) planWith(
+	t *testing.T,
+	e environment.Environment,
+	prev, next release.Release,
+	strategy deployment.Strategy,
+) plan.DeploymentPlan {
+	t.Helper()
+	p, err := plan.New(f.gen, f.clock, identity.Principal{
+		ID: "u1", Type: identity.PrincipalHuman, DisplayName: "Ada",
+		Claims: map[string]string{"team": "platform", "token": "fixture-value"},
+	}, time.Hour, plan.DeploymentPlan{
+		ProjectID:     e.ProjectID,
+		EnvironmentID: e.ID,
+		ReleaseID:     next.ID,
+		BaseRevision:  e.Revision,
+		Strategy:      strategy,
+		Operations: []plan.PlannedOperation{
+			{
+				ID: "op_1", Target: "primary", Kind: plan.OperationApply,
+				Summary: "roll out the api",
+				Diff: plan.Diff{Changes: []plan.Change{
+					{Path: "spec.containers[0].image", From: "app:1", To: "app:2"},
+					{Path: "spec.env.DATABASE_URL", From: "old", To: "new", Sensitive: true},
+				}},
+				Reversible: true,
+			},
+			{
+				ID: "op_2", Target: "secondary", Kind: plan.OperationApply,
+				Summary:      "roll out the worker",
+				Dependencies: []plan.OperationID{"op_1"},
+			},
+		},
+		Policy: policy.Decision{
+			Allowed:      true,
+			Requirements: []policy.Requirement{{Type: policy.RequireApproval, Role: "release-manager", Count: 2}},
+			Reasons:      []policy.Reason{{Code: "production_gate", Message: "Production requires approval"}},
+			Risk: policy.RiskAssessment{
+				Level: policy.RiskMedium, Score: 0.48,
+				Factors: []policy.RiskFactor{{Code: "production_environment", Message: "Targets production"}},
+			},
+		},
+		Rollback: plan.RollbackPlan{
+			FromRelease: next.ID,
+			ToRelease:   prev.ID,
+			Operations: []plan.PlannedOperation{
+				{
+					ID: "op_1", Target: "primary", Kind: plan.OperationRollback,
+					Summary:    "restore the api",
+					Reversible: true,
+				},
+			},
+			Automatic: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("build plan: %v", err)
+	}
+	return p
+}
+
+// world is everything a plan or a deployment needs to exist against: the
+// project, the environment it acts on, and the release it moves away from as
+// well as the one it moves to.
+type world struct {
+	f    *fixture
+	r    Repositories
+	proj project.Project
+	env  environment.Environment
+	arts []artifact.Artifact
+	prev release.Release
+	next release.Release
+}
+
+func seedWorld(t *testing.T, newRepos Factory) world {
+	t.Helper()
+	ctx := context.Background()
+	f, r := newFixture(), newRepos(t)
+
+	p := f.project(t, "checkout")
+	if _, err := r.Projects.Create(ctx, p); err != nil {
+		t.Fatalf("Create project: %v", err)
+	}
+	e := f.environment(t, p.ID, "production")
+	var err error
+	e.Revision, err = r.Environments.Create(ctx, e)
+	if err != nil {
+		t.Fatalf("Create environment: %v", err)
+	}
+
+	as := []artifact.Artifact{f.artifact(t, p.ID, "app-v1"), f.artifact(t, p.ID, "migration-v1")}
+	for _, a := range as {
+		if err := r.Artifacts.Create(ctx, a); err != nil {
+			t.Fatalf("Create artifact: %v", err)
+		}
+	}
+	prev, next := f.release(t, p.ID, "1.0.0", as), f.release(t, p.ID, "2.0.0", as)
+	for _, rel := range []release.Release{prev, next} {
+		if err := r.Releases.Create(ctx, rel); err != nil {
+			t.Fatalf("Create release %s: %v", rel.Version, err)
+		}
+	}
+	return world{f: f, r: r, proj: p, env: e, arts: as, prev: prev, next: next}
+}
+
+// storedPlan seeds a world and persists one plan in it, which is the starting
+// point of nearly every deployment case.
+func storedPlan(t *testing.T, newRepos Factory) (world, plan.DeploymentPlan) {
+	t.Helper()
+	w := seedWorld(t, newRepos)
+	p := w.f.plan(t, w.env, w.prev, w.next)
+	if err := w.r.Plans.Create(context.Background(), p); err != nil {
+		t.Fatalf("Create plan: %v", err)
+	}
+	return w, p
+}
+
+func runPlans(t *testing.T, newRepos Factory) {
+	ctx := context.Background()
+
+	t.Run("a stored plan reads back whole", func(t *testing.T) {
+		w, p := storedPlan(t, newRepos)
+		got, err := w.r.Plans.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		assertPlan(t, got, p)
+	})
+
+	t.Run("the value of a sensitive change is never stored", func(t *testing.T) {
+		w, p := storedPlan(t, newRepos)
+		got, err := w.r.Plans.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+
+		// The path has to survive: knowing that a database URL changed is the
+		// point of a diff, and only the value is the secret (INV-012).
+		var found bool
+		for _, o := range got.Operations {
+			for _, c := range o.Diff.Changes {
+				if !c.Sensitive {
+					continue
+				}
+				found = true
+				if c.Path == "" {
+					t.Error("a sensitive change came back with no path")
+				}
+				if c.From != "" || c.To != "" {
+					t.Errorf("a sensitive value reached storage: from %q to %q", c.From, c.To)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("the stored plan has no sensitive change; the case proves nothing")
+		}
+
+		// Redaction and the hash have to agree. A plan whose stored form no
+		// longer verified would be indistinguishable from a tampered one at
+		// exactly the moment an operator needed to tell them apart.
+		if err := got.VerifyHash(); err != nil {
+			t.Errorf("the redacted plan no longer verifies: %v", err)
+		}
+	})
+
+	t.Run("the rollout strategy survives the round trip", func(t *testing.T) {
+		w := seedWorld(t, newRepos)
+		// A plan reviewed as a canary must not read back as a recreate: the
+		// operations would be identical and the blast radius would not. Every
+		// strategy is stored rather than one, because a store that returned a
+		// constant would agree with a fixture that only ever used that one.
+		for _, s := range []deployment.Strategy{
+			deployment.StrategyRolling, deployment.StrategyCanary,
+			deployment.StrategyBlueGreen, deployment.StrategyRecreate,
+		} {
+			p := w.f.planWith(t, w.env, w.prev, w.next, s)
+			if err := w.r.Plans.Create(ctx, p); err != nil {
+				t.Fatalf("Create %s: %v", s, err)
+			}
+			got, err := w.r.Plans.Get(ctx, p.ID)
+			if err != nil {
+				t.Fatalf("Get %s: %v", s, err)
+			}
+			if got.Strategy != s {
+				t.Errorf("Strategy = %q, want %q", got.Strategy, s)
+			}
+			if err := got.VerifyHash(); err != nil {
+				t.Errorf("the stored %s plan does not verify: %v", s, err)
+			}
+		}
+	})
+
+	t.Run("a stored plan still applies against the world it was planned for", func(t *testing.T) {
+		w, p := storedPlan(t, newRepos)
+		got, err := w.r.Plans.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if err := got.CheckApplicable(p.CreatedAt, w.env.Revision); err != nil {
+			t.Errorf("CheckApplicable: %v", err)
+		}
+	})
+
+	t.Run("what a read returns is a copy, not the stored plan", func(t *testing.T) {
+		w, p := storedPlan(t, newRepos)
+		got, err := w.r.Plans.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+
+		// Snapshotted by value first. An implementation that shares its slices
+		// would otherwise have the expectation tampered with alongside the
+		// record, and the comparison would pass by aliasing both sides of it.
+		wantPath := got.Operations[0].Diff.Changes[0].Path
+		wantCount := got.Policy.Requirements[0].Count
+		wantFactor := got.Policy.Risk.Factors[0].Code
+
+		// Editing a value that was merely read must not reach storage. A store
+		// handing out its own slices would let a caller rewrite an approved plan
+		// by accident — and since the hash covers all of this, the next read
+		// would report tampering that nobody knowingly did.
+		got.Operations[0].Diff.Changes[0].Path = "tampered"
+		got.Rollback.Operations[0].Summary = "tampered"
+		got.CreatedBy.Claims["team"] = "tampered"
+		got.Operations[1].Dependencies[0] = "tampered"
+		got.Policy.Requirements[0].Count = 99
+		got.Policy.Reasons[0].Code = "tampered"
+		got.Policy.Risk.Factors[0].Code = "tampered"
+
+		again, err := w.r.Plans.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if again.Operations[0].Diff.Changes[0].Path != wantPath {
+			t.Errorf("operation path = %q, want %q",
+				again.Operations[0].Diff.Changes[0].Path, wantPath)
+		}
+		if again.Policy.Requirements[0].Count != wantCount {
+			t.Errorf("approval count = %d, want %d",
+				again.Policy.Requirements[0].Count, wantCount)
+		}
+		if again.Policy.Risk.Factors[0].Code != wantFactor {
+			t.Errorf("risk factor = %q, want %q",
+				again.Policy.Risk.Factors[0].Code, wantFactor)
+		}
+		// The hash covers every field edited above, so it is the one check that
+		// cannot be satisfied by a store that shared any of them.
+		if err := again.VerifyHash(); err != nil {
+			t.Errorf("the stored plan no longer verifies: %v", err)
+		}
+	})
+
+	t.Run("concurrent creates preserve a single plan", func(t *testing.T) {
+		w := seedWorld(t, newRepos)
+		p := w.f.plan(t, w.env, w.prev, w.next)
+		const writers = 6
+		start := make(chan struct{})
+		outcomes := make(chan error, writers)
+		for range writers {
+			go func() {
+				<-start
+				outcomes <- w.r.Plans.Create(ctx, p)
+			}()
+		}
+		close(start)
+		successes := 0
+		for range writers {
+			err := <-outcomes
+			switch {
+			case err == nil:
+				successes++
+			case errors.Is(err, port.ErrAlreadyExists):
+			default:
+				t.Errorf("Create = %v, want success or ErrAlreadyExists", err)
+			}
+		}
+		if successes != 1 {
+			t.Errorf("%d creates succeeded, want 1", successes)
+		}
+	})
+
+	t.Run("a plan needs the things it names to exist", func(t *testing.T) {
+		w := seedWorld(t, newRepos)
+		absentEnv := w.f.environment(t, w.proj.ID, "gone")
+		absentEnv.Revision = w.env.Revision
+		absentRel := w.f.release(t, w.proj.ID, "9.9.9", w.arts)
+
+		strayEnv := w.f.plan(t, absentEnv, w.prev, w.next)
+		if err := w.r.Plans.Create(ctx, strayEnv); !errors.Is(err, port.ErrNotFound) {
+			t.Errorf("Create with an unknown environment = %v, want ErrNotFound", err)
+		}
+		strayRel := w.f.plan(t, w.env, w.prev, absentRel)
+		if err := w.r.Plans.Create(ctx, strayRel); !errors.Is(err, port.ErrNotFound) {
+			t.Errorf("Create with an unknown release = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("a plan expires and an environment update makes it stale", func(t *testing.T) {
+		w, p := storedPlan(t, newRepos)
+		w.env.Labels = map[string]string{"region": "eu-central"}
+		revision, err := w.r.Environments.Update(ctx, w.env)
+		if err != nil {
+			t.Fatalf("Update environment: %v", err)
+		}
+		stored, err := w.r.Plans.Get(ctx, p.ID)
+		if err != nil {
+			t.Fatalf("Get plan: %v", err)
+		}
+		if err := stored.CheckApplicable(p.CreatedAt, revision); !errors.Is(err, plan.ErrPlanStale) {
+			t.Errorf("CheckApplicable after changing the environment = %v, want ErrPlanStale", err)
+		}
+		if err := stored.CheckApplicable(p.ExpiresAt, p.BaseRevision); !errors.Is(err, plan.ErrPlanExpired) {
+			t.Errorf("CheckApplicable at the deadline = %v, want ErrPlanExpired", err)
+		}
+	})
+
+	t.Run("a plan with a mismatched hash is refused", func(t *testing.T) {
+		w := seedWorld(t, newRepos)
+		p := w.f.plan(t, w.env, w.prev, w.next)
+		p.Strategy = deployment.StrategyRecreate
+		if err := w.r.Plans.Create(ctx, p); !errors.Is(err, plan.ErrPlanTampered) {
+			t.Errorf("Create = %v, want ErrPlanTampered", err)
+		}
+		if _, err := w.r.Plans.Get(ctx, p.ID); !errors.Is(err, port.ErrNotFound) {
+			t.Errorf("Get = %v, want ErrNotFound after a refused create", err)
+		}
+	})
+
+	t.Run("a plan's references must belong to its own project", func(t *testing.T) {
+		w := seedWorld(t, newRepos)
+		other := w.f.project(t, "other")
+		if _, err := w.r.Projects.Create(ctx, other); err != nil {
+			t.Fatal(err)
+		}
+		env := w.f.environment(t, other.ID, "production")
+		revision, err := w.r.Environments.Create(ctx, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.Revision = revision
+		art := w.f.artifact(t, other.ID, "app")
+		if err := w.r.Artifacts.Create(ctx, art); err != nil {
+			t.Fatal(err)
+		}
+		rel := w.f.release(t, other.ID, "1.0.0", []artifact.Artifact{art})
+		if err := w.r.Releases.Create(ctx, rel); err != nil {
+			t.Fatal(err)
+		}
+		for name, p := range map[string]plan.DeploymentPlan{
+			"environment":      w.f.plan(t, env, w.prev, w.next),
+			"release":          w.f.plan(t, w.env, w.prev, rel),
+			"rollback release": w.f.plan(t, w.env, rel, w.next),
+		} {
+			t.Run(name, func(t *testing.T) {
+				if err := w.r.Plans.Create(ctx, p); !errors.Is(err, port.ErrNotFound) {
+					t.Errorf("Create = %v, want ErrNotFound", err)
+				}
+			})
+		}
+	})
+
+	t.Run("a plan create rolls back with its transaction", func(t *testing.T) {
+		w := seedWorld(t, newRepos)
+		p := w.f.plan(t, w.env, w.prev, w.next)
+		aborted := errors.New("stop")
+		err := w.r.Tx.WithinTransaction(ctx, func(tx context.Context) error {
+			if err := w.r.Plans.Create(tx, p); err != nil {
+				return err
+			}
+			if _, err := w.r.Plans.Get(tx, p.ID); err != nil {
+				return err
+			}
+			return aborted
+		})
+		if !errors.Is(err, aborted) {
+			t.Fatalf("transaction = %v, want %v", err, aborted)
+		}
+		if _, err := w.r.Plans.Get(ctx, p.ID); !errors.Is(err, port.ErrNotFound) {
+			t.Errorf("Get after rollback = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("missing plans are reported as missing", func(t *testing.T) {
+		w := seedWorld(t, newRepos)
+		absent := w.f.plan(t, w.env, w.prev, w.next)
+		if _, err := w.r.Plans.Get(ctx, absent.ID); !errors.Is(err, port.ErrNotFound) {
 			t.Errorf("Get = %v, want ErrNotFound", err)
 		}
 	})
