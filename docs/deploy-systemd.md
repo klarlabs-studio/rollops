@@ -55,6 +55,11 @@ Check daemon connectivity from the CLI:
 ROLLOPS_DAEMON=127.0.0.1:8090 ROLLOPS_TOKEN=<admin-token> rollops doctor
 ```
 
+## Back up the SQLite store
+
+Use the [SQLite backup and restore runbook](sqlite-backup.md) to schedule
+snapshots to separate storage and drill a restore.
+
 ## Defaults
 
 - HTTP binds to `127.0.0.1:8080`.

@@ -60,6 +60,14 @@ func run(args []string) error {
 	}
 
 	dbPath := envOr("ROLLOPS_DB", "rollops.db")
+	if len(args) > 0 && args[0] == "backup" {
+		if len(args) != 2 || args[1] == "" {
+			return fmt.Errorf("usage: rollopsd backup <destination>")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		return backupStore(ctx, dbPath, args[1])
+	}
 	addr := envOr("ROLLOPS_ADDR", ":8080")
 
 	// Zero-trust transport: TLS 1.3 on every non-loopback listener, mTLS on the

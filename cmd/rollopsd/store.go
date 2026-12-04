@@ -27,3 +27,11 @@ func openStartupStore(ctx context.Context, path string, stageRecovery bool) (*sq
 	}
 	return nil, fmt.Errorf("%w; SQLite recovery candidate staged at %q for operator review", err, candidate)
 }
+
+func backupStore(ctx context.Context, source, destination string) error {
+	if err := sqlite.Backup(ctx, source, destination); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(os.Stdout, "SQLite backup written to %q\n", destination)
+	return nil
+}
