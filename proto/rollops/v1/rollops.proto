@@ -62,6 +62,9 @@ message PlanResponse {
 
 message ApplyRequest {
   string config = 1;
+  // Apply a persisted DeploymentPlan instead of a RolloutConfig.
+  // config must be empty when plan_id is present.
+  string plan_id = 2;
 }
 
 message ApplyResponse {

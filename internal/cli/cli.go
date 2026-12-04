@@ -16,7 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/governance"
 	"go.klarlabs.de/rollops/internal/notify"
@@ -48,7 +50,36 @@ type Operations interface {
 // the bearer token), so daemon-mode needs no adapter.
 type EngineOps struct {
 	*engine.Engine
-	Actor rollout.Identity
+	Actor       rollout.Identity
+	Deployments *deploy.DeploymentService
+}
+
+// Plan inspects the rollout through the in-process deployment service.
+func (o EngineOps) Plan(ctx context.Context, cfg *config.Config) (*engine.Plan, error) {
+	return (deploy.DeploymentService{Engine: o.Engine}).Plan(ctx, cfg)
+}
+
+// Apply executes through the in-process deployment service.
+func (o EngineOps) Apply(ctx context.Context, req engine.ApplyRequest) (*rollout.Rollout, error) {
+	return (deploy.DeploymentService{Engine: o.Engine}).ApplyConfig(ctx, req)
+}
+
+// ApplyStoredPlan applies a persisted plan through the in-process service.
+func (o EngineOps) ApplyStoredPlan(ctx context.Context, id string) (*rollout.Rollout, error) {
+	if o.Deployments == nil {
+		return nil, errors.New("apply: stored plans are unavailable")
+	}
+	ref, err := identity.ParsePlanID(id)
+	if err != nil {
+		return nil, err
+	}
+	// The in-process entry point inherits authority from the operating system
+	// user, like the existing config-based apply. Engine guardrails still run.
+	return o.Deployments.ApplyStoredPlan(ctx, ref, o.Actor, func(config.Target) error { return nil })
+}
+
+type storedPlanOperations interface {
+	ApplyStoredPlan(context.Context, string) (*rollout.Rollout, error)
 }
 
 // Drive advances one rollout one step, the way rollopsd does each tick: an
@@ -270,6 +301,22 @@ func (a *App) plan(ctx context.Context, args []string) error {
 }
 
 func (a *App) apply(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "--plan-id" {
+		if len(args) != 2 {
+			return errors.New("usage: rollops apply --plan-id <id>")
+		}
+		ops, ok := a.Ops.(storedPlanOperations)
+		if !ok {
+			return errors.New("apply: stored plans are unavailable")
+		}
+		r, err := ops.ApplyStoredPlan(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(a.Out, "rollout %s: %s (%s)\n", r.ID, r.Phase, r.TargetRef)
+		return err
+	}
+
 	// --wait keeps this command running until the rollout settles, so a
 	// canary with timed pauses can be finished without the daemon. Without
 	// it, a positive pause returns "deploying" and only rollopsd advances it.
@@ -311,10 +358,11 @@ func (a *App) apply(ctx context.Context, args []string) error {
 	}
 	ctx = engine.WithRoot(ctx, root)
 	// One-shot apply produces a plan first so it satisfies plan-before-apply.
-	if _, err := a.Ops.Plan(ctx, c); err != nil {
+	expected, err := a.Ops.Plan(ctx, c)
+	if err != nil {
 		return err
 	}
-	r, err := a.Ops.Apply(ctx, engine.ApplyRequest{Config: c, Root: root, Initiator: a.Actor, Planned: true, Risk: engine.RiskFromConfig(c)})
+	r, err := a.Ops.Apply(ctx, engine.ApplyRequest{Config: c, Root: root, Initiator: a.Actor, Planned: true, Risk: engine.RiskFromConfig(c), ExpectedPlan: expected})
 	if err != nil {
 		// A canary started without --wait (or by a build that did not have
 		// it) stops at "deploying" with nothing to advance it when no daemon
@@ -754,7 +802,7 @@ func specUsesHelm(spec map[string]any) bool {
 }
 
 func (a *App) usage() error {
-	_, _ = fmt.Fprintln(a.Out, "rollops <command> [args]\n\nCommands:\n  plan <config.yaml>       show what an apply would change\n  apply <config.yaml>      deploy desired state (--wait: until it settles)\n  status <rollout-id>      show a rollout's state\n  fleet <name|prefix>     aggregate latest phases for a RolloutSet-style prefix\n  promote <rollout-id>     promote a rollout past its post-deploy gate (--force to override)\n  verify <rollout-id>      dry-run the post-deploy gate (changes nothing)\n  pause <rollout-id>       hold an in-flight canary at its current step\n  resume <rollout-id>      continue an operator-paused canary\n  abort <rollout-id>       stop an in-flight canary and roll it back\n  approve <rollout-id>     approve a rollout awaiting approval\n  reject <rollout-id>      reject a rollout awaiting approval\n  rollback <target-ref>    roll target back to its previous desired state (--force)\n  freeze [reason]          engage the emergency kill-switch (block all applies)\n  unfreeze                 lift the emergency kill-switch\n  doctor [config.yaml]     check config, database, daemon, and notify readiness\n  plugin search [query]    search the plugin marketplace registry\n  plugin info <name>       show registry detail for a marketplace plugin\n  plugin install <src>     install a plugin by marketplace name, path, or https URL\n  plugin list              list installed plugins and their sha256 pins\n  plugin update [--apply]  check (or upgrade) installed plugins against the registry\n  version                  print build version")
+	_, _ = fmt.Fprintln(a.Out, "rollops <command> [args]\n\nCommands:\n  plan <config.yaml>       show what an apply would change\n  apply <config.yaml>      deploy desired state (--wait: until it settles)\n  apply --plan-id <id>     apply a stored deployment plan\n  status <rollout-id>      show a rollout's state\n  fleet <name|prefix>     aggregate latest phases for a RolloutSet-style prefix\n  promote <rollout-id>     promote a rollout past its post-deploy gate (--force to override)\n  verify <rollout-id>      dry-run the post-deploy gate (changes nothing)\n  pause <rollout-id>       hold an in-flight canary at its current step\n  resume <rollout-id>      continue an operator-paused canary\n  abort <rollout-id>       stop an in-flight canary and roll it back\n  approve <rollout-id>     approve a rollout awaiting approval\n  reject <rollout-id>      reject a rollout awaiting approval\n  rollback <target-ref>    roll target back to its previous desired state (--force)\n  freeze [reason]          engage the emergency kill-switch (block all applies)\n  unfreeze                 lift the emergency kill-switch\n  doctor [config.yaml]     check config, database, daemon, and notify readiness\n  plugin search [query]    search the plugin marketplace registry\n  plugin info <name>       show registry detail for a marketplace plugin\n  plugin install <src>     install a plugin by marketplace name, path, or https URL\n  plugin list              list installed plugins and their sha256 pins\n  plugin update [--apply]  check (or upgrade) installed plugins against the registry\n  version                  print build version")
 	return nil
 }
 

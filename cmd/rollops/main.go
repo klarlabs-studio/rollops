@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/boot"
 	"go.klarlabs.de/rollops/internal/cli"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -93,7 +94,9 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	app.Ops = cli.EngineOps{Engine: engine.New(db, target.Builtin(), opts...), Actor: app.Actor}
+	eng := engine.New(db, target.Builtin(), opts...)
+	deployments := deploy.New(eng, db)
+	app.Ops = cli.EngineOps{Engine: eng, Actor: app.Actor, Deployments: &deployments}
 	return app.Run(context.Background(), args)
 }
 

@@ -1,0 +1,176 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
+	"go.klarlabs.de/rollops/internal/domain/policy"
+	"go.klarlabs.de/rollops/internal/domain/release"
+	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
+	pt "go.klarlabs.de/rollops/pkg/target"
+)
+
+var (
+	// ErrCrossProject reports a release and environment in different projects.
+	ErrCrossProject = errors.New("deploy: release and environment belong to different projects")
+	// ErrPolicyRefused reports a denied plan or unmet policy requirements.
+	ErrPolicyRefused = errors.New("deploy: plan policy requirements are unsatisfied")
+	// ErrUnsupportedPlan reports a plan outside the existing-engine adapter's scope.
+	ErrUnsupportedPlan = errors.New("deploy: unsupported existing-engine plan")
+)
+
+// Repositories supplies the persisted inputs for the existing-engine adapter.
+type Repositories interface {
+	Plans() port.PlanRepository
+	Environments() port.EnvironmentRepository
+	Releases() port.ReleaseRepository
+	Artifacts() port.ArtifactRepository
+}
+
+// New wires both typed and legacy plans to the same engine.
+func New(eng *engine.Engine, repos Repositories) DeploymentService {
+	return DeploymentService{Engine: eng, repos: repos, clock: identity.NewSystemClock(), ids: identity.NewGenerator()}
+}
+
+// PlanCommand asks what would happen if a release were deployed.
+type PlanCommand struct {
+	EnvironmentID identity.EnvironmentID
+	ReleaseID     identity.ReleaseID
+	Strategy      deployment.Strategy
+	Actor         identity.Principal
+	Lifetime      time.Duration
+}
+
+// PolicyRequest is the proposal presented to the caller's policy engine.
+type PolicyRequest struct {
+	Environment environment.Environment
+	Release     release.Release
+	Strategy    deployment.Strategy
+	Operations  []plan.PlannedOperation
+	Actor       identity.Principal
+}
+
+// PlanDeployment observes the target, asks policy to evaluate the proposal, and
+// stores the resulting plan. Only portable fingerprints and the image digest
+// enter the plan.
+func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, evaluate func(context.Context, PolicyRequest) (policy.Decision, error)) (plan.DeploymentPlan, error) {
+	if evaluate == nil {
+		return plan.DeploymentPlan{}, ErrPolicyRefused
+	}
+	if err := cmd.Actor.Validate(); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	env, err := s.repos.Environments().Get(ctx, cmd.EnvironmentID)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	rel, err := s.repos.Releases().Get(ctx, cmd.ReleaseID)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	cfg, imageDigest, err := s.legacyConfig(ctx, env, rel, cmd.Strategy)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	observed, err := s.Plan(ctx, cfg)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	operations := []plan.PlannedOperation{{
+		ID: "legacy-image", Target: env.Targets[0].Name, Kind: plan.OperationApply,
+		Summary: "Deploy the pinned release image",
+		Diff: plan.Diff{Changes: []plan.Change{
+			{Path: "manifest.checksum", From: observed.ObservedDigest(), To: observed.Desired.Checksum},
+			{Path: "image.digest", To: imageDigest},
+		}},
+	}}
+	decision, err := evaluate(ctx, PolicyRequest{
+		Environment: env, Release: rel, Strategy: cmd.Strategy, Operations: operations, Actor: cmd.Actor,
+	})
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	p, err := plan.New(s.ids, s.clock, cmd.Actor, cmd.Lifetime, plan.DeploymentPlan{
+		ProjectID: env.ProjectID, EnvironmentID: env.ID, ReleaseID: rel.ID,
+		BaseRevision: env.Revision, Strategy: cmd.Strategy, Operations: operations, Policy: decision,
+	})
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if err := s.repos.Plans().Create(ctx, p); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	return p, nil
+}
+
+// ApplyStoredPlan admits a persisted plan to the existing rollout engine. Its
+// rollout record is also the execution record for this plan, so retries have
+// one durable identity and use the existing lifecycle and verification.
+func (s DeploymentService) ApplyStoredPlan(ctx context.Context, id identity.PlanID, actor rollout.Identity, authorize func(config.Target) error) (*rollout.Rollout, error) {
+	if actor.Kind == "" || actor.Name == "" {
+		return nil, identity.ErrInvalidPrincipal
+	}
+	p, err := s.repos.Plans().Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.VerifyHash(); err != nil {
+		return nil, err
+	}
+	env, err := s.repos.Environments().Get(ctx, p.EnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.CheckApplicable(s.clock.Now(), env.Revision); err != nil {
+		return nil, err
+	}
+	rel, err := s.repos.Releases().Get(ctx, p.ReleaseID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, imageDigest, err := s.legacyConfig(ctx, env, rel, p.Strategy)
+	if err != nil {
+		return nil, err
+	}
+	if err := authorize(cfg.Spec.Target); err != nil {
+		return nil, err
+	}
+	if !p.Policy.Satisfied() {
+		return nil, ErrPolicyRefused
+	}
+	// The engine adapter executes exactly this operation shape.
+	if p.ProjectID != env.ProjectID || len(p.Operations) != 1 || p.Rollback.ToRelease != "" {
+		return nil, ErrUnsupportedPlan
+	}
+	op := p.Operations[0]
+	changes := op.Diff.Changes
+	if op.ID != "legacy-image" || op.Target != env.Targets[0].Name || op.Kind != plan.OperationApply ||
+		len(changes) != 2 || changes[0].Path != "manifest.checksum" || changes[0].Sensitive ||
+		changes[1] != (plan.Change{Path: "image.digest", To: imageDigest}) {
+		return nil, ErrUnsupportedPlan
+	}
+
+	return s.ApplyConfig(ctx, engine.ApplyRequest{
+		Config: cfg, Initiator: actor, StoredPlanID: id,
+		ExpectedPlan: &engine.Plan{
+			TargetRef: cfg.Spec.Target.Ref,
+			Desired:   pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
+			Current:   pt.Fingerprint{Value: changes[0].From},
+		},
+		CheckPlanRevision: func(ctx context.Context) error {
+			current, err := s.repos.Environments().Get(ctx, env.ID)
+			if err != nil {
+				return err
+			}
+			return p.CheckApplicable(s.clock.Now(), current.Revision)
+		},
+	})
+}

@@ -8,6 +8,7 @@ package grpcapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -17,7 +18,11 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/api"
+	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -27,6 +32,8 @@ import (
 
 // Server implements the generated RolloutServiceServer.
 type Server struct {
+	storedPlans bool
+	deploy      deploy.DeploymentService
 	rollopsv1.UnimplementedRolloutServiceServer
 	eng    *engine.Engine
 	auth   api.Authenticator
@@ -35,7 +42,14 @@ type Server struct {
 
 // New builds the gRPC server.
 func New(eng *engine.Engine, auth api.Authenticator, policy *security.Policy) *Server {
-	return &Server{eng: eng, auth: auth, policy: policy}
+	return &Server{deploy: deploy.DeploymentService{Engine: eng}, eng: eng, auth: auth, policy: policy}
+}
+
+// WithDeployments attaches the persisted-plan entry point to this server.
+func (s *Server) WithDeployments(svc deploy.DeploymentService) *Server {
+	s.deploy = svc
+	s.storedPlans = true
+	return s
 }
 
 // Register attaches the service and the auth interceptor is added at server
@@ -126,7 +140,7 @@ func (s *Server) Plan(ctx context.Context, req *rollopsv1.PlanRequest) (*rollops
 		if err := s.policy.Authorize(id, security.PermPlan, scopeOf(d.Config)); err != nil {
 			return nil, status.Error(codes.PermissionDenied, err.Error())
 		}
-		p, err := s.eng.Plan(ctx, d.Config)
+		p, err := s.deploy.Plan(ctx, d.Config)
 		if err != nil {
 			return nil, status.Error(codes.Internal, err.Error())
 		}
@@ -166,6 +180,12 @@ func (s *Server) Plan(ctx context.Context, req *rollopsv1.PlanRequest) (*rollops
 // watcher owns fan-out.
 func (s *Server) Apply(ctx context.Context, req *rollopsv1.ApplyRequest) (*rollopsv1.ApplyResponse, error) {
 	id := identityFrom(ctx)
+	if ref := req.GetPlanId(); ref != "" {
+		if req.GetConfig() != "" {
+			return nil, status.Error(codes.InvalidArgument, "provide either a stored plan ID or a config")
+		}
+		return s.applyStoredPlan(ctx, ref, id)
+	}
 	data := []byte(req.GetConfig())
 	if err := config.RefuseApplyRolloutSet(data); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
@@ -177,17 +197,52 @@ func (s *Server) Apply(ctx context.Context, req *rollopsv1.ApplyRequest) (*rollo
 	if err := s.policy.Authorize(id, security.PermApply, scopeOf(c)); err != nil {
 		return nil, status.Error(codes.PermissionDenied, err.Error())
 	}
-	if _, err := s.eng.Plan(ctx, c); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
-	}
-	rl, err := s.eng.Apply(ctx, engine.ApplyRequest{Config: c, Initiator: id, Planned: true, Risk: engine.RiskFromConfig(c)})
+	rl, err := s.deploy.ApplyConfig(ctx, engine.ApplyRequest{Config: c, Initiator: id})
 	if err != nil {
-		if err == engine.ErrTargetBusy {
+		if errors.Is(err, engine.ErrTargetBusy) || errors.Is(err, engine.ErrPlanChanged) {
 			return nil, status.Error(codes.Aborted, err.Error())
 		}
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	return &rollopsv1.ApplyResponse{Id: rl.ID, Phase: string(rl.Phase), Target: rl.TargetRef, RiskScore: rl.RiskScore}, nil
+}
+
+func (s *Server) applyStoredPlan(ctx context.Context, ref string, actor rollout.Identity) (*rollopsv1.ApplyResponse, error) {
+	if !s.storedPlans {
+		return nil, status.Error(codes.Unimplemented, "stored plans are unavailable")
+	}
+	id, err := identity.ParsePlanID(ref)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid plan ID")
+	}
+	rl, err := s.deploy.ApplyStoredPlan(ctx, id, actor, func(target config.Target) error {
+		if err := s.policy.Authorize(actor, security.PermApply, security.Scope{Env: target.Env, TargetRef: target.Ref}); err != nil {
+			return status.Error(codes.PermissionDenied, "applying this plan is forbidden")
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		return &rollopsv1.ApplyResponse{Id: rl.ID, Phase: string(rl.Phase), Target: rl.TargetRef, RiskScore: rl.RiskScore}, nil
+	case status.Code(err) == codes.PermissionDenied, errors.Is(err, deploy.ErrPolicyRefused):
+		return nil, status.Error(codes.PermissionDenied, "applying this plan is forbidden")
+	case errors.Is(err, port.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "plan or plan input not found")
+	case errors.Is(err, engine.ErrTargetBusy):
+		return nil, status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, security.ErrRateLimited):
+		return nil, status.Error(codes.ResourceExhausted, err.Error())
+	case errors.Is(err, plan.ErrPlanStale), errors.Is(err, plan.ErrPlanExpired),
+		errors.Is(err, plan.ErrPlanTampered), errors.Is(err, engine.ErrPlanChanged),
+		errors.Is(err, engine.ErrStoredPlanApproval), errors.Is(err, security.ErrFrozen),
+		errors.Is(err, deploy.ErrUnsupportedPlan), errors.Is(err, deploy.ErrCrossProject):
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	default:
+		if ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		return nil, status.Error(codes.Internal, "applying the stored plan failed")
+	}
 }
 
 // Status implements the Status RPC.

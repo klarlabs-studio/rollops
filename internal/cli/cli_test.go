@@ -39,6 +39,7 @@ spec:
 `
 
 type fakeTarget struct {
+	observe   func() pt.Fingerprint
 	applied   int
 	manifests []pt.Manifest
 	// health is what Health reports; the zero value reads as healthy so tests
@@ -57,6 +58,9 @@ func (f *fakeTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) 
 	return pt.Result{Changed: true}, nil
 }
 func (f *fakeTarget) Observe(context.Context) (pt.Fingerprint, error) {
+	if f.observe != nil {
+		return f.observe(), nil
+	}
 	return pt.Fingerprint{}, nil
 }
 func (f *fakeTarget) Health(context.Context) (pt.HealthStatus, error) {
@@ -613,5 +617,24 @@ func TestCLI_DoctorReportsDaemonVersionSkew(t *testing.T) {
 				t.Errorf("a matching daemon should still report its version: %q", buf.String())
 			}
 		})
+	}
+}
+
+func TestCLIApplyRefusesChangedPlan(t *testing.T) {
+	var observations int
+	target := &fakeTarget{observe: func() pt.Fingerprint {
+		observations++
+		if observations > 1 {
+			return pt.Fingerprint{Value: "another-deployment"}
+		}
+		return pt.Fingerprint{}
+	}}
+	app, _, path := newAppWithTarget(t, target, func() string { return "ro-stale" })
+	err := app.Run(context.Background(), []string{"apply", path})
+	if !errors.Is(err, engine.ErrPlanChanged) {
+		t.Fatalf("apply error = %v, want stale plan", err)
+	}
+	if target.applied != 0 {
+		t.Fatalf("applied %d times after plan went stale", target.applied)
 	}
 }

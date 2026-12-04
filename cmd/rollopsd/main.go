@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"go.klarlabs.de/rollops/internal/api"
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/boot"
 	"go.klarlabs.de/rollops/internal/config"
@@ -322,7 +323,7 @@ func run(args []string) error {
 			}
 			grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tc)))
 		}
-		gs := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy), grpcOpts...)
+		gs := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithDeployments(deploy.New(eng, db)), grpcOpts...)
 		go func() {
 			<-ctx.Done()
 			gs.GracefulStop()

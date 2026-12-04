@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -16,13 +17,14 @@ import (
 
 // Reconciler diffs desired vs observed and reconciles drift through the engine.
 type Reconciler struct {
-	eng   *engine.Engine
-	audit *audit.Logger
+	deploy deploy.DeploymentService
+	eng    *engine.Engine
+	audit  *audit.Logger
 }
 
 // New builds a Reconciler. The audit logger may be nil (no audit).
 func New(eng *engine.Engine, a *audit.Logger) *Reconciler {
-	return &Reconciler{eng: eng, audit: a}
+	return &Reconciler{deploy: deploy.DeploymentService{Engine: eng}, eng: eng, audit: a}
 }
 
 // Outcome reports what a reconcile did.
@@ -59,14 +61,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, c *config.Config, by rollout
 		if tickErr != nil {
 			return Outcome{Rollout: rl}, fmt.Errorf("reconcile: tick: %w", tickErr)
 		}
-		plan, err := r.eng.Plan(ctx, c)
+		plan, err := r.deploy.Plan(ctx, c)
 		if err != nil {
 			return Outcome{Rollout: rl}, fmt.Errorf("reconcile: plan: %w", err)
 		}
 		return r.finalize(ctx, c, by, plan, plan.Changed, rl)
 	}
 
-	plan, err := r.eng.Plan(ctx, c)
+	plan, err := r.deploy.Plan(ctx, c)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("reconcile: plan: %w", err)
 	}
@@ -106,7 +108,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, c *config.Config, by rollout
 		Detail:    plan.Summary,
 	})
 
-	rl, err := r.eng.Apply(ctx, engine.ApplyRequest{Config: c, Initiator: by, Planned: true, Risk: engine.RiskFromConfig(c)})
+	rl, err := r.deploy.ApplyConfig(ctx, engine.ApplyRequest{Config: c, Initiator: by, ExpectedPlan: plan})
 	if err != nil {
 		return Outcome{Drift: true, Plan: plan, Rollout: rl}, fmt.Errorf("reconcile: apply: %w", err)
 	}
