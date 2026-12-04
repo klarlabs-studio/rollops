@@ -28,10 +28,10 @@ func (s *Store) Ready(ctx context.Context) error {
 func checkIntegrity(row *sql.Row, check string) error {
 	var result string
 	if err := row.Scan(&result); err != nil {
-		return fmt.Errorf("sqlite: %s: %w", check, err)
+		return fmt.Errorf("sqlite: %s: %w", check, classifyCorruption(err))
 	}
 	if result != "ok" {
-		return fmt.Errorf("sqlite: %s: %s", check, result)
+		return fmt.Errorf("%w: %s: %s", ErrCorruptStore, check, result)
 	}
 	return nil
 }
