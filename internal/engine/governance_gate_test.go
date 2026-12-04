@@ -173,3 +173,20 @@ func TestTheGovernorIsToldWhatIsGoingWhere(t *testing.T) {
 		t.Error("TargetRef must be set: it is the only field identifying the destination")
 	}
 }
+
+func TestApprovalRechecksGovernanceBeforeDeploy(t *testing.T) {
+	fake := &fakeTarget{}
+	governor := &stubGovernor{decision: governance.Decision{Allowed: true}}
+	e, _ := newEngine(t, fake, WithGovernance(governor))
+	ctx := t.Context()
+	r, err := e.Apply(ctx, ApplyRequest{Config: loadConfig(t), NeedsApproval: true,
+		Initiator: rollout.Identity{Kind: "ci", Name: "builder"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	governor.decision = governance.Decision{Allowed: false, Reason: "change window closed"}
+	_, err = e.Approve(ctx, r.ID, rollout.Identity{Kind: "human", Name: "reviewer"})
+	if err == nil || len(fake.applied) != 0 {
+		t.Fatalf("approve = %v, target writes = %d", err, len(fake.applied))
+	}
+}

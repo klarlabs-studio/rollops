@@ -18,7 +18,9 @@ import (
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/governance"
 	"go.klarlabs.de/rollops/internal/notify"
@@ -80,6 +82,34 @@ func (o EngineOps) ApplyStoredPlan(ctx context.Context, id string) (*rollout.Rol
 
 type storedPlanOperations interface {
 	ApplyStoredPlan(context.Context, string) (*rollout.Rollout, error)
+}
+
+type storedPlanReviewer interface {
+	ReviewStoredPlan(context.Context, string, string, bool) (identity.ApprovalID, error)
+}
+
+// ReviewStoredPlan records a plan review using the in-process OS identity.
+func (o EngineOps) ReviewStoredPlan(ctx context.Context, id, hash string, approve bool) (identity.ApprovalID, error) {
+	if o.Deployments == nil {
+		return "", errors.New("review: stored plans are unavailable")
+	}
+	ref, err := identity.ParsePlanID(id)
+	if err != nil {
+		return "", err
+	}
+	revision, err := digest.Parse(hash)
+	if err != nil {
+		return "", err
+	}
+	decision, reason := policy.ApprovalDenied, policy.OperatorRejected
+	if approve {
+		decision, reason = policy.ApprovalGranted, ""
+	}
+	a, err := o.Deployments.RecordApproval(ctx, deploy.ApprovalCommand{
+		PlanID: ref, Hash: revision, Decision: decision, Reason: reason,
+		Actor: identity.Principal{ID: o.Actor.Name, Type: identity.PrincipalType(o.Actor.Kind)},
+	}, func(config.Target) error { return nil })
+	return a.ID, err
 }
 
 // Drive advances one rollout one step, the way rollopsd does each tick: an
@@ -591,6 +621,9 @@ func (a *App) rolloutIDCmd(ctx context.Context, args []string, name string, op f
 }
 
 func (a *App) approve(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "--plan-id" {
+		return a.reviewPlan(ctx, args, true)
+	}
 	if len(args) < 1 {
 		return fmt.Errorf("approve: rollout id required")
 	}
@@ -603,6 +636,9 @@ func (a *App) approve(ctx context.Context, args []string) error {
 }
 
 func (a *App) reject(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "--plan-id" {
+		return a.reviewPlan(ctx, args, false)
+	}
 	if len(args) < 1 {
 		return fmt.Errorf("reject: rollout id required")
 	}
@@ -612,6 +648,26 @@ func (a *App) reject(ctx context.Context, args []string) error {
 	}
 	_, _ = fmt.Fprintf(a.Out, "rollout %s: %s\n", r.ID, r.Phase)
 	return nil
+}
+
+func (a *App) reviewPlan(ctx context.Context, args []string, approve bool) error {
+	action := "reject"
+	if approve {
+		action = "approve"
+	}
+	if len(args) != 4 || args[2] != "--plan-hash" {
+		return fmt.Errorf("usage: rollops %s --plan-id <id> --plan-hash <hash>", action)
+	}
+	ops, ok := a.Ops.(storedPlanReviewer)
+	if !ok {
+		return errors.New("review: stored plans are unavailable")
+	}
+	id, err := ops.ReviewStoredPlan(ctx, args[1], args[3], approve)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(a.Out, id)
+	return err
 }
 
 // freeze engages (on) or lifts (off) the emergency kill-switch. For freeze, any

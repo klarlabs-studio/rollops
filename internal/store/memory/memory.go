@@ -19,6 +19,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
+	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/release"
 )
@@ -37,6 +38,7 @@ func New() *Store {
 }
 
 type state struct {
+	approvals    map[identity.ApprovalID]policy.Approval
 	events       []event.Event
 	projects     map[identity.ProjectID]project.Project
 	environments map[identity.EnvironmentID]environment.Environment
@@ -47,6 +49,7 @@ type state struct {
 
 func newState() *state {
 	return &state{
+		approvals:    map[identity.ApprovalID]policy.Approval{},
 		projects:     map[identity.ProjectID]project.Project{},
 		environments: map[identity.EnvironmentID]environment.Environment{},
 		artifacts:    map[identity.ArtifactID]artifact.Artifact{},
@@ -59,6 +62,7 @@ func newState() *state {
 // deep copies and are never mutated in place.
 func (s *state) clone() *state {
 	return &state{
+		approvals:    maps.Clone(s.approvals),
 		projects:     maps.Clone(s.projects),
 		events:       s.events[:len(s.events):len(s.events)],
 		environments: maps.Clone(s.environments),

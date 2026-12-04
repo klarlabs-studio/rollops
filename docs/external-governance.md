@@ -154,3 +154,30 @@ reliable source of silent disagreement about which one gates.
 This repository must build, test and pass CI with any governor absent, and `go.mod`
 must never reference one. That is worth a test asserting the absence: the decision
 decays the first time someone reaches for a convenient import.
+
+## Stored plan reviews
+
+Review the plan's policy decision and hash before recording an answer. The CLI
+accepts the same commands in local and daemon mode.
+
+```sh
+rollops approve --plan-id "$plan_id" --plan-hash "$plan_hash"
+rollops reject --plan-id "$plan_id" --plan-hash "$plan_hash"
+rollops apply --plan-id "$plan_id"
+```
+
+A review records a human principal's answer and prints the approval ID. The
+author of the plan needs a different reviewer. Daemon reviews require
+`rollouts.approve` on the plan's target and environment. Role requirements use
+the daemon roles granting that permission on that scope.
+
+Apply checks the stored policy decision and current policy. An approval counts
+only for the reviewed plan ID and hash. A stale environment revision requires a
+fresh plan and review. A recorded rejection blocks that plan. Repeating the
+same review returns the original approval ID. Legacy `approve <rollout-id>`
+continues to resume an awaiting config-based rollout.
+
+The governor is consulted again when a legacy approval or scheduled rollout
+would start an apply. Promotion and rollback send `promote` and `rollback`
+actions through the same hook, including automatic transitions. Governors can
+use the action to apply a separate recovery policy.

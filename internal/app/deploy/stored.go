@@ -33,6 +33,7 @@ type Repositories interface {
 	port.Transactor
 	Events() port.EventLog
 	Plans() port.PlanRepository
+	Approvals() port.ApprovalRepository
 	Environments() port.EnvironmentRepository
 	Releases() port.ReleaseRepository
 	Artifacts() port.ArtifactRepository
@@ -52,7 +53,7 @@ type PlanCommand struct {
 	Lifetime      time.Duration
 }
 
-// PolicyRequest is the proposal presented to the caller's policy engine.
+// PolicyRequest describes the proposal for additional deployment constraints.
 type PolicyRequest struct {
 	Environment environment.Environment
 	Release     release.Release
@@ -61,13 +62,10 @@ type PolicyRequest struct {
 	Actor       identity.Principal
 }
 
-// PlanDeployment observes the target, asks policy to evaluate the proposal, and
-// stores the resulting plan. Only portable fingerprints and the image digest
-// enter the plan.
+// PlanDeployment observes the target and stores the proposal with the shared
+// policy decision. An optional evaluator can add requirements or deny the
+// proposal. The plan includes portable fingerprints and the image digest.
 func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, evaluate func(context.Context, PolicyRequest) (policy.Decision, error)) (plan.DeploymentPlan, error) {
-	if evaluate == nil {
-		return plan.DeploymentPlan{}, ErrPolicyRefused
-	}
 	if err := cmd.Actor.Validate(); err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -95,11 +93,22 @@ func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, 
 			{Path: "image.digest", To: imageDigest},
 		}},
 	}}
-	decision, err := evaluate(ctx, PolicyRequest{
-		Environment: env, Release: rel, Strategy: cmd.Strategy, Operations: operations, Actor: cmd.Actor,
-	})
+	input := engine.RiskFromConfig(cfg)
+	input.ChangeType = "code"
+	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: input})
 	if err != nil {
 		return plan.DeploymentPlan{}, err
+	}
+	if evaluate != nil {
+		additional, err := evaluate(ctx, PolicyRequest{
+			Environment: env, Release: rel, Strategy: cmd.Strategy, Operations: operations, Actor: cmd.Actor,
+		})
+		if err != nil {
+			return plan.DeploymentPlan{}, err
+		}
+		decision.Allowed = decision.Allowed && additional.Allowed
+		decision.Requirements = append(decision.Requirements, additional.Requirements...)
+		decision.Reasons = append(decision.Reasons, additional.Reasons...)
 	}
 	p, err := plan.New(s.ids, s.clock, cmd.Actor, cmd.Lifetime, plan.DeploymentPlan{
 		ProjectID: env.ProjectID, EnvironmentID: env.ID, ReleaseID: rel.ID,
@@ -155,10 +164,13 @@ func (s DeploymentService) ApplyStoredPlan(ctx context.Context, id identity.Plan
 	if err != nil {
 		return nil, err
 	}
+	if authorize == nil {
+		return nil, ErrPolicyRefused
+	}
 	if err := authorize(cfg.Spec.Target); err != nil {
 		return nil, err
 	}
-	if !p.Policy.Satisfied() {
+	if !p.Policy.Allowed {
 		return nil, ErrPolicyRefused
 	}
 	// The engine adapter executes exactly this operation shape.
@@ -179,6 +191,9 @@ func (s DeploymentService) ApplyStoredPlan(ctx context.Context, id identity.Plan
 			TargetRef: cfg.Spec.Target.Ref,
 			Desired:   pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
 			Current:   pt.Fingerprint{Value: changes[0].From},
+		},
+		CheckPlanPolicy: func(ctx context.Context, current policy.Decision) error {
+			return s.checkPlanPolicy(ctx, p, current)
 		},
 		CheckPlanRevision: func(ctx context.Context) error {
 			current, err := s.repos.Environments().Get(ctx, env.ID)

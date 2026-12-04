@@ -11,11 +11,20 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 )
 
-// saveTransition records typed-plan transitions with the existing rollout and
-// history rows. The target operation runs outside this database transaction.
 func (e *Engine) saveTransition(ctx context.Context, r rollout.Rollout, actor rollout.Identity, kind event.Type) error {
+	return e.saveTransitionChecked(ctx, r, actor, kind, nil)
+}
+
+// saveTransitionChecked couples admission checks and typed-plan transitions
+// with the existing rollout and history rows. Target work stays outside the transaction.
+func (e *Engine) saveTransitionChecked(ctx context.Context, r rollout.Rollout, actor rollout.Identity, kind event.Type, check func(context.Context) error) error {
 	planID, err := identity.ParsePlanID(r.ID)
 	if err != nil {
+		if check != nil {
+			if err := check(ctx); err != nil {
+				return err
+			}
+		}
 		return e.store.SaveRollout(ctx, r)
 	}
 	deploymentID, err := identity.DeploymentIDForPlan(planID)
@@ -37,6 +46,11 @@ func (e *Engine) saveTransition(ctx context.Context, r rollout.Rollout, actor ro
 		// Take the SQLite writer lock before reading the predecessor.
 		if err := e.store.SaveRollout(ctx, r); err != nil {
 			return err
+		}
+		if check != nil {
+			if err := check(ctx); err != nil {
+				return err
+			}
 		}
 		log := db.Events()
 		previous, err := log.LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))

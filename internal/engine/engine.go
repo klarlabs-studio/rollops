@@ -29,6 +29,7 @@ import (
 	"go.klarlabs.de/rollops/internal/depgraph"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/featureflags"
 	"go.klarlabs.de/rollops/internal/governance"
 	"go.klarlabs.de/rollops/internal/metricplugin"
@@ -517,7 +518,7 @@ func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
 	}
 	// Attach the risk decision when configured so agents can escalate from
 	// plan — not only discover a gate on apply.
-	if c.Spec.Risk.Threshold > 0 || c.Spec.Risk.Sensitive != "" {
+	if riskConfigured(c) {
 		d, err := e.EvaluateRisk(ctx, c, RiskFromConfig(c))
 		if err != nil {
 			return nil, err
@@ -826,6 +827,8 @@ type ApplyRequest struct {
 	StoredPlanID identity.PlanID
 	// CheckPlanRevision checks the stored plan under the target lease.
 	CheckPlanRevision func(context.Context) error
+	// CheckPlanPolicy discharges stored and current requirements against the exact plan.
+	CheckPlanPolicy func(context.Context, policy.Decision) error
 	// NeedsApproval forces the approval gate regardless of the computed risk
 	// (callers may pre-decide; the engine also computes risk when configured).
 	NeedsApproval bool
@@ -848,62 +851,11 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		return nil, fmt.Errorf("engine: apply: agent-driven rollout requires a produced plan first")
 	}
 
-	// 1. Guardrails: emergency freeze, agent rate-limit, non-bypassable policy
-	//    floor. The floor can force approval regardless of the computed score.
-	needApproval := req.NeedsApproval
-	if e.guardrails != nil {
-		force, err := e.guardrails.CheckApply(ctx, req.Initiator, security.FloorInput{
-			TargetRef:   ref,
-			Environment: req.Risk.Environment,
-			ChangeType:  req.Risk.ChangeType,
-			Criticality: cfg.Spec.Target.Criticality,
-		})
-		if err != nil {
-			e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Actor: req.Initiator, Detail: "blocked: " + err.Error()})
-			return nil, err
-		}
-		needApproval = needApproval || force
+	decision, err := e.applyPolicy(ctx, req)
+	if err != nil {
+		return nil, err
 	}
-
-	// 2. Risk gate (only when configured — threshold>0 or a sensitive expr).
-	var riskScore float64
-	if cfg.Spec.Risk.Threshold > 0 || cfg.Spec.Risk.Sensitive != "" {
-		d, err := e.EvaluateRisk(ctx, cfg, req.Risk)
-		if err != nil {
-			return nil, err
-		}
-		riskScore = d.Score
-		needApproval = needApproval || d.NeedsApproval
-	}
-
-	// 3. External governance, when a provider is configured. Unlike the gates above,
-	//    this can refuse outright rather than escalate to approval: the point of
-	//    delegating a decision is that the answer is binding. Escalating instead would
-	//    let an approver here overrule a system that was asked precisely because it
-	//    knows something this engine does not.
-	//
-	//    Checked before the target lock, so a refusal costs nothing and no manifest is
-	//    built for a rollout that will not happen.
-	if decision, err := e.governance.Evaluate(ctx, governance.Request{
-		Action:      "apply",
-		TargetRef:   ref,
-		Actor:       req.Initiator,
-		Environment: governanceEnvironment(cfg, req),
-		Version:     cfg.Metadata.Labels[LabelVersion],
-	}); err != nil || !decision.Allowed {
-		// An unreachable governor and a refusing one both stop the deploy, but they are
-		// different problems and the audit entry says which. Reporting an outage as a
-		// policy refusal would send someone to read a policy that never ran.
-		reason := decision.Reason
-		if err != nil {
-			reason = "governance is unavailable: " + err.Error()
-		}
-		e.record(audit.Entry{
-			Action: audit.ActionApply, TargetRef: ref, Actor: req.Initiator,
-			Detail: "blocked by governance: " + reason,
-		})
-		return nil, fmt.Errorf("engine: apply: blocked by governance: %s", reason)
-	}
+	needApproval := !decision.Satisfied()
 
 	release, ok, err := e.acquireTarget(ctx, ref)
 	if err != nil {
@@ -929,10 +881,13 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		if !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
-		if needApproval {
-			e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Actor: req.Initiator, Detail: ErrStoredPlanApproval.Error()})
+		if req.CheckPlanPolicy == nil {
 			return nil, ErrStoredPlanApproval
 		}
+		if err := req.CheckPlanPolicy(ctx, decision); err != nil {
+			return nil, err
+		}
+		needApproval = false
 	}
 
 	if _, found, err := e.InFlight(ctx, ref); err != nil {
@@ -1023,7 +978,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		Phase:     lc.Phase(), // deploying, or awaiting-approval if gated
 		Strategy:  strategyFrom(cfg),
 		Desired:   m,
-		RiskScore: riskScore,
+		RiskScore: decision.Risk.Score,
 		Initiator: req.Initiator,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -1063,12 +1018,16 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	if cfg.Spec.Rollback.Auto {
 		r.RollbackBlocked = e.rollbackBaseline(ctx, ref, m)
 	}
-	if req.CheckPlanRevision != nil {
-		if err := req.CheckPlanRevision(ctx); err != nil {
-			return nil, err
+	checkAdmission := req.CheckPlanRevision
+	if req.StoredPlanID != "" {
+		checkAdmission = func(ctx context.Context) error {
+			if err := req.CheckPlanRevision(ctx); err != nil {
+				return err
+			}
+			return req.CheckPlanPolicy(ctx, decision)
 		}
 	}
-	if err := e.saveTransition(ctx, r, req.Initiator, event.DeploymentStarted); err != nil {
+	if err := e.saveTransitionChecked(ctx, r, req.Initiator, event.DeploymentStarted, checkAdmission); err != nil {
 		return nil, err
 	}
 	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: ref, Phase: string(r.Phase), Actor: req.Initiator})
@@ -1167,15 +1126,6 @@ func (e *Engine) Approve(ctx context.Context, rolloutID string, by rollout.Ident
 	if err != nil {
 		return rollout.Rollout{}, err
 	}
-	// Separation of duties (four-eyes): the approver must differ from the
-	// initiator, so one principal cannot both propose and approve a gated
-	// rollout. Exempt system/reconcile initiators (empty or "system" name) — they
-	// are not real approvers to collude with. Opt out for single-operator setups
-	// via ROLLOPS_ALLOW_SELF_APPROVE=1; defaults to ENFORCE.
-	if !allowSelfApprove() && realPrincipal(r.Initiator) && sameIdentity(by, r.Initiator) {
-		e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Actor: by, Detail: "approve rejected: four-eyes (approver == initiator)"})
-		return r, fmt.Errorf("engine: four-eyes: approver %q must differ from initiator %q (set ROLLOPS_ALLOW_SELF_APPROVE=1 to allow)", by.Name, r.Initiator.Name)
-	}
 	release, ok, err := e.acquireTarget(ctx, r.TargetRef)
 	if err != nil {
 		return r, err
@@ -1185,6 +1135,20 @@ func (e *Engine) Approve(ctx context.Context, rolloutID string, by rollout.Ident
 	}
 	defer release()
 
+	// The phase can have changed in the time it took to acquire the lease.
+	r, err = e.store.LoadRollout(ctx, rolloutID)
+	if err != nil {
+		return r, err
+	}
+	// Separation of duties (four-eyes): the approver must differ from the
+	// initiator, so one principal cannot both propose and approve a gated
+	// rollout. Exempt system/reconcile initiators (empty or "system" name) — they
+	// are not real approvers to collude with. Opt out for single-operator setups
+	// via ROLLOPS_ALLOW_SELF_APPROVE=1; defaults to ENFORCE.
+	if !allowSelfApprove() && realPrincipal(r.Initiator) && sameIdentity(by, r.Initiator) {
+		e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Actor: by, Detail: "approve rejected: four-eyes (approver == initiator)"})
+		return r, fmt.Errorf("engine: four-eyes: approver %q must differ from initiator %q (set ROLLOPS_ALLOW_SELF_APPROVE=1 to allow)", by.Name, r.Initiator.Name)
+	}
 	// Re-check the guardrails at approve time: an emergency freeze engaged after
 	// the rollout was gated must block the approve-driven deploy too, otherwise
 	// approval is a freeze bypass.
@@ -1201,6 +1165,9 @@ func (e *Engine) Approve(ctx context.Context, rolloutID string, by rollout.Ident
 	}
 	if _, err := lc.Send(rollout.EventApprove); err != nil {
 		return r, err // not awaiting approval
+	}
+	if err := e.checkRolloutGovernance(ctx, audit.ActionApply, r, by); err != nil {
+		return r, err
 	}
 	tgt, err := e.buildTarget(ctx, r.TargetRef, r.Desired)
 	if err != nil {
@@ -1443,6 +1410,9 @@ func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string, ac
 	if _, err := lc.Send(rollout.EventVerifyOK); err != nil {
 		return r, err // not in a promotable phase
 	}
+	if err := e.checkRolloutGovernance(ctx, audit.ActionPromote, r, actor); err != nil {
+		return r, err
+	}
 	r.Phase = lc.Phase()
 	// Post-promote forward migration (contract / data backfill) runs once the
 	// rollout is promoted. A failure leaves the rollout promoted but records the
@@ -1523,6 +1493,9 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 	}
 	if _, err := lc.Send(rollout.EventRollback); err != nil {
 		return *r, err // not in a rollbackable phase
+	}
+	if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, *r, actor); err != nil {
+		return *r, err
 	}
 	tgt, err := e.buildTarget(ctx, r.TargetRef, prior)
 	if err != nil {
@@ -1893,6 +1866,11 @@ func (e *Engine) applyScheduled(ctx context.Context, s rollout.ScheduledRollout)
 		}
 	}
 
+	if err := e.checkGovernance(ctx, governance.Request{
+		Action: string(audit.ActionApply), TargetRef: s.TargetRef, Actor: s.Initiator,
+	}, audit.Entry{Action: audit.ActionApply, TargetRef: s.TargetRef, Actor: s.Initiator}); err != nil {
+		return rollout.Rollout{}, err
+	}
 	tgt, err := e.buildTarget(ctx, s.TargetRef, s.Desired)
 	if err != nil {
 		return rollout.Rollout{}, err

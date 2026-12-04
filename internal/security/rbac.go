@@ -143,17 +143,34 @@ func (p *Policy) Authorize(id rollout.Identity, perm Permission, scope Scope) er
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for _, roleName := range p.rolesFor(id) {
-		role, ok := p.roles[roleName]
-		if !ok {
-			continue
-		}
-		for _, g := range role.Grants {
-			if g.Perm == perm && g.Scope.matches(scope) {
-				return nil
-			}
+		if p.roleGrants(roleName, perm, scope) {
+			return nil
 		}
 	}
 	return ErrForbidden{Identity: id, Perm: perm, Scope: scope}
+}
+
+// AuthorizingRoles returns the caller roles that grant the requested operation
+// on this scope. Approval records retain these roles as evidence of the review.
+func (p *Policy) AuthorizingRoles(id rollout.Identity, perm Permission, scope Scope) []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	var roles []string
+	for _, name := range p.rolesFor(id) {
+		if p.roleGrants(name, perm, scope) {
+			roles = append(roles, name)
+		}
+	}
+	return roles
+}
+
+func (p *Policy) roleGrants(name string, perm Permission, scope Scope) bool {
+	for _, grant := range p.roles[name].Grants {
+		if grant.Perm == perm && grant.Scope.matches(scope) {
+			return true
+		}
+	}
+	return false
 }
 
 // Can is the boolean form of Authorize.

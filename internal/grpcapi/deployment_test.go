@@ -244,7 +244,7 @@ func TestStoredDeploymentStartsTimelineForPreEventPlan(t *testing.T) {
 }
 
 func TestStoredDeploymentEventFailureRollsBackState(t *testing.T) {
-	for _, kind := range []event.Type{event.DeploymentPlanCreated, event.DeploymentStarted} {
+	for _, kind := range []event.Type{event.DeploymentPlanCreated, event.DeploymentStarted, event.DeploymentApproved} {
 		t.Run(string(kind), func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "migration.db")
@@ -266,7 +266,8 @@ func TestStoredDeploymentEventFailureRollsBackState(t *testing.T) {
 			}, func(context.Context, deploy.PolicyRequest) (policy.Decision, error) {
 				return policy.Decision{Allowed: true, Risk: policy.RiskAssessment{Level: policy.RiskLow}}, nil
 			})
-			if kind == event.DeploymentPlanCreated {
+			switch kind {
+			case event.DeploymentPlanCreated:
 				if err == nil || !strings.Contains(err.Error(), "event write failed") {
 					t.Fatalf("plan mutation error = %v", err)
 				}
@@ -277,7 +278,21 @@ func TestStoredDeploymentEventFailureRollsBackState(t *testing.T) {
 				if count != 0 || len(entries) != 0 {
 					t.Fatalf("failed plan left %d plans and %d events", count, len(entries))
 				}
-			} else {
+			case event.DeploymentApproved:
+				mustDeploy(t, err)
+				_, err = svc.RecordApproval(ctx, deploy.ApprovalCommand{
+					PlanID: p.ID, Hash: p.Hash, Decision: policy.ApprovalGranted,
+					Actor: identity.Principal{ID: "reviewer", Type: identity.PrincipalHuman},
+				}, func(config.Target) error { return nil })
+				if err == nil || !strings.Contains(err.Error(), "event write failed") {
+					t.Fatalf("approval mutation error = %v", err)
+				}
+				approvals, err := db.Approvals().ListForPlan(ctx, p.ID)
+				mustDeploy(t, err)
+				if len(approvals) != 0 {
+					t.Fatal("event write failure left a durable approval")
+				}
+			case event.DeploymentStarted:
 				mustDeploy(t, err)
 				_, err = svc.ApplyStoredPlan(ctx, p.ID, rollout.Identity{Kind: "human", Name: "felix"}, func(config.Target) error { return nil })
 				if err == nil || !strings.Contains(err.Error(), "event write failed") {
