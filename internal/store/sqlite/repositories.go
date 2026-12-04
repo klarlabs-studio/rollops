@@ -9,9 +9,11 @@ import (
 
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/release"
 )
@@ -754,4 +756,124 @@ func wrap(what string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("sqlite: %s: %w", what, err)
+}
+
+// Plans returns the deployment plan repository.
+func (s *Store) Plans() port.PlanRepository { return planRepo{s} }
+
+type planRepo struct{ s *Store }
+
+func (r planRepo) Create(ctx context.Context, p plan.DeploymentPlan) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p = p.Redacted()
+	if err := p.VerifyHash(); err != nil {
+		return err
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	operations, err := encodeOperations(p.Operations)
+	if err != nil {
+		return err
+	}
+	decision, err := encodeDecision(p.Policy)
+	if err != nil {
+		return err
+	}
+	rollback, err := encodeRollback(p.Rollback)
+	if err != nil {
+		return err
+	}
+	createdBy, err := encodePrincipal(p.CreatedBy)
+	if err != nil {
+		return err
+	}
+
+	return r.s.WithinTransaction(ctx, func(ctx context.Context) error {
+		q := r.s.conn(ctx)
+		// Check references in the same statement as the insert. It can take
+		// the writer lock without first opening a stale read snapshot.
+		result, err := q.ExecContext(ctx,
+			`INSERT INTO plans
+			   (id, project_id, environment_id, release_id, base_revision, strategy,
+			    operations, policy, rollback_plan, created_by, created_at, expires_at, hash)
+			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			 WHERE EXISTS (SELECT 1 FROM environments WHERE id = ? AND project_id = ?)
+			   AND EXISTS (SELECT 1 FROM releases WHERE id = ? AND project_id = ?)
+			   AND (? = '' OR EXISTS (SELECT 1 FROM releases WHERE id = ? AND project_id = ?))
+			 ON CONFLICT (id) DO NOTHING`,
+			p.ID, p.ProjectID, p.EnvironmentID, p.ReleaseID, p.BaseRevision, string(p.Strategy),
+			operations, decision, rollback, createdBy,
+			encodeTime(p.CreatedAt), encodeTime(p.ExpiresAt), p.Hash.String(),
+			p.EnvironmentID, p.ProjectID, p.ReleaseID, p.ProjectID,
+			p.Rollback.ToRelease, p.Rollback.ToRelease, p.ProjectID,
+		)
+		if err != nil {
+			return wrap("insert plan", err)
+		}
+		inserted, err := result.RowsAffected()
+		if err != nil {
+			return wrap("insert plan", err)
+		}
+		if inserted != 0 {
+			return nil
+		}
+		if err := mustNotExist(ctx, q, `SELECT 1 FROM plans WHERE id = ?`, p.ID, fmt.Sprintf("plan %s", p.ID)); err != nil {
+			return err
+		}
+		return fmt.Errorf("plan %s references an absent environment or release: %w", p.ID, port.ErrNotFound)
+	})
+}
+
+func (r planRepo) Get(ctx context.Context, id identity.PlanID) (plan.DeploymentPlan, error) {
+	p, err := scanPlan(r.s.conn(ctx).QueryRowContext(ctx, planColumns+` WHERE id = ?`, id))
+	if err != nil {
+		return plan.DeploymentPlan{}, notFoundAs(err, fmt.Sprintf("plan %s", id))
+	}
+	return p.Redacted(), nil
+}
+
+const planColumns = `SELECT id, project_id, environment_id, release_id, base_revision, strategy,
+	operations, policy, rollback_plan, created_by, created_at, expires_at, hash FROM plans`
+
+func scanPlan(sc scanner) (plan.DeploymentPlan, error) {
+	var (
+		p                               plan.DeploymentPlan
+		strategy                        string
+		operations, decision, rollback  string
+		createdBy, createdAt, expiresAt string
+		hash                            string
+	)
+	if err := sc.Scan(&p.ID, &p.ProjectID, &p.EnvironmentID, &p.ReleaseID, &p.BaseRevision,
+		&strategy, &operations, &decision, &rollback, &createdBy, &createdAt, &expiresAt,
+		&hash); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	p.Strategy = deployment.Strategy(strategy)
+
+	var err error
+	if p.Operations, err = decodeOperations(operations); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if p.Policy, err = decodeDecision(decision); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if p.Rollback, err = decodeRollback(rollback); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if p.CreatedBy, err = decodePrincipal(createdBy); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if p.CreatedAt, err = decodeTime(createdAt); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if p.ExpiresAt, err = decodeTime(expiresAt); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if p.Hash, err = digest.Parse(hash); err != nil {
+		return plan.DeploymentPlan{}, fmt.Errorf("plan %s has an invalid stored hash: %w", p.ID, plan.ErrPlanTampered)
+	}
+	return p, nil
 }

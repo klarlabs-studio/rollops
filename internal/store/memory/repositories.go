@@ -10,6 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/release"
 )
@@ -387,4 +388,62 @@ func copyRelease(r release.Release) release.Release {
 	r.Labels = maps.Clone(r.Labels)
 	r.Annotations = maps.Clone(r.Annotations)
 	return r
+}
+
+type plans struct{ s *Store }
+
+func (r plans) Create(ctx context.Context, p plan.DeploymentPlan) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p = p.Redacted()
+	if err := p.VerifyHash(); err != nil {
+		return err
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	return r.s.write(ctx, func(st *state) error {
+		if _, taken := st.plans[p.ID]; taken {
+			return fmt.Errorf("plan %s: %w", p.ID, port.ErrAlreadyExists)
+		}
+		env, ok := st.environments[p.EnvironmentID]
+		if !ok || env.ProjectID != p.ProjectID {
+			return fmt.Errorf("environment %s: %w", p.EnvironmentID, port.ErrNotFound)
+		}
+		if err := requirePlanRelease(st, p.ProjectID, p.ReleaseID); err != nil {
+			return err
+		}
+		if p.Rollback.ToRelease != "" {
+			if err := requirePlanRelease(st, p.ProjectID, p.Rollback.ToRelease); err != nil {
+				return err
+			}
+		}
+		st.plans[p.ID] = p
+		return nil
+	})
+}
+
+func (r plans) Get(ctx context.Context, id identity.PlanID) (plan.DeploymentPlan, error) {
+	if err := ctx.Err(); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	var out plan.DeploymentPlan
+	err := r.s.read(ctx, func(st *state) error {
+		p, ok := st.plans[id]
+		if !ok {
+			return fmt.Errorf("plan %s: %w", id, port.ErrNotFound)
+		}
+		out = p.Redacted()
+		return nil
+	})
+	return out, err
+}
+
+func requirePlanRelease(st *state, projectID identity.ProjectID, releaseID identity.ReleaseID) error {
+	rel, ok := st.releases[releaseID]
+	if !ok || rel.ProjectID != projectID {
+		return fmt.Errorf("release %s: %w", releaseID, port.ErrNotFound)
+	}
+	return nil
 }

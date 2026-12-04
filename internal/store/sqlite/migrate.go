@@ -23,10 +23,14 @@ type migration struct {
 //go:embed migrations/0013_domain_model.sql
 var migration0013 string
 
+//go:embed migrations/0014_deployment_plans.sql
+var migration0014 string
+
 // domainMigrations holds the schema for the domain model, starting above the
 // legacy baseline.
 var domainMigrations = []migration{
 	{version: 13, name: "domain_model", sql: migration0013},
+	{version: 14, name: "deployment_plans", sql: migration0014},
 }
 
 // applyVersioned brings db up to the last migration in ms. Each migration runs

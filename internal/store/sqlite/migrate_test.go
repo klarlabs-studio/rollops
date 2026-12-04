@@ -215,7 +215,7 @@ func TestTheDomainMigrationsAreWellFormed(t *testing.T) {
 }
 
 // Build the released 0012 schema by running the same legacy migrations as
-// the previous binary, then persist an actual rollout before opening with R2.
+// the previous binary, then persist an actual rollout before opening the current store.
 func TestOpeningUpgradesTheLegacySchemaToTheDomainModel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollops.db")
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
@@ -242,8 +242,8 @@ func TestOpeningUpgradesTheLegacySchemaToTheDomainModel(t *testing.T) {
 	defer func() { _ = s.Close() }()
 
 	applied := appliedVersions(t, s.db)
-	if last := applied[len(applied)-1]; last != 13 {
-		t.Errorf("last migration = %d, want 13", last)
+	if last := applied[len(applied)-1]; last != 14 {
+		t.Errorf("last migration = %d, want 14", last)
 	}
 	got, err := s.LoadRollout(t.Context(), saved.ID)
 	if err != nil || got.Phase != saved.Phase || got.RollbackBlocked != saved.RollbackBlocked {
@@ -299,7 +299,7 @@ func TestConcurrentStartupAppliesDomainMigrationOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	want := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
+	want := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
 	if got := appliedVersions(t, s.db); !slices.Equal(got, want) {
 		t.Fatalf("migration history = %v, want %v", got, want)
 	}

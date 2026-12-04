@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/release"
 )
@@ -37,6 +38,7 @@ type state struct {
 	projects     map[identity.ProjectID]project.Project
 	environments map[identity.EnvironmentID]environment.Environment
 	artifacts    map[identity.ArtifactID]artifact.Artifact
+	plans        map[identity.PlanID]plan.DeploymentPlan
 	releases     map[identity.ReleaseID]release.Release
 }
 
@@ -45,6 +47,7 @@ func newState() *state {
 		projects:     map[identity.ProjectID]project.Project{},
 		environments: map[identity.EnvironmentID]environment.Environment{},
 		artifacts:    map[identity.ArtifactID]artifact.Artifact{},
+		plans:        map[identity.PlanID]plan.DeploymentPlan{},
 		releases:     map[identity.ReleaseID]release.Release{},
 	}
 }
@@ -57,6 +60,7 @@ func (s *state) clone() *state {
 		environments: maps.Clone(s.environments),
 		artifacts:    maps.Clone(s.artifacts),
 		releases:     maps.Clone(s.releases),
+		plans:        maps.Clone(s.plans),
 	}
 }
 
@@ -142,3 +146,6 @@ func sortedByID[K ~string, V any](m map[K]V, keep func(V) bool) []V {
 	}
 	return out
 }
+
+// Plans returns the deployment plan repository.
+func (s *Store) Plans() port.PlanRepository { return plans{s} }
