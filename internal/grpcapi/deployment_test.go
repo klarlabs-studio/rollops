@@ -313,7 +313,7 @@ func deploymentEngineAt(t *testing.T, path string, opts ...engine.Option) (*sqli
 	t.Cleanup(func() { _ = db.Close() })
 	target := &recordingDeploymentTarget{}
 	reg := itarget.NewRegistry()
-	reg.Register("kubernetes", func(config.Target) (pt.Target, error) { return target, nil })
+	reg.Register("kubernetes", itarget.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return target, nil }))
 	return db, target, engine.New(db, reg, opts...)
 }
 

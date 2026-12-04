@@ -12,30 +12,51 @@ package kubernetes
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/security"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // ChecksumAnnotation is where the deployed checksum is recorded on the resource.
 const ChecksumAnnotation = "rollops.klarlabs.de/checksum"
 
+// KeyAnnotation is where the idempotency key of the apply that last converged
+// the resource is recorded. It lives on the cluster rather than in this process
+// because the case §9.4 exists for is a crash between the call and its
+// response: the retry comes from a process that has forgotten everything, so a
+// memo held in memory is gone exactly when it is needed.
+const KeyAnnotation = "rollops.klarlabs.de/idempotency-key"
+const requestAnnotation = "rollops.klarlabs.de/apply-request"
+
+type applyStamp struct {
+	checksum      string
+	key           string
+	requestDigest string
+}
+
 // Cluster abstracts the live cluster operations the target needs.
 type Cluster interface {
-	// Apply applies the manifest and records checksum as the resource annotation.
-	Apply(ctx context.Context, manifest []byte, checksum string) error
+	// Apply applies the manifest and records checksum and key as annotations on
+	// the resource. Both are written together: a key that outlived its checksum
+	// would replay a result for a state that is no longer there.
+	Apply(ctx context.Context, manifest []byte, stamp applyStamp) error
 	// Preflight reports whether Apply would be accepted, changing nothing.
 	Preflight(ctx context.Context, manifest []byte) error
 	// LiveChecksum reads the recorded checksum from the live cluster (empty if
 	// the resource is absent or unmanaged). A query that FAILED is an error,
 	// never an empty reading — the planner turns empty into a create.
 	LiveChecksum(ctx context.Context) (string, error)
-	// LiveYAML is the live object as YAML. Empty means absent; a failed query
-	// is an error, for the same reason as LiveChecksum. Used with
+	// LiveStamp reads the checksum and completed request from one resource snapshot.
+	LiveStamp(ctx context.Context) (applyStamp, error)
+	// LiveYAML is the live object as YAML. Empty means absent. A failed
+	// query returns an error. This is used with
 	// ignoreDifferences so ignored field drift is not reported.
 	LiveYAML(ctx context.Context) ([]byte, error)
 	// Healthy reports rollout readiness.
@@ -43,7 +64,7 @@ type Cluster interface {
 	// Diff returns the difference between the manifest and live state.
 	Diff(ctx context.Context, manifest []byte) (string, error)
 	// Resources lists the live managed resources.
-	Resources(ctx context.Context) ([]pt.Resource, error)
+	Resources(ctx context.Context) ([]targetv2.Resource, error)
 	// ReapTarget removes resources carrying this target's marker. Invoked only
 	// when a RolloutConfig was deleted and the instance set reapOnDelete.
 	ReapTarget(ctx context.Context) (removed int, err error)
@@ -52,21 +73,29 @@ type Cluster interface {
 // Target deploys to a Kubernetes cluster through a Cluster. It renders the
 // desired manifest from raw YAML, a Helm chart, or a Kustomize overlay.
 type Target struct {
-	cl     Cluster
-	run    cmdRunner // helm/kubectl renderer; injectable for tests
-	ignore []string  // json-pointers / field paths ignored in Observe/Diff
+	cl          Cluster
+	run         cmdRunner // helm/kubectl renderer; injectable for tests
+	ignore      []string  // json-pointers / field paths ignored in Observe/Diff
+	meta        targetv2.Metadata
+	reapEnabled bool
 }
 
 // New constructs the real kubectl-backed target from config, applying the
-// multi-tenant confinement policy resolved from the daemon environment.
-func New(cfg config.Target) (pt.Target, error) {
-	return newTarget(cfg, security.ConfinementFromEnv(os.Getenv))
+// multi-tenant confinement policy resolved from the daemon environment. It is
+// a target.Factory: the binding carries the capabilities, and this target
+// knows them without asking anything, so there is nothing to fail.
+func New(cfg config.Target) (*targetv2.Bound, error) {
+	t, err := newTarget(cfg, security.ConfinementFromEnv(os.Getenv))
+	if err != nil {
+		return nil, err
+	}
+	return targetv2.NewBound(t, t.capabilities()), nil
 }
 
 // newTarget is the test seam: it takes an explicit confinement policy so the
 // namespace allowlist and cluster confinement can be exercised without mutating
 // the process environment.
-func newTarget(cfg config.Target, conf security.Confinement) (pt.Target, error) {
+func newTarget(cfg config.Target, conf security.Confinement) (*Target, error) {
 	s := spec(cfg.Spec)
 	if s.str("resource") == "" {
 		return nil, fmt.Errorf("kubernetes: target %q: spec.resource is required (e.g. deployment/api)", cfg.Ref)
@@ -75,69 +104,252 @@ func newTarget(cfg config.Target, conf security.Confinement) (pt.Target, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &Target{cl: cl, run: execRunner, ignore: parseIgnore(s)}, nil
+	return &Target{cl: cl, run: execRunner, ignore: parseIgnore(s), meta: meta(cfg.Ref), reapEnabled: s.boolVal("reapOnDelete")}, nil
 }
 
-func newWith(cl Cluster) *Target { return &Target{cl: cl, run: execRunner} }
+func newWith(cl Cluster) *Target {
+	return &Target{cl: cl, run: execRunner, meta: meta("kubernetes/test"), reapEnabled: true}
+}
+
+func meta(name string) targetv2.Metadata {
+	return targetv2.Metadata{Kind: "kubernetes", Name: name, Version: "v2"}
+}
+
+// Metadata identifies this target.
+func (t *Target) Metadata() targetv2.Metadata { return t.meta }
+
+// capabilities is what this target can do, and it is the same answer for every
+// instance: the substrate is kubectl, not configuration.
+//
+// NativeRollback is false because kubectl has no rollback this target could
+// drive — `kubectl rollout undo` returns a Deployment to its previous
+// ReplicaSet, which is not the same thing as returning a target to the
+// previous desired state, and the engine already does the latter correctly.
+// Saying false is what keeps it doing so.
+func (t *Target) capabilities() targetv2.Capabilities {
+	return targetv2.Capabilities{
+		DriftDetection:    true,
+		Prune:             t.reapEnabled,
+		HealthObservation: true,
+	}
+}
+
+// Capabilities reports what this target can do.
+func (t *Target) Capabilities(ctx context.Context) (targetv2.Capabilities, error) {
+	if err := targetv2.Abandoned(ctx, "Capabilities"); err != nil {
+		return targetv2.Capabilities{}, err
+	}
+	return t.capabilities(), nil
+}
+
+// Inspect lists what is live, with the stamped checksum as the fingerprint.
+func (t *Target) Inspect(ctx context.Context, req targetv2.InspectRequest) (targetv2.ObservedState, error) {
+	if err := targetv2.Abandoned(ctx, "Inspect"); err != nil {
+		return targetv2.ObservedState{}, err
+	}
+	cur, err := t.cl.LiveChecksum(ctx)
+	if err != nil {
+		return targetv2.ObservedState{}, clusterFailure("Inspect", "live checksum", err)
+	}
+	if req.FingerprintOnly {
+		return targetv2.ObservedState{Fingerprint: cur}, nil
+	}
+	rs, err := t.cl.Resources(ctx)
+	if err != nil {
+		return targetv2.ObservedState{}, clusterFailure("Inspect", "resources", err)
+	}
+	return targetv2.ObservedState{Fingerprint: cur, Resources: rs}, nil
+}
+
+// Plan resolves the target manifest and performs the requested read-only checks.
+func (t *Target) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.PlanResult, error) {
+	if err := targetv2.Abandoned(ctx, "Plan"); err != nil {
+		return targetv2.PlanResult{}, err
+	}
+	if err := req.Validate(); err != nil {
+		return targetv2.PlanResult{}, err
+	}
+	manifest, err := t.desired(ctx, "Plan", req.Desired)
+	if err != nil {
+		return targetv2.PlanResult{}, err
+	}
+	res := targetv2.PlanResult{Rendered: manifest}
+	if specReferencesSource(req.Desired.Spec) {
+		sum := sha256.Sum256(manifest)
+		res.RenderedChecksum = hex.EncodeToString(sum[:])
+	}
+	if req.Mode == targetv2.PlanRenderOnly {
+		return res, nil
+	}
+	if req.Mode == targetv2.PlanFull {
+		diff, err := t.diff(ctx, manifest)
+		if err != nil {
+			return targetv2.PlanResult{}, clusterFailure("Plan", "diff", err)
+		}
+		res.Diff, res.Changes = diff, strings.TrimSpace(diff) != ""
+	}
+	if err := t.cl.Preflight(ctx, manifest); err != nil {
+		failure := clusterFailure("Plan", "preflight", err)
+		switch targetv2.KindOf(failure) {
+		case targetv2.KindCanceled, targetv2.KindTimeout, targetv2.KindUnavailable:
+			return targetv2.PlanResult{}, failure
+		}
+		if req.Mode == targetv2.PlanPreflight {
+			return targetv2.PlanResult{}, failure
+		}
+		res.Blockers = append(res.Blockers, failure.Error())
+	}
+	return res, nil
+}
 
 // Apply reconciles the cluster to the desired manifest. It is idempotent: when
 // the stamped checksum matches AND a live diff confirms the cluster genuinely
 // matches desired, it is a no-op. A matching stamp alone is not trusted — an
 // out-of-band field edit (e.g. `kubectl set image`) leaves the stamp intact, so
 // Apply re-applies when the diff shows drift, correcting it.
-// Preflight implements pt.Preflighter: it asks the API server whether this
-// manifest would be accepted, without applying it.
 //
-// Rendering happens exactly as Apply renders it, because a manifest that fails
-// to render is a failure this must report too — a batch that cannot produce
-// one of its manifests should not apply the others.
-func (t *Target) Preflight(ctx context.Context, m pt.Manifest) error {
-	manifest, err := desiredManifest(ctx, m, t.run)
-	if err != nil {
-		return err
+// The idempotency key is answered from the cluster (§9.4). A key that is
+// already stamped there was stamped by the apply that converged it, so the
+// same key replays that apply's result; the same key over a different desired
+// state is a conflict, because guessing which of the two the caller meant is
+// worse than refusing. A no-op leaves no stamp, which is right: there is
+// nothing for a repeat to replay, and repeating the check reaches the same
+// answer by looking rather than by remembering.
+func (t *Target) Apply(ctx context.Context, req targetv2.ApplyRequest) (targetv2.ApplyResult, error) {
+	if err := targetv2.Abandoned(ctx, "Apply"); err != nil {
+		return targetv2.ApplyResult{}, err
 	}
-	return t.cl.Preflight(ctx, manifest)
-}
+	if err := req.Validate(); err != nil {
+		return targetv2.ApplyResult{}, err
+	}
+	manifest, err := t.desired(ctx, "Apply", req.Desired)
+	if err != nil {
+		return targetv2.ApplyResult{}, err
+	}
 
-func (t *Target) Apply(ctx context.Context, m pt.Manifest) (pt.Result, error) {
-	manifest, err := desiredManifest(ctx, m, t.run)
+	boundRequest := req.Desired
+	boundRequest.Rendered = manifest
+	encoded, err := json.Marshal(boundRequest)
 	if err != nil {
-		return pt.Result{}, err
+		return targetv2.ApplyResult{}, clusterFailure("Apply", "encode request", err)
 	}
-	if cur, _ := t.cl.LiveChecksum(ctx); cur == m.Checksum && m.Checksum != "" {
+	sum := sha256.Sum256(encoded)
+	digest := hex.EncodeToString(sum[:])
+	stamp, err := t.cl.LiveStamp(ctx)
+	if err != nil {
+		return targetv2.ApplyResult{}, clusterFailure("Apply", "read apply stamp", err)
+	}
+	if stamp.key == req.IdempotencyKey {
+		if stamp.requestDigest != digest {
+			return targetv2.ApplyResult{}, targetv2.IdempotencyConflict("Apply", req.IdempotencyKey)
+		}
+		return targetv2.ApplyResult{Changed: true, Detail: "replayed: this key already converged the cluster"}, nil
+	}
+
+	if stamp.checksum == req.Desired.Checksum && req.Desired.Checksum != "" {
 		// Stamp matches; confirm live really equals desired before skipping.
 		if diff, derr := t.cl.Diff(ctx, manifest); derr == nil && strings.TrimSpace(diff) == "" {
-			return pt.Result{Changed: false, Detail: "cluster already at desired checksum"}, nil
+			return targetv2.ApplyResult{Changed: false, Detail: "cluster already at desired checksum"}, nil
 		}
 		// Non-empty diff (or diff unavailable): live drifted — fall through and
 		// re-apply to correct it.
 	}
-	if err := t.cl.Apply(ctx, manifest, m.Checksum); err != nil {
-		return pt.Result{}, fmt.Errorf("kubernetes: apply: %w", err)
+	if err := t.cl.Apply(ctx, manifest, applyStamp{checksum: req.Desired.Checksum, key: req.IdempotencyKey, requestDigest: digest}); err != nil {
+		return targetv2.ApplyResult{}, clusterFailure("Apply", "apply", err)
 	}
-	return pt.Result{Changed: true, Detail: "applied to cluster"}, nil
+	return targetv2.ApplyResult{Changed: true, Detail: "applied to cluster"}, nil
 }
 
-// Observe reads the live checksum annotation — the rich drift signal.
-// ignoreDifferences does not change the stamp; it filters the live Diff used
-// for detect/full verification and Apply's no-op check.
-func (t *Target) Observe(ctx context.Context) (pt.Fingerprint, error) {
-	cur, err := t.cl.LiveChecksum(ctx)
-	if err != nil {
-		return pt.Fingerprint{}, fmt.Errorf("kubernetes: observe: %w", err)
+// Observe reports rollout readiness and, when requested, the live fingerprint.
+func (t *Target) Observe(ctx context.Context, req targetv2.ObserveRequest) (targetv2.Observation, error) {
+	if err := targetv2.Abandoned(ctx, "Observe"); err != nil {
+		return targetv2.Observation{}, err
 	}
-	return pt.Fingerprint{Value: cur}, nil
+	var observation targetv2.Observation
+	if !req.HealthOnly {
+		cur, err := t.cl.LiveChecksum(ctx)
+		if err != nil {
+			return targetv2.Observation{}, clusterFailure("Observe", "live checksum", err)
+		}
+		observation.Fingerprint = cur
+	}
+	healthy, reason, err := t.cl.Healthy(ctx)
+	if err != nil {
+		return targetv2.Observation{}, clusterFailure("Observe", "rollout readiness", err)
+	}
+	observation.Health = targetv2.HealthStatus{State: targetv2.HealthHealthy}
+	if !healthy {
+		observation.Health = targetv2.HealthStatus{State: targetv2.HealthUnhealthy, Reason: reason}
+	}
+	return observation, nil
 }
 
-// Diff implements target.Differ: the diff between desired and live cluster state.
-// Fields listed in spec.ignoreDifferences are stripped before the emptiness
-// check so HPA replicas and similar controller writes are not drift. Apply
-// stays kubectl apply; this only changes whether a diff counts.
-func (t *Target) Diff(ctx context.Context, desired pt.Manifest) (string, error) {
-	manifest, err := desiredManifest(ctx, desired, t.run)
-	if err != nil {
-		return "", err
+// Rollback is not supported: see capabilities.
+func (t *Target) Rollback(ctx context.Context, _ targetv2.RollbackRequest) (targetv2.RollbackResult, error) {
+	if err := targetv2.Abandoned(ctx, "Rollback"); err != nil {
+		return targetv2.RollbackResult{}, err
 	}
+	return targetv2.RollbackResult{}, targetv2.Unsupported("Rollback", targetv2.CapabilityNativeRollback)
+}
+
+// DetectDrift reports whether the live cluster has moved away from desired.
+func (t *Target) DetectDrift(ctx context.Context, req targetv2.DriftRequest) (targetv2.DriftResult, error) {
+	if err := targetv2.Abandoned(ctx, "DetectDrift"); err != nil {
+		return targetv2.DriftResult{}, err
+	}
+	manifest, err := t.desired(ctx, "DetectDrift", req.Desired)
+	if err != nil {
+		return targetv2.DriftResult{}, err
+	}
+	diff, err := t.diff(ctx, manifest)
+	if err != nil {
+		return targetv2.DriftResult{}, clusterFailure("DetectDrift", "diff", err)
+	}
+	return targetv2.DriftResult{Drifted: diff != "", Detail: diff}, nil
+}
+
+// Prune removes resources this target marked as its own after the
+// RolloutConfig itself was deleted (#154). Forwards to the cluster backend;
+// kubectlCluster refuses unless reapOnDelete was set.
+func (t *Target) Prune(ctx context.Context, _ targetv2.PruneRequest) (targetv2.PruneResult, error) {
+	if err := targetv2.Abandoned(ctx, "Prune"); err != nil {
+		return targetv2.PruneResult{}, err
+	}
+	if !t.reapEnabled {
+		return targetv2.PruneResult{}, targetv2.Unsupported("Prune", targetv2.CapabilityPrune)
+	}
+	removed, err := t.cl.ReapTarget(ctx)
+	if err != nil {
+		return targetv2.PruneResult{}, clusterFailure("Prune", "reap", err)
+	}
+	return targetv2.PruneResult{Removed: removed}, nil
+}
+
+// clusterFailure keeps provider diagnostics in the error chain and uses a safe
+// message for callers, including audit and logs.
+func clusterFailure(op, action string, err error) error {
+	kind := targetv2.KindOf(err)
+	if kind == targetv2.KindInternal {
+		detail := strings.ToLower(err.Error())
+		switch {
+		case isUnreachable(err):
+			kind = targetv2.KindUnavailable
+		case isReadDenied(err):
+			return targetv2.Failf(targetv2.KindDenied, op, err, "%s forbidden", action)
+		case strings.Contains(detail, "no matches for kind"), strings.Contains(detail, "the server could not find the requested resource"):
+			kind = targetv2.KindNotFound
+		case strings.Contains(detail, "(invalid)"):
+			kind = targetv2.KindInvalid
+		}
+	}
+	return targetv2.Failf(kind, op, err, "%s failed (%s)", action, kind)
+}
+
+// diff is the live difference, with spec.ignoreDifferences applied. Fields
+// listed there are stripped before the emptiness check so HPA replicas and
+// similar controller writes are not drift. Apply stays kubectl apply; this only
+// changes whether a difference counts.
+func (t *Target) diff(ctx context.Context, manifest []byte) (string, error) {
 	if len(t.ignore) > 0 {
 		if live, lerr := t.cl.LiveYAML(ctx); lerr == nil && strings.TrimSpace(string(live)) != "" {
 			same, serr := equivalentIgnoring(live, manifest, t.ignore)
@@ -149,58 +361,28 @@ func (t *Target) Diff(ctx context.Context, desired pt.Manifest) (string, error) 
 	return t.cl.Diff(ctx, manifest)
 }
 
-// desiredManifest resolves the concrete manifest bytes for m. A referenced
-// source (manifestFrom) captures its rendered output on the manifest at apply
-// time (Manifest.Rendered); reusing those bytes means a rollback restores
-// exactly what was deployed and needs no checkout Root to re-render — the source
-// files may have changed since, and the manual CLI/UI/API rollback path has no
-// Root at all. Inline manifests and the legacy flat keys carry no Rendered and
-// resolve deterministically from Spec.
-func desiredManifest(ctx context.Context, m pt.Manifest, run cmdRunner) ([]byte, error) {
-	if len(m.Rendered) > 0 {
-		return m.Rendered, nil
+// desired resolves the concrete manifest bytes for d. A referenced source
+// (manifestFrom) carries its rendered output on the desired state; reusing
+// those bytes means a rollback restores exactly what was deployed rather than
+// re-resolving the pointer against files that may have changed since — which
+// is the drift the checksum exists to catch. Inline manifests and the legacy
+// flat keys carry no Rendered and resolve deterministically from Spec.
+//
+// A spec this target cannot render is malformed input, not an internal
+// failure, and says so: the host retries what is unavailable and does not
+// retry what is invalid.
+func (t *Target) desired(ctx context.Context, op string, d targetv2.DesiredState) ([]byte, error) {
+	if len(d.Rendered) > 0 {
+		return d.Rendered, nil
 	}
-	return manifestFromSpec(ctx, m.Spec, m.Root, run)
-}
-
-// Render implements target.Renderer: it resolves the desired manifest to
-// concrete bytes (Helm/Kustomize/path rendering included). The engine surfaces
-// the result in the plan and, when Referenced, stamps the drift checksum over
-// it.
-func (t *Target) Render(ctx context.Context, desired pt.Manifest) ([]byte, error) {
-	return manifestFromSpec(ctx, desired.Spec, desired.Root, t.run)
-}
-
-// Referenced implements target.Renderer: it reports whether the desired
-// manifest is resolved from an external source (manifestFrom) rather than an
-// inline manifest or the legacy flat keys. Cheap — it inspects the spec only.
-func (t *Target) Referenced(desired pt.Manifest) bool {
-	return specReferencesSource(desired.Spec)
-}
-
-// Resources implements target.Inspector: the live managed resources.
-func (t *Target) Resources(ctx context.Context) ([]pt.Resource, error) {
-	return t.cl.Resources(ctx)
-}
-
-// ReapTarget implements target.Reaper: remove resources this target marked as
-// its own after the RolloutConfig itself was deleted (#154). Forwards to the
-// cluster backend; kubectlCluster refuses unless reapOnDelete was set.
-func (t *Target) ReapTarget(ctx context.Context) (int, error) {
-	return t.cl.ReapTarget(ctx)
-}
-
-// Health reports rollout readiness.
-func (t *Target) Health(ctx context.Context) (pt.HealthStatus, error) {
-	ok, reason, err := t.cl.Healthy(ctx)
+	out, err := manifestFromSpec(ctx, d.Spec, targetv2.LocalRoot(ctx), t.run)
 	if err != nil {
-		// No verdict: the gates retry an error, and fail only if it persists.
-		return pt.HealthStatus{}, err
+		if abandoned := targetv2.Abandoned(ctx, op); abandoned != nil {
+			return nil, abandoned
+		}
+		return nil, targetv2.Failf(targetv2.KindInvalid, op, err, "render desired manifest failed")
 	}
-	if !ok {
-		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: reason}, nil
-	}
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+	return out, nil
 }
 
 type spec map[string]any

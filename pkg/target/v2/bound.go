@@ -105,6 +105,9 @@ func (b *Bound) Inspect(ctx context.Context, req InspectRequest) (ObservedState,
 
 // Plan reports what Apply would do, without doing it.
 func (b *Bound) Plan(ctx context.Context, req PlanRequest) (PlanResult, error) {
+	if err := req.Validate(); err != nil {
+		return PlanResult{}, err
+	}
 	return b.target.Plan(ctx, req)
 }
 

@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -31,7 +32,7 @@ func TestFailStreak_ForbiddenEscalatesImmediatelyThenQuiets(t *testing.T) {
 	f := newFailStreak(10)
 	const msg = `Forbidden: middlewares.traefik.io "security-headers" is forbidden`
 
-	if v := f.note("repo", msg); v != failEscalate {
+	if v := f.noteError("repo", errors.New(msg)); v != failEscalate {
 		t.Fatalf("first Forbidden: %v, want escalate", v)
 	}
 	held, ok := f.held("repo")
@@ -39,7 +40,7 @@ func TestFailStreak_ForbiddenEscalatesImmediatelyThenQuiets(t *testing.T) {
 		t.Fatalf("held after escalate: %q ok=%v", held, ok)
 	}
 	for i := 0; i < 5; i++ {
-		if v := f.note("repo", msg); v != failQuiet {
+		if v := f.noteError("repo", errors.New(msg)); v != failQuiet {
 			t.Fatalf("tick %d after escalate: %v, want quiet", i+2, v)
 		}
 	}
@@ -51,19 +52,19 @@ func TestFailStreak_TransientEscalatesAtThreshold(t *testing.T) {
 	f := newFailStreak(3)
 	const msg = "connection refused"
 
-	if v := f.note("a", msg); v != failFresh {
+	if v := f.noteError("a", errors.New(msg)); v != failFresh {
 		t.Fatalf("tick 1: %v, want fresh", v)
 	}
-	if v := f.note("a", msg); v != failFresh {
+	if v := f.noteError("a", errors.New(msg)); v != failFresh {
 		t.Fatalf("tick 2: %v, want fresh", v)
 	}
-	if v := f.note("a", msg); v != failEscalate {
+	if v := f.noteError("a", errors.New(msg)); v != failEscalate {
 		t.Fatalf("tick 3: %v, want escalate", v)
 	}
 	if _, ok := f.held("a"); ok {
 		t.Fatal("transient failures must not enter the permanent hold")
 	}
-	if v := f.note("a", msg); v != failQuiet {
+	if v := f.noteError("a", errors.New(msg)); v != failQuiet {
 		t.Fatalf("tick 4: %v, want quiet", v)
 	}
 }
@@ -71,12 +72,12 @@ func TestFailStreak_TransientEscalatesAtThreshold(t *testing.T) {
 // A changed error text resets the streak: a new failure is a new problem.
 func TestFailStreak_ResetsWhenErrorChanges(t *testing.T) {
 	f := newFailStreak(2)
-	f.note("a", "connection refused")
-	f.note("a", "connection refused") // escalated
-	if v := f.note("a", "i/o timeout"); v != failFresh {
+	f.noteError("a", errors.New("connection refused"))
+	f.noteError("a", errors.New("connection refused")) // escalated
+	if v := f.noteError("a", errors.New("i/o timeout")); v != failFresh {
 		t.Fatalf("changed error: %v, want fresh", v)
 	}
-	if v := f.note("a", "i/o timeout"); v != failEscalate {
+	if v := f.noteError("a", errors.New("i/o timeout")); v != failEscalate {
 		t.Fatalf("second tick of new error: %v, want escalate", v)
 	}
 }
@@ -84,9 +85,9 @@ func TestFailStreak_ResetsWhenErrorChanges(t *testing.T) {
 // Success clears; a later failure is judged afresh.
 func TestFailStreak_ClearOnSuccess(t *testing.T) {
 	f := newFailStreak(2)
-	f.note("a", "connection refused")
-	f.note("a", "") // success
-	if v := f.note("a", "connection refused"); v != failFresh {
+	f.noteError("a", errors.New("connection refused"))
+	f.noteError("a", nil) // success
+	if v := f.noteError("a", errors.New("connection refused")); v != failFresh {
 		t.Fatalf("after success: %v, want fresh", v)
 	}
 }
@@ -95,9 +96,9 @@ func TestFailStreak_ClearOnSuccess(t *testing.T) {
 // so the previously-known Forbidden deserves another look.
 func TestFailStreak_ClearRepoReleasesHold(t *testing.T) {
 	f := newFailStreak(10)
-	f.note("acme", "Forbidden: no")
-	f.note("acme/app.yaml", "Forbidden: no")
-	f.note("other", "Forbidden: no")
+	f.noteError("acme", errors.New("Forbidden: no"))
+	f.noteError("acme/app.yaml", errors.New("Forbidden: no"))
+	f.noteError("other", errors.New("Forbidden: no"))
 	f.clearRepo("acme")
 	if _, ok := f.held("acme"); ok {
 		t.Fatal("repo key still held after clearRepo")
@@ -112,8 +113,8 @@ func TestFailStreak_ClearRepoReleasesHold(t *testing.T) {
 
 func TestFailStreak_ScopesPerKey(t *testing.T) {
 	f := newFailStreak(2)
-	f.note("a", "connection refused")
-	if v := f.note("b", "connection refused"); v != failFresh {
+	f.noteError("a", errors.New("connection refused"))
+	if v := f.noteError("b", errors.New("connection refused")); v != failFresh {
 		t.Fatalf("b escalated on its first tick: %v", v)
 	}
 }
@@ -128,7 +129,7 @@ func TestFailStreak_PermanentHoldExpires(t *testing.T) {
 	f.now = func() time.Time { return now }
 	const msg = "apply: Unauthorized"
 
-	if v := f.note("repo/a", msg); v != failEscalate {
+	if v := f.noteError("repo/a", errors.New(msg)); v != failEscalate {
 		t.Fatalf("first permanent failure = %v, want escalate", v)
 	}
 	if _, held := f.held("repo/a"); !held {
@@ -138,7 +139,7 @@ func TestFailStreak_PermanentHoldExpires(t *testing.T) {
 	if _, held := f.held("repo/a"); held {
 		t.Fatal("still held after the hold expired; a transient 401 would block forever")
 	}
-	if v := f.note("repo/a", msg); v != failQuiet {
+	if v := f.noteError("repo/a", errors.New(msg)); v != failQuiet {
 		t.Fatalf("same refusal after the retry = %v, want quiet (already reported)", v)
 	}
 	if _, held := f.held("repo/a"); !held {

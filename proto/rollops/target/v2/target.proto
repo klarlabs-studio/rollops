@@ -128,7 +128,7 @@ message GetCapabilitiesResponse {
   repeated string capabilities = 1;
 }
 
-message InspectRequest {}
+message InspectRequest { bool fingerprint_only = 1; }
 
 // InspectResponse is the live inventory. meta is diagnostic detail and never
 // carries secrets (INV-012).
@@ -138,7 +138,14 @@ message InspectResponse {
   map<string, string> meta = 3;
 }
 
+enum PlanMode {
+ PLAN_MODE_FULL = 0;
+ PLAN_MODE_RENDER_ONLY = 1;
+ PLAN_MODE_PREFLIGHT = 2;
+}
+
 message PlanRequest {
+  PlanMode mode = 2;
   DesiredState desired = 1;
 }
 
@@ -180,6 +187,7 @@ message ApplyResponse {
 // ObserveRequest watches one apply. An empty handle asks about the target's
 // current state, which is what a target that mints no handles always answers.
 message ObserveRequest {
+  bool health_only = 2;
   string handle = 1;
 }
 

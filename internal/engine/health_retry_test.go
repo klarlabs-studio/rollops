@@ -47,7 +47,12 @@ func TestStepHealth_RetriesATransientError(t *testing.T) {
 	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, healthErrs: []error{errAPIDown}}
 	e, _ := newEngine(t, fake, WithHealthRetryDelay(0))
 	var healthErr error
-	if !e.stepHealth(context.Background(), fake, &healthErr)(0, 50) {
+	target, err := e.rawTarget("demo/prod/app", pt.Manifest{Kind: "fake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeTarget(target)
+	if !e.stepHealth(context.Background(), target, &healthErr)(0, 50) {
 		t.Fatalf("step health failed on one transient error: %v", healthErr)
 	}
 }

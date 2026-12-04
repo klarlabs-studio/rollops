@@ -43,8 +43,8 @@ func (s *Server) GetCapabilities(ctx context.Context, _ *pb.GetCapabilitiesReque
 	return &pb.GetCapabilitiesResponse{Capabilities: out}, nil
 }
 
-func (s *Server) Inspect(ctx context.Context, _ *pb.InspectRequest) (*pb.InspectResponse, error) {
-	state, err := s.inner.Inspect(ctx, targetv2.InspectRequest{})
+func (s *Server) Inspect(ctx context.Context, req *pb.InspectRequest) (*pb.InspectResponse, error) {
+	state, err := s.inner.Inspect(ctx, targetv2.InspectRequest{FingerprintOnly: req.GetFingerprintOnly()})
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -66,7 +66,11 @@ func (s *Server) Inspect(ctx context.Context, _ *pb.InspectRequest) (*pb.Inspect
 }
 
 func (s *Server) Plan(ctx context.Context, req *pb.PlanRequest) (*pb.PlanResponse, error) {
-	res, err := s.inner.Plan(ctx, targetv2.PlanRequest{Desired: desiredFromWire(req.GetDesired())})
+	plan := targetv2.PlanRequest{Desired: desiredFromWire(req.GetDesired()), Mode: targetv2.PlanMode(req.GetMode())}
+	if err := plan.Validate(); err != nil {
+		return nil, toStatus(err)
+	}
+	res, err := s.inner.Plan(ctx, plan)
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -97,7 +101,7 @@ func (s *Server) Apply(ctx context.Context, req *pb.ApplyRequest) (*pb.ApplyResp
 }
 
 func (s *Server) Observe(ctx context.Context, req *pb.ObserveRequest) (*pb.ObserveResponse, error) {
-	obs, err := s.inner.Observe(ctx, targetv2.ObserveRequest{Handle: req.GetHandle()})
+	obs, err := s.inner.Observe(ctx, targetv2.ObserveRequest{Handle: req.GetHandle(), HealthOnly: req.GetHealthOnly()})
 	if err != nil {
 		return nil, toStatus(err)
 	}

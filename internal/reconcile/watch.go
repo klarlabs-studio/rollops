@@ -435,6 +435,7 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 			err := fmt.Errorf(
 				"preflight refused %s: %d of %d gating target(s) would not apply, so NONE were applied — %s",
 				r.spec.Name, len(errs), len(gate), strings.Join(msgs, "; "))
+			err = &preflightRefusal{message: err.Error(), causes: errs}
 			// Logging is owned by logOutcomes via failStreak — logging here as
 			// well would double every fresh refusal and undo the quiet hold.
 			return []RepoOutcome{{Repo: r.spec.Name, Changed: changed, Err: err}}
@@ -581,9 +582,9 @@ func (w *Watcher) logOutcomes(outcomes []RepoOutcome) {
 		case o.held:
 			// Reporting a held failure must not restart its retry delay.
 		case o.Err != nil && !errors.Is(o.Err, ErrNotLeader):
-			switch w.failures.note(o.Repo, o.Err.Error()) {
+			switch w.failures.noteError(o.Repo, o.Err) {
 			case failEscalate:
-				if permanentFailure(o.Err.Error()) {
+				if isPermanentFailure(o.Err) {
 					w.logf("reconcile %s: PERMANENT — %v (retry delayed up to %s)", o.Repo, o.Err, permanentHoldFor)
 					w.reportPermanentFailure(o.Repo, o.Err.Error())
 				} else {
@@ -662,3 +663,12 @@ func (w *Watcher) inFlight(ctx context.Context, targetRef string) bool {
 	_, ok, err := w.rec.eng.InFlight(ctx, targetRef)
 	return ok || err != nil
 }
+
+// preflightRefusal preserves one-line reporting while retaining target errors.
+type preflightRefusal struct {
+	message string
+	causes  []error
+}
+
+func (e *preflightRefusal) Error() string   { return e.message }
+func (e *preflightRefusal) Unwrap() []error { return e.causes }

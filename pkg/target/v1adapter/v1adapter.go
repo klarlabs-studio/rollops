@@ -60,6 +60,9 @@ func targetFailure(op, phase string, cause error) error {
 		Kind: targetv2.KindOf(cause), Op: op, Message: phase + " failed", Err: cause,
 	}
 	var typed *targetv2.Error
+	if failure.Kind != targetv2.KindInternal {
+		failure.Message += " (" + string(failure.Kind) + ")"
+	}
 	if errors.As(cause, &typed) {
 		failure.Capability = typed.Capability
 		failure.IdempotencyKey = typed.IdempotencyKey
@@ -88,7 +91,7 @@ func (a *Adapter) Capabilities(ctx context.Context) (targetv2.Capabilities, erro
 // Inspect reports the live inventory. A v1 target without an Inspector still
 // has a fingerprint; an empty inventory is the truthful answer rather than a
 // failure, because Inspect is mandatory in v2 and v1 targets cannot all list.
-func (a *Adapter) Inspect(ctx context.Context, _ targetv2.InspectRequest) (targetv2.ObservedState, error) {
+func (a *Adapter) Inspect(ctx context.Context, req targetv2.InspectRequest) (targetv2.ObservedState, error) {
 	if err := targetv2.Abandoned(ctx, "Inspect"); err != nil {
 		return targetv2.ObservedState{}, err
 	}
@@ -98,7 +101,7 @@ func (a *Adapter) Inspect(ctx context.Context, _ targetv2.InspectRequest) (targe
 	}
 	state := targetv2.ObservedState{Fingerprint: fp.Value, Meta: fp.Meta}
 	insp, ok := a.inner.(v1.Inspector)
-	if !ok {
+	if !ok || req.FingerprintOnly {
 		return state, nil
 	}
 	if err := targetv2.Abandoned(ctx, "Inspect"); err != nil {
@@ -127,14 +130,17 @@ func (a *Adapter) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.
 	if err := targetv2.Abandoned(ctx, "Plan"); err != nil {
 		return targetv2.PlanResult{}, err
 	}
-	m := manifest(req.Desired)
+	if err := req.Validate(); err != nil {
+		return targetv2.PlanResult{}, err
+	}
+	m := manifest(ctx, req.Desired)
 
 	// A target that cannot diff has no way to know whether anything would
 	// change. Claiming it would not skips an apply that was needed; claiming
 	// it would costs one idempotent apply.
 	res := targetv2.PlanResult{Changes: true}
 
-	if d, ok := a.inner.(v1.Differ); ok {
+	if d, ok := a.inner.(v1.Differ); ok && req.Mode == targetv2.PlanFull {
 		diff, err := d.Diff(ctx, m)
 		if err != nil {
 			return targetv2.PlanResult{}, targetFailure("Plan", "diff", err)
@@ -142,7 +148,7 @@ func (a *Adapter) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.
 		res.Diff = diff
 		res.Changes = diff != ""
 	}
-	if r, ok := a.inner.(v1.Renderer); ok {
+	if r, ok := a.inner.(v1.Renderer); ok && (req.Mode != targetv2.PlanPreflight || r.Referenced(m)) {
 		if err := targetv2.Abandoned(ctx, "Plan"); err != nil {
 			return targetv2.PlanResult{}, err
 		}
@@ -162,11 +168,14 @@ func (a *Adapter) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.
 	}
 	// A refused preflight is a blocker, not an error: the plan succeeded in
 	// establishing that the apply would not.
-	if p, ok := a.inner.(v1.Preflighter); ok {
+	if p, ok := a.inner.(v1.Preflighter); ok && req.Mode != targetv2.PlanRenderOnly {
 		if err := targetv2.Abandoned(ctx, "Plan"); err != nil {
 			return targetv2.PlanResult{}, err
 		}
 		if err := p.Preflight(ctx, m); err != nil {
+			if req.Mode == targetv2.PlanPreflight {
+				return targetv2.PlanResult{}, targetFailure("Plan", "preflight", err)
+			}
 			kind := targetv2.KindOf(err)
 			switch kind {
 			case targetv2.KindCanceled, targetv2.KindTimeout:
@@ -212,7 +221,7 @@ func (a *Adapter) Apply(ctx context.Context, req targetv2.ApplyRequest) (targetv
 
 	defer close(prior.done)
 	prior.failed = true
-	out, err := a.inner.Apply(ctx, manifest(req.Desired))
+	out, err := a.inner.Apply(ctx, manifest(ctx, req.Desired))
 	if err != nil {
 		return targetv2.ApplyResult{}, targetFailure("Apply", "apply", err)
 	}
@@ -244,13 +253,17 @@ func (m *memo) replay(ctx context.Context, key string, signature [sha256.Size]by
 
 // Observe answers in one call what v1 answers in two. That is why v2 has no
 // Health method: a caller wanted both every time.
-func (a *Adapter) Observe(ctx context.Context, _ targetv2.ObserveRequest) (targetv2.Observation, error) {
+func (a *Adapter) Observe(ctx context.Context, req targetv2.ObserveRequest) (targetv2.Observation, error) {
 	if err := targetv2.Abandoned(ctx, "Observe"); err != nil {
 		return targetv2.Observation{}, err
 	}
-	fp, err := a.inner.Observe(ctx)
-	if err != nil {
-		return targetv2.Observation{}, targetFailure("Observe", "observe", err)
+	var fp v1.Fingerprint
+	if !req.HealthOnly {
+		var err error
+		fp, err = a.inner.Observe(ctx)
+		if err != nil {
+			return targetv2.Observation{}, targetFailure("Observe", "observe", err)
+		}
 	}
 	if err := targetv2.Abandoned(ctx, "Observe"); err != nil {
 		return targetv2.Observation{}, err
@@ -287,7 +300,7 @@ func (a *Adapter) DetectDrift(ctx context.Context, req targetv2.DriftRequest) (t
 	if err := targetv2.Abandoned(ctx, "DetectDrift"); err != nil {
 		return targetv2.DriftResult{}, err
 	}
-	diff, err := d.Diff(ctx, manifest(req.Desired))
+	diff, err := d.Diff(ctx, manifest(ctx, req.Desired))
 	if err != nil {
 		return targetv2.DriftResult{}, targetFailure("DetectDrift", "diff", err)
 	}
@@ -326,8 +339,9 @@ func (a *Adapter) Close() error {
 // ambient local context that v1 already excludes from the checksum and from
 // the wire, so a target reached through this adapter resolves from Spec the
 // same way a plugin-backed one always has.
-func manifest(d targetv2.DesiredState) v1.Manifest {
+func manifest(ctx context.Context, d targetv2.DesiredState) v1.Manifest {
 	return v1.Manifest{
+		Root:     targetv2.LocalRoot(ctx),
 		Kind:     d.Kind,
 		Spec:     d.Spec,
 		Labels:   d.Labels,

@@ -3,6 +3,8 @@ package kubernetes
 import (
 	"context"
 	"testing"
+
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // A rollout that really failed is unhealthy; an API server that did not
@@ -36,7 +38,7 @@ func TestHealthy_UnreachableAPIServerIsAnError(t *testing.T) {
 func TestTargetHealth_PassesTheErrorOn(t *testing.T) {
 	kubectlExiting(t, "1", "", `Unable to connect to the server: dial tcp 10.43.0.1:443: connect: connection refused`)
 	tgt := &Target{cl: &kubectlCluster{resource: "deployment/api"}}
-	if _, err := tgt.Health(context.Background()); err == nil {
+	if _, err := tgt.Observe(context.Background(), targetv2.ObserveRequest{HealthOnly: true}); err == nil {
 		t.Fatal("Target.Health turned an unreachable API server into a verdict")
 	}
 }

@@ -2,12 +2,12 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // 2026-10-24: 14 vorhut rollouts were recorded as rolled-back with empty
@@ -15,7 +15,7 @@ import (
 // container log, which rotated away within hours. The rollout row is the
 // durable record, so it must carry the reason.
 func TestApply_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
-	fake := &fakeTarget{applyErr: errors.New("kubectl apply -f -: dial tcp 10.43.0.1:443: connect: connection refused")}
+	fake := &fakeTarget{applyErr: targetv2.Failf(targetv2.KindUnavailable, "Apply", nil, "connection refused")}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 
@@ -27,18 +27,18 @@ func TestApply_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
 	if got.Phase != rollout.PhaseRolledBack {
 		t.Fatalf("phase = %q, want rolled-back", got.Phase)
 	}
-	if !strings.Contains(got.Note, "connection refused") {
+	if !strings.Contains(got.Note, "unavailable") {
 		t.Errorf("rollout note = %q, want the failure reason", got.Note)
 	}
 	hist, _ := db.History(ctx, got.TargetRef)
 	// History is newest first.
-	if len(hist) == 0 || !strings.Contains(hist[0].Note, "connection refused") {
+	if len(hist) == 0 || !strings.Contains(hist[0].Note, "unavailable") {
 		t.Errorf("latest history entry %+v does not carry the reason", hist)
 	}
 }
 
 func TestApplyScheduled_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
-	fake := &fakeTarget{applyErr: errors.New("connection refused")}
+	fake := &fakeTarget{applyErr: targetv2.Failf(targetv2.KindUnavailable, "Apply", nil, "connection refused")}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 
@@ -52,7 +52,7 @@ func TestApplyScheduled_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
 		t.Fatal("expected apply error")
 	}
 	got, _ := db.LoadRollout(ctx, r.ID)
-	if !strings.Contains(got.Note, "connection refused") {
+	if !strings.Contains(got.Note, "unavailable") {
 		t.Errorf("rollout note = %q, want the failure reason", got.Note)
 	}
 }

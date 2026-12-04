@@ -101,7 +101,7 @@ func newAppWithClock(t *testing.T, fake *fakeTarget, idgen func() string, now fu
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", func(config.Target) (pt.Target, error) { return fake, nil })
+	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return fake, nil }))
 	eng := engine.New(db, reg, engine.WithClock(now), engine.WithIDGen(idgen))
 
 	var buf bytes.Buffer

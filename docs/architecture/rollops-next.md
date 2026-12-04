@@ -1009,9 +1009,14 @@ provider's convergence behaviour.
 
 Typed plugins can register their target with `plugin.NewTargetV2Server`. The
 plugin manifest declares the capability ceiling, and the typed service
-reports the capabilities available at runtime. The host can bind their
-intersection with `targetv2.NewNarrowedBound` and inspect overclaims through
-`Overclaimed`. R7 connects this binding to the rollout engine.
+reports the capabilities available at runtime. The rollout engine uses the
+resolved binding for built-in targets and plugins. Kubernetes implements the
+v2 contract directly. SSH, FTP, and v1 plugins enter through the adapter.
+
+Routine rollout planning reads the fingerprint without waiting for readiness.
+Readiness gates observe health independently and preserve probe failures as
+typed errors. Batch preflight requests server-side admission without running
+a live diff. Local rendering resolves paths relative to the rollout config.
 
 Deprecation sequence:
 

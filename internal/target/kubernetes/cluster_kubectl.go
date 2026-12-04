@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"go.klarlabs.de/rollops/internal/security"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // kubectlCluster drives a cluster through the external kubectl binary. No
@@ -101,6 +101,9 @@ func (k *kubectlCluster) run(ctx context.Context, stdin []byte, args ...string) 
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return out.String(), ctx.Err()
+		}
 		return out.String(), fmt.Errorf("kubectl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
 	}
 	return out.String(), nil
@@ -163,7 +166,7 @@ func AmbientMiddlewareExists(ctx context.Context, namespace, name string) (bool,
 	return k.MiddlewareExists(ctx, namespace, name)
 }
 
-func (k *kubectlCluster) Apply(ctx context.Context, manifest []byte, checksum string) error {
+func (k *kubectlCluster) Apply(ctx context.Context, manifest []byte, stamp applyStamp) error {
 	args := []string{"apply", "-f", "-"}
 	// Label ALWAYS, prune only when asked. These were one decision and are two
 	// (#158): the label is an identity marker — "rollops manages this, for this
@@ -189,25 +192,48 @@ func (k *kubectlCluster) Apply(ctx context.Context, manifest []byte, checksum st
 	if _, err := k.run(ctx, manifest, args...); err != nil {
 		return err
 	}
+	// One annotate call, so the checksum and the key that produced it land
+	// together or not at all. A key stamped without its checksum would replay a
+	// result for a state the cluster is not in.
 	_, err = k.run(ctx, nil, "annotate", "--overwrite", k.resource,
-		fmt.Sprintf("%s=%s", ChecksumAnnotation, checksum))
+		ChecksumAnnotation+"="+stamp.checksum,
+		KeyAnnotation+"="+stamp.key,
+		requestAnnotation+"="+stamp.requestDigest)
 	return err
 }
 
 func (k *kubectlCluster) LiveChecksum(ctx context.Context) (string, error) {
-	jsonpath := fmt.Sprintf(`jsonpath={.metadata.annotations.%s}`, strings.ReplaceAll(ChecksumAnnotation, ".", `\.`))
-	out, err := k.run(ctx, nil, "get", k.resource, "-o", jsonpath)
-	if err != nil {
-		// An absent resource is not an error for drift purposes — report empty.
-		// Anything else is: on 2026-10-24 an unreachable API server read as
-		// "absent", so every target looked undeployed and rollops re-applied
-		// unchanged manifests, failed, and recorded the failures as rollbacks.
-		if isNotFound(err) {
-			return "", nil
-		}
-		return "", fmt.Errorf("kubernetes: read live checksum: %w", err)
+	return k.annotation(ctx, ChecksumAnnotation)
+}
+
+func (k *kubectlCluster) LiveStamp(ctx context.Context) (applyStamp, error) {
+	path := annotationPath(ChecksumAnnotation) + `{"\t"}` + annotationPath(KeyAnnotation) + `{"\t"}` + annotationPath(requestAnnotation)
+	out, err := k.readAnnotations(ctx, path)
+	if err != nil || out == "" {
+		return applyStamp{}, err
 	}
-	return strings.TrimSpace(out), nil
+	fields := strings.Split(out, "\t")
+	if len(fields) != 3 {
+		return applyStamp{}, fmt.Errorf("kubernetes: malformed apply stamp")
+	}
+	return applyStamp{checksum: fields[0], key: fields[1], requestDigest: fields[2]}, nil
+}
+
+func annotationPath(name string) string {
+	return `{.metadata.annotations.` + strings.ReplaceAll(name, ".", `\.`) + `}`
+}
+
+func (k *kubectlCluster) annotation(ctx context.Context, name string) (string, error) {
+	out, err := k.readAnnotations(ctx, annotationPath(name))
+	return strings.TrimSpace(out), err
+}
+
+func (k *kubectlCluster) readAnnotations(ctx context.Context, path string) (string, error) {
+	out, err := k.run(ctx, nil, "get", k.resource, "-o", "jsonpath="+path)
+	if err != nil && isNotFound(err) {
+		return "", nil
+	}
+	return out, err
 }
 
 // unreachableMarkers are what kubectl prints when it could not get an answer
@@ -277,7 +303,7 @@ func (k *kubectlCluster) Healthy(ctx context.Context) (bool, string, error) {
 	if k.healthCond == "" && rolloutKinds[resourceKind(k.resource)] {
 		out, err := k.run(ctx, nil, "rollout", "status", k.resource, "--timeout="+k.rolloutWait(ctx))
 		if err != nil {
-			if isUnreachable(err) {
+			if ctx.Err() != nil || isUnreachable(err) || isReadDenied(err) {
 				return false, "", fmt.Errorf("kubernetes: health: %w", err)
 			}
 			return false, strings.TrimSpace(out), nil
@@ -327,7 +353,7 @@ type statusCondition struct {
 func (k *kubectlCluster) conditionHealthy(ctx context.Context) (bool, string, error) {
 	out, err := k.run(ctx, nil, "get", k.resource, "-o", "jsonpath={.status.conditions}")
 	if err != nil {
-		if isUnreachable(err) {
+		if ctx.Err() != nil || isUnreachable(err) || isReadDenied(err) {
 			return false, "", fmt.Errorf("kubernetes: health: %w", err)
 		}
 		return false, strings.TrimSpace(out), nil
@@ -414,7 +440,7 @@ func (k *kubectlCluster) Diff(ctx context.Context, manifest []byte) (string, err
 
 // Resources lists the managed workload and its child pods as an ownership tree
 // (Deployment → Pods), each with a ready summary.
-func (k *kubectlCluster) Resources(ctx context.Context) ([]pt.Resource, error) {
+func (k *kubectlCluster) Resources(ctx context.Context) ([]targetv2.Resource, error) {
 	out, err := k.run(ctx, nil, "get", k.resource,
 		"-o", "jsonpath={.kind}|{.metadata.name}|{.metadata.namespace}|{.status.readyReplicas}/{.status.replicas}|{.spec.selector.matchLabels}")
 	if err != nil {
@@ -428,8 +454,8 @@ func (k *kubectlCluster) Resources(ctx context.Context) ([]pt.Resource, error) {
 	if ns == "" {
 		ns = k.namespace
 	}
-	root := pt.Resource{Kind: parts[0], Name: parts[1], Namespace: ns, Status: "ready " + parts[3]}
-	tree := []pt.Resource{root}
+	root := targetv2.Resource{Kind: parts[0], Name: parts[1], Namespace: ns, Status: "ready " + parts[3]}
+	tree := []targetv2.Resource{root}
 
 	// Child pods, selected by the workload's matchLabels.
 	if len(parts) == 5 {
@@ -440,13 +466,13 @@ func (k *kubectlCluster) Resources(ctx context.Context) ([]pt.Resource, error) {
 	return tree, nil
 }
 
-func (k *kubectlCluster) pods(ctx context.Context, ns, selector, parent string) []pt.Resource {
+func (k *kubectlCluster) pods(ctx context.Context, ns, selector, parent string) []targetv2.Resource {
 	out, err := k.run(ctx, nil, "get", "pods", "-n", ns, "-l", selector,
 		"-o", `jsonpath={range .items[*]}{.metadata.name}|{.status.phase}|{.status.containerStatuses[0].ready}{"\n"}{end}`)
 	if err != nil {
 		return nil
 	}
-	var pods []pt.Resource
+	var pods []targetv2.Resource
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, "|")
 		if len(f) < 2 || f[0] == "" {
@@ -456,7 +482,7 @@ func (k *kubectlCluster) pods(ctx context.Context, ns, selector, parent string) 
 		if len(f) > 2 && f[2] == "true" {
 			status += " · ready"
 		}
-		pods = append(pods, pt.Resource{Kind: "Pod", Name: f[0], Namespace: ns, Status: status, Parent: parent})
+		pods = append(pods, targetv2.Resource{Kind: "Pod", Name: f[0], Namespace: ns, Status: status, Parent: parent})
 	}
 	return pods
 }
@@ -508,4 +534,9 @@ func (k *kubectlCluster) ReapTarget(ctx context.Context) (int, error) {
 		}
 	}
 	return removed, nil
+}
+
+func isReadDenied(err error) bool {
+	detail := strings.ToLower(err.Error())
+	return strings.Contains(detail, "forbidden") || strings.Contains(detail, "unauthorized")
 }
