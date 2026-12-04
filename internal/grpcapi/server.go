@@ -8,6 +8,7 @@ package grpcapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,8 +22,10 @@ import (
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
+	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -282,6 +285,9 @@ func (s *Server) Rollback(ctx context.Context, req *rollopsv1.RollbackRequest) (
 
 // Approve implements the Approve RPC.
 func (s *Server) Approve(ctx context.Context, req *rollopsv1.RolloutActionRequest) (*rollopsv1.RolloutActionResponse, error) {
+	if req.GetPlanHash() != "" {
+		return s.reviewPlan(ctx, req, policy.ApprovalGranted)
+	}
 	return s.rolloutAction(ctx, req.GetId(), security.PermApprove, func(id rollout.Identity) (rollout.Rollout, error) {
 		return s.eng.Approve(ctx, req.GetId(), id)
 	})
@@ -289,9 +295,65 @@ func (s *Server) Approve(ctx context.Context, req *rollopsv1.RolloutActionReques
 
 // Reject implements the Reject RPC.
 func (s *Server) Reject(ctx context.Context, req *rollopsv1.RolloutActionRequest) (*rollopsv1.RolloutActionResponse, error) {
+	if req.GetPlanHash() != "" {
+		return s.reviewPlan(ctx, req, policy.ApprovalDenied)
+	}
 	return s.rolloutAction(ctx, req.GetId(), security.PermApprove, func(id rollout.Identity) (rollout.Rollout, error) {
 		return s.eng.Reject(ctx, req.GetId(), id)
 	})
+}
+
+func (s *Server) reviewPlan(ctx context.Context, req *rollopsv1.RolloutActionRequest, decision policy.ApprovalDecision) (*rollopsv1.RolloutActionResponse, error) {
+	if !s.storedPlans {
+		return nil, status.Error(codes.Unimplemented, "stored plans are unavailable")
+	}
+	id, err := identity.ParsePlanID(req.GetId())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid plan ID")
+	}
+	hash, err := digest.Parse(req.GetPlanHash())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid plan hash")
+	}
+	caller := identityFrom(ctx)
+	actor := identity.Principal{ID: caller.Name, Type: identity.PrincipalType(caller.Kind), Claims: map[string]string{}}
+	reason := ""
+	if decision == policy.ApprovalDenied {
+		reason = policy.OperatorRejected
+	}
+	a, err := s.deploy.RecordApproval(ctx, deploy.ApprovalCommand{
+		PlanID: id, Hash: hash, Actor: actor, Decision: decision, Reason: reason,
+	}, func(target config.Target) error {
+		roles := s.policy.AuthorizingRoles(caller, security.PermApprove, security.Scope{Env: target.Env, TargetRef: target.Ref})
+		if len(roles) == 0 {
+			return deploy.ErrPolicyRefused
+		}
+		raw, err := json.Marshal(roles)
+		if err == nil {
+			actor.Claims["approval_roles"] = string(raw)
+		}
+		return err
+	})
+	switch {
+	case err == nil:
+		return &rollopsv1.RolloutActionResponse{Id: string(a.ID), Phase: string(a.Decision)}, nil
+	case errors.Is(err, deploy.ErrPolicyRefused):
+		return nil, status.Error(codes.PermissionDenied, "reviewing this plan is forbidden")
+	case errors.Is(err, port.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "plan or plan input not found")
+	case errors.Is(err, engine.ErrTargetBusy):
+		return nil, status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, deploy.ErrApprovalConflict):
+		return nil, status.Error(codes.AlreadyExists, err.Error())
+	case errors.Is(err, deploy.ErrApprovalClosed), errors.Is(err, plan.ErrPlanStale),
+		errors.Is(err, plan.ErrPlanExpired), errors.Is(err, plan.ErrPlanTampered):
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	default:
+		if ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		return nil, status.Error(codes.Internal, "recording the plan review failed")
+	}
 }
 
 // Promote implements the Promote RPC, gated on the post-deploy checks.

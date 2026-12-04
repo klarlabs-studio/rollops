@@ -75,3 +75,16 @@ func (e *Engine) acquireTarget(ctx context.Context, targetRef string) (func(), b
 		})
 	}, true, nil
 }
+
+// WithTargetLease serializes a review with admission of the plan it covers.
+func (e *Engine) WithTargetLease(ctx context.Context, ref string, fn func() error) error {
+	release, ok, err := e.acquireTarget(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrTargetBusy
+	}
+	defer release()
+	return fn()
+}

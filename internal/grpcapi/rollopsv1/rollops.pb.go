@@ -583,7 +583,9 @@ type RolloutActionRequest struct {
 	// force applies to Promote only: override the post-deploy gates (health,
 	// smoke, metric analysis) and promote anyway. The bypass is audited.
 	// Approve/Reject/Verify/Pause/Resume/Abort ignore it.
-	Force         bool `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
+	Force bool `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
+	// plan_hash applies to Approve and Reject with a stored plan ID.
+	PlanHash      string `protobuf:"bytes,3,opt,name=plan_hash,json=planHash,proto3" json:"plan_hash,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -630,6 +632,13 @@ func (x *RolloutActionRequest) GetForce() bool {
 		return x.Force
 	}
 	return false
+}
+
+func (x *RolloutActionRequest) GetPlanHash() string {
+	if x != nil {
+		return x.PlanHash
+	}
+	return ""
 }
 
 type RolloutActionResponse struct {
@@ -1207,10 +1216,11 @@ const file_rollops_v1_rollops_proto_rawDesc = "" +
 	"\x10RollbackResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x16\n" +
-	"\x06target\x18\x03 \x01(\tR\x06target\"<\n" +
+	"\x06target\x18\x03 \x01(\tR\x06target\"Y\n" +
 	"\x14RolloutActionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05force\x18\x02 \x01(\bR\x05force\"i\n" +
+	"\x05force\x18\x02 \x01(\bR\x05force\x12\x1b\n" +
+	"\tplan_hash\x18\x03 \x01(\tR\bplanHash\"i\n" +
 	"\x15RolloutActionResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x16\n" +

@@ -36,6 +36,7 @@ type Repositories struct {
 	Artifacts    port.ArtifactRepository
 	Releases     port.ReleaseRepository
 	Plans        port.PlanRepository
+	Approvals    port.ApprovalRepository
 	Events       port.EventLog
 	Tx           port.Transactor
 }
@@ -52,6 +53,7 @@ func Run(t *testing.T, newRepos Factory) {
 		"artifacts":    runArtifacts,
 		"releases":     runReleases,
 		"plans":        runPlans,
+		"approvals":    runApprovals,
 		"transactions": runTransactions,
 		"events":       runEvents,
 	}

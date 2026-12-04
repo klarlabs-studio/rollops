@@ -117,6 +117,8 @@ message RolloutActionRequest {
   // smoke, metric analysis) and promote anyway. The bypass is audited.
   // Approve/Reject/Verify/Pause/Resume/Abort ignore it.
   bool force = 2;
+  // plan_hash applies to Approve and Reject with a stored plan ID.
+  string plan_hash = 3;
 }
 
 message RolloutActionResponse {

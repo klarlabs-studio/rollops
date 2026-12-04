@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -186,6 +187,19 @@ func (c *Client) Approve(ctx context.Context, id string) (rollout.Rollout, error
 // Reject rejects a rollout awaiting approval over gRPC.
 func (c *Client) Reject(ctx context.Context, id string) (rollout.Rollout, error) {
 	return c.rolloutAction(ctx, c.rpc.Reject, id)
+}
+
+// ReviewStoredPlan records an approval or rejection for the exact plan hash.
+func (c *Client) ReviewStoredPlan(ctx context.Context, id, hash string, approve bool) (identity.ApprovalID, error) {
+	rpc := c.rpc.Reject
+	if approve {
+		rpc = c.rpc.Approve
+	}
+	r, err := rpc(c.ctx(ctx), &rollopsv1.RolloutActionRequest{Id: id, PlanHash: hash})
+	if err != nil {
+		return "", err
+	}
+	return identity.ParseApprovalID(r.GetId())
 }
 
 // Pause holds an in-flight canary over gRPC.
