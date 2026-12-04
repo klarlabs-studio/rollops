@@ -41,7 +41,6 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/servertls"
 	"go.klarlabs.de/rollops/internal/store"
-	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/ui"
 	"go.klarlabs.de/rollops/internal/version"
@@ -72,7 +71,10 @@ func run(args []string) error {
 		return err
 	}
 
-	db, err := sqlite.OpenChecked(context.Background(), dbPath)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	db, err := openStartupStore(ctx, dbPath, os.Getenv("ROLLOPS_SQLITE_RECOVERY") == "stage")
 	if err != nil {
 		return err
 	}
@@ -207,9 +209,6 @@ func run(args []string) error {
 		}
 		srv.TLSConfig = tc
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	// Reconcile tick: fire due schedules.
 	go scheduleLoop(ctx, eng)

@@ -99,7 +99,7 @@ ARG KUBECTL_SHA256_AMD64=8791ec7c8966b61420d55103a5fb948de9f0ca3d7306d789734975a
 ARG KUBECTL_SHA256_ARM64=3abb0c2d7121e1833831f56fd857a93de386e76d14b64baf86220d0afe495209
 # Keep the minimum fixed versions enforced even when rebuilding the same digest.
 RUN apk upgrade --no-cache \
- && apk add --no-cache ca-certificates curl git \
+ && apk add --no-cache ca-certificates curl git sqlite \
       'busybox>=1.37.0-r32' 'musl>=1.2.6-r3' 'zlib>=1.4-r0' \
       'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
  && case "${TARGETARCH}" in \

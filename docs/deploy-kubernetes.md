@@ -146,8 +146,22 @@ starting reconciliation. If startup reports an integrity error, stop all
 processes that use the database. Preserve the database and any `-wal` and
 `-shm` files together before attempting recovery.
 
+For a single writer, set `ROLLOPS_SQLITE_RECOVERY=stage` to attempt salvage
+at startup when SQLite reports structural corruption. Enable it only when the
+daemon has exclusive use of this store. The daemon copies the database and
+any WAL to a private directory on the same volume and uses the SQLite CLI to
+salvage them. The container includes the CLI. For a native install, make a
+`sqlite3` with `.recover` and `-safe` support available on `PATH`.
+
+A candidate is published as `<ROLLOPS_DB>.recovered` after SQLite integrity
+and foreign-key checks and checks for the core Rollops state tables. Startup
+reports the candidate path and exits so an operator can review the recovered
+state. Subsequent startups preserve an existing candidate. Move it aside
+before requesting another attempt. The private workspace needs room for the
+source copy, recovery SQL, and candidate.
+
 Prefer restoring a known-good backup. If one is unavailable, work from a copy
-of the preserved files in a private directory. Use a SQLite CLI with
+of the preserved files in a private directory when no staged candidate is available. Use a SQLite CLI with
 `.recover` support and import the output into a fresh database.
 
 ```sh
@@ -171,6 +185,7 @@ reconciliation. [SQLite recovery documentation](https://www.sqlite.org/recovery.
 | Env | Default | Purpose |
 |-----|---------|---------|
 | `ROLLOPS_DB` | `rollops.db` | sqlite path (mount a PVC) |
+| `ROLLOPS_SQLITE_RECOVERY` | — | Set to `stage` to salvage a corrupt store at startup for operator review. Single-writer stores only. |
 | `ROLLOPS_ADDR` | `:8080` | UI/REST listen address |
 | `ROLLOPS_WATCH` | — | path to the watch JSON |
 | `ROLLOPS_RECONCILE_INTERVAL` | — | reconcile cadence (e.g. `60s`) |

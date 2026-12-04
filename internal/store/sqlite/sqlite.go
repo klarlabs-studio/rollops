@@ -18,7 +18,8 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	driver "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store"
@@ -63,6 +64,9 @@ var migration0012 string
 
 const timeFormat = time.RFC3339Nano
 
+// ErrCorruptStore identifies structural corruption in the SQLite database.
+var ErrCorruptStore = errors.New("sqlite: corrupt store")
+
 // Store is the SQLite-backed implementation of store.Store.
 type Store struct {
 	db *sql.DB
@@ -90,7 +94,7 @@ func open(ctx context.Context, path string, verify bool) (*Store, error) {
 	}
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("sqlite: ping: %w", err)
+		return nil, fmt.Errorf("sqlite: ping: %w", classifyCorruption(err))
 	}
 	if verify {
 		if err := checkIntegrity(db.QueryRowContext(ctx, "PRAGMA integrity_check(1)"), "integrity_check"); err != nil {
@@ -134,6 +138,17 @@ func open(ctx context.Context, path string, verify bool) (*Store, error) {
 		return nil, fmt.Errorf("sqlite: migrate 0012: %w", err)
 	}
 	return &Store{db: db}, nil
+}
+
+func classifyCorruption(err error) error {
+	var sqliteErr *driver.Error
+	if errors.As(err, &sqliteErr) {
+		switch sqliteErr.Code() & 0xff {
+		case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
+			return fmt.Errorf("%w: %w", ErrCorruptStore, err)
+		}
+	}
+	return err
 }
 
 // applyAddColumns runs each statement in an ADD COLUMN migration separately,
