@@ -37,6 +37,8 @@ func reconcileState(o RepoOutcome) string {
 	switch {
 	case o.Err != nil:
 		return "failed"
+	case o.WaitingOn != "":
+		return "waiting-dependency"
 	case o.Outcome.Rollout != nil:
 		return string(o.Outcome.Rollout.Phase)
 	case o.Outcome.Drift:
@@ -44,6 +46,6 @@ func reconcileState(o RepoOutcome) string {
 	case o.Outcome.Plan != nil:
 		return "in-sync"
 	default:
-		return "waiting-dependency"
+		return "blocked"
 	}
 }
