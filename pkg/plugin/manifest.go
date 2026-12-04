@@ -41,12 +41,41 @@ type Safety struct {
 	NeedsConfirmation bool
 }
 
+// DeclaredContract names a typed gRPC service a plugin serves beside the
+// generic one — kind "target", version 2 for rollops.target.v2.Target.
+//
+// It exists so that the handshake's protocol version stops doing double duty
+// (ADR-0006). That number is about whether the host and the plugin can talk at
+// all; bumping it to advertise a new contract would refuse every plugin that
+// does not serve it, which is the opposite of what adding one is for.
+type DeclaredContract struct {
+	Kind    string
+	Version int
+
+	// Capabilities is the ceiling: everything this plugin could ever be asked
+	// to do on this contract, and so what an operator authorizes at install
+	// time. What the bound target can do here and now is asked separately, and
+	// the host acts on the intersection of the two.
+	Capabilities []string
+}
+
 // Manifest is what a plugin advertises at handshake.
 type Manifest struct {
 	Name         string
 	Version      string
 	Capabilities []Capability
+	Contracts    []DeclaredContract
 	Safety       Safety
+}
+
+// Contract returns the named contract this manifest declares.
+func (m Manifest) Contract(kind string) (DeclaredContract, bool) {
+	for _, c := range m.Contracts {
+		if c.Kind == kind {
+			return c, true
+		}
+	}
+	return DeclaredContract{}, false
 }
 
 // ManifestBuilder assembles a Manifest fluently:
