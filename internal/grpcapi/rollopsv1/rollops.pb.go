@@ -861,110 +861,6 @@ func (x *VerifyResponse) GetGates() []*GateResult {
 	return nil
 }
 
-type FreezeRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Active        bool                   `protobuf:"varint,1,opt,name=active,proto3" json:"active,omitempty"` // true engages the freeze, false lifts it
-	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`  // recorded when engaging
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *FreezeRequest) Reset() {
-	*x = FreezeRequest{}
-	mi := &file_rollops_v1_rollops_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *FreezeRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*FreezeRequest) ProtoMessage() {}
-
-func (x *FreezeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_rollops_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use FreezeRequest.ProtoReflect.Descriptor instead.
-func (*FreezeRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_rollops_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *FreezeRequest) GetActive() bool {
-	if x != nil {
-		return x.Active
-	}
-	return false
-}
-
-func (x *FreezeRequest) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
-}
-
-type FreezeResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Active        bool                   `protobuf:"varint,1,opt,name=active,proto3" json:"active,omitempty"`
-	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *FreezeResponse) Reset() {
-	*x = FreezeResponse{}
-	mi := &file_rollops_v1_rollops_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *FreezeResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*FreezeResponse) ProtoMessage() {}
-
-func (x *FreezeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_rollops_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use FreezeResponse.ProtoReflect.Descriptor instead.
-func (*FreezeResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_rollops_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *FreezeResponse) GetActive() bool {
-	if x != nil {
-		return x.Active
-	}
-	return false
-}
-
-func (x *FreezeResponse) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
-}
-
 type FleetStatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// filter is a RolloutSet-style set name ("web") or prefix ("web@").
@@ -975,7 +871,7 @@ type FleetStatusRequest struct {
 
 func (x *FleetStatusRequest) Reset() {
 	*x = FleetStatusRequest{}
-	mi := &file_rollops_v1_rollops_proto_msgTypes[14]
+	mi := &file_rollops_v1_rollops_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -987,7 +883,7 @@ func (x *FleetStatusRequest) String() string {
 func (*FleetStatusRequest) ProtoMessage() {}
 
 func (x *FleetStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_rollops_proto_msgTypes[14]
+	mi := &file_rollops_v1_rollops_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1000,7 +896,7 @@ func (x *FleetStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetStatusRequest.ProtoReflect.Descriptor instead.
 func (*FleetStatusRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_rollops_proto_rawDescGZIP(), []int{14}
+	return file_rollops_v1_rollops_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *FleetStatusRequest) GetFilter() string {
@@ -1021,7 +917,7 @@ type FleetMember struct {
 
 func (x *FleetMember) Reset() {
 	*x = FleetMember{}
-	mi := &file_rollops_v1_rollops_proto_msgTypes[15]
+	mi := &file_rollops_v1_rollops_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1033,7 +929,7 @@ func (x *FleetMember) String() string {
 func (*FleetMember) ProtoMessage() {}
 
 func (x *FleetMember) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_rollops_proto_msgTypes[15]
+	mi := &file_rollops_v1_rollops_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1046,7 +942,7 @@ func (x *FleetMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMember.ProtoReflect.Descriptor instead.
 func (*FleetMember) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_rollops_proto_rawDescGZIP(), []int{15}
+	return file_rollops_v1_rollops_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FleetMember) GetId() string {
@@ -1085,7 +981,7 @@ type FleetStatusResponse struct {
 
 func (x *FleetStatusResponse) Reset() {
 	*x = FleetStatusResponse{}
-	mi := &file_rollops_v1_rollops_proto_msgTypes[16]
+	mi := &file_rollops_v1_rollops_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1097,7 +993,7 @@ func (x *FleetStatusResponse) String() string {
 func (*FleetStatusResponse) ProtoMessage() {}
 
 func (x *FleetStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_rollops_proto_msgTypes[16]
+	mi := &file_rollops_v1_rollops_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1110,7 +1006,7 @@ func (x *FleetStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetStatusResponse.ProtoReflect.Descriptor instead.
 func (*FleetStatusResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_rollops_proto_rawDescGZIP(), []int{16}
+	return file_rollops_v1_rollops_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *FleetStatusResponse) GetName() string {
@@ -1237,13 +1133,7 @@ const file_rollops_v1_rollops_proto_rawDesc = "" +
 	"\x06target\x18\x03 \x01(\tR\x06target\x12\x0e\n" +
 	"\x02ok\x18\x04 \x01(\bR\x02ok\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12,\n" +
-	"\x05gates\x18\x06 \x03(\v2\x16.rollops.v1.GateResultR\x05gates\"?\n" +
-	"\rFreezeRequest\x12\x16\n" +
-	"\x06active\x18\x01 \x01(\bR\x06active\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"@\n" +
-	"\x0eFreezeResponse\x12\x16\n" +
-	"\x06active\x18\x01 \x01(\bR\x06active\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\",\n" +
+	"\x05gates\x18\x06 \x03(\v2\x16.rollops.v1.GateResultR\x05gates\",\n" +
 	"\x12FleetStatusRequest\x12\x16\n" +
 	"\x06filter\x18\x01 \x01(\tR\x06filter\"K\n" +
 	"\vFleetMember\x12\x0e\n" +
@@ -1257,7 +1147,7 @@ const file_rollops_v1_rollops_proto_rawDesc = "" +
 	"\x06active\x18\x04 \x01(\x05R\x06active\x12\x1a\n" +
 	"\bdegraded\x18\x05 \x01(\x05R\bdegraded\x12\x1a\n" +
 	"\bawaiting\x18\x06 \x01(\x05R\bawaiting\x121\n" +
-	"\amembers\x18\a \x03(\v2\x17.rollops.v1.FleetMemberR\amembers2\xc4\a\n" +
+	"\amembers\x18\a \x03(\v2\x17.rollops.v1.FleetMemberR\amembers2\x83\a\n" +
 	"\x0eRolloutService\x129\n" +
 	"\x04Plan\x12\x17.rollops.v1.PlanRequest\x1a\x18.rollops.v1.PlanResponse\x12<\n" +
 	"\x05Apply\x12\x18.rollops.v1.ApplyRequest\x1a\x19.rollops.v1.ApplyResponse\x12?\n" +
@@ -1269,8 +1159,7 @@ const file_rollops_v1_rollops_proto_rawDesc = "" +
 	"\x05Pause\x12 .rollops.v1.RolloutActionRequest\x1a!.rollops.v1.RolloutActionResponse\x12M\n" +
 	"\x06Resume\x12 .rollops.v1.RolloutActionRequest\x1a!.rollops.v1.RolloutActionResponse\x12L\n" +
 	"\x05Abort\x12 .rollops.v1.RolloutActionRequest\x1a!.rollops.v1.RolloutActionResponse\x12F\n" +
-	"\x06Verify\x12 .rollops.v1.RolloutActionRequest\x1a\x1a.rollops.v1.VerifyResponse\x12?\n" +
-	"\x06Freeze\x12\x19.rollops.v1.FreezeRequest\x1a\x1a.rollops.v1.FreezeResponse\x12N\n" +
+	"\x06Verify\x12 .rollops.v1.RolloutActionRequest\x1a\x1a.rollops.v1.VerifyResponse\x12N\n" +
 	"\vFleetStatus\x12\x1e.rollops.v1.FleetStatusRequest\x1a\x1f.rollops.v1.FleetStatusResponseB=Z;go.klarlabs.de/rollops/internal/grpcapi/rollopsv1;rollopsv1b\x06proto3"
 
 var (
@@ -1285,7 +1174,7 @@ func file_rollops_v1_rollops_proto_rawDescGZIP() []byte {
 	return file_rollops_v1_rollops_proto_rawDescData
 }
 
-var file_rollops_v1_rollops_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_rollops_v1_rollops_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_rollops_v1_rollops_proto_goTypes = []any{
 	(*PlanRequest)(nil),           // 0: rollops.v1.PlanRequest
 	(*PlanResponse)(nil),          // 1: rollops.v1.PlanResponse
@@ -1299,15 +1188,13 @@ var file_rollops_v1_rollops_proto_goTypes = []any{
 	(*RolloutActionResponse)(nil), // 9: rollops.v1.RolloutActionResponse
 	(*GateResult)(nil),            // 10: rollops.v1.GateResult
 	(*VerifyResponse)(nil),        // 11: rollops.v1.VerifyResponse
-	(*FreezeRequest)(nil),         // 12: rollops.v1.FreezeRequest
-	(*FreezeResponse)(nil),        // 13: rollops.v1.FreezeResponse
-	(*FleetStatusRequest)(nil),    // 14: rollops.v1.FleetStatusRequest
-	(*FleetMember)(nil),           // 15: rollops.v1.FleetMember
-	(*FleetStatusResponse)(nil),   // 16: rollops.v1.FleetStatusResponse
+	(*FleetStatusRequest)(nil),    // 12: rollops.v1.FleetStatusRequest
+	(*FleetMember)(nil),           // 13: rollops.v1.FleetMember
+	(*FleetStatusResponse)(nil),   // 14: rollops.v1.FleetStatusResponse
 }
 var file_rollops_v1_rollops_proto_depIdxs = []int32{
 	10, // 0: rollops.v1.VerifyResponse.gates:type_name -> rollops.v1.GateResult
-	15, // 1: rollops.v1.FleetStatusResponse.members:type_name -> rollops.v1.FleetMember
+	13, // 1: rollops.v1.FleetStatusResponse.members:type_name -> rollops.v1.FleetMember
 	0,  // 2: rollops.v1.RolloutService.Plan:input_type -> rollops.v1.PlanRequest
 	2,  // 3: rollops.v1.RolloutService.Apply:input_type -> rollops.v1.ApplyRequest
 	4,  // 4: rollops.v1.RolloutService.Status:input_type -> rollops.v1.StatusRequest
@@ -1319,23 +1206,21 @@ var file_rollops_v1_rollops_proto_depIdxs = []int32{
 	8,  // 10: rollops.v1.RolloutService.Resume:input_type -> rollops.v1.RolloutActionRequest
 	8,  // 11: rollops.v1.RolloutService.Abort:input_type -> rollops.v1.RolloutActionRequest
 	8,  // 12: rollops.v1.RolloutService.Verify:input_type -> rollops.v1.RolloutActionRequest
-	12, // 13: rollops.v1.RolloutService.Freeze:input_type -> rollops.v1.FreezeRequest
-	14, // 14: rollops.v1.RolloutService.FleetStatus:input_type -> rollops.v1.FleetStatusRequest
-	1,  // 15: rollops.v1.RolloutService.Plan:output_type -> rollops.v1.PlanResponse
-	3,  // 16: rollops.v1.RolloutService.Apply:output_type -> rollops.v1.ApplyResponse
-	5,  // 17: rollops.v1.RolloutService.Status:output_type -> rollops.v1.StatusResponse
-	7,  // 18: rollops.v1.RolloutService.Rollback:output_type -> rollops.v1.RollbackResponse
-	9,  // 19: rollops.v1.RolloutService.Approve:output_type -> rollops.v1.RolloutActionResponse
-	9,  // 20: rollops.v1.RolloutService.Reject:output_type -> rollops.v1.RolloutActionResponse
-	9,  // 21: rollops.v1.RolloutService.Promote:output_type -> rollops.v1.RolloutActionResponse
-	9,  // 22: rollops.v1.RolloutService.Pause:output_type -> rollops.v1.RolloutActionResponse
-	9,  // 23: rollops.v1.RolloutService.Resume:output_type -> rollops.v1.RolloutActionResponse
-	9,  // 24: rollops.v1.RolloutService.Abort:output_type -> rollops.v1.RolloutActionResponse
-	11, // 25: rollops.v1.RolloutService.Verify:output_type -> rollops.v1.VerifyResponse
-	13, // 26: rollops.v1.RolloutService.Freeze:output_type -> rollops.v1.FreezeResponse
-	16, // 27: rollops.v1.RolloutService.FleetStatus:output_type -> rollops.v1.FleetStatusResponse
-	15, // [15:28] is the sub-list for method output_type
-	2,  // [2:15] is the sub-list for method input_type
+	12, // 13: rollops.v1.RolloutService.FleetStatus:input_type -> rollops.v1.FleetStatusRequest
+	1,  // 14: rollops.v1.RolloutService.Plan:output_type -> rollops.v1.PlanResponse
+	3,  // 15: rollops.v1.RolloutService.Apply:output_type -> rollops.v1.ApplyResponse
+	5,  // 16: rollops.v1.RolloutService.Status:output_type -> rollops.v1.StatusResponse
+	7,  // 17: rollops.v1.RolloutService.Rollback:output_type -> rollops.v1.RollbackResponse
+	9,  // 18: rollops.v1.RolloutService.Approve:output_type -> rollops.v1.RolloutActionResponse
+	9,  // 19: rollops.v1.RolloutService.Reject:output_type -> rollops.v1.RolloutActionResponse
+	9,  // 20: rollops.v1.RolloutService.Promote:output_type -> rollops.v1.RolloutActionResponse
+	9,  // 21: rollops.v1.RolloutService.Pause:output_type -> rollops.v1.RolloutActionResponse
+	9,  // 22: rollops.v1.RolloutService.Resume:output_type -> rollops.v1.RolloutActionResponse
+	9,  // 23: rollops.v1.RolloutService.Abort:output_type -> rollops.v1.RolloutActionResponse
+	11, // 24: rollops.v1.RolloutService.Verify:output_type -> rollops.v1.VerifyResponse
+	14, // 25: rollops.v1.RolloutService.FleetStatus:output_type -> rollops.v1.FleetStatusResponse
+	14, // [14:26] is the sub-list for method output_type
+	2,  // [2:14] is the sub-list for method input_type
 	2,  // [2:2] is the sub-list for extension type_name
 	2,  // [2:2] is the sub-list for extension extendee
 	0,  // [0:2] is the sub-list for field type_name
@@ -1352,7 +1237,7 @@ func file_rollops_v1_rollops_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rollops_v1_rollops_proto_rawDesc), len(file_rollops_v1_rollops_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -265,10 +265,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	switch cmd {
 	case "rollout":
 		if len(rest) == 0 {
-			return fmt.Errorf("usage: rollops rollout <plan|apply|status|verify|promote|rollback|fleet|pause|resume|abort|approve|reject|freeze|unfreeze>")
-		}
-		if rest[0] == "freeze" || rest[0] == "unfreeze" {
-			return a.runTyped(ctx, rest[0], rest[1:])
+			return fmt.Errorf("usage: rollops rollout <plan|apply|status|verify|promote|rollback|fleet|pause|resume|abort|approve|reject>")
 		}
 		return a.runLegacy(ctx, rest[0], rest[1:])
 	case "doctor":
@@ -884,7 +881,8 @@ Use rollops rollout <operation> for RolloutConfig commands, including
   rollout status <rollout-id>, and rollout verify <rollout-id>.
   rollout pause <rollout-id>, rollout resume <rollout-id>, rollout abort <rollout-id>.
   Existing non-conflicting verbs such as apply, approve, reject, fleet,
-  abort, freeze, and unfreeze remain available.
+  and abort remain available.
+  freeze [reason] and unfreeze set the global deployment freeze.
 
   doctor [config.yaml]                   check local and daemon readiness
   plugin <operation>                     manage plugins

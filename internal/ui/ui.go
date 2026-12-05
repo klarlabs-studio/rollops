@@ -45,7 +45,6 @@ type Backend interface {
 	Resume(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
 	Abort(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
 	RollbackLastBy(ctx context.Context, targetRef string, force bool, actor rollout.Identity) (rollout.Rollout, error)
-	Freeze(ctx context.Context, on bool, by rollout.Identity, reason string) (bool, string, error)
 	FreezeStatus(context.Context) (active bool, reason string, err error)
 }
 
@@ -308,27 +307,15 @@ func (s *Server) apiFreeze(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if s.catalog != nil {
-		_, err := s.catalog.SetFreeze(catalog.WithCaller(r.Context(), id),
-			&pb.SetFreezeRequest{Active: body.Active, Reason: body.Reason})
-		if err != nil {
-			code, message := catalog.HTTPErrorDetails(err)
-			writeErr(w, code, message)
-			return
-		}
-	} else {
-		if err := s.authorize(id, security.PermFreeze, security.Scope{}); err != nil {
-			writeErr(w, http.StatusForbidden, "forbidden")
-			return
-		}
-		if body.Active == nil {
-			writeErr(w, http.StatusBadRequest, "active is required")
-			return
-		}
-		if _, _, err := s.be.Freeze(r.Context(), *body.Active, id, body.Reason); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
+	if s.catalog == nil {
+		writeErr(w, http.StatusNotImplemented, "freeze unavailable")
+		return
+	}
+	if _, err := s.catalog.SetFreeze(catalog.WithCaller(r.Context(), id),
+		&pb.SetFreezeRequest{Active: body.Active, Reason: body.Reason}); err != nil {
+		code, message := catalog.HTTPErrorDetails(err)
+		writeErr(w, code, message)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

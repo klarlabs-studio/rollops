@@ -224,9 +224,6 @@ func TestTools_FailClosedWithoutIdentity(t *testing.T) {
 	if _, err := tl.Promote(ctx, PromoteInput{RolloutID: "ro-mcp-1"}); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("Promote without identity = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := tl.Freeze(ctx, FreezeInput{Active: true}); !errors.Is(err, ErrUnauthenticated) {
-		t.Errorf("Freeze without identity = %v, want ErrUnauthenticated", err)
-	}
 	if _, err := tl.List(ctx, ListInput{}); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("List without identity = %v, want ErrUnauthenticated", err)
 	}

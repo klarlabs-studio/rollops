@@ -92,8 +92,8 @@ The kill-switch (blocks every apply) is toggled through any interface, gated by
 `rollouts.freeze`:
 
 - CLI: `rollops freeze [reason]` / `rollops unfreeze`
-- gRPC: `Freeze(active, reason)`; REST: `POST /v1/freeze {"active":true,"reason":"…"}`
-- MCP: `rollouts.freeze` tool; UI: the freeze toggle on the dashboard
+- Use `rollops.v1.RollOps/SetFreeze` over gRPC or `POST /v1/freeze {"active":true,"reason":"…"}` over HTTP.
+- Call `rollops.set_freeze` over MCP or use the dashboard toggle.
 
 Each toggle is audited (`ActionFreeze`). The state is persisted in the SQLite
 Store and restored at boot — a restart does not lift the kill-switch. While

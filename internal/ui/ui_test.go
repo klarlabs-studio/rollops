@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
+	"go.klarlabs.de/rollops/internal/target"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -34,7 +37,6 @@ type fakeBackend struct {
 	aborted          string
 	rolledBackTarget string
 	frozen           bool
-	frozenBy         rollout.Identity
 	freezeReason     string
 }
 
@@ -76,13 +78,6 @@ func (f *fakeBackend) Resume(_ context.Context, id string, _ rollout.Identity) (
 func (f *fakeBackend) Abort(_ context.Context, id string, _ rollout.Identity) (rollout.Rollout, error) {
 	f.aborted = id
 	return rollout.Rollout{ID: id, Phase: rollout.PhaseRolledBack}, nil
-}
-func (f *fakeBackend) Freeze(_ context.Context, on bool, by rollout.Identity, reason string) (bool, string, error) {
-	f.frozen, f.frozenBy, f.freezeReason = on, by, reason
-	if !on {
-		f.freezeReason = ""
-	}
-	return f.frozen, f.freezeReason, nil
 }
 func (f *fakeBackend) FreezeStatus(context.Context) (bool, string, error) {
 	return f.frozen, f.freezeReason, nil
@@ -303,12 +298,6 @@ func TestAPI_Actions(t *testing.T) {
 	if rr := doAs(h, privileged, "/ui/api/abort", `{"id":"ro-12"}`); rr.Code != 200 || be.aborted != "ro-12" {
 		t.Errorf("abort = %d aborted=%q", rr.Code, be.aborted)
 	}
-	if rr := doAs(h, privileged, "/ui/api/freeze", `{"active":true,"reason":"incident"}`); rr.Code != 200 || !be.frozen {
-		t.Errorf("freeze = %d frozen=%v", rr.Code, be.frozen)
-	}
-	if be.frozenBy.Kind != privileged.Kind || be.frozenBy.Name != privileged.Name {
-		t.Errorf("freeze actor = %+v, want %+v", be.frozenBy, privileged)
-	}
 	if rr := doAs(h, privileged, "/ui/api/rollback", `{"target":"a/prod/api"}`); rr.Code != 200 || be.rolledBackTarget != "a/prod/api" {
 		t.Errorf("rollback = %d target=%q", rr.Code, be.rolledBackTarget)
 	}
@@ -342,7 +331,6 @@ func TestAPI_RBAC_DeniesUnprivileged(t *testing.T) {
 		{"/ui/api/pause", `{"id":"ro-10"}`},
 		{"/ui/api/resume", `{"id":"ro-11"}`},
 		{"/ui/api/abort", `{"id":"ro-12"}`},
-		{"/ui/api/freeze", `{"active":true,"reason":"x"}`},
 		{"/ui/api/rollback", `{"target":"a/prod/api"}`},
 		{"/ui/api/sync", `{}`},
 	}
@@ -409,6 +397,39 @@ type consoleCatalog struct {
 func (c *consoleCatalog) RollbackDeployment(_ context.Context, req *pb.RollbackDeploymentRequest) (*pb.Deployment, error) {
 	c.request = req
 	return new(pb.Deployment), c.err
+}
+
+func TestFreezeUsesCatalog(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rollops.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	policy := testPolicy()
+	eng := engine.New(db, target.Builtin(), engine.WithGuardrails(&security.Guardrails{Freeze: security.NewFreeze()}))
+	service := catalog.New(t.Context(), eng, db, policy)
+	t.Cleanup(service.Wait)
+	h := srv(eng, WithPolicy(policy), WithCatalog(service))
+	const path = "/ui/api/freeze"
+	if rr := doAs(h, viewer, path, `{"active":true,"reason":"incident"}`); rr.Code != http.StatusForbidden {
+		t.Fatalf("viewer freeze = %d: %s", rr.Code, rr.Body)
+	}
+	if rr := doAs(h, privileged, path, `{}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("freeze without active = %d: %s", rr.Code, rr.Body)
+	}
+	if rr := doAs(h, privileged, path, `{"active":true,"reason":"incident"}`); rr.Code != http.StatusOK {
+		t.Fatalf("operator freeze = %d: %s", rr.Code, rr.Body)
+	}
+	if state, err := db.LoadFreeze(t.Context()); err != nil || !state.Active || state.Reason != "incident" ||
+		state.By.Kind != privileged.Kind || state.By.Name != privileged.Name {
+		t.Fatalf("persisted freeze = %+v, %v", state, err)
+	}
+	if rr := doAs(h, privileged, path, `{"active":false}`); rr.Code != http.StatusOK {
+		t.Fatalf("operator unfreeze = %d: %s", rr.Code, rr.Body)
+	}
+	if state, err := db.LoadFreeze(t.Context()); err != nil || state.Active {
+		t.Fatalf("persisted unfreeze = %+v, %v", state, err)
+	}
 }
 
 func TestTypedRollbackUsesCatalog(t *testing.T) {
