@@ -324,6 +324,20 @@ plan. If the deployment marker already matches, a repair appears in the plan as
 a `manifest.drifted` change. Admission checks the live state again under the
 target lease. Create a fresh plan if drift appeared or cleared after review.
 
+A catalog watch defaults to `"catalogMode": "alert"`. Use `detect` to record
+drift events without logging each transition, or `off` to disable the watch.
+To let the daemon repair drift, set `"catalogMode": "reconcile"` on the
+watch entry. Grant its system principal `rollouts.plan`, `rollouts.apply`,
+and `rollouts.promote` for the same environment and target.
+
+Reconciliation creates one plan for a drift incident. It uses the same
+plan, admission, approval, and verification checks as an interactive
+deployment. A repair waits while another deployment owns the target or
+is awaiting verification. The incident timeline includes
+`reconcile.started` and the repair's outcome. A repeat poll or daemon restart
+uses the existing plan. If that plan expires or becomes stale while drift
+persists, review a fresh v1 plan to repair the release.
+
 ## Preview a legacy config migration
 
 ```sh

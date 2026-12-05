@@ -873,6 +873,9 @@ type ApplyRequest struct {
 	OnAdmitted func(rollout.Rollout) context.Context
 	// CheckPlanRevision checks the stored plan under the target lease.
 	CheckPlanRevision func(context.Context) error
+	// RequireSettledTarget prevents reconciliation from replacing a deployment
+	// that is waiting for its own verification or promotion.
+	RequireSettledTarget bool
 	// CheckPlanPolicy discharges stored and current requirements against the exact plan.
 	CheckPlanPolicy func(context.Context, policy.Decision) error
 	// NeedsApproval forces the approval gate regardless of the computed risk
@@ -942,6 +945,15 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		return nil, err
 	} else if found {
 		return nil, ErrTargetBusy
+	}
+	if req.RequireSettledTarget {
+		history, err := e.targetHistory(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if len(history) > 0 && history[0].Phase == rollout.PhaseVerifying {
+			return nil, ErrTargetBusy
+		}
 	}
 
 	root := req.Root

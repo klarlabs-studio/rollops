@@ -40,17 +40,32 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 		return out
 	}
 	actor := identity.Principal{ID: "gitops:" + r.spec.Name, Type: identity.PrincipalSystem}
+	who := rollout.Identity{Kind: string(actor.Type), Name: actor.ID}
 	authorize := func(target config.Target) error {
-		return w.catalog.policy.Authorize(rollout.Identity{Kind: string(actor.Type), Name: actor.ID},
-			security.PermStatus, security.Scope{Env: target.Env, TargetRef: target.Ref})
+		return w.catalog.policy.Authorize(who, security.PermStatus, security.Scope{Env: target.Env, TargetRef: target.Ref})
 	}
 	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, rel, actor, authorize)
 	if !errors.Is(err, engine.ErrTargetBusy) {
 		out.Err = err
 		out.Outcome.Drift = observation.Drifted
 	}
-	if err == nil && observation.Transition != "" && w.logf != nil {
+	if err == nil && observation.Transition != "" && w.logf != nil && r.spec.CatalogMode != CatalogDetect {
 		w.logf("reconcile %s: %s for %s in %s", r.spec.Name, observation.Transition, rel, r.spec.CatalogEnvironment)
+	}
+	if err == nil && observation.Incident != "" && r.spec.CatalogMode == CatalogReconcile {
+		out.Outcome.Rollout, err = w.catalog.deploy.ReconcileDesiredRelease(ctx, r.spec.CatalogEnvironment, rel, actor, observation,
+			func(t config.Target) error {
+				scope := security.Scope{Env: t.Env, TargetRef: t.Ref}
+				for _, perm := range []security.Permission{security.PermPlan, security.PermApply, security.PermPromote} {
+					if err := w.catalog.policy.Authorize(who, perm, scope); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		if !errors.Is(err, engine.ErrTargetBusy) {
+			out.Err = err
+		}
 	}
 	return out
 }

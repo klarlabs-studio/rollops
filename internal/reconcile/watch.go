@@ -20,6 +20,16 @@ import (
 
 var ErrNotLeader = errors.New("watch: not reconcile leader")
 
+// CatalogMode controls how a typed desired-release watch responds to drift.
+type CatalogMode string
+
+const (
+	CatalogOff       CatalogMode = "off"
+	CatalogDetect    CatalogMode = "detect"
+	CatalogAlert     CatalogMode = "alert"
+	CatalogReconcile CatalogMode = "reconcile"
+)
+
 // RepoSpec declares one watched repo: where it lives, how to authenticate, the
 // config location within it, and the identity reconciles are attributed to.
 type RepoSpec struct {
@@ -30,6 +40,7 @@ type RepoSpec struct {
 	Initiator rollout.Identity
 	// CatalogEnvironment binds a DesiredRelease watch to an operator-selected environment.
 	CatalogEnvironment identity.EnvironmentID
+	CatalogMode        CatalogMode
 }
 
 // Watcher watches N repos and reconciles each on every tick — the always-on
@@ -155,7 +166,17 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 	environments := make(map[identity.EnvironmentID]string)
 	for _, s := range specs {
 		if s.CatalogEnvironment == "" {
+			if s.CatalogMode != "" {
+				return nil, fmt.Errorf("watch: repo %q needs a catalog environment for catalogMode", s.Name)
+			}
 			continue
+		}
+		switch s.CatalogMode {
+		case CatalogOff:
+			continue
+		case "", CatalogDetect, CatalogAlert, CatalogReconcile:
+		default:
+			return nil, fmt.Errorf("watch: repo %q has an invalid catalogMode", s.Name)
 		}
 		if w.catalog == nil || w.catalog.policy == nil {
 			return nil, fmt.Errorf("watch: repo %q needs a catalog service and policy", s.Name)
@@ -167,6 +188,9 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 	}
 	cloned := 0
 	for _, s := range specs {
+		if s.CatalogMode == CatalogOff {
+			continue
+		}
 		s.Ref = s.Ref.WithDefaults()
 		r := &watched{spec: s}
 		w.repos = append(w.repos, r)
@@ -180,7 +204,7 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 		}
 	}
 	if w.logf != nil {
-		w.logf("watch: %d of %d repo(s) cloned at startup; %d awaiting clone", cloned, len(specs), len(specs)-cloned)
+		w.logf("watch: %d of %d repo(s) cloned at startup; %d awaiting clone", cloned, len(w.repos), len(w.repos)-cloned)
 	}
 	return w, nil
 }

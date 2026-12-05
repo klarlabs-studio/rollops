@@ -79,6 +79,12 @@ func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, 
 // PlanDeploymentAuthorized authorizes the resolved target before observing it.
 func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd PlanCommand, authorize func(config.Target) error,
 	evaluate func(context.Context, PolicyRequest) (policy.Decision, error)) (plan.DeploymentPlan, error) {
+	return s.planDeployment(ctx, cmd, authorize, evaluate, "", nil)
+}
+
+func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, authorize func(config.Target) error,
+	evaluate func(context.Context, PolicyRequest) (policy.Decision, error), incident identity.EventID,
+	record func(context.Context, plan.DeploymentPlan) error) (plan.DeploymentPlan, error) {
 	if err := cmd.Actor.Validate(); err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -151,6 +157,7 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	}
 	created, err := event.New(s.ids, s.clock, cmd.Actor, event.Event{
 		Type: event.DeploymentPlanCreated, AggregateType: event.AggregatePlan, AggregateID: string(p.ID),
+		CorrelationID: incident, CausationID: incident,
 	})
 	if err != nil {
 		return plan.DeploymentPlan{}, err
@@ -159,8 +166,13 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 		if err := s.repos.Plans().Create(ctx, p); err != nil {
 			return err
 		}
-		_, err := s.repos.Events().Append(ctx, created)
-		return err
+		if _, err := s.repos.Events().Append(ctx, created); err != nil {
+			return err
+		}
+		if record != nil {
+			return record(ctx, p)
+		}
+		return nil
 	}); err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -177,6 +189,11 @@ func (s DeploymentService) ApplyStoredPlan(ctx context.Context, id identity.Plan
 // ApplyStoredPlanWithAdmission can transfer execution to a longer-lived caller
 // after the engine commits a started deployment under the target lease.
 func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id identity.PlanID, actor rollout.Identity, authorize func(config.Target) error, started func(rollout.Rollout) context.Context) (*rollout.Rollout, error) {
+	return s.applyStoredPlan(ctx, id, actor, authorize, started, nil)
+}
+
+func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.PlanID, actor rollout.Identity,
+	authorize func(config.Target) error, started func(rollout.Rollout) context.Context, checkCurrent func(context.Context, config.Target) error) (*rollout.Rollout, error) {
 	if actor.Kind == "" || actor.Name == "" {
 		return nil, identity.ErrInvalidPrincipal
 	}
@@ -264,7 +281,7 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 	}
 	return s.ApplyConfig(ctx, engine.ApplyRequest{
 		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
-		CheckRollbackBaseline: checkRollback,
+		CheckRollbackBaseline: checkRollback, RequireSettledTarget: checkCurrent != nil,
 		ExpectedPlan: &engine.Plan{
 			TargetRef:  cfg.Spec.Target.Ref,
 			Desired:    pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
@@ -279,7 +296,13 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 			if err != nil {
 				return err
 			}
-			return p.CheckApplicable(s.clock.Now(), current.Revision)
+			if err := p.CheckApplicable(s.clock.Now(), current.Revision); err != nil {
+				return err
+			}
+			if checkCurrent != nil {
+				return checkCurrent(ctx, cfg.Spec.Target)
+			}
+			return nil
 		},
 	})
 }

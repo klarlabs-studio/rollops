@@ -17,6 +17,8 @@ import (
 type DriftObservation struct {
 	Drifted    bool
 	Transition event.Type
+	Incident   identity.EventID
+	Target     config.Target
 }
 
 // ObserveDesiredRelease checks an explicitly declared catalog release and
@@ -59,8 +61,9 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 			return err
 		}
 		observation.Drifted = result.Drifted
+		observation.Target = config.Target{Ref: cfg.Spec.Target.Ref, Env: cfg.Spec.Target.Env}
 		payload := releaseDriftPayload{ReleaseID: rel.ID, Target: cfg.Spec.Target.Ref, Expected: result.Expected, Observed: result.Observed}
-		observation.Transition, err = s.recordDriftTransition(ctx, env.ID, actor, payload, result.Drifted)
+		observation.Transition, observation.Incident, err = s.recordDriftTransition(ctx, env.ID, actor, payload, result.Drifted)
 		return err
 	})
 	return observation, err
@@ -74,12 +77,13 @@ type releaseDriftPayload struct {
 }
 
 func (s DeploymentService) recordDriftTransition(ctx context.Context, envID identity.EnvironmentID, by identity.Principal,
-	payload releaseDriftPayload, drifted bool) (event.Type, error) {
+	payload releaseDriftPayload, drifted bool) (event.Type, identity.EventID, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var recorded event.Type
+	var incident identity.EventID
 	err = s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
 		log := s.repos.Events()
 		latest, err := log.LatestForAggregate(ctx, event.AggregateEnvironment, string(envID))
@@ -90,6 +94,7 @@ func (s DeploymentService) recordDriftTransition(ctx context.Context, envID iden
 		switch {
 		case drifted:
 			if latest.Type == event.DriftDetected && bytes.Equal(latest.Payload, body) {
+				incident = latest.CorrelationID
 				return nil
 			}
 			change.Type = event.DriftDetected
@@ -97,6 +102,11 @@ func (s DeploymentService) recordDriftTransition(ctx context.Context, envID iden
 			change.Type = event.DriftResolved
 			change.CorrelationID = latest.CorrelationID
 			change.CausationID = latest.ID
+		case latest.Type == event.DriftResolved:
+			if bytes.Equal(latest.Payload, body) {
+				incident = latest.CorrelationID
+			}
+			return nil
 		default:
 			return nil
 		}
@@ -105,11 +115,11 @@ func (s DeploymentService) recordDriftTransition(ctx context.Context, envID iden
 			return err
 		}
 		_, err = log.Append(ctx, entry)
-		recorded = entry.Type
+		recorded, incident = entry.Type, entry.CorrelationID
 		return err
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return recorded, nil
+	return recorded, incident, nil
 }

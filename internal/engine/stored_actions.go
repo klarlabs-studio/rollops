@@ -109,6 +109,13 @@ func (e *Engine) controlCanary(ctx context.Context, id identity.PlanID, actor ro
 // PromoteAdmitted applies the existing verification and promotion gates under
 // the target lease for the named deployment.
 func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	return e.PromoteAdmittedChecked(ctx, id, actor, reason, nil)
+}
+
+// PromoteAdmittedChecked checks a system caller's live desired-state intent
+// under the target lease before verification and promotion.
+func (e *Engine) PromoteAdmittedChecked(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
+	check func(rollout.Rollout) error) (rollout.Rollout, error) {
 	ctx = withCommandReason(ctx, reason)
 	return e.ControlCurrentStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
 		if r.Phase == rollout.PhasePromoted {
@@ -116,6 +123,11 @@ func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor 
 		}
 		if r.Phase != rollout.PhaseVerifying {
 			return r, ErrDeploymentState
+		}
+		if check != nil {
+			if err := check(r); err != nil {
+				return r, err
+			}
 		}
 		return e.promote(ctx, r, actor, false)
 	})
