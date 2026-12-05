@@ -124,7 +124,7 @@ Placeholders: `name`, `kubeconfig`, `context`, `cluster.name`,
 
 `rollops rollout plan path/to/set.yaml` and `rollops doctor path/to/set.yaml` expand the
 set the same way the watcher does and preview **all** generated targets
-(MCP/HTTP/gRPC `plan` too). `rollops apply` of a `RolloutSet` is refused —
+(MCP/HTTP/gRPC `plan` too). `rollops rollout apply` of a `RolloutSet` is refused —
 reconcile applies each generated config. For cluster generators, set
 `ROLLOPS_CLUSTERS` in the one-shot environment as well as on the daemon.
 `doctor` reports the registry size when that env is set.
@@ -141,10 +141,12 @@ rollops fleet web          # or: web@
 #   web@east	promoted	ro-…
 ```
 
-Same data over HTTP (`GET /v1/fleet?prefix=web`), gRPC `FleetStatus`, and MCP
-`rollouts.fleet` (authorized as `status`). The denominator is store-observed
-targets only — clusters that have never applied are invisible until first
-reconcile.
+The same report is available over HTTP (`GET /v1/target-groups?filter=web`),
+gRPC (`RollOps.GetFleetStatus`), and MCP (`get_fleet_status`). The totals
+include targets with visible rollout activity. Environment-scoped readers can
+see v1 deployments authorized by the recorded environment binding. Retained
+rollout IDs require target or global status access. Use `--page-size` and
+`--page-token` to navigate the members and `--output json` for machine output.
 
 Matrix/`git` generators and multi-daemon Studio fleet dashboards remain out of
 scope. This is one daemon’s prefix rollup, not a control plane.

@@ -11,11 +11,13 @@ import {
   DashboardSchema,
   PlanSchema,
   TargetSchema,
+  VerifyResponseSchema,
   type Dashboard,
   type Drift,
   type Plan,
   type Rollout,
   type Target,
+  type VerificationRun,
   type GraphNode,
   type GraphEdge,
   type Hue,
@@ -121,6 +123,7 @@ interface State {
   planLoading: boolean;
   reviewReason: string;
   reviewDecision: string;
+  verification: VerificationRun | null;
   mode: 'graph' | 'list';
   zt: { x: number; y: number; k: number };
   sel: string | null;
@@ -159,6 +162,7 @@ const App = defineComponent({
       planLoading: false,
       reviewReason: '',
       reviewDecision: '',
+      verification: null,
       mode: 'graph',
       zt: { x: 0, y: 0, k: 1 },
       sel: null,
@@ -217,8 +221,8 @@ const App = defineComponent({
     if (this.view === 'detail' && this.mode === 'graph' && this.detail) this.setupZoom();
   },
   methods: {
-    async fetchJSON(u: string): Promise<unknown> {
-      const r = await fetch(u);
+    async fetchJSON(u: string, init?: RequestInit): Promise<unknown> {
+      const r = await fetch(u, init);
       if (!r.ok) {
         const body = await r.text();
         let message = body;
@@ -336,6 +340,24 @@ const App = defineComponent({
     },
     reject(id: string): void {
       void this.act('/ui/api/reject', { id }, 'rejected').then(() => this.burst());
+    },
+    async verify(id: string): Promise<void> {
+      if (this.busy) return;
+      this.busy = true;
+      this.verification = null;
+      try {
+        const response = await this.fetchJSON('/ui/api/deployments/' + encodeURIComponent(id) + '/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        this.verification = VerifyResponseSchema.parse(response).run;
+      } catch (e) {
+        this.flash('✗ ' + (e instanceof Error ? e.message : 'Could not verify deployment'), true);
+      } finally {
+        this.busy = false;
+        void this.refresh();
+      }
     },
     promote(id: string): void {
       void this.act('/ui/api/promote', { id }, 'promoted').then(() => this.burst());

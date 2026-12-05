@@ -92,6 +92,10 @@ service RollOps {
   // ListTargetHistory returns authorized deployment transitions for an
   // exact target ref. These transitions may predate projects and releases.
   rpc ListTargetHistory(ListTargetHistoryRequest) returns (ListTargetHistoryResponse);
+
+  // GetFleetStatus summarizes the latest visible rollout for each observed
+  // target matching a rollout group, including retained pre-catalog targets.
+  rpc GetFleetStatus(GetFleetStatusRequest) returns (GetFleetStatusResponse);
 }
 
 // SetFreezeRequest sets the global switch. Active must be explicitly supplied.
@@ -996,4 +1000,31 @@ message RiskHistory {
   int32 lookback = 1;
   double weight = 2;
   int32 max_failures = 3;
+}
+
+// GetFleetStatusRequest selects a target ref or an observed rollout group.
+// A filter ending in @ selects only the suffixed targets within that group.
+message GetFleetStatusRequest {
+  string filter = 1;
+  PageRequest page = 2;
+}
+
+message GetFleetStatusResponse {
+  string name = 1;
+  int32 total = 2;
+  int32 promoted = 3;
+  int32 active = 4;
+  int32 degraded = 5;
+  int32 awaiting = 6;
+  repeated FleetTarget members = 7;
+  string next_page_token = 8;
+}
+
+// FleetTarget identifies the latest visible activity on an observed target.
+message FleetTarget {
+  string target_ref = 1;
+  string phase = 2;
+  // Exactly one of deployment_id or rollout_id is populated.
+  string deployment_id = 3;
+  string rollout_id = 4;
 }

@@ -180,10 +180,6 @@ type historyOperations interface {
 	History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error)
 }
 
-type fleetOperations interface {
-	FleetStatus(ctx context.Context, filter string) (engine.FleetReport, error)
-}
-
 // App is a configured CLI.
 type App struct {
 	Ops           Operations
@@ -265,7 +261,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	switch cmd {
 	case "rollout":
 		if len(rest) == 0 {
-			return fmt.Errorf("usage: rollops rollout <plan|apply|status|verify|promote|rollback|fleet|pause|resume|abort|approve|reject>")
+			return fmt.Errorf("usage: rollops rollout <plan|apply|status|verify|promote|rollback|pause|resume|abort|approve|reject>")
 		}
 		return a.runLegacy(ctx, rest[0], rest[1:])
 	case "doctor":
@@ -278,8 +274,16 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.version()
 	case "help", "-h", "--help":
 		return a.usage()
+	case "apply":
+		return errors.New("use rollops deploy --plan-id <id> --plan-hash <hash>; use rollops migrate config <file> to translate a RolloutConfig")
+	case "approve":
+		return errors.New("use rollops review <plan-id> --plan-hash <hash> --decision grant")
+	case "reject":
+		return errors.New("use rollops review <plan-id> --plan-hash <hash> --decision deny --reason <reason>")
+	case "abort":
+		return errors.New("use rollops cancel <deployment-id>")
 	default:
-		return a.runLegacy(ctx, cmd, rest)
+		return fmt.Errorf("unknown command %q (see rollops help)", cmd)
 	}
 }
 
@@ -292,7 +296,7 @@ func (a *App) runLegacy(ctx context.Context, cmd string, rest []string) error {
 	case "status":
 		return a.status(ctx, rest)
 	case "fleet":
-		return a.fleet(ctx, rest)
+		return errors.New("use rollops fleet <group>")
 	case "promote":
 		return a.promote(ctx, rest)
 	case "verify":
@@ -346,7 +350,7 @@ func (a *App) plan(ctx context.Context, args []string) error {
 func (a *App) apply(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "--plan-id" {
 		if len(args) != 2 {
-			return errors.New("usage: rollops apply --plan-id <id>")
+			return errors.New("usage: rollops rollout apply --plan-id <id>")
 		}
 		ops, ok := a.Ops.(storedPlanOperations)
 		if !ok {
@@ -519,35 +523,6 @@ func (a *App) status(ctx context.Context, args []string) error {
 				}
 			}
 		}
-	}
-	return nil
-}
-
-func (a *App) fleet(ctx context.Context, args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("fleet: set name or prefix required (e.g. web or web@)")
-	}
-	f, ok := a.Ops.(fleetOperations)
-	if !ok {
-		return fmt.Errorf("fleet: not supported by this operations backend")
-	}
-	rep, err := f.FleetStatus(ctx, args[0])
-	if err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintf(a.Out, "%s: %d/%d promoted", rep.Name, rep.Promoted, rep.Total)
-	if rep.Active > 0 {
-		_, _ = fmt.Fprintf(a.Out, " (%d active)", rep.Active)
-	}
-	if rep.Degraded > 0 {
-		_, _ = fmt.Fprintf(a.Out, " (%d degraded)", rep.Degraded)
-	}
-	if rep.Awaiting > 0 {
-		_, _ = fmt.Fprintf(a.Out, " (%d awaiting)", rep.Awaiting)
-	}
-	_, _ = fmt.Fprintln(a.Out)
-	for _, m := range rep.Members {
-		_, _ = fmt.Fprintf(a.Out, "  %s\t%s\t%s\n", m.Target, m.Phase, m.ID)
 	}
 	return nil
 }
@@ -873,6 +848,7 @@ Delivery:
   status|verify|promote|cancel|pause|resume <deployment-id>
   rollback <deployment-id|environment-id>
   history <environment-id>               list deployments
+  fleet <group>                          summarize the latest phase per target
   target-history <target-ref>             list retained rollout transitions
   timeline <deployment-id|plan-id>       list deployment or plan events
 
@@ -881,8 +857,6 @@ Use rollops rollout <operation> for RolloutConfig commands, including
   rollout plan <config.yaml>, rollout apply <config.yaml> [--wait],
   rollout status <rollout-id>, and rollout verify <rollout-id>.
   rollout pause <rollout-id>, rollout resume <rollout-id>, rollout abort <rollout-id>.
-  Existing non-conflicting verbs such as apply, approve, reject, fleet,
-  and abort remain available.
   freeze [reason] and unfreeze set the global deployment freeze.
 
   doctor [config.yaml]                   check local and daemon readiness
