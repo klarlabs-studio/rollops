@@ -557,7 +557,7 @@ required values into the chart and remove external values references before
 previewing the migration. Stage the same archive and review the rendered
 workload in the resulting deployment plan.
 
-For a rolling SSH or FTP deployment, add `--file-artifact path/to/payload`
+For a rolling SSH, FTP, or file-artifact plugin deployment, add `--file-artifact path/to/payload`
 when previewing a single rollout. Supply the reviewed bytes you intend to
 deploy at a path relative to the rollout file's directory. The preview
 produces a file artifact registration with its digest, byte size, and
@@ -568,6 +568,11 @@ pinned host public key and a `secret:<name>` reference for `privateKeyPath`.
 FTP requires a `secret:<name>` reference for `password`. Use a quoted string
 for an explicit port. Without a reviewed release file, the preview reports a
 loss and omits the artifact, release, and plan templates.
+For plugins, use the absolute path of a binary directly inside
+`ROLLOPS_PLUGIN_DIR` and provide its SHA-256 pin. The catalog template uses
+the installed name. Move provider-specific options into the operator-managed
+installation. Planning verifies the pin and negotiates the plugin's
+`FileArtifact` capability.
 
 Supply the HTTPS repository without credentials and the full Git commit
 that produced the artifact.

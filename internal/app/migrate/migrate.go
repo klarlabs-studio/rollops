@@ -29,7 +29,7 @@ type Options struct {
 	SourceRepository     string
 	SourceRevision       string
 	ConfigRoot           string              // resolves local artifact paths beside the configuration file
-	FileArtifactPath     string              // explicitly supplied release payload for an SSH or FTP target
+	FileArtifactPath     string              // explicitly supplied release payload for a file target
 	ManifestArtifactPath string              // explicitly supplied render of a Kustomize overlay
 	PrometheusEndpoint   string              // operator-configured endpoint for catalog verification
 	HTTPProbeEndpoints   map[string]string   // operator-configured, validated HTTP probe URLs
@@ -106,6 +106,8 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	_, referenced := t.Spec["manifestFrom"]
 	kustomize := kustomizeSource(t)
 	switch {
+	case t.Kind == "plugin":
+		binding, releaseArtifact, targetLosses = pluginBinding(t, opts)
 	case t.Kind == "ssh" || t.Kind == "ftp":
 		binding, releaseArtifact, targetLosses = fileBinding(t, opts)
 	case kustomize != "" && opts.ConfigRoot != "":
@@ -122,7 +124,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	}
 	out.Losses = append(out.Losses, targetLosses...)
 	strategy, steps, strategyLosses := targetStrategy(cfg)
-	if (t.Kind == "ssh" || t.Kind == "ftp") && strategy == deployment.StrategyCanary {
+	if FileArtifactTarget(t.Kind) && strategy == deployment.StrategyCanary {
 		add("spec.strategy.type", "review a rolling strategy for this file deployment")
 	}
 	binding.CanarySteps = steps

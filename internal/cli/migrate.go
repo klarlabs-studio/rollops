@@ -54,8 +54,8 @@ func (a *App) migrationPreview(raw []string) error {
 		return err
 	}
 	file := args.flags["--file-artifact"]
-	if file != "" && (len(docs) != 1 || (docs[0].Config.Spec.Target.Kind != "ssh" && docs[0].Config.Spec.Target.Kind != "ftp")) {
-		return invalid("--file-artifact requires one SSH or FTP rollout")
+	if file != "" && (len(docs) != 1 || !migrate.FileArtifactTarget(docs[0].Config.Spec.Target.Kind)) {
+		return invalid("--file-artifact requires one SSH, FTP or file-artifact plugin rollout")
 	}
 	manifest := args.flags["--manifest-artifact"]
 	if manifest != "" && (len(docs) != 1 || !migrate.UsesKustomize(docs[0].Config.Spec.Target)) {

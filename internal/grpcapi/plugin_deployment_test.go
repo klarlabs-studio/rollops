@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/app/migrate"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
@@ -18,7 +19,6 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/release"
-	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	itarget "go.klarlabs.de/rollops/internal/target"
@@ -45,14 +45,16 @@ func TestStoredArtifactDeploymentThroughInstalledTargetPlugin(t *testing.T) {
 	actor := rollout.Identity{Kind: "human", Name: "release-operator"}
 	principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
 	env, template, _ := seedDeployment(t, db, principal)
-	env.Targets[0].Driver = "plugin"
-	env.Targets[0].Config = map[string]value.Ref{
-		"ref":    value.Literal("checkout/dev/app"),
-		"binary": value.Literal("test-target"),
-		"sha256": value.Literal(strings.TrimPrefix(digest.Of(binaryBytes).String(), "sha256:")),
+	cfg := config.Config{
+		APIVersion: config.SchemaVersion, Kind: config.Kind, Metadata: config.Metadata{Name: "checkout"},
+		Spec: config.Spec{
+			Target: config.Target{
+				Kind: "plugin", Ref: "checkout/dev/app", Env: "dev", Criticality: "medium",
+				Spec: map[string]any{"binary": binary, "sha256": strings.TrimPrefix(digest.Of(binaryBytes).String(), "sha256:")},
+			},
+			Strategy: config.Strategy{Type: "rolling"},
+		},
 	}
-	_, err = db.Environments().Update(ctx, env)
-	mustDeploy(t, err)
 	reg := itarget.NewRegistry()
 	reg.Register("plugin", plugin.BuildTyped)
 	eng := engine.New(db, reg)
@@ -65,15 +67,27 @@ func TestStoredArtifactDeploymentThroughInstalledTargetPlugin(t *testing.T) {
 		t.Helper()
 		path := filepath.Join(dir, version)
 		mustDeploy(t, os.WriteFile(path, payload, 0600))
-		a, err := artifact.New(ids, clock, artifact.Artifact{
-			ProjectID: env.ProjectID, Kind: artifact.KindFile, Digest: digest.Of(payload), Locator: "file:" + version,
+		bundle, err := migrate.TranslateRolloutConfig(cfg, migrate.Options{
+			Version: version, SourceRepository: template.Source.Repository, SourceRevision: template.Source.Revision,
+			ConfigRoot: dir, FileArtifactPath: version,
 		})
 		mustDeploy(t, err)
+		if len(bundle.Losses) != 0 || bundle.Artifact == nil || bundle.Release == nil ||
+			len(bundle.Environments) != 1 || len(bundle.Environments[0].Targets) != 1 {
+			t.Fatalf("migration did not produce deployment inputs: %v", bundle.Losses)
+		}
+		if env.Targets[0].Driver != "plugin" {
+			env.Targets = bundle.Environments[0].Targets
+			_, err = db.Environments().Update(ctx, env)
+			mustDeploy(t, err)
+		}
+		bundle.Artifact.ProjectID = env.ProjectID
+		a, err := artifact.New(ids, clock, *bundle.Artifact)
+		mustDeploy(t, err)
 		mustDeploy(t, db.Artifacts().Create(ctx, a))
-		rel, err := release.New(ids, clock, principal, release.Release{
-			ProjectID: env.ProjectID, Version: version, Source: template.Source,
-			Artifacts: []release.Artifact{{ArtifactID: a.ID, Role: "app"}},
-		})
+		bundle.Release.ProjectID = env.ProjectID
+		bundle.Release.Artifacts[0].ArtifactID = a.ID
+		rel, err := release.New(ids, clock, principal, *bundle.Release)
 		mustDeploy(t, err)
 		mustDeploy(t, db.Releases().Create(ctx, rel))
 		p, err := svc.PlanDeployment(ctx, deploy.PlanCommand{

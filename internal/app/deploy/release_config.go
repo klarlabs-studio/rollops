@@ -162,24 +162,33 @@ func pluginConfig(cfg *config.Config, binding environment.TargetBinding, a artif
 	if a.Kind != artifact.KindFile {
 		return ErrUnsupportedPlan
 	}
+	spec, err := PluginTargetSpec(binding)
+	if err != nil {
+		return err
+	}
+	cfg.Spec.Target.Spec = spec
+	return nil
+}
+
+// PluginTargetSpec validates a pinned, operator-installed file target.
+func PluginTargetSpec(binding environment.TargetBinding) (map[string]any, error) {
 	for key := range binding.Config {
 		switch key {
 		case "ref", "criticality", "binary", "sha256":
 		default:
-			return ErrUnsupportedPlan
+			return nil, ErrUnsupportedPlan
 		}
 	}
 	binary, err := binding.Config["binary"].Resolve(nil)
 	if err != nil || !pluginhost.ValidInstalledName(binary) {
-		return fmt.Errorf("%w: plugin binary must be an installed plugin name", ErrUnsupportedPlan)
+		return nil, fmt.Errorf("%w: plugin binary must be an installed plugin name", ErrUnsupportedPlan)
 	}
 	pin, err := binding.Config["sha256"].Resolve(nil)
 	if err != nil {
-		return fmt.Errorf("%w: plugin requires a SHA-256 pin", ErrUnsupportedPlan)
+		return nil, fmt.Errorf("%w: plugin requires a SHA-256 pin", ErrUnsupportedPlan)
 	}
 	if _, err := digest.Parse("sha256:" + pin); err != nil {
-		return fmt.Errorf("%w: plugin requires a SHA-256 pin", ErrUnsupportedPlan)
+		return nil, fmt.Errorf("%w: plugin requires a SHA-256 pin", ErrUnsupportedPlan)
 	}
-	cfg.Spec.Target.Spec = map[string]any{"installedBinary": binary, "sha256": pin}
-	return nil
+	return map[string]any{"installedBinary": binary, "sha256": pin}, nil
 }

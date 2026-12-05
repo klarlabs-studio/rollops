@@ -196,6 +196,17 @@ read-only admission in `Plan` and return the deployed digest from `Inspect`
 or `Observe` so Rollops can verify the deployment. Keep the installation
 directory writable only by trusted operators.
 
+To preview a rolling file deployment from a RolloutConfig, run
+`rollops migrate config rollops.yaml --file-artifact dist/payload.bin` with
+the release version, source repository, and source revision flags. For
+example, with `ROLLOPS_PLUGIN_DIR=/usr/local/lib/rollops/plugins`, use
+`/usr/local/lib/rollops/plugins/exotic` and its SHA-256 pin in the input.
+The preview converts the path to the installed name `exotic` and records
+the exact payload digest, size, and relative locator. Move any additional
+target options into the operator-managed installation before migrating.
+The preview runs offline. Catalog planning verifies the pin and checks
+the plugin's declared file-artifact capability.
+
 Per engine operation the host verifies the pin, launches the binary, completes
 the handshake, calls Target v1 over gRPC on the Unix socket, and
 tears the process down afterwards. A version or cookie mismatch, a missing
