@@ -61,7 +61,11 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 	}
 	switch binding.Driver {
 	case "kubernetes":
-		err = imageConfig(cfg, binding, a)
+		if a.Kind == artifact.KindManifestBundle {
+			err = manifestConfig(cfg, binding)
+		} else {
+			err = imageConfig(cfg, binding, a)
+		}
 	case "ssh", "ftp":
 		err = fileConfig(cfg, binding, a)
 	default:

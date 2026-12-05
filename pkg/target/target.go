@@ -64,7 +64,13 @@ type Manifest struct {
 	// FileArtifact marks Rendered as a verified file payload and Checksum as
 	// its artifact digest. Spec retains the binding needed to reopen the target.
 	FileArtifact bool `json:"fileArtifact,omitempty"`
+
+	// ManifestArtifact marks Rendered as a verified Kubernetes manifest bundle.
+	ManifestArtifact bool `json:"manifestArtifact,omitempty"`
 }
+
+// IsStagedArtifact reports whether Rendered holds a digest-verified artifact.
+func (m Manifest) IsStagedArtifact() bool { return m.FileArtifact || m.ManifestArtifact }
 
 // Result reports what an Apply did, for audit and plan/diff surfacing.
 type Result struct {

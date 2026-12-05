@@ -30,7 +30,7 @@ func (s DeploymentService) Plan(ctx context.Context, cfg *config.Config) (*engin
 func (s DeploymentService) ApplyConfig(ctx context.Context, req engine.ApplyRequest) (*rollout.Rollout, error) {
 	ctx = engine.WithRoot(ctx, req.Root)
 	if req.ExpectedPlan == nil {
-		p, err := s.Engine.PlanWithFile(ctx, req.Config, req.FileArtifact)
+		p, err := s.Engine.PlanWithArtifact(ctx, req.Config, req.StagedArtifact)
 		if err != nil {
 			return nil, err
 		}

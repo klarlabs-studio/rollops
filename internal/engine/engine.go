@@ -455,12 +455,12 @@ func (e *Engine) WarnDanglingMiddlewares(ctx context.Context, cs []RootedConfig)
 }
 
 func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
-	return e.PlanWithFile(ctx, c, nil)
+	return e.PlanWithArtifact(ctx, c, nil)
 }
 
-// PlanWithFile inspects a release target using a digest-verified file when supplied.
-func (e *Engine) PlanWithFile(ctx context.Context, c *config.Config, file *FileArtifact) (*Plan, error) {
-	m, err := e.releaseManifest(c, rootFromContext(ctx), file)
+// PlanWithArtifact inspects a release target using a digest-verified artifact when supplied.
+func (e *Engine) PlanWithArtifact(ctx context.Context, c *config.Config, staged *StagedArtifact) (*Plan, error) {
+	m, err := e.releaseManifest(c, rootFromContext(ctx), staged)
 	if err != nil {
 		return nil, err
 	}
@@ -509,8 +509,8 @@ func (e *Engine) PlanWithFile(ctx context.Context, c *config.Config, file *FileA
 		}
 	}
 	// Only referenced configuration manifests are suitable as a preview.
-	// A file snapshot belongs to an admitted deployment, not its plan.
-	if m.FileArtifact {
+	// A staged snapshot belongs to an admitted deployment.
+	if m.IsStagedArtifact() {
 		m.Rendered = nil
 	}
 	p := newPlan(c.Spec.Target.Ref, m, cur, deepDrift)
@@ -828,8 +828,8 @@ var ErrStoredPlanApproval = errors.New("engine: stored plan requires plan-bound 
 type ApplyRequest struct {
 	Config    *config.Config
 	Initiator rollout.Identity
-	// FileArtifact holds the file content to verify against its release digest.
-	FileArtifact *FileArtifact
+	// StagedArtifact holds content to verify against its release digest.
+	StagedArtifact *StagedArtifact
 	// Root is the config-file directory that relative referenced manifest
 	// sources (manifestFrom) resolve against. In-process callers set it (the
 	// reconcile watcher, the one-shot CLI); when empty Apply falls back to the
@@ -921,7 +921,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	if root == "" {
 		root = rootFromContext(ctx)
 	}
-	m, err := e.releaseManifest(cfg, root, req.FileArtifact)
+	m, err := e.releaseManifest(cfg, root, req.StagedArtifact)
 	if err != nil {
 		return nil, err
 	}
@@ -1524,7 +1524,7 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 	if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, *r, actor); err != nil {
 		return *r, err
 	}
-	if err := validateFileRollback(r.Desired, prior); err != nil {
+	if err := validateArtifactRollback(r.Desired, prior); err != nil {
 		return *r, err
 	}
 	tgt, err := e.buildTarget(ctx, r.TargetRef, prior)
@@ -2042,8 +2042,14 @@ func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Boun
 		return nil
 	}
 	res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desiredOf(*m), Mode: targetv1.PlanRenderOnly})
-	if err != nil || res.RenderedChecksum == "" {
+	if err != nil {
+		if m.ManifestArtifact && targetv1.KindOf(err) == targetv1.KindInvalid {
+			return fmt.Errorf("%w: %w", ErrUnsupported, err)
+		}
 		return err
+	}
+	if m.ManifestArtifact || res.RenderedChecksum == "" {
+		return nil
 	}
 	m.Checksum = res.RenderedChecksum
 	// Capture the rendered bytes so they are persisted with the rollout: a later
