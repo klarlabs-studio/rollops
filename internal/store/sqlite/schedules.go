@@ -46,6 +46,12 @@ func (r scheduleRepo) Due(ctx context.Context, now time.Time) ([]plan.Schedule, 
 		ORDER BY s.due_unix_us, s.plan_id`, now.UnixMicro())
 }
 
+func (r scheduleRepo) Pending(ctx context.Context) ([]plan.Schedule, error) {
+	return r.list(ctx, `SELECT `+scheduleFields+` FROM deployment_schedules s
+		WHERE s.finished_at = '' AND NOT EXISTS (SELECT 1 FROM rollouts WHERE id = s.plan_id)
+		ORDER BY s.due_unix_us, s.plan_id`)
+}
+
 func (r scheduleRepo) ListForEnvironment(ctx context.Context, id identity.EnvironmentID) ([]plan.Schedule, error) {
 	return r.list(ctx, `SELECT `+scheduleFields+` FROM deployment_schedules s JOIN plans p ON p.id = s.plan_id
 		WHERE p.environment_id = ? AND NOT EXISTS (SELECT 1 FROM rollouts WHERE id = s.plan_id)`, id)
@@ -61,8 +67,8 @@ func (r scheduleRepo) FinishWithoutAdmission(ctx context.Context, id identity.Pl
 	return count == 1, err
 }
 
-func (r scheduleRepo) list(ctx context.Context, query string, arg any) ([]plan.Schedule, error) {
-	rows, err := r.s.conn(ctx).QueryContext(ctx, query, arg)
+func (r scheduleRepo) list(ctx context.Context, query string, args ...any) ([]plan.Schedule, error) {
+	rows, err := r.s.conn(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, wrap("read deployment schedules", err)
 	}

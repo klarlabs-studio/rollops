@@ -106,7 +106,7 @@ const NW = 210,
   GX = 78,
   GY = 20;
 
-const emptyDash: Dashboard = { counts: {}, drift: [], rollouts: [], canSync: false, frozen: false, freezeReason: '' };
+const emptyDash: Dashboard = { counts: {}, drift: [], rollouts: [], schedules: [], canSync: false, frozen: false, freezeReason: '' };
 
 interface State {
   view: 'dashboard' | 'detail';

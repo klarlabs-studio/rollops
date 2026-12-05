@@ -20,6 +20,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/ui"
 )
 
 func TestReviewedScheduleQueuesWithoutWritingTarget(t *testing.T) {
@@ -28,7 +29,8 @@ func TestReviewedScheduleQueuesWithoutWritingTarget(t *testing.T) {
 	actor := rollout.Identity{Kind: "human", Name: "admin"}
 	principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
 	env, rel, _ := seedDeployment(t, db, principal)
-	api := catalog.New(ctx, eng, db, security.DefaultRBACPolicy())
+	policy := security.DefaultRBACPolicy()
+	api := catalog.New(ctx, eng, db, policy)
 	t.Cleanup(api.Wait)
 	handler := api.HTTP(http.NotFoundHandler(), func(*http.Request) (rollout.Identity, bool) { return actor, true })
 	call := func(method, path, body string) *httptest.ResponseRecorder {
@@ -71,6 +73,28 @@ func TestReviewedScheduleQueuesWithoutWritingTarget(t *testing.T) {
 		}
 		firstID = d.GetId()
 	}
+	const targetRef = "checkout/dev/app"
+	reader := rollout.Identity{Kind: "human", Name: "schedule-reader"}
+	policy.DefineRole(security.Role{Name: "schedule-read", Grants: []security.Grant{{
+		Perm: security.PermStatus, Scope: security.Scope{TargetRef: targetRef},
+	}}})
+	policy.Bind("human:"+reader.Name, "schedule-read")
+	console := ui.New(eng, actor, ui.WithCatalog(api), ui.WithPolicy(policy)).Handler()
+	consoleCall := func(as rollout.Identity, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		console.ServeHTTP(w, httptest.NewRequestWithContext(ui.WithIdentity(ctx, as), method, path, strings.NewReader(body)))
+		return w
+	}
+	dashboard := consoleCall(reader, http.MethodGet, "/ui/api/dashboard", "")
+	if dashboard.Code != http.StatusOK || !strings.Contains(dashboard.Body.String(), firstID) ||
+		!strings.Contains(dashboard.Body.String(), at.Format(time.RFC3339)) || strings.Contains(dashboard.Body.String(), `"canCancel":true`) {
+		t.Fatalf("read-only console schedule missing or actionable: %d %s", dashboard.Code, dashboard.Body)
+	}
+	dashboard = consoleCall(rollout.Identity{Kind: "human", Name: "outsider"}, http.MethodGet, "/ui/api/dashboard", "")
+	if dashboard.Code != http.StatusOK || strings.Contains(dashboard.Body.String(), firstID) || strings.Contains(dashboard.Body.String(), targetRef) {
+		t.Fatalf("console leaked queued data to unrelated actor: %d %s", dashboard.Code, dashboard.Body)
+	}
 	response = call(http.MethodGet, "/v1/deployments/"+firstID, "")
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "DEPLOYMENT_STATUS_QUEUED") {
 		t.Fatalf("queued status is invisible: %d %s", response.Code, response.Body)
@@ -91,6 +115,18 @@ func TestReviewedScheduleQueuesWithoutWritingTarget(t *testing.T) {
 	mustDeploy(t, err)
 	withdrawn, err := api.ApplyPlan(who, &pb.ApplyPlanRequest{PlanId: withdrawal.GetId(), PlanHash: withdrawal.GetHash()})
 	mustDeploy(t, err)
+	cancellation := `{"id":"` + withdrawn.GetId() + `","reason":"release held"}`
+	if denied := consoleCall(reader, http.MethodPost, "/ui/api/cancel", cancellation); denied.Code != http.StatusForbidden {
+		t.Fatalf("read-only console actor cancelled a schedule: %d %s", denied.Code, denied.Body)
+	}
+	if allowed := consoleCall(actor, http.MethodPost, "/ui/api/cancel", cancellation); allowed.Code != http.StatusOK {
+		t.Fatalf("console did not cancel the exact schedule: %d %s", allowed.Code, allowed.Body)
+	}
+	dashboard = consoleCall(actor, http.MethodGet, "/ui/api/dashboard", "")
+	if dashboard.Code != http.StatusOK || strings.Contains(dashboard.Body.String(), withdrawn.GetId()) ||
+		!strings.Contains(dashboard.Body.String(), firstID) || !strings.Contains(dashboard.Body.String(), `"canCancel":true`) {
+		t.Fatalf("console did not remove the cancelled schedule: %d %s", dashboard.Code, dashboard.Body)
+	}
 	for range 2 {
 		cancelled, err := api.CancelDeployment(who, &pb.CancelDeploymentRequest{DeploymentId: withdrawn.GetId(), Reason: "release held", IdempotencyKey: "cancel-schedule"})
 		mustDeploy(t, err)

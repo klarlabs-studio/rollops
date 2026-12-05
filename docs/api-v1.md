@@ -75,6 +75,9 @@ or one that expires before admission ends with a recorded failure. The
 worker never creates a replacement plan. Running the same `rollops deploy`
 command at or after the scheduled time can also admit the queued plan locally.
 Use `rollops cancel` with a reason to withdraw a deployment before admission.
+The console shows pending deployments and reviewed start times to callers
+with `rollouts.status` for the target. Callers with `rollouts.apply` can
+withdraw them from the console.
 
 `rollops migrate config` carries a future `spec.schedule` into the v1 plan
 request. A past timestamp needs a new reviewed start time.
