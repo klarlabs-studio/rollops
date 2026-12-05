@@ -5,10 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"go.klarlabs.de/rollops/internal/config"
-	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
@@ -89,105 +87,6 @@ func TestPlan_DetectVerification_DiffErrorNotDrift(t *testing.T) {
 	}
 	if p.DeepDrift || p.Changed {
 		t.Errorf("detect-mode diff error must not assert drift: DeepDrift=%v Changed=%v", p.DeepDrift, p.Changed)
-	}
-}
-
-// Fix F: an engaged emergency freeze must block a scheduled apply at fire time —
-// the queue is not a freeze bypass.
-func TestFireDueSchedules_FreezeBlocks(t *testing.T) {
-	g := &security.Guardrails{Freeze: security.NewFreeze(), Floor: security.DefaultPolicyFloor()}
-	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
-	e, _ := newEngine(t, fake, WithGuardrails(g))
-	ctx := context.Background()
-	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
-
-	if err := e.Schedule(ctx, rollout.ScheduledRollout{
-		ID: "s-past", TargetRef: "demo/prod/app", DueAt: now.Add(-time.Hour),
-		Desired: rollout.Manifest{Kind: "fake", Checksum: "due"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	g.Freeze.Engage(rollout.Identity{Kind: "human", Name: "sre"}, "incident-9")
-
-	fired, err := e.FireDueSchedules(ctx, now)
-	if err == nil {
-		t.Fatal("a frozen scheduled apply must return an error")
-	}
-	if len(fired) != 0 {
-		t.Errorf("no schedule should fire while frozen, got %d", len(fired))
-	}
-	if len(fake.applied) != 0 {
-		t.Errorf("frozen scheduled apply must not touch the target, got %d applies", len(fake.applied))
-	}
-}
-
-// Fix F: a scheduled apply cannot self-approve past a policy floor that demands
-// human approval (here a critical-criticality target).
-func TestFireDueSchedules_PolicyFloorBlocks(t *testing.T) {
-	g := &security.Guardrails{
-		Freeze: security.NewFreeze(),
-		Floor:  security.PolicyFloor{CriticalTargets: map[string]struct{}{"demo/prod/app": {}}},
-	}
-	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
-	e, _ := newEngine(t, fake, WithGuardrails(g))
-	ctx := context.Background()
-	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
-
-	if err := e.Schedule(ctx, rollout.ScheduledRollout{
-		ID: "s-crit", TargetRef: "demo/prod/app", DueAt: now.Add(-time.Hour),
-		Desired: rollout.Manifest{Kind: "fake", Checksum: "due"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	fired, err := e.FireDueSchedules(ctx, now)
-	if err == nil {
-		t.Fatal("a scheduled apply requiring approval must not self-approve")
-	}
-	if len(fired) != 0 || len(fake.applied) != 0 {
-		t.Errorf("floor-gated scheduled apply must not deploy: fired=%d applied=%d", len(fired), len(fake.applied))
-	}
-}
-
-func TestFireDueSchedulesRespectV1TargetOwnership(t *testing.T) {
-	fake := &fakeTarget{}
-	e, db := newEngine(t, fake)
-	ctx := t.Context()
-	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
-	const adopted, other = "demo/prod/api", "demo/prod/worker"
-	actor := rollout.Identity{Kind: "human", Name: "operator"}
-	for _, ref := range []string{adopted, other} {
-		if err := e.Schedule(ctx, rollout.ScheduledRollout{
-			ID: ref, TargetRef: ref, DueAt: now.Add(-time.Hour), Initiator: actor,
-			Desired: rollout.Manifest{Kind: "fake", Checksum: ref},
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	id, err := identity.NewPlanID(identity.NewSequenceGenerator())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SaveRollout(ctx, rollout.Rollout{ID: string(id), TargetRef: adopted,
-		Phase: rollout.PhasePromoted, Strategy: rollout.StrategyRolling, Initiator: actor,
-		CreatedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		fired, err := e.FireDueSchedules(ctx, now)
-		if !errors.Is(err, ErrCatalogManagedTarget) {
-			t.Fatalf("fire %d returned %v, want catalog ownership refusal", i, err)
-		}
-		if i == 0 && (len(fired) != 1 || fired[0].TargetRef != other) || i == 1 && len(fired) != 0 {
-			t.Fatalf("fire %d admitted %+v", i, fired)
-		}
-		if len(fake.applied) != 1 || fake.applied[0].Checksum != other {
-			t.Fatalf("fire %d wrote %+v, want only the independent target", i, fake.applied)
-		}
-	}
-	pending, err := db.DueSchedules(ctx, now)
-	if err != nil || len(pending) != 1 || pending[0].TargetRef != adopted {
-		t.Fatalf("stored schedules = %+v, error %v", pending, err)
 	}
 }
 

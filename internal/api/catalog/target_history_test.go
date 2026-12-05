@@ -51,7 +51,7 @@ func TestTargetHistoryPreservesScopedTransitionsAcrossCutover(t *testing.T) {
 	policy.Bind("human:operator", "target-reader")
 	eng := engine.New(db, target.Builtin())
 	auth := api.TokenAuth{"reader": actor}
-	handler := api.New(eng, auth, policy).WithCatalog(catalogapi.New(ctx, eng, db, policy)).Handler()
+	handler := api.Handler(catalogapi.New(ctx, eng, db, policy), auth)
 	list := func(target, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()

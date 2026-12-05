@@ -81,11 +81,11 @@ auto-rollback.
 | Surface  | Call                                        |
 | -------- | ------------------------------------------- |
 | CLI      | `rollops rollout verify <rollout-id>`               |
-| HTTP API | `POST /v1/verify` `{"id": "<rollout-id>"}`  |
 | gRPC     | `RolloutService.Verify`                     |
-| MCP      | `rollouts.verify`                           |
 
-All four run the identical engine code path.
+For a v1 deployment, use `POST /v1/deployments/{id}:verify` or the MCP tool
+`rollops.verify_deployment`. Both record a verification run for the deployment.
+See the [v1 API guide](api-v1.md) for request details.
 
 ## Relationship to `promote`
 
@@ -121,9 +121,7 @@ The bypass is **never silent**. It is recorded twice:
 | Surface  | Override                                       |
 | -------- | ---------------------------------------------- |
 | CLI      | `rollops rollout promote <id> --force` (or `-f`)       |
-| HTTP API | `POST /v1/promote` `{"id": "...", "force": true}` |
 | gRPC     | `RolloutService.Promote` with `force: true`    |
-| MCP      | `rollouts.promote` with `force: true`          |
 
 This mirrors `rollback --force`, which overrides the migration
 backward-compatibility gate the same way.

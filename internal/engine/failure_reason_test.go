@@ -35,23 +35,3 @@ func TestApply_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
 		t.Errorf("latest history entry %+v does not carry the reason", hist)
 	}
 }
-
-func TestApplyScheduled_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
-	fake := &fakeTarget{applyErr: targetv1.Failf(targetv1.KindDenied, "Apply", nil, "permission denied")}
-	e, db := newEngine(t, fake)
-	ctx := context.Background()
-
-	r, err := e.applyScheduled(ctx, rollout.ScheduledRollout{
-		ID:        "sc-1",
-		TargetRef: "petmed/prod/api",
-		Desired:   rollout.Manifest{Kind: "fake", Checksum: "sha:new"},
-		Initiator: rollout.Identity{Kind: "human", Name: "felix"},
-	})
-	if err == nil {
-		t.Fatal("expected apply error")
-	}
-	got, _ := db.LoadRollout(ctx, r.ID)
-	if !strings.Contains(got.Note, "denied") {
-		t.Errorf("rollout note = %q, want the failure reason", got.Note)
-	}
-}

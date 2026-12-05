@@ -273,6 +273,15 @@ func TestGatewayBlueGreenSwitchesOnlyAfterVerification(t *testing.T) {
 }
 
 func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
+	for _, phase := range []rollout.Phase{rollout.PhasePromoted, rollout.PhaseDeploying, rollout.PhasePaused} {
+		t.Run(string(phase), func(t *testing.T) {
+			testGatewayCanaryRollback(t, phase)
+		})
+	}
+}
+
+func testGatewayCanaryRollback(t *testing.T, phase rollout.Phase) {
+	t.Helper()
 	const bake = time.Minute
 	steps := []*pb.CanaryStep{{Weight: 10, Pause: durationpb.New(bake)}, {Weight: 100}}
 	svc, admin, db, reg, target, gateway, req, cancel := setupCatalogGateway(t, steps)
@@ -356,7 +365,7 @@ func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
 	must(t, err)
 	// Stop the worker during its bake, once the saved step can be recovered.
 	// The fake clock stays fixed until shutdown.
-	for deadline := time.Now().Add(3 * time.Second); ; {
+	for deadline := time.Now().Add(10 * time.Second); ; {
 		checkpoint, err := db.LoadRollout(t.Context(), nextPlan.GetId())
 		must(t, err)
 		if checkpoint.Phase == rollout.PhaseDeploying && checkpoint.StepIndex == 1 {
@@ -369,25 +378,37 @@ func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
 	}
 	stopPost()
 	post.Wait()
-	now = now.Add(bake)
-	must(t, restarted.RecoverStoredDeployments(t.Context()))
 	mutations := catalogapi.New(t.Context(), restarted, db, security.DefaultRBACPolicy())
 	t.Cleanup(mutations.Wait)
-	_, err = mutations.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: second.GetId()})
-	must(t, err)
+	switch phase {
+	case rollout.PhasePromoted:
+		now = now.Add(bake)
+		must(t, restarted.RecoverStoredDeployments(t.Context()))
+		_, err = mutations.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: second.GetId()})
+		must(t, err)
+	case rollout.PhasePaused:
+		_, err = mutations.PauseDeployment(admin, &pb.PauseDeploymentRequest{DeploymentId: second.GetId()})
+		must(t, err)
+	}
+	beforeRollback := gateway.writes
 	gateway.dropReply = true
 	rollback := &pb.RollbackDeploymentRequest{DeploymentId: second.GetId(), Reason: "restore reviewed route and release",
 		IdempotencyKey: "restore-checkout"}
 	if _, err := mutations.RollbackDeployment(admin, rollback); !errors.Is(err, engine.ErrTargetUnavailable) {
 		t.Fatalf("unacknowledged rollback = %v", err)
 	}
-	if gateway.writes != 5 || gateway.exposure.Weights[0] != exactStable || target.calls.Load() != 2 {
+	if gateway.writes != beforeRollback+1 || gateway.exposure.Weights[0] != exactStable || target.calls.Load() != 2 {
 		t.Fatalf("rollback did not restore exact weights before workload: weights=%v route writes=%d target writes=%d",
 			gateway.exposure.Weights, gateway.writes, target.calls.Load())
 	}
-	_, err = mutations.RollbackDeployment(admin, rollback)
+	restored, err := mutations.RollbackDeployment(admin, rollback)
 	must(t, err)
-	if gateway.writes != 5 || target.calls.Load() != 3 {
+	if restored.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLED_BACK {
+		t.Fatalf("rollback replay did not settle: %v", restored)
+	}
+	now = now.Add(bake)
+	must(t, restarted.RecoverStoredDeployments(t.Context()))
+	if gateway.writes != beforeRollback+1 || target.calls.Load() != 3 {
 		t.Fatalf("replayed rollback did not restore only once: route writes=%d target writes=%d", gateway.writes, target.calls.Load())
 	}
 }

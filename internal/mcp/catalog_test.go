@@ -27,7 +27,23 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
+	"go.klarlabs.de/rollops/internal/version"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
+
+type fakeTarget struct{}
+
+func (*fakeTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
+	return targetv1.ApplyResult{Changed: true}, nil
+}
+
+func (*fakeTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{}, nil
+}
+
+func (*fakeTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
+}
 
 func TestTypedTools(t *testing.T) {
 	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
@@ -64,10 +80,17 @@ func TestTypedTools(t *testing.T) {
 	lifetime, cancel := context.WithCancel(t.Context())
 	service := catalogapi.New(lifetime, eng, db, policy)
 	t.Cleanup(func() { cancel(); service.Wait() })
-	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
-	for _, name := range []string{"rollouts.history", "rollouts.status", "rollouts.drift", "rollouts.list"} {
+	srv := NewServer(service)
+	if info := srv.Info(); info.Name != "rollops" || info.Version != version.Version {
+		t.Errorf("MCP server info is %q %q, want rollops %s", info.Name, info.Version, version.Version)
+	}
+	for _, name := range []string{
+		"rollouts.history", "rollouts.status", "rollouts.drift", "rollouts.list", "rollouts.freeze", "rollouts.fleet",
+		"rollouts.plan", "rollouts.apply", "rollouts.approve", "rollouts.reject", "rollouts.verify",
+		"rollouts.promote", "rollouts.rollback", "rollouts.pause", "rollouts.resume", "rollouts.abort",
+	} {
 		if _, ok := srv.GetTool(name); ok {
-			t.Errorf("%s is still registered alongside the v1 lookup tools", name)
+			t.Errorf("%s is still registered alongside the v1 tools", name)
 		}
 	}
 	for _, name := range []string{
@@ -97,16 +120,6 @@ func TestTypedTools(t *testing.T) {
 			t.Fatalf("unauthenticated %s handler returned %+v", name, result)
 		}
 	}
-	if _, ok := srv.GetTool("rollouts.plan"); !ok {
-		t.Fatal("legacy MCP planning tool is missing")
-	}
-
-	for _, name := range []string{"rollouts.freeze", "rollouts.fleet"} {
-		if _, ok := srv.GetTool(name); ok {
-			t.Fatalf("superseded tool %s is still registered", name)
-		}
-	}
-
 	admin := rollout.Identity{Kind: "human", Name: "admin"}
 	deployer := rollout.Identity{Kind: "agent", Name: "deployer"}
 	readOnly := rollout.Identity{Kind: "agent", Name: "reader"}
@@ -281,7 +294,7 @@ func TestTypedTools(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/projects/"+project.GetId()+"/releases", bytes.NewReader(releaseJSON))
 	req.Header.Set("Authorization", "Bearer deployer")
 	rec := httptest.NewRecorder()
-	api.New(eng, auth, policy).WithCatalog(service).Handler().ServeHTTP(rec, req)
+	api.Handler(service, auth).ServeHTTP(rec, req)
 	httpRelease := new(pb.Release)
 	mcpRequire(t, protojson.Unmarshal(rec.Body.Bytes(), httpRelease))
 	if rec.Code != http.StatusOK || httpRelease.GetId() != created["id"] {
@@ -359,7 +372,7 @@ func TestTypedTools(t *testing.T) {
 	activityRequest := httptest.NewRequest(http.MethodGet, "/v1/recent-target-activity?page_size=1", nil)
 	activityRequest.Header.Set("Authorization", "Bearer admin")
 	activityResponse := httptest.NewRecorder()
-	api.New(eng, auth, policy).WithCatalog(service).Handler().ServeHTTP(activityResponse, activityRequest)
+	api.Handler(service, auth).ServeHTTP(activityResponse, activityRequest)
 	var httpActivity map[string]any
 	mcpRequire(t, json.Unmarshal(activityResponse.Body.Bytes(), &httpActivity))
 	if activityResponse.Code != http.StatusOK || !reflect.DeepEqual(httpActivity, activity) {

@@ -2,9 +2,9 @@
 
 The daemon serves catalog resources under `/v1` over HTTP/JSON and as
 `rollops.v1.RollOps` over gRPC. Both use daemon authentication and the same
-RBAC and deployment policy. The catalog coexists with the original rollout
-routes and the `rollops.v1.RolloutService` gRPC service. The
-[protobuf schema](../proto/rollops/v1/catalog.proto) defines catalog requests,
+RBAC and deployment policy. The original `rollops.v1.RolloutService` gRPC
+service is available for finishing work started through the original commands.
+The [protobuf schema](../proto/rollops/v1/catalog.proto) defines catalog requests,
 responses, and enums. HTTP uses protobuf JSON with snake_case field names.
 
 Catalog creation requires `catalog.manage`, which the default administrator
@@ -38,7 +38,9 @@ from the bearer token. Requests do not include an actor.
    environment, a new plan for a distinct release includes a rollback
    operation with the reviewed release and snapshot checksum. Apply rejects
    the plan if that baseline changes. Use `:rollback` to restore the reviewed
-   snapshot after deployment. If the admitted plan has no rollback operation,
+   snapshot after deployment or once an active or paused canary has recorded
+   a step. Rollback stops the canary and restores the reviewed release and any
+   configured delivery controls. If the admitted plan has no rollback operation,
    plan and deploy the previous release as a new deployment. A restore remains
    in `ROLLING_BACK` until the target fingerprint and health pass verification.
    Rollops also checks live
@@ -122,11 +124,14 @@ with `rollouts.status` for the target. Callers with `rollouts.apply` can
 withdraw them from the console.
 
 `rollops migrate config` carries a future `spec.schedule` into the v1 plan
-request. A past timestamp needs a new reviewed start time.
+request. A past timestamp needs a new reviewed start time. Applying the
+original scheduled config directly returns the migration command.
 
-A schedule queued before cutover stops at the ownership check once the
-target has an admitted v1 deployment. The original queue entry is retained.
-Use a newly reviewed v1 plan to schedule the release for that target.
+Before starting the v1 daemon on a database with original schedules, inspect
+the queue with `rollops migrate state` and resolve those schedules using the
+previous version. Back up the database before the switch. The v1 daemon
+reports pending original schedules at startup so they remain visible during
+the upgrade. Use a newly reviewed v1 plan for future schedules.
 
 ## Retries and errors
 
@@ -161,8 +166,8 @@ agents can inspect and plan. Grant `catalog.manage` to agents allowed to
 create releases. Grant `rollouts.apply`, `rollouts.promote`, or
 `rollouts.rollback` to agents allowed to perform those actions, scoped to
 the appropriate targets. Verify uses `rollouts.promote`. Cancel, pause, and
-resume use `rollouts.apply`. Emergency freeze uses `rollouts.freeze`. A permitted reviewer records plan approvals via HTTP or
-gRPC.
+resume use `rollouts.apply`. Emergency freeze uses `rollouts.freeze`. A permitted
+reviewer can record plan approvals through any v1 API.
 
 | Workflow | Tools |
 | --- | --- |

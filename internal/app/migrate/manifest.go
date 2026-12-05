@@ -152,6 +152,7 @@ func referencedKubernetesBinding(target config.Target, sourceKey string) (enviro
 	losses = append(losses, ignoreLosses...)
 	prune, pruneLosses := kubernetesPrune(target, true)
 	losses = append(losses, pruneLosses...)
+	losses = append(losses, kubernetesReapLosses(target)...)
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(target.Ref) {
 		add("spec.target.ref", "supply a stable Kubernetes target identity")
@@ -169,7 +170,7 @@ func referencedKubernetesBinding(target config.Target, sourceKey string) (enviro
 	var extra bool
 	for _, key := range slices.Sorted(maps.Keys(target.Spec)) {
 		switch key {
-		case "namespace", "resource", sourceKey, "healthCondition", "ignoreDifferences", "prune":
+		case "namespace", "resource", sourceKey, "healthCondition", "ignoreDifferences", "prune", "reapOnDelete", "reapTypes":
 		case "context", "kubeconfig":
 			add("spec.target.spec."+key, "register a single matching cluster and namespace in ROLLOPS_CLUSTERS")
 		default:

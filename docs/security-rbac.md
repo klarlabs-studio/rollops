@@ -46,8 +46,9 @@ authorize against the rollout target ref.
 
 Agents are deliberately plan/status-only in the bootstrap policy. `agent-deploy`
 is the documented opt-in (`agent:deploy`): bind a named agent to it in
-`ROLLOPS_POLICY_FILE`. Do **not** bind `agent:*` to `agent-deploy`. `rollouts.verify`
-shares `rollouts.promote` because the dry-run actually runs smoke/analysis.
+`ROLLOPS_POLICY_FILE`. Bind individual agent identities to `agent-deploy`.
+`rollops.verify_deployment` requires `rollouts.promote` because it runs checks
+and records the result.
 
 ## Recommended First Policy
 

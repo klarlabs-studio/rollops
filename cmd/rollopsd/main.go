@@ -193,7 +193,7 @@ func run(args []string) error {
 	// configured; the browser UI (above) shares this listener but is gated by
 	// server TLS + OIDC/session auth only, because browsers can't present client
 	// certs. See requireClientCertIfConfigured.
-	top.Handle("/", requireClientCertIfConfigured(api.New(eng, httpAuth, policy).WithCatalog(catalog).Handler(), tlsCfg))
+	top.Handle("/", requireClientCertIfConfigured(api.Handler(catalog, httpAuth), tlsCfg))
 
 	// Fail closed on plaintext exposure: a non-loopback bind ships bearer tokens
 	// and the UI password in cleartext. Native TLS is required for any
@@ -303,7 +303,6 @@ func run(args []string) error {
 		// client at the transport; the bearer token proves WHICH caller. Fail-closed:
 		// with no token map or an unresolved token the request is rejected before any
 		// tool runs.
-		tools := mcp.NewTools(eng, policy).WithCatalog(catalog)
 		mcpOpts := mcp.AuthServeOptions(mcpAuth)
 		if tlsCfg != nil {
 			tc, err := tlsCfg.ServerTLS(tlsCfg.HasClientCA())
@@ -315,7 +314,7 @@ func run(args []string) error {
 		go func() {
 			fmt.Fprintf(os.Stderr, "rollopsd: MCP serving on %s (per-caller bearer auth, %d token(s), TLS=%s mTLS=%s)\n",
 				mcpAddr, mcpAuth.Len(), onOff(tlsCfg != nil), onOff(tlsCfg.HasClientCA()))
-			_ = mcpserver.ServeHTTP(ctx, mcp.NewServer(tools), mcpAddr, mcpOpts...)
+			_ = mcpserver.ServeHTTP(ctx, mcp.NewServer(catalog), mcpAddr, mcpOpts...)
 		}()
 	}
 
@@ -391,11 +390,7 @@ func scheduleLoop(ctx context.Context, eng *engine.Engine, deployments deploy.De
 			if err := catalog.FireDueSchedules(ctx, now.UTC()); err != nil {
 				fmt.Fprintln(os.Stderr, "rollopsd: processing reviewed deployment schedules failed")
 			}
-			// Surface fire failures: a schedule that silently fails to fire is an
-			// invisible missed deployment.
-			if fired, err := eng.FireDueSchedules(ctx, now.UTC()); err != nil {
-				fmt.Fprintf(os.Stderr, "rollopsd: fire due schedules failed (fired %d before error): %v\n", len(fired), err)
-			}
+
 		}
 	}
 }

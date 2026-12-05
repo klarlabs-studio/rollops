@@ -248,12 +248,16 @@ func (e *Engine) controlAdmittedRollback(ctx context.Context, id identity.PlanID
 			return r, nil
 		}
 		switch r.Phase {
-		case rollout.PhasePromoted, rollout.PhaseVerifying, rollout.PhaseFailed:
-			if r.Desired.Checksum != deployedChecksum || r.RollbackBlocked != "" {
+		case rollout.PhaseDeploying, rollout.PhasePaused:
+			// Only a canary with saved progress can have a reviewed in-flight exposure.
+			if r.Strategy != rollout.StrategyCanary || r.StepIndex == 0 || len(r.StepperSnap) == 0 {
 				return r, ErrDeploymentState
 			}
-		case rollout.PhaseRollingBack:
+		case rollout.PhasePromoted, rollout.PhaseVerifying, rollout.PhaseFailed, rollout.PhaseRollingBack:
 		default:
+			return r, ErrDeploymentState
+		}
+		if r.Phase != rollout.PhaseRollingBack && (r.Desired.Checksum != deployedChecksum || r.RollbackBlocked != "") {
 			return r, ErrDeploymentState
 		}
 		history, err := e.targetHistory(ctx, r.TargetRef)

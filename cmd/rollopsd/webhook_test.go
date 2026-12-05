@@ -9,15 +9,12 @@ import (
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/api"
-	"go.klarlabs.de/rollops/internal/config"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/git"
-	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
-	"go.klarlabs.de/rollops/internal/testtarget"
-	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // daemonTopMux mirrors cmd/rollopsd: the GitHub hook sits on the top mux so HMAC
@@ -29,27 +26,13 @@ func daemonTopMux(t *testing.T, secret string, tick func(context.Context, string
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	reg := itarget.NewRegistry()
-	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return stubTarget{}, nil }))
-	eng := engine.New(db, reg)
+	eng := engine.New(db, itarget.NewRegistry())
 	auth := api.TokenAuth{"tok": {Kind: "human", Name: "admin"}}
 	pol := security.DefaultRBACPolicy()
 	top := http.NewServeMux()
 	attachGitHubWebhook(top, secret, tick)
-	top.Handle("/", api.New(eng, auth, pol).Handler())
+	top.Handle("/", api.Handler(catalogapi.New(t.Context(), eng, db, pol), auth))
 	return top
-}
-
-type stubTarget struct{}
-
-func (stubTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
-	return targetv1.ApplyResult{}, nil
-}
-func (stubTarget) Observe(context.Context) (rollout.Fingerprint, error) {
-	return rollout.Fingerprint{}, nil
-}
-func (stubTarget) Health(context.Context) (targetv1.HealthStatus, error) {
-	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 func TestGitHubWebhook_ValidPOSTCallsTick(t *testing.T) {
@@ -127,11 +110,11 @@ func TestGitHubWebhook_DoesNotRequireBearer(t *testing.T) {
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202", rr.Code)
 	}
-	plan := httptest.NewRequest(http.MethodPost, "/v1/plan", strings.NewReader("{}"))
+	projects := httptest.NewRequest(http.MethodGet, "/v1/projects", nil)
 	pr := httptest.NewRecorder()
-	h.ServeHTTP(pr, plan)
+	h.ServeHTTP(pr, projects)
 	if pr.Code != http.StatusUnauthorized {
-		t.Fatalf("/v1/plan without bearer = %d, want 401", pr.Code)
+		t.Fatalf("/v1/projects without bearer = %d, want 401", pr.Code)
 	}
 	_, _ = io.Copy(io.Discard, pr.Result().Body)
 }

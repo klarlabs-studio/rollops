@@ -370,30 +370,6 @@ func TestObservedFingerprints_BulkRead(t *testing.T) {
 	}
 }
 
-func TestSchedules_DueFiltering(t *testing.T) {
-	db := openTemp(t)
-	ctx := context.Background()
-	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
-	past := rollout.ScheduledRollout{ID: "s-past", TargetRef: "a", DueAt: now.Add(-time.Hour), Desired: rollout.Manifest{Kind: "ssh"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"}}
-	future := rollout.ScheduledRollout{ID: "s-future", TargetRef: "b", DueAt: now.Add(time.Hour), Desired: rollout.Manifest{Kind: "ftp"}}
-	if err := db.Schedule(ctx, past); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Schedule(ctx, future); err != nil {
-		t.Fatal(err)
-	}
-	due, err := db.DueSchedules(ctx, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(due) != 1 || due[0].ID != "s-past" {
-		t.Fatalf("DueSchedules = %+v, want only s-past", due)
-	}
-	if due[0].Initiator.Name != "felix" || due[0].Desired.Kind != "ssh" {
-		t.Errorf("schedule fields not round-tripped: %+v", due[0])
-	}
-}
-
 func TestFreeze_RoundTripAndMissingIsInactive(t *testing.T) {
 	db := openTemp(t)
 	ctx := context.Background()

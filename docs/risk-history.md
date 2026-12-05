@@ -42,6 +42,7 @@ Malformed history bounds and CEL expressions fail during config load.
 
 ## Agent surface
 
-When history is configured, `rollouts.plan` (and CLI/HTTP/gRPC plan) returns
-`recent_failures` and a citeable `reason` alongside `needs_approval`. See
-[agent-walkthrough](agent-walkthrough.md).
+When history is configured, inspect the stored plan from
+`rollops.plan_deployment` or `rollops.explain_plan`. Its policy decision
+includes the risk score and the `recent_rollbacks` factor when rollback history
+contributes to the assessment. See [agent-walkthrough](agent-walkthrough.md).
