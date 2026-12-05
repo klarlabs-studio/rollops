@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"go.klarlabs.de/rollops/internal/pluginhost"
 	"go.klarlabs.de/rollops/internal/registry"
 	"go.klarlabs.de/rollops/internal/security"
 )
@@ -150,7 +151,7 @@ func sortedVersions(p registry.Plugin) []string {
 func (a *App) pluginList(_ context.Context, args []string) error {
 	fs := flag.NewFlagSet("plugin list", flag.ContinueOnError)
 	fs.SetOutput(a.Out)
-	dir := fs.String("dir", defaultPluginDir(), "plugin directory to list")
+	dir := fs.String("dir", pluginhost.InstallationDir(), "plugin directory to list")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -200,7 +201,7 @@ func (a *App) pluginList(_ context.Context, args []string) error {
 func (a *App) pluginUpdate(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("plugin update", flag.ContinueOnError)
 	fs.SetOutput(a.Out)
-	dir := fs.String("dir", defaultPluginDir(), "plugin directory to update")
+	dir := fs.String("dir", pluginhost.InstallationDir(), "plugin directory to update")
 	regURL := fs.String("registry", registry.URL(), "plugin registry index URL")
 	apply := fs.Bool("apply", false, "actually upgrade outdated plugins (default: report only)")
 	requireSig := fs.Bool("require-signature", false, "refuse to upgrade to a release that has no signature to verify (fail closed)")
@@ -287,7 +288,7 @@ func (a *App) pluginUpdate(ctx context.Context, args []string) error {
 func (a *App) pluginInstall(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("plugin install", flag.ContinueOnError)
 	fs.SetOutput(a.Out)
-	dir := fs.String("dir", defaultPluginDir(), "directory to install the plugin into")
+	dir := fs.String("dir", pluginhost.InstallationDir(), "directory to install the plugin into")
 	name := fs.String("name", "", "installed file name (default: source basename or plugin name)")
 	version := fs.String("version", "", "registry plugin version (default: latest)")
 	regURL := fs.String("registry", registry.URL(), "plugin registry index URL")
@@ -514,16 +515,6 @@ func requireSignature(flagSet bool) bool {
 		return true
 	}
 	return false
-}
-
-func defaultPluginDir() string {
-	if d := os.Getenv("ROLLOPS_PLUGIN_DIR"); d != "" {
-		return d
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, ".rollops", "plugins")
-	}
-	return "rollops-plugins"
 }
 
 // isPathOrURL reports whether source is an explicit local path or https URL,

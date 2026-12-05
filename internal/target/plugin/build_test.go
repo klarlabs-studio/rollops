@@ -177,3 +177,49 @@ func TestBuild_ResolvesSymlink(t *testing.T) {
 	}
 	_ = tgt.Close()
 }
+
+func TestBuildTypedCatalogUsesOnlyInstalledArtifactPlugins(t *testing.T) {
+	binary := testTypedPluginBinary(t)
+	root := t.TempDir()
+	t.Setenv("ROLLOPS_PLUGIN_DIR", root)
+	payload, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "typed"), payload, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(binary, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	pin := sha256Of(t, binary)
+	for _, tc := range []struct {
+		name, plugin, pin string
+		wantError         string
+	}{
+		{name: "installed", plugin: "typed", pin: pin},
+		{name: "absolute", plugin: binary, pin: pin, wantError: "installed plugin name"},
+		{name: "escape", plugin: "escape", pin: pin, wantError: "installation directory"},
+		{name: "wrong pin", plugin: "typed", pin: strings.Repeat("0", 64), wantError: "sha256 mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Target{Kind: "plugin", Ref: "demo/prod/app", Spec: map[string]any{
+				"installedBinary": tc.plugin, "sha256": tc.pin,
+			}}
+			bound, err := BuildTyped(cfg)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("BuildTyped error = %v, want %q", err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = bound.Close() })
+			if !bound.Can(targetv1.Capability("file-artifact")) {
+				t.Fatal("installed plugin did not declare file artifact support")
+			}
+		})
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 
 	"go.klarlabs.de/rollops/internal/config"
@@ -22,9 +23,9 @@ func launch(cfg config.Target) (*pluginhost.Process, pub.Manifest, error) {
 		return nil, pub.Manifest{}, fmt.Errorf("plugin: target %q: %w", cfg.Ref, err)
 	}
 
-	binary, _ := cfg.Spec["binary"].(string)
-	if binary == "" {
-		return fail(errors.New("spec.binary is required"))
+	binary, err := targetBinary(cfg)
+	if err != nil {
+		return fail(err)
 	}
 	real, err := filepath.EvalSymlinks(binary)
 	if err != nil {
@@ -91,8 +92,39 @@ func BuildTyped(cfg config.Target) (*targetv1.Bound, error) {
 
 	ceiling, _ := targetv1.ParseCapabilities(contract.Capabilities)
 	bound := targetv1.NewNarrowedBound(inner, ceiling, claimed, targetv1.OnClose(proc.Close))
+	if _, installed := cfg.Spec["installedBinary"]; installed && !bound.Can(targetv1.CapabilityFileArtifact) {
+		_ = bound.Close()
+		return nil, targetv1.Unsupported("Build", targetv1.CapabilityFileArtifact)
+	}
 	if overclaims := bound.Overclaimed(); len(overclaims) > 0 {
 		slog.Warn("target capabilities exceed the plugin manifest", "target", cfg.Ref, "capabilities", overclaims)
 	}
 	return bound, nil
+}
+
+// targetBinary resolves a catalog reference within the operator's installation
+// directory. Catalog callers can select a pinned plugin by name.
+func targetBinary(cfg config.Target) (string, error) {
+	raw, installed := cfg.Spec["installedBinary"]
+	if !installed {
+		binary, _ := cfg.Spec["binary"].(string)
+		if binary == "" {
+			return "", errors.New("spec.binary is required")
+		}
+		return binary, nil
+	}
+	name, _ := raw.(string)
+	if !pluginhost.ValidInstalledName(name) {
+		return "", errors.New("provide an installed plugin name")
+	}
+	dir := pluginhost.InstallationDir()
+	if !filepath.IsAbs(dir) {
+		return "", errors.New("the plugin installation directory must be absolute")
+	}
+	binary := filepath.Join(dir, name)
+	info, err := os.Lstat(binary)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("expected a regular plugin file in the installation directory")
+	}
+	return binary, nil
 }

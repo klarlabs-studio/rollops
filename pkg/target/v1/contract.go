@@ -83,8 +83,8 @@ type DesiredState struct {
 	Checksum string
 	Labels   map[string]string
 
-	// Rendered carries the bytes a pointer Spec already resolved to, and is set
-	// only for a Spec that points somewhere. It is the other half of
+	// Rendered carries resolved manifest bytes or, for plugins that declare
+	// FileArtifact, the verified release file identified by Checksum. It is the other half of
 	// PlanResult.RenderedChecksum: a host that records a checksum over resolved
 	// bytes but cannot hand those bytes back has recorded the identity of
 	// something it can no longer produce, so a rollback would have to resolve

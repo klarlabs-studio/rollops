@@ -306,7 +306,7 @@ func (e *Engine) buildResolved(t config.Target) (*targetv1.Bound, error) {
 // pointer already resolved to, and it is the only way a rollback restores the
 // bytes that were deployed rather than whatever the source says today.
 func desiredOf(m pt.Manifest) targetv1.DesiredState {
-	if m.FileArtifact {
+	if m.FileArtifact && m.Kind != "plugin" {
 		return targetv1.DesiredState{Kind: m.Kind, Spec: m.Rendered, Checksum: m.Checksum, Labels: m.Labels}
 	}
 	return targetv1.DesiredState{
@@ -471,6 +471,9 @@ func (e *Engine) PlanWithArtifact(ctx context.Context, c *config.Config, staged 
 	}
 	defer closeTarget(tgt)
 	if err := checkCanaryHealthCapability(c, tgt); err != nil {
+		return nil, err
+	}
+	if err := preflightPluginArtifact(ctx, tgt, m, ErrUnsupported); err != nil {
 		return nil, err
 	}
 	// Referenced sources (manifestFrom) key drift off the rendered output, so an
@@ -966,6 +969,9 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	}
 	defer closeTarget(tgt)
 	if err := checkCanaryHealthCapability(cfg, tgt); err != nil {
+		return nil, err
+	}
+	if err := preflightPluginArtifact(ctx, tgt, m, ErrPlanChanged); err != nil {
 		return nil, err
 	}
 
