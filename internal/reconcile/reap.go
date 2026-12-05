@@ -17,12 +17,12 @@ package reconcile
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
 
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
-	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
+	"go.klarlabs.de/rollops/internal/engine"
 )
 
 // reaper tracks which target keys each repo declared, and how many consecutive
@@ -260,17 +260,13 @@ func (w *Watcher) reapOrphan(ctx context.Context, v verdict, cfg *config.Config,
 	if w.rec == nil || w.rec.eng == nil {
 		return
 	}
-	tgt, err := w.rec.eng.BuildTarget(ctx, cfg.Spec.Target)
-	if err != nil {
-		w.logOrphanReap(v, ref, 0, fmt.Errorf("build target: %w", err))
+	res, err := w.rec.eng.PruneConfigTarget(ctx, cfg.Spec.Target)
+	if errors.Is(err, engine.ErrCatalogManagedTarget) {
+		if w.logf != nil {
+			w.logf("reap %s (ref %s) skipped: %v", v.Key, ref, err)
+		}
 		return
 	}
-	defer func() { _ = tgt.Close() }()
-	if !tgt.Can(targetv1.CapabilityPrune) {
-		w.logOrphanReap(v, ref, 0, fmt.Errorf("target kind %q cannot reap", cfg.Spec.Target.Kind))
-		return
-	}
-	res, err := tgt.Prune(ctx, targetv1.PruneRequest{})
 	w.logOrphanReap(v, ref, res.Removed, err)
 }
 

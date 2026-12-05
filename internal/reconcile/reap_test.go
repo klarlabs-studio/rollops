@@ -9,7 +9,9 @@ import (
 
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
@@ -239,6 +241,12 @@ func TestReapReport_ZeroRemovedIsNotReportedAsCleanup(t *testing.T) {
 // log. Before Target.ReapTarget was wired, this path logged
 // "target kind cannot reap" and left the orphan running.
 func TestReportOrphan_ReapsWhenOptedIn(t *testing.T) {
+	t.Run("config managed", func(t *testing.T) { checkReapWhenOptedIn(t, false) })
+	t.Run("catalog managed", func(t *testing.T) { checkReapWhenOptedIn(t, true) })
+}
+
+func checkReapWhenOptedIn(t *testing.T, catalogManaged bool) {
+	t.Helper()
 	reaper := &fakeReaperTarget{removed: 2}
 	db, err := sqlite.Open(t.TempDir() + "/reap.db")
 	if err != nil {
@@ -262,8 +270,24 @@ func TestReportOrphan_ReapsWhenOptedIn(t *testing.T) {
 	w.lastSeen["demo/app.yaml"] = cfg
 	w.orphans.seen["demo"] = map[string]bool{"demo/app.yaml": true}
 
+	if catalogManaged {
+		id, err := identity.NewPlanID(identity.NewSequenceGenerator())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SaveRollout(t.Context(), rollout.Rollout{ID: string(id), TargetRef: cfg.Spec.Target.Ref,
+			Phase: rollout.PhasePromoted, Strategy: rollout.StrategyRolling}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.reportOrphan(t.Context(), verdict{Repo: "demo", Key: "demo/app.yaml", Ticks: 10})
 
+	if catalogManaged {
+		if reaper.calls != 0 || !strings.Contains(strings.Join(logs, "\n"), "v1 deployment workflow") {
+			t.Fatalf("reap reached a catalog-managed target: %d calls, logs %v", reaper.calls, logs)
+		}
+		return
+	}
 	if reaper.calls != 1 {
 		t.Fatalf("ReapTarget calls = %d, want 1", reaper.calls)
 	}

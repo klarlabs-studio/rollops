@@ -39,6 +39,12 @@ type Outcome struct {
 // Reconcile observes the target, detects drift, and — if drifted — alerts and
 // reconciles back to desired. In sync, it is a cheap no-op (the heartbeat).
 func (r *Reconciler) Reconcile(ctx context.Context, c *config.Config, by rollout.Identity) (Outcome, error) {
+	if admitted, managed, err := r.eng.CatalogDeploymentForTarget(ctx, c.Spec.Target.Ref); err != nil {
+		return Outcome{}, err
+	} else if managed {
+		return Outcome{Rollout: &admitted}, nil
+	}
+
 	// A rollout already in flight owns this target: step it, never start a
 	// second one. Checked BEFORE the plan is consulted, because the two
 	// conditions are independent — an in-flight canary keeps ticking when Git
