@@ -12,6 +12,7 @@ import (
 
 	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
 	"go.klarlabs.de/rollops/internal/cli"
+	"go.klarlabs.de/rollops/internal/config"
 )
 
 func TestMigrationPreview(t *testing.T) {
@@ -55,8 +56,11 @@ func TestMigrationPreview(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &document); err != nil {
 		t.Fatal(err)
 	}
-	if document.APIVersion != "rollops.klarlabs.de/v2" || document.Kind != "MigrationBundle" || len(document.Items) != 1 {
+	if document.APIVersion != "rollops.klarlabs.de/v1" || document.Kind != "MigrationBundle" || len(document.Items) != 1 {
 		t.Fatalf("unexpected document: %s", raw)
+	}
+	if _, err := config.Load(out.Bytes()); err == nil {
+		t.Fatal("the legacy loader accepted a MigrationBundle as a RolloutConfig")
 	}
 	item := document.Items[0]
 	if len(item.Environments) != 1 || len(item.Losses) > 0 {

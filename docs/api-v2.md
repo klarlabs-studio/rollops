@@ -172,12 +172,14 @@ rollops migrate config rollops.yaml \
   --source-revision "$build_commit" > migration.json
 ```
 
-The command reads a v1 `RolloutConfig` or `RolloutSet` and prints a
-`rollops.klarlabs.de/v2` JSON `MigrationBundle` to stdout. Each
-`items[]` entry represents one rollout. Cluster-generated sets use the
-local registry in `ROLLOPS_CLUSTERS`. The command runs without a database,
-daemon, cluster, or image registry connection. Continue to use the v1
-file with `rollops rollout` and GitOps.
+The command reads a `RolloutConfig` or `RolloutSet` and prints a JSON
+`MigrationBundle` to stdout. All three document kinds use
+`apiVersion: rollops.klarlabs.de/v1`. The bundle's `kind` identifies it
+as a preview. Each `items[]` entry represents one rollout.
+Cluster-generated sets use the local registry in `ROLLOPS_CLUSTERS`.
+The command runs without a database, daemon, cluster, or image registry
+connection. Continue to use the rollout file with `rollops rollout`
+and GitOps.
 
 A deployable item requires a rolling Kubernetes rollout, an explicit
 target environment that preserves its RBAC scope (use `prod` for
