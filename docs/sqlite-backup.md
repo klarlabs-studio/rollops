@@ -79,7 +79,7 @@ test "$(sqlite3 -batch -bail -readonly "$drill/rollops.db" 'PRAGMA integrity_che
 violations=$(sqlite3 -batch -bail -readonly "$drill/rollops.db" 'PRAGMA foreign_key_check;')
 test -z "$violations"
 sqlite3 -batch -bail -readonly "$drill/rollops.db" 'SELECT count(*) FROM history;'
-env -i PATH="$PATH" ROLLOPS_DB="$drill/rollops.db" rollops status "$known_rollout_id"
+env -i PATH="$PATH" ROLLOPS_DB="$drill/rollops.db" rollops rollout status "$known_rollout_id"
 ```
 
 Check each command's exit status. Compare the rollout phase and history count

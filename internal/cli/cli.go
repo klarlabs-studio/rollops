@@ -193,6 +193,7 @@ type fleetOperations interface {
 // App is a configured CLI.
 type App struct {
 	Ops           Operations
+	Typed         *TypedOperations
 	Out           io.Writer
 	Actor         rollout.Identity // the invoking identity (one-shot inherits the local user)
 	Doctor        Doctor
@@ -264,6 +265,29 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.usage()
 	}
 	cmd, rest := args[0], args[1:]
+	if IsTypedCommand(cmd) {
+		return a.runTyped(ctx, cmd, rest)
+	}
+	switch cmd {
+	case "rollout":
+		if len(rest) == 0 {
+			return fmt.Errorf("usage: rollops rollout <plan|apply|status|verify|promote|rollback|fleet|pause|resume|abort|approve|reject|freeze|unfreeze>")
+		}
+		return a.runLegacy(ctx, rest[0], rest[1:])
+	case "doctor":
+		return a.doctor(ctx, rest)
+	case "plugin":
+		return a.plugin(ctx, rest)
+	case "version", "--version":
+		return a.version()
+	case "help", "-h", "--help":
+		return a.usage()
+	default:
+		return a.runLegacy(ctx, cmd, rest)
+	}
+}
+
+func (a *App) runLegacy(ctx context.Context, cmd string, rest []string) error {
 	switch cmd {
 	case "plan":
 		return a.plan(ctx, rest)
@@ -293,16 +317,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.freeze(ctx, rest, true)
 	case "unfreeze":
 		return a.freeze(ctx, rest, false)
-	case "doctor":
-		return a.doctor(ctx, rest)
-	case "plugin":
-		return a.plugin(ctx, rest)
-	case "version", "--version":
-		return a.version()
-	case "help", "-h", "--help":
-		return a.usage()
 	default:
-		return fmt.Errorf("unknown command %q (try: plan, apply, status, fleet, promote, pause, resume, abort, approve, reject, rollback, freeze, unfreeze, doctor, plugin, version)", cmd)
+		return fmt.Errorf("unknown command %q (see rollops help)", cmd)
 	}
 }
 
@@ -570,7 +586,7 @@ func (a *App) promote(ctx context.Context, args []string) error {
 // verify dry-runs the post-deploy gate and prints one line per gate. It exits
 // non-zero when a gate fails, so it composes in a script:
 //
-//	rollops verify ro-123 && rollops promote ro-123
+//	rollops rollout verify ro-123 && rollops rollout promote ro-123
 func (a *App) verify(ctx context.Context, args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("verify: rollout id required")
@@ -863,7 +879,38 @@ func specUsesHelm(spec map[string]any) bool {
 }
 
 func (a *App) usage() error {
-	_, _ = fmt.Fprintln(a.Out, "rollops <command> [args]\n\nCommands:\n  plan <config.yaml>       show what an apply would change\n  apply <config.yaml>      deploy desired state (--wait: until it settles)\n  apply --plan-id <id>     apply a stored deployment plan\n  status <rollout-id>      show a rollout's state\n  fleet <name|prefix>     aggregate latest phases for a RolloutSet-style prefix\n  promote <rollout-id>     promote a rollout past its post-deploy gate (--force to override)\n  verify <rollout-id>      dry-run the post-deploy gate (changes nothing)\n  pause <rollout-id>       hold an in-flight canary at its current step\n  resume <rollout-id>      continue an operator-paused canary\n  abort <rollout-id>       stop an in-flight canary and roll it back\n  approve <rollout-id>     approve a rollout awaiting approval\n  reject <rollout-id>      reject a rollout awaiting approval\n  rollback <target-ref>    roll target back to its previous desired state (--force)\n  freeze [reason]          engage the emergency kill-switch (block all applies)\n  unfreeze                 lift the emergency kill-switch\n  doctor [config.yaml]     check config, database, daemon, and notify readiness\n  plugin search [query]    search the plugin marketplace registry\n  plugin info <name>       show registry detail for a marketplace plugin\n  plugin install <src>     install a plugin by marketplace name, path, or https URL\n  plugin list              list installed plugins and their sha256 pins\n  plugin update [--apply]  check (or upgrade) installed plugins against the registry\n  version                  print build version")
+	_, _ = fmt.Fprint(a.Out, `rollops <command> [args]
+
+Catalog:
+  project create <name>                 create a project
+  environment create <request.json>      create a typed environment
+  artifact register <request.json>       register an immutable artifact
+  release create <request.json>          create a release from existing artifacts
+  project|environment|artifact|release  list or get catalog objects
+
+Delivery:
+  plan <environment-id> --release <id> --strategy rolling
+  plan show <plan-id>                    inspect a stored plan
+  diff <environment-id> --release <id> --strategy rolling
+  review <plan-id> --plan-hash <hash> --decision grant|deny
+  deploy --plan-id <id> --plan-hash <hash>
+  status|verify|promote|cancel <deployment-id>
+  rollback <deployment-id|environment-id>
+  history <environment-id>               list deployments
+  timeline <deployment-id>               list deployment events
+
+Pass --output json for machine output, or --help to see command usage.
+Use rollops rollout <operation> for RolloutConfig commands, including
+  rollout plan <config.yaml>, rollout apply <config.yaml> [--wait],
+  rollout status <rollout-id>, and rollout verify <rollout-id>.
+  rollout pause <rollout-id>, rollout resume <rollout-id>, rollout abort <rollout-id>.
+  Existing non-conflicting verbs such as apply, approve, reject, fleet,
+  pause, resume, abort, freeze, and unfreeze remain available.
+
+  doctor [config.yaml]                   check local and daemon readiness
+  plugin <operation>                     manage plugins
+  version                                print build version
+`)
 	return nil
 }
 

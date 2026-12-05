@@ -8,12 +8,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"os/user"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/boot"
 	"go.klarlabs.de/rollops/internal/cli"
@@ -22,19 +25,22 @@ import (
 	"go.klarlabs.de/rollops/internal/grpcapi"
 	"go.klarlabs.de/rollops/internal/notify"
 	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/version"
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "rollops:", err)
-		os.Exit(1)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err != nil {
+		os.Exit(cli.ReportError(os.Stdout, os.Stderr, err))
 	}
 }
 
-func run(args []string) error {
+func run(ctx context.Context, args []string) error {
 	dbPath := os.Getenv("ROLLOPS_DB")
 	if dbPath == "" {
 		dbPath = "rollops.db"
@@ -57,7 +63,7 @@ func run(args []string) error {
 
 	// doctor and plugin need no engine/daemon — dispatch them directly.
 	if len(args) > 0 && (args[0] == "doctor" || args[0] == "plugin") {
-		return app.Run(context.Background(), args)
+		return app.Run(ctx, args)
 	}
 
 	// Daemon mode: if ROLLOPS_DAEMON points at a running daemon, drive it over
@@ -65,11 +71,11 @@ func run(args []string) error {
 	if daemonAddr != "" {
 		client, err := grpcapi.Dial(daemonAddr, token)
 		if err != nil {
-			return err
+			return cli.StartupError(args, err, "could not configure the daemon connection")
 		}
 		defer func() { _ = client.Close() }()
-		app.Ops = client
-		err = app.Run(context.Background(), args)
+		app.Ops, app.Typed = client, cli.Remote(client.V2())
+		err = app.Run(ctx, args)
 		// The daemon runs the rollouts; the CLI only asks. A daemon on another
 		// version is running different rollout logic from the one this binary
 		// describes, which is how a fixed client sat in front of an unfixed
@@ -86,18 +92,31 @@ func run(args []string) error {
 
 	db, err := sqlite.Open(dbPath)
 	if err != nil {
-		return err
+		return cli.StartupError(args, err, "could not open the local database")
 	}
 	defer func() { _ = db.Close() }()
 
-	opts, err := boot.Config{Getenv: os.Getenv, Store: db, Log: os.Stderr}.Options(context.Background())
+	opts, err := boot.Config{Getenv: os.Getenv, Store: db, Log: os.Stderr}.Options(ctx)
 	if err != nil {
-		return err
+		return cli.StartupError(args, err, "could not configure the local rollout engine")
 	}
 	eng := engine.New(db, target.Builtin(), opts...)
 	deployments := deploy.New(eng, db)
 	app.Ops = cli.EngineOps{Engine: eng, Actor: app.Actor, Deployments: &deployments}
-	return app.Run(context.Background(), args)
+	if len(args) > 0 && cli.IsTypedCommand(args[0]) {
+		policy := security.DefaultRBACPolicy()
+		if path := os.Getenv("ROLLOPS_POLICY_FILE"); path != "" {
+			if err := security.LoadPolicyFile(policy, path); err != nil {
+				return cli.StartupError(args, err, "could not load the local RBAC policy")
+			}
+		} else {
+			policy.Bind(app.Actor.Kind+":"+app.Actor.Name, security.RoleAdmin)
+		}
+		service := apiv2.New(ctx, eng, db, policy)
+		defer service.Wait()
+		app.Typed = cli.InProcess(service, app.Actor)
+	}
+	return app.Run(ctx, args)
 }
 
 func probeDaemon(ctx context.Context, addr, token string) (string, error) {
