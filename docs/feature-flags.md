@@ -6,6 +6,10 @@ provider is a **plugin** — the same gRPC subprocess architecture as target
 plugins — so Rollops stays vendor-neutral and the lean core carries no
 LaunchDarkly/Flagsmith/Unleash SDK.
 
+For catalog deployments, use a provider that implements the
+[reviewed v1 feature flag contract](api-v1.md#reviewed-feature-flags).
+The remainder of this guide applies to RolloutConfig deployments.
+
 A ready-to-use provider exists for Flagsmith:
 [`klarlabs-studio/rollops-plugin-flagsmith`](https://github.com/klarlabs-studio/rollops-plugin-flagsmith).
 Install it (`go install github.com/klarlabs-studio/rollops-plugin-flagsmith/cmd/rollops-plugin-flagsmith@latest`

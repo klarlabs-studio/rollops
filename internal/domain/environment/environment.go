@@ -70,6 +70,7 @@ type TargetBinding struct {
 	Config       map[string]value.Ref
 	Labels       map[string]string
 	CanarySteps  []deployment.CanaryStep
+	FeatureFlag  deployment.FeatureFlag
 	Prometheus   *verification.PrometheusCheck
 	HTTPProbe    *verification.HTTPProbe
 	TCPProbe     *verification.TCPProbe
@@ -99,6 +100,11 @@ func (b TargetBinding) Validate() error {
 	}
 	if len(b.CanarySteps) > 0 {
 		if err := deployment.ValidateCanarySteps(b.CanarySteps); err != nil {
+			return err
+		}
+	}
+	if b.FeatureFlag != (deployment.FeatureFlag{}) {
+		if err := b.FeatureFlag.Validate(); err != nil {
 			return err
 		}
 	}

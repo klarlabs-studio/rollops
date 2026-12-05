@@ -99,6 +99,7 @@ func environmentView(e environment.Environment) *pb.Environment {
 				Labels: identity.RedactSecrets(t.Labels), PrometheusConfigured: t.Prometheus != nil, HttpProbeConfigured: t.HTTPProbe != nil, TcpProbeConfigured: t.TCPProbe != nil,
 				CommandCheckConfigured: t.CommandCheck != nil, ApprovalRiskThreshold: t.ApprovalRiskThreshold,
 				ApprovalRiskHistory: riskHistoryView(t.ApprovalRiskHistory), ApprovalRiskCondition: t.ApprovalRiskCondition,
+				FeatureFlagConfigured: t.FeatureFlag != (deployment.FeatureFlag{}),
 				CanarySteps: convert(t.CanarySteps, func(step deployment.CanaryStep) *pb.CanaryStep {
 					return &pb.CanaryStep{Weight: int32(step.Weight), Pause: durationpb.New(step.Pause)}
 				}),
@@ -140,6 +141,14 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 			Labels: identity.RedactSecrets(target.GetLabels()), ApprovalRiskThreshold: target.GetApprovalRiskThreshold(),
 			ApprovalRiskHistory:   policy.RiskHistory{Lookback: int(history.GetLookback()), Weight: history.GetWeight(), MaxFailures: int(history.GetMaxFailures())},
 			ApprovalRiskCondition: target.GetApprovalRiskCondition(),
+		}
+		if flag := target.GetFeatureFlag(); flag != nil {
+			binding.FeatureFlag = deployment.FeatureFlag{
+				Provider: flag.GetProvider(), Key: flag.GetKey(), Environment: flag.GetEnvironment(), At: deployment.FlagTiming(flag.GetAt()),
+			}
+			if err := binding.FeatureFlag.Validate(); err != nil {
+				return environment.Environment{}, err
+			}
 		}
 		for _, step := range target.GetCanarySteps() {
 			pause := step.GetPause()

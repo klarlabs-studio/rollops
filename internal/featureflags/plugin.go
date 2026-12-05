@@ -39,20 +39,32 @@ func (p *pluginProvider) Close() error { return p.proc.Close() }
 // that may never answer. The engine's two call sites had a ctx in scope and were
 // dropping it.
 func BuildProvider(ctx context.Context, cfg *config.FeatureFlags) (Provider, error) {
+	proc, manifest, err := launchFlagProvider(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if !pluginhost.HasCapability(manifest, pub.CapabilityFeatureFlag) {
+		_ = proc.Close()
+		return nil, fmt.Errorf("featureflags: plugin %q does not declare the %q capability", manifest.Name, pub.CapabilityFeatureFlag)
+	}
+	return &pluginProvider{proc: proc}, nil
+}
+
+func launchFlagProvider(ctx context.Context, cfg *config.FeatureFlags) (*pluginhost.Process, pub.Manifest, error) {
 	if cfg == nil {
-		return nil, fmt.Errorf("featureflags: nil config")
+		return nil, pub.Manifest{}, fmt.Errorf("featureflags: nil config")
 	}
 	real, err := filepath.EvalSymlinks(cfg.Plugin)
 	if err != nil {
-		return nil, fmt.Errorf("featureflags: resolve plugin: %w", err)
+		return nil, pub.Manifest{}, fmt.Errorf("featureflags: resolve plugin: %w", err)
 	}
 	if err := pluginhost.VerifyArtifact(real, cfg.SHA256); err != nil {
-		return nil, fmt.Errorf("featureflags: %w", err)
+		return nil, pub.Manifest{}, fmt.Errorf("featureflags: %w", err)
 	}
 	policy := pluginhost.DefaultPolicy()
 	proc, err := pluginhost.Launch(ctx, real, policy.AllowedEnvVars)
 	if err != nil {
-		return nil, fmt.Errorf("featureflags: %w", err)
+		return nil, pub.Manifest{}, fmt.Errorf("featureflags: %w", err)
 	}
 	// The manifest bound stays relative to now rather than inheriting a caller deadline
 	// wholesale, but a caller whose deadline is sooner still wins — the shorter of the
@@ -62,15 +74,11 @@ func BuildProvider(ctx context.Context, cfg *config.FeatureFlags) (Provider, err
 	cancel()
 	if err != nil {
 		_ = proc.Close()
-		return nil, fmt.Errorf("featureflags: %w", err)
+		return nil, pub.Manifest{}, fmt.Errorf("featureflags: %w", err)
 	}
 	if err := policy.Validate(m); err != nil {
 		_ = proc.Close()
-		return nil, fmt.Errorf("featureflags: %w", err)
+		return nil, pub.Manifest{}, fmt.Errorf("featureflags: %w", err)
 	}
-	if !pluginhost.HasCapability(m, pub.CapabilityFeatureFlag) {
-		_ = proc.Close()
-		return nil, fmt.Errorf("featureflags: plugin %q does not declare the %q capability", m.Name, pub.CapabilityFeatureFlag)
-	}
-	return &pluginProvider{proc: proc}, nil
+	return proc, m, nil
 }
