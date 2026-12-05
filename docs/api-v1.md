@@ -17,8 +17,8 @@ from the bearer token. Requests do not include an actor.
 
 1. Create a project and environment under `/v1/projects`. Register the artifact
    with its digest, then create the release with its source revision and artifact
-   references. The current deployment adapter supports a single Kubernetes
-   workload with a rolling strategy and a pinned OCI image.
+   references. This walkthrough uses a rolling deployment. The artifact and
+   strategy must match the environment target capabilities.
 2. Send `POST /v1/environments/{id}/deployments:plan` with `release_id` and
    `strategy: STRATEGY_ROLLING`. Planning reads the target and records the
    proposal and policy decision.
@@ -119,7 +119,7 @@ gRPC.
 | --- | --- |
 | Catalog | `rollops.inspect_environment`, `rollops.list_releases`, `rollops.create_release` |
 | Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
-| Inspect | `rollops.get_deployment`, `rollops.get_timeline` |
+| Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline` |
 | Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |
 
 Tool results include a structured `data` object using the catalog field names.
