@@ -109,6 +109,10 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	operation.Diff.Changes[0].From = observed.ObservedDigest()
 	operation.Diff.Changes[0].To = observed.Desired.Checksum
 	operations := []plan.PlannedOperation{operation}
+	rollback, err := s.reviewRollbackBaseline(ctx, env, rel.ID, *observed)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
 	input := engine.RiskFromConfig(cfg)
 	input.ChangeType = "code"
 	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: input})
@@ -128,7 +132,7 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	}
 	p, err := plan.New(s.ids, s.clock, cmd.Actor, cmd.Lifetime, plan.DeploymentPlan{
 		ProjectID: env.ProjectID, EnvironmentID: env.ID, ReleaseID: rel.ID,
-		BaseRevision: env.Revision, Strategy: cmd.Strategy, Operations: operations, Policy: decision,
+		BaseRevision: env.Revision, Strategy: cmd.Strategy, Operations: operations, Policy: decision, Rollback: rollback,
 	})
 	if err != nil {
 		return plan.DeploymentPlan{}, err
@@ -206,7 +210,7 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 		return nil, ErrPolicyRefused
 	}
 	// The engine adapter executes exactly this operation shape.
-	if p.ProjectID != env.ProjectID || len(p.Operations) != 1 || p.Rollback.ToRelease != "" {
+	if p.ProjectID != env.ProjectID || len(p.Operations) != 1 || p.Rollback.Automatic {
 		return nil, ErrUnsupportedPlan
 	}
 	op := p.Operations[0]
@@ -225,8 +229,22 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 		return nil, err
 	}
 
+	var checkRollback func(context.Context, engine.Plan) error
+	if p.Rollback.ToRelease != "" {
+		checkRollback = func(ctx context.Context, live engine.Plan) error {
+			baseline, err := s.reviewRollbackBaseline(ctx, env, rel.ID, live)
+			if err != nil {
+				return err
+			}
+			if !sameRollbackPlan(p.Rollback, baseline) {
+				return engine.ErrPlanChanged
+			}
+			return nil
+		}
+	}
 	return s.ApplyConfig(ctx, engine.ApplyRequest{
 		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
+		CheckRollbackBaseline: checkRollback,
 		ExpectedPlan: &engine.Plan{
 			TargetRef: cfg.Spec.Target.Ref,
 			Desired:   pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},

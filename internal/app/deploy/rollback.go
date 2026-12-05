@@ -2,7 +2,11 @@ package deploy
 
 import (
 	"context"
+	"errors"
+	"slices"
 
+	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -23,25 +27,82 @@ func (s DeploymentService) RollbackDeployment(ctx context.Context, id identity.P
 		return rollout.Rollout{}, err
 	}
 	return s.Engine.RollbackAdmitted(ctx, id, actor, reason, func(previous identity.PlanID, checksum string) error {
-		baseline, err := s.repos.Plans().Get(ctx, previous)
+		baseline, err := s.reviewedBaseline(ctx, previous, current.ProjectID, current.EnvironmentID, checksum)
 		if err != nil {
 			return err
 		}
-		if baseline.ProjectID != current.ProjectID || baseline.EnvironmentID != current.EnvironmentID {
-			return engine.ErrDeploymentState
-		}
-		if err := baseline.VerifyHash(); err != nil {
-			return err
-		}
-		if len(baseline.Operations) != 1 {
-			return engine.ErrDeploymentState
-		}
-		op := baseline.Operations[0]
-		changes := op.Diff.Changes
-		if op.Kind != plan.OperationApply || len(changes) == 0 || changes[0].Path != manifestChecksumPath ||
-			changes[0].Sensitive || changes[0].To != checksum {
-			return engine.ErrDeploymentState
+		if current.Rollback.ToRelease != "" {
+			if len(current.Operations) != 1 || len(current.Operations[0].Diff.Changes) == 0 {
+				return engine.ErrDeploymentState
+			}
+			op := current.Operations[0]
+			expected := restorePlan(current.ReleaseID, baseline, op.Target, op.Diff.Changes[0].To, checksum)
+			if !sameRollbackPlan(current.Rollback, expected) {
+				return engine.ErrDeploymentState
+			}
 		}
 		return nil
 	})
+}
+
+func (s DeploymentService) reviewRollbackBaseline(ctx context.Context, env environment.Environment, releaseID identity.ReleaseID, proposal engine.Plan) (plan.RollbackPlan, error) {
+	prior, ok, err := s.Engine.StoredRollbackBaseline(ctx, proposal)
+	if err != nil || !ok {
+		return plan.RollbackPlan{}, err
+	}
+	baseline, err := s.reviewedBaseline(ctx, identity.PlanID(prior.ID), env.ProjectID, env.ID, prior.Desired.Checksum)
+	if errors.Is(err, port.ErrNotFound) || errors.Is(err, engine.ErrDeploymentState) {
+		return plan.RollbackPlan{}, nil
+	}
+	if err != nil || baseline.ReleaseID == releaseID {
+		return plan.RollbackPlan{}, err
+	}
+	return restorePlan(releaseID, baseline, env.Targets[0].Name, proposal.Desired.Checksum, prior.Desired.Checksum), nil
+}
+
+func (s DeploymentService) reviewedBaseline(ctx context.Context, id identity.PlanID, projectID identity.ProjectID, envID identity.EnvironmentID, checksum string) (plan.DeploymentPlan, error) {
+	baseline, err := s.repos.Plans().Get(ctx, id)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if baseline.ProjectID != projectID || baseline.EnvironmentID != envID {
+		return plan.DeploymentPlan{}, engine.ErrDeploymentState
+	}
+	if err := baseline.VerifyHash(); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if len(baseline.Operations) != 1 {
+		return plan.DeploymentPlan{}, engine.ErrDeploymentState
+	}
+	op := baseline.Operations[0]
+	changes := op.Diff.Changes
+	if op.Kind != plan.OperationApply || len(changes) == 0 || changes[0].Path != manifestChecksumPath ||
+		changes[0].Sensitive || changes[0].To != checksum {
+		return plan.DeploymentPlan{}, engine.ErrDeploymentState
+	}
+	return baseline, nil
+}
+
+func restorePlan(from identity.ReleaseID, baseline plan.DeploymentPlan, target, fromChecksum, toChecksum string) plan.RollbackPlan {
+	return plan.RollbackPlan{
+		FromRelease: from, ToRelease: baseline.ReleaseID,
+		Operations: []plan.PlannedOperation{{
+			ID: plan.OperationID("restore-" + string(baseline.ID)), Target: target, Kind: plan.OperationRollback,
+			Summary: "Restore the reviewed release snapshot",
+			Diff: plan.Diff{Changes: []plan.Change{{
+				Path: manifestChecksumPath, From: fromChecksum, To: toChecksum,
+			}}},
+		}},
+	}
+}
+
+func sameRollbackPlan(reviewed, candidate plan.RollbackPlan) bool {
+	if reviewed.FromRelease != candidate.FromRelease || reviewed.ToRelease != candidate.ToRelease ||
+		reviewed.Automatic != candidate.Automatic || len(reviewed.Operations) != 1 || len(candidate.Operations) != 1 {
+		return false
+	}
+	op, expected := reviewed.Operations[0], candidate.Operations[0]
+	return op.ID == expected.ID && op.Target == expected.Target && op.Kind == expected.Kind &&
+		op.Summary == expected.Summary && op.Reversible == expected.Reversible &&
+		slices.Equal(op.Dependencies, expected.Dependencies) && slices.Equal(op.Diff.Changes, expected.Diff.Changes)
 }
