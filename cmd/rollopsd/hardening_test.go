@@ -95,7 +95,7 @@ func (b *stubBackend) RollbackLastBy(_ context.Context, ref string, _ bool, _ ro
 func (b *stubBackend) Freeze(_ context.Context, on bool, _ rollout.Identity, reason string) (bool, string, error) {
 	return on, reason, nil
 }
-func (b *stubBackend) FreezeStatus() (bool, string) { return false, "" }
+func (b *stubBackend) FreezeStatus(context.Context) (bool, string, error) { return false, "", nil }
 
 // TestUIAuth_InjectsRealIdentityForRBAC proves the daemon wiring: uiAuth puts the
 // bearer-authenticated identity into the request context, and the console
