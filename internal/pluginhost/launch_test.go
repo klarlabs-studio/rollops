@@ -127,3 +127,38 @@ func TestLaunch_ConfinesEnvironment(t *testing.T) {
 		t.Errorf("essential PATH missing from plugin env:\n%s", got)
 	}
 }
+
+// Exercise stderr framing independently of which plugin fixture logs at startup.
+func TestCappedWriter(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit int
+		parts []string
+		want  string
+	}{
+		{
+			name: "split and multiple lines", limit: 32,
+			parts: []string{"fir", "st\nsecond\n", "third"},
+			want:  "[plugin] first\n[plugin] second\n[plugin] third",
+		},
+		{
+			name: "truncation across writes", limit: 4,
+			parts: []string{"abc", "def", "discarded"},
+			want:  "[plugin] abcd[plugin] … stderr truncated\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output strings.Builder
+			writer := &cappedWriter{w: &output, prefix: []byte("[plugin] "), remaining: tc.limit}
+			for _, part := range tc.parts {
+				n, err := writer.Write([]byte(part))
+				if err != nil || n != len(part) {
+					t.Fatalf("Write(%q) = %d, %v", part, n, err)
+				}
+			}
+			if got := output.String(); got != tc.want {
+				t.Errorf("stderr = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
