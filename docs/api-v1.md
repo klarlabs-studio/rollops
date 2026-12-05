@@ -205,6 +205,12 @@ and digest rules as manifest bundles. Rollops records both the archive digest
 and the rendered manifest digest, and refuses apply if rendering produces
 different bytes. Rollback reapplies the earlier admitted manifest snapshot.
 
+Set a literal `healthCondition` such as `Available` to require a named
+`status.conditions` entry in addition to normal workload rollout readiness.
+The value appears in the reviewed plan. Verification requires the condition
+to be present and `True`. The migration preview carries this option forward
+for pinned images, manifest bundles, and packaged charts.
+
 To use a canary bake, supply `canarySteps` on a target that supports health
 observations when creating the environment, then plan with `--strategy canary`.
 For example, set `[{"weight":25,"pause":"120s"},{"weight":100}]` for a

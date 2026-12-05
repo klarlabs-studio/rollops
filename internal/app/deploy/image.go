@@ -10,6 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/target/kubernetes"
 )
 
 // imageConfig adapts a single pinned OCI image to the Kubernetes driver.
@@ -23,7 +24,7 @@ func imageConfig(cfg *config.Config, binding environment.TargetBinding, a artifa
 	options := make(map[string]string, len(binding.Config))
 	for key, ref := range binding.Config {
 		switch key {
-		case "resource", "namespace", "manifest":
+		case "resource", "namespace", "manifest", "healthCondition":
 		case "ref", "criticality":
 			continue
 		default:
@@ -48,6 +49,12 @@ func imageConfig(cfg *config.Config, binding environment.TargetBinding, a artifa
 	cfg.Spec.Target.Spec = map[string]any{
 		"resource": options["resource"], "namespace": options["namespace"],
 		"manifest": options["manifest"], "image": image,
+	}
+	if condition := options["healthCondition"]; condition != "" {
+		if !kubernetes.ValidHealthCondition(condition) {
+			return ErrUnsupportedPlan
+		}
+		cfg.Spec.Target.Spec["healthCondition"] = condition
 	}
 	return nil
 }

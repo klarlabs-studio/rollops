@@ -298,9 +298,10 @@ func resourceKind(resource string) string {
 // Healthy reports whether the managed resource is ready. Standard workload kinds
 // use `kubectl rollout status`; any other kind (a CRD) is assessed from its
 // status.conditions, the way Argo CD's health checks gate on a resource's Ready/
-// Available/Succeeded condition. An explicit healthCondition pins the type.
+// Available/Succeeded condition. An explicit healthCondition also requires that
+// the named condition is present and true.
 func (k *kubectlCluster) Healthy(ctx context.Context) (bool, string, error) {
-	if k.healthCond == "" && rolloutKinds[resourceKind(k.resource)] {
+	if rolloutKinds[resourceKind(k.resource)] {
 		out, err := k.run(ctx, nil, "rollout", "status", k.resource, "--timeout="+k.rolloutWait(ctx))
 		if err != nil {
 			if ctx.Err() != nil || isUnreachable(err) || isReadDenied(err) {
@@ -308,7 +309,9 @@ func (k *kubectlCluster) Healthy(ctx context.Context) (bool, string, error) {
 			}
 			return false, strings.TrimSpace(out), nil
 		}
-		return true, "", nil
+		if k.healthCond == "" {
+			return true, "", nil
+		}
 	}
 	return k.conditionHealthy(ctx)
 }
@@ -348,8 +351,7 @@ type statusCondition struct {
 // looks for the configured condition type (or, by default, the first of Ready /
 // Available / Succeeded present): True is healthy, False is unhealthy with the
 // reason/message, any other value is treated as still progressing. A resource
-// with no conditions is considered healthy — apply already succeeded and there
-// is nothing to gate on (Argo CD's default for resources without a health check).
+// with no conditions is considered healthy when no explicit type was configured.
 func (k *kubectlCluster) conditionHealthy(ctx context.Context) (bool, string, error) {
 	out, err := k.run(ctx, nil, "get", k.resource, "-o", "jsonpath={.status.conditions}")
 	if err != nil {
@@ -366,6 +368,9 @@ func (k *kubectlCluster) conditionHealthy(ctx context.Context) (bool, string, er
 func evalConditions(raw, healthCond string) (bool, string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
+		if healthCond != "" {
+			return false, fmt.Sprintf("condition %q not found", healthCond), nil
+		}
 		return true, "", nil // no conditions to assess
 	}
 	var conds []statusCondition

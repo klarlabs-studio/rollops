@@ -33,7 +33,7 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 		return binding, image, []Loss{{Field: "spec.target.kind", Reason: "automatic config translation is unavailable for this target driver"}}
 	}
 
-	var losses []Loss
+	condition, losses := healthCondition(t)
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(t.Ref) {
 		add("spec.target.ref", "supply a stable Kubernetes target identity")
@@ -46,8 +46,8 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	unknownOptions := false
 	for _, key := range slices.Sorted(maps.Keys(t.Spec)) {
 		switch key {
-		case "resource", "namespace", "manifest", "image":
-		case "context", "kubeconfig", "ignore", "prune", "reapOnDelete", "reapTypes", "healthCondition",
+		case "resource", "namespace", "manifest", "image", "healthCondition":
+		case "context", "kubeconfig", "ignore", "prune", "reapOnDelete", "reapTypes",
 			"manifestFrom", "helm", "kustomize", "oci", "bucket":
 			add("spec.target.spec."+key, "the typed compatibility planner cannot retain this target option")
 		default:
@@ -102,6 +102,9 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	cfg := map[string]value.Ref{
 		"ref": value.Literal(t.Ref), "namespace": value.Literal(namespace), "resource": value.Literal(resource),
 		"manifest": value.Literal(manifest),
+	}
+	if condition != "" {
+		cfg["healthCondition"] = value.Literal(condition)
 	}
 	if t.Criticality != "" {
 		cfg["criticality"] = value.Literal(t.Criticality)

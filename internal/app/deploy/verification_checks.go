@@ -8,7 +8,10 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/plan"
 )
 
-const riskConditionDigestPath = "policy.risk-condition.digest"
+const (
+	riskConditionDigestPath = "policy.risk-condition.digest"
+	kubernetesConditionPath = "verification.kubernetes.condition"
+)
 
 func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]plan.Change, error) {
 	var changes []plan.Change
@@ -48,6 +51,9 @@ func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]pl
 		cfg.Spec.Risk.BoundSensitivity = expr
 		changes = append(changes, plan.Change{Path: riskConditionDigestPath, To: d.String()})
 	}
+	if condition, _ := cfg.Spec.Target.Spec["healthCondition"].(string); cfg.Spec.Target.Kind == "kubernetes" && condition != "" {
+		changes = append(changes, plan.Change{Path: kubernetesConditionPath, To: condition})
+	}
 	return changes, nil
 }
 
@@ -55,7 +61,7 @@ func planChecksMatch(reviewed, current []plan.Change) bool {
 	var reviewedCount int
 	for _, change := range reviewed {
 		switch change.Path {
-		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath,
+		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath, kubernetesConditionPath,
 			"database.forward.command", "database.forward.digest", "database.forward.when", "database.forward.backward-compatible",
 			"database.reverse.command", "database.reverse.digest":
 			if reviewedCount == len(current) || change != current[reviewedCount] {
