@@ -43,7 +43,7 @@ func TestVersionsAndReplay(t *testing.T) {
 	}
 	policy := security.DefaultRBACPolicy()
 	service := catalogapi.New(t.Context(), eng, db, policy)
-	handler := api.New(eng, auth, policy).WithCatalog(service).Handler()
+	handler := api.Handler(service, auth)
 	srv := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithCatalog(service))
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
@@ -74,6 +74,16 @@ func TestVersionsAndReplay(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		return w
 	}
+	t.Run("original HTTP routes are retired", func(t *testing.T) {
+		for _, path := range []string{"plan", "apply", "rollback", "approve", "reject", "promote", "pause", "resume", "abort", "verify"} {
+			if w := request("POST", "/v1/"+path, "admin", "", "{}"); w.Code != http.StatusNotFound {
+				t.Errorf("POST /v1/%s = %d, want 404", path, w.Code)
+			}
+		}
+		if w := request("GET", "/v1/rollouts/original", "admin", "", ""); w.Code != http.StatusNotFound {
+			t.Errorf("GET /v1/rollouts/original = %d, want 404", w.Code)
+		}
+	})
 	t.Run("emergency freeze", func(t *testing.T) {
 		if err := conn.Invoke(ctx, "/rollops.v1.RolloutService/Freeze", new(pb.SetFreezeRequest), new(pb.FreezeState)); status.Code(err) != codes.Unimplemented {
 			t.Fatalf("superseded freeze RPC is still callable: %v", err)

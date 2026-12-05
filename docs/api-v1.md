@@ -2,9 +2,9 @@
 
 The daemon serves catalog resources under `/v1` over HTTP/JSON and as
 `rollops.v1.RollOps` over gRPC. Both use daemon authentication and the same
-RBAC and deployment policy. The catalog coexists with the original rollout
-routes and the `rollops.v1.RolloutService` gRPC service. The
-[protobuf schema](../proto/rollops/v1/catalog.proto) defines catalog requests,
+RBAC and deployment policy. The original `rollops.v1.RolloutService` gRPC
+service is available for finishing work started through the original commands.
+The [protobuf schema](../proto/rollops/v1/catalog.proto) defines catalog requests,
 responses, and enums. HTTP uses protobuf JSON with snake_case field names.
 
 Catalog creation requires `catalog.manage`, which the default administrator

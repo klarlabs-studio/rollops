@@ -294,7 +294,7 @@ func TestTypedTools(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/projects/"+project.GetId()+"/releases", bytes.NewReader(releaseJSON))
 	req.Header.Set("Authorization", "Bearer deployer")
 	rec := httptest.NewRecorder()
-	api.New(eng, auth, policy).WithCatalog(service).Handler().ServeHTTP(rec, req)
+	api.Handler(service, auth).ServeHTTP(rec, req)
 	httpRelease := new(pb.Release)
 	mcpRequire(t, protojson.Unmarshal(rec.Body.Bytes(), httpRelease))
 	if rec.Code != http.StatusOK || httpRelease.GetId() != created["id"] {
@@ -372,7 +372,7 @@ func TestTypedTools(t *testing.T) {
 	activityRequest := httptest.NewRequest(http.MethodGet, "/v1/recent-target-activity?page_size=1", nil)
 	activityRequest.Header.Set("Authorization", "Bearer admin")
 	activityResponse := httptest.NewRecorder()
-	api.New(eng, auth, policy).WithCatalog(service).Handler().ServeHTTP(activityResponse, activityRequest)
+	api.Handler(service, auth).ServeHTTP(activityResponse, activityRequest)
 	var httpActivity map[string]any
 	mcpRequire(t, json.Unmarshal(activityResponse.Body.Bytes(), &httpActivity))
 	if activityResponse.Code != http.StatusOK || !reflect.DeepEqual(httpActivity, activity) {

@@ -20,15 +20,26 @@ func TestOIDCAuth_MapsClaimsToRBACGroups(t *testing.T) {
 		HMACSecret: "secret",
 		Now:        func() time.Time { return time.Unix(100, 0) },
 	}}}, func(p *security.Policy) {
-		p.DefineRole(security.Role{Name: "oidc-op", Grants: []security.Grant{{Perm: security.PermPlan}}})
+		p.DefineRole(security.Role{Name: "oidc-op", Grants: []security.Grant{{Perm: security.PermManageCatalog}}})
 		p.Bind("group:rollops-operators", "oidc-op")
 	})
-	token := signedJWT(t, "secret", map[string]any{
-		"iss": "https://idp.example", "aud": "rollops", "exp": float64(200),
-		"preferred_username": "ada", "groups": []string{"rollops-operators"},
-	})
-	if rr := do(h, "POST", "/v1/plan", token, cfgYAML); rr.Code != http.StatusOK {
-		t.Fatalf("oidc plan = %d: %s", rr.Code, rr.Body)
+	for _, tc := range []struct {
+		name   string
+		groups []string
+		status int
+	}{
+		{name: "operator group", groups: []string{"rollops-operators"}, status: http.StatusOK},
+		{name: "unbound group", groups: []string{"visitors"}, status: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := signedJWT(t, "secret", map[string]any{
+				"iss": "https://idp.example", "aud": "rollops", "exp": float64(200),
+				"preferred_username": "ada", "groups": tc.groups,
+			})
+			if rr := do(h, "POST", "/v1/projects", token, `{"name":"demo"}`); rr.Code != tc.status {
+				t.Fatalf("OIDC project creation = %d, want %d: %s", rr.Code, tc.status, rr.Body)
+			}
+		})
 	}
 }
 

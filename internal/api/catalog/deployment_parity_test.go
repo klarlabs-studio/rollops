@@ -99,7 +99,7 @@ func TestDeploymentParity(t *testing.T) {
 	ctx, shutdown := context.WithCancel(t.Context())
 	service := catalogapi.New(ctx, eng, db, policy)
 	t.Cleanup(func() { shutdown(); service.Wait() })
-	handler := api.New(eng, auth, policy).WithCatalog(service).Handler()
+	handler := api.Handler(service, auth)
 	srv := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithCatalog(service))
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()

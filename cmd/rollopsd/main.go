@@ -193,7 +193,7 @@ func run(args []string) error {
 	// configured; the browser UI (above) shares this listener but is gated by
 	// server TLS + OIDC/session auth only, because browsers can't present client
 	// certs. See requireClientCertIfConfigured.
-	top.Handle("/", requireClientCertIfConfigured(api.New(eng, httpAuth, policy).WithCatalog(catalog).Handler(), tlsCfg))
+	top.Handle("/", requireClientCertIfConfigured(api.Handler(catalog, httpAuth), tlsCfg))
 
 	// Fail closed on plaintext exposure: a non-loopback bind ships bearer tokens
 	// and the UI password in cleartext. Native TLS is required for any
