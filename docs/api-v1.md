@@ -499,8 +499,8 @@ them.
 
 ### Reviewed Gateway traffic
 
-An inline Kubernetes image canary can shift HTTPRoute traffic at each reviewed
-step. Set the following fields on its environment target.
+An inline Kubernetes image deployment can use a reviewed HTTPRoute for canary
+or blue-green delivery. Set the following fields on its environment target.
 
 ```json
 {
@@ -519,21 +519,31 @@ canary Service. Use disjoint selectors for the stable Service and the canary
 Deployment. Keep the Deployment selector and pod labels intact across releases.
 
 Each managed rule must address exactly the two local Services. Initialize its
-stable weight above zero and its canary weight to zero before each new canary.
+stable weight above zero and its canary weight to zero before each new deployment.
 Rollops rejects rules that can bypass the managed weights, such as a filter
 that mirrors requests. A Gateway controller must be installed and configured to
 serve the route.
 
 Planning records the HTTPRoute identity, observed generation, original weights,
-and workload topology. Apply rechecks them before changing the workload. Each
-step patches both weights and a retry receipt together, then starts its bake
-after confirmation. Verification and promotion check that the reviewed exposure
-is still in place. Rollback restores the exact reviewed weights before
-restoring the previous compatible workload. Move traffic back to a stable
-release through your Gateway handoff procedure before planning another canary.
+and workload topology. Apply rechecks them before changing the workload.
+
+- With `--strategy canary`, each step patches both weights and a retry
+  receipt together, then starts its bake after confirmation.
+- With `--strategy blue-green`, apply and verify keep traffic on stable.
+  Promotion runs the deployment gates and governance before a single
+  conditional patch shifts all managed traffic to the candidate. A retry
+  observes the previous intent and verifies again before completing promotion.
+  If a cutover reply is lost, retry promotion or roll back to the reviewed
+  baseline.
+
+Rollback restores the exact reviewed weights before restoring the previous
+compatible workload. Move traffic back to a stable release through your
+Gateway handoff procedure before planning the next deployment.
 
 `rollops migrate config` translates the built-in `spec.trafficRouting` when it
-uses the workload namespace and context with an inline Kubernetes image canary.
+uses an inline Kubernetes image and the workload namespace and context.
+Routed blue-green uses one promotion-time cutover and accepts no steps.
+Use `blue_green` in a GitOps `DesiredRelease`.
 
 ### Reviewed feature flags
 

@@ -40,12 +40,12 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 	add(s.FeatureFlags != nil, "spec.featureFlags",
 		"select a provider with --feature-flag-provider, keep a SHA-256 pin, and use canary strategy for step-based exposure")
 	add(s.TrafficRouting != nil, "spec.trafficRouting",
-		"use the built-in Gateway API with an inline Kubernetes image canary and a route in the workload namespace and context")
+		"use the built-in Gateway API with an inline Kubernetes image canary or blue-green deployment and a route in the workload namespace and context")
 	add(s.ImagePolicy != nil && s.ImagePolicy.Mode != "none", "spec.imagePolicy",
 		"review a v1 DesiredRelease image policy with a pinned OCI release and a reconcile watch; keep any activation schedule separate")
 	add(s.Database != nil, "spec.database", unrepresented)
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
-		"use a rolling, direct, or canary GitOps watch")
+		"use a rolling, direct, canary, or blue-green GitOps watch")
 
 	add(s.ContinueOnFailure, "spec.continueOnFailure", unrepresented)
 	return losses

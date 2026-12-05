@@ -58,6 +58,7 @@ func validGatewayWeights(weights []GatewayWeights) bool {
 // ReviewedGateway manages a reviewed Gateway route and observes its workload.
 type ReviewedGateway interface {
 	InspectExposure(context.Context, Change) (GatewayExposure, error)
+	ObserveReviewedExposure(context.Context, Change, GatewayExposure, []GatewayWeights, string) (GatewayExposure, error)
 	InspectWorkload(context.Context, Change, string) (GatewayWorkloadObservation, error)
 	SetReviewedExposure(context.Context, Change, GatewayExposure, []GatewayWeights, string) (GatewayExposure, error)
 }
@@ -73,29 +74,40 @@ func (r *gatewayRouter) InspectExposure(ctx context.Context, change Change) (Gat
 	return state, err
 }
 
+// ObserveReviewedExposure confirms either the original state or the exact
+// receipt and state of an attempted update without changing the route.
+func (r *gatewayRouter) ObserveReviewedExposure(ctx context.Context, change Change, expected GatewayExposure, weights []GatewayWeights, key string) (GatewayExposure, error) {
+	want, receipt, err := gatewayIntent(expected, weights, key)
+	if err != nil {
+		return GatewayExposure{}, err
+	}
+	hr, _, observed, err := r.readExposure(ctx, change)
+	if err != nil {
+		return GatewayExposure{}, err
+	}
+	if _, err := matchGatewayIntent(hr, observed, expected, want, receipt); err != nil {
+		return GatewayExposure{}, err
+	}
+	return observed, nil
+}
+
 // SetReviewedExposure commits weights and a retry receipt in one conditional
 // patch. The receipt is accepted only with the resulting spec generation.
 func (r *gatewayRouter) SetReviewedExposure(ctx context.Context, change Change, expected GatewayExposure, weights []GatewayWeights, key string) (GatewayExposure, error) {
-	if _, err := digest.Parse(key); err != nil || !expected.Valid() || len(weights) != len(expected.Weights) || !validGatewayWeights(weights) {
-		return GatewayExposure{}, ErrGatewayChanged
+	want, receipt, err := gatewayIntent(expected, weights, key)
+	if err != nil {
+		return GatewayExposure{}, err
 	}
-	want := GatewayExposure{Layout: expected.Layout, Generation: expected.Generation, Weights: weights}
-	if !slices.Equal(expected.Weights, weights) {
-		want.Generation++
-	}
-	receipt := digest.Of(marshalGatewayIntent(expected, want, key)).String()
 	hr, pairs, observed, err := r.readExposure(ctx, change)
 	if err != nil {
 		return GatewayExposure{}, err
 	}
-	if hr.Metadata.Annotations[gatewayReceipt] == receipt {
-		if observed.Matches(want) {
-			return observed, nil
-		}
-		return GatewayExposure{}, ErrGatewayChanged
+	done, err := matchGatewayIntent(hr, observed, expected, want, receipt)
+	if err != nil {
+		return GatewayExposure{}, err
 	}
-	if !observed.Matches(expected) {
-		return GatewayExposure{}, ErrGatewayChanged
+	if done {
+		return observed, nil
 	}
 	ops := []patchOp{{Op: "test", Path: "/metadata/resourceVersion", Value: hr.Metadata.ResourceVersion}}
 	for i, pair := range pairs {
@@ -123,6 +135,30 @@ func (r *gatewayRouter) SetReviewedExposure(ctx context.Context, change Change, 
 		return GatewayExposure{}, ErrGatewayChanged
 	}
 	return result, nil
+}
+
+func gatewayIntent(expected GatewayExposure, weights []GatewayWeights, key string) (GatewayExposure, string, error) {
+	if _, err := digest.Parse(key); err != nil || !expected.Valid() || len(weights) != len(expected.Weights) || !validGatewayWeights(weights) {
+		return GatewayExposure{}, "", ErrGatewayChanged
+	}
+	want := GatewayExposure{Layout: expected.Layout, Generation: expected.Generation, Weights: weights}
+	if !slices.Equal(expected.Weights, weights) {
+		want.Generation++
+	}
+	return want, digest.Of(marshalGatewayIntent(expected, want, key)).String(), nil
+}
+
+func matchGatewayIntent(hr httpRoute, observed, expected, want GatewayExposure, receipt string) (bool, error) {
+	if hr.Metadata.Annotations[gatewayReceipt] == receipt {
+		if observed.Matches(want) {
+			return true, nil
+		}
+		return false, ErrGatewayChanged
+	}
+	if !observed.Matches(expected) {
+		return false, ErrGatewayChanged
+	}
+	return false, nil
 }
 
 func marshalGatewayIntent(expected, desired GatewayExposure, key string) []byte {

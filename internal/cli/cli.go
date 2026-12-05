@@ -840,9 +840,9 @@ Catalog:
   project|environment|artifact|release  list or get catalog objects
 
 Delivery:
-  plan <environment-id> --release <id> --strategy rolling|direct|canary
+  plan <environment-id> --release <id> --strategy rolling|direct|canary|blue-green
   plan show <plan-id>                    inspect a stored plan
-  diff <environment-id> --release <id> --strategy rolling|direct|canary
+  diff <environment-id> --release <id> --strategy rolling|direct|canary|blue-green
   review <plan-id> --plan-hash <hash> --decision grant|deny
   deploy --plan-id <id> --plan-hash <hash>
   status|verify|promote|cancel|pause|resume <deployment-id>

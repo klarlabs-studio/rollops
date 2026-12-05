@@ -140,7 +140,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		if err != nil {
 			return plan.DeploymentPlan{}, fmt.Errorf("%w: %w", ErrUnsupportedPlan, err)
 		}
-		routeChanges, err := gatewayChanges(review)
+		routeChanges, err := gatewayChanges(review, cmd.Strategy)
 		if err != nil {
 			return plan.DeploymentPlan{}, err
 		}
@@ -291,7 +291,7 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 		return nil, err
 	}
 	checks = append(checks, flagChanges...)
-	reviewedGateway, routeChanges, err := readReviewedGateway(changes, env.Targets[0].GatewayTraffic, cfg.Spec.Target)
+	reviewedGateway, routeChanges, err := readReviewedGateway(changes, env.Targets[0].GatewayTraffic, cfg.Spec.Target, p.Strategy)
 	if err != nil {
 		return nil, err
 	}

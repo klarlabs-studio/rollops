@@ -62,6 +62,15 @@ func (e *Engine) CancelAdmitted(ctx context.Context, id identity.PlanID, actor r
 		default:
 			return r, ErrDeploymentState
 		}
+		if r.Phase == rollout.PhaseVerifying && r.Strategy == rollout.StrategyBlueGreen {
+			gateway, err := loadReviewedGateway(r)
+			if err != nil {
+				return r, err
+			}
+			if gateway != nil && (gateway.Pending != nil || gateway.LastKey == reviewedGatewayKey(r.ID, "promote")) {
+				return r, ErrDeploymentState
+			}
+		}
 		if err := e.checkRolloutGovernance(ctx, "cancel", r, actor); err != nil {
 			return r, err
 		}
@@ -90,7 +99,7 @@ func (e *Engine) controlProgressive(ctx context.Context, id identity.PlanID, act
 	action audit.Action, before, after rollout.Phase, run func(context.Context, rollout.Rollout, rollout.Identity) (rollout.Rollout, error)) (rollout.Rollout, error) {
 	ctx = withCommandReason(ctx, reason)
 	return e.ControlCurrentStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
-		supported := r.Strategy == rollout.StrategyCanary || action == "resume" && (r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect)
+		supported := r.Strategy == rollout.StrategyCanary || action == "resume" && (r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect || r.Strategy == rollout.StrategyBlueGreen)
 		if !supported || len(r.StepperSnap) == 0 {
 			return r, ErrDeploymentState
 		}
