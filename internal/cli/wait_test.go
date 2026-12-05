@@ -44,7 +44,7 @@ func TestCLI_ApplyWaitDrivesACanaryToPromotion(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(waitCanaryYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Run(context.Background(), []string{"apply", cfg, "--wait", "--wait-timeout", "1m"}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "apply", cfg, "--wait", "--wait-timeout", "1m"}); err != nil {
 		t.Fatalf("apply --wait: %v\n%s", err, buf)
 	}
 	out := buf.String()
@@ -70,7 +70,7 @@ func TestCLI_ApplyWaitFailsWhenTheRolloutRollsBack(t *testing.T) {
 	// Healthy for the first step's gate at apply time, then crashlooping by
 	// the time --wait advances it.
 	fake.failAfter = 1
-	err := app.Run(context.Background(), []string{"apply", cfg, "--wait", "--wait-timeout", "30s"})
+	err := app.Run(context.Background(), []string{"rollout", "apply", cfg, "--wait", "--wait-timeout", "30s"})
 	if err == nil || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("a rolled-back rollout must fail --wait, got %v\n%s", err, buf)
 	}
@@ -103,14 +103,14 @@ func TestCLI_ApplyWaitFinishesARolloutAlreadyInFlight(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(waitCanaryYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Run(context.Background(), []string{"apply", cfg}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "apply", cfg}); err != nil {
 		t.Fatalf("apply: %v\n%s", err, buf)
 	}
 	if !strings.Contains(buf.String(), "rollout ro-a: deploying") {
 		t.Fatalf("test premise: the first apply leaves the canary deploying:\n%s", buf)
 	}
 	moving = true
-	if err := app.Run(context.Background(), []string{"apply", cfg, "--wait", "--wait-timeout", "1m"}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "apply", cfg, "--wait", "--wait-timeout", "1m"}); err != nil {
 		t.Fatalf("apply --wait on a target with a rollout in flight: %v\n%s", err, buf)
 	}
 	out := buf.String()

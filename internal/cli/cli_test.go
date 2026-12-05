@@ -162,7 +162,7 @@ spec:
 
 func TestCLI_ApplyThenStatus(t *testing.T) {
 	app, buf, cfg := newApp(t)
-	if err := app.Run(context.Background(), []string{"apply", cfg}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "apply", cfg}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if !strings.Contains(buf.String(), "ro-cli") {
@@ -247,14 +247,14 @@ func (fleetOps) FleetStatus(_ context.Context, filter string) (engine.FleetRepor
 func TestCLI_Fleet(t *testing.T) {
 	var buf strings.Builder
 	app := &App{Ops: fleetOps{}, Out: &buf}
-	if err := app.Run(context.Background(), []string{"fleet", "web"}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "fleet", "web"}); err != nil {
 		t.Fatalf("fleet: %v", err)
 	}
 	out := buf.String()
 	if !strings.Contains(out, "web: 1/2 promoted") || !strings.Contains(out, "web@east") {
 		t.Fatalf("output = %q", out)
 	}
-	if err := app.Run(context.Background(), []string{"fleet"}); err == nil {
+	if err := app.Run(context.Background(), []string{"rollout", "fleet"}); err == nil {
 		t.Fatal("expected missing filter error")
 	}
 }
@@ -267,7 +267,7 @@ func TestCLI_RollbackLast(t *testing.T) {
 		return "ro-cli-" + string(rune('0'+n))
 	})
 
-	if err := app.Run(context.Background(), []string{"apply", cfg}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "apply", cfg}); err != nil {
 		t.Fatalf("apply first: %v", err)
 	}
 	first := fake.manifests[len(fake.manifests)-1]
@@ -277,7 +277,7 @@ func TestCLI_RollbackLast(t *testing.T) {
 	if err := os.WriteFile(cfg2, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Run(context.Background(), []string{"apply", cfg2}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "apply", cfg2}); err != nil {
 		t.Fatalf("apply second: %v", err)
 	}
 
@@ -574,7 +574,7 @@ func TestCLI_PlanRolloutSetAndRefuseApply(t *testing.T) {
 	if !strings.Contains(out, "RolloutSet → 2 targets") || !strings.Contains(out, "web@east") || !strings.Contains(out, "web@west") {
 		t.Fatalf("plan output = %q", out)
 	}
-	if err := app.Run(context.Background(), []string{"apply", path}); err == nil || !strings.Contains(err.Error(), "RolloutSet") {
+	if err := app.Run(context.Background(), []string{"rollout", "apply", path}); err == nil || !strings.Contains(err.Error(), "RolloutSet") {
 		t.Fatalf("apply want refuse, got %v", err)
 	}
 	buf.Reset()
@@ -628,11 +628,32 @@ func TestCLIApplyRefusesChangedPlan(t *testing.T) {
 		return rollout.Fingerprint{}
 	}}
 	app, _, path := newAppWithTarget(t, target, func() string { return "ro-stale" })
-	err := app.Run(context.Background(), []string{"apply", path})
+	err := app.Run(context.Background(), []string{"rollout", "apply", path})
 	if !errors.Is(err, engine.ErrPlanChanged) {
 		t.Fatalf("apply error = %v, want stale plan", err)
 	}
 	if target.applied != 0 {
 		t.Fatalf("applied %d times after plan went stale", target.applied)
+	}
+}
+
+func TestCLI_TopLevelDeliveryGuidesToV1(t *testing.T) {
+	for _, tt := range []struct {
+		command string
+		want    string
+	}{
+		{command: "apply", want: "rollops deploy"},
+		{command: "approve", want: "rollops review"},
+		{command: "reject", want: "rollops review"},
+		{command: "abort", want: "rollops cancel"},
+		{command: "fleet", want: "rollops history"},
+	} {
+		t.Run(tt.command, func(t *testing.T) {
+			app := &App{Ops: fleetOps{}}
+			err := app.Run(t.Context(), []string{tt.command})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("got %v, want guidance to %q", err, tt.want)
+			}
+		})
 	}
 }

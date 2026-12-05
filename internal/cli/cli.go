@@ -278,8 +278,18 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.version()
 	case "help", "-h", "--help":
 		return a.usage()
+	case "apply":
+		return errors.New("use rollops deploy --plan-id <id> --plan-hash <hash>; use rollops migrate config <file> to translate a RolloutConfig")
+	case "approve":
+		return errors.New("use rollops review <plan-id> --plan-hash <hash> --decision grant")
+	case "reject":
+		return errors.New("use rollops review <plan-id> --plan-hash <hash> --decision deny --reason <reason>")
+	case "abort":
+		return errors.New("use rollops cancel <deployment-id>")
+	case "fleet":
+		return errors.New("use rollops history <environment-id> for deployments or rollops rollout fleet <prefix> for a retained rollout group")
 	default:
-		return a.runLegacy(ctx, cmd, rest)
+		return fmt.Errorf("unknown command %q (see rollops help)", cmd)
 	}
 }
 
@@ -346,7 +356,7 @@ func (a *App) plan(ctx context.Context, args []string) error {
 func (a *App) apply(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "--plan-id" {
 		if len(args) != 2 {
-			return errors.New("usage: rollops apply --plan-id <id>")
+			return errors.New("usage: rollops rollout apply --plan-id <id>")
 		}
 		ops, ok := a.Ops.(storedPlanOperations)
 		if !ok {
@@ -881,8 +891,6 @@ Use rollops rollout <operation> for RolloutConfig commands, including
   rollout plan <config.yaml>, rollout apply <config.yaml> [--wait],
   rollout status <rollout-id>, and rollout verify <rollout-id>.
   rollout pause <rollout-id>, rollout resume <rollout-id>, rollout abort <rollout-id>.
-  Existing non-conflicting verbs such as apply, approve, reject, fleet,
-  and abort remain available.
   freeze [reason] and unfreeze set the global deployment freeze.
 
   doctor [config.yaml]                   check local and daemon readiness
