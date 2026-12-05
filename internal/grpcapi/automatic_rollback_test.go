@@ -25,14 +25,16 @@ import (
 )
 
 func TestReviewedAutomaticCanaryRollback(t *testing.T) {
+	const probeUnavailable = -1
 	for _, tc := range []struct {
-		name      string
-		optIn     bool
-		allowed   bool
-		unknown   bool
-		metric    string
-		worker    bool
-		wantPhase rollout.Phase
+		name       string
+		optIn      bool
+		allowed    bool
+		unknown    bool
+		metric     string
+		httpStatus int
+		worker     bool
+		wantPhase  rollout.Phase
 	}{
 		{name: "recover after definitive failure", optIn: true, allowed: true, wantPhase: rollout.PhaseRolledBack},
 		{name: "execution worker handles definitive failure", optIn: true, allowed: true, worker: true, wantPhase: rollout.PhaseRolledBack},
@@ -43,6 +45,9 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 		{name: "unavailable metrics pause the canary", metric: "unavailable", optIn: true, allowed: true, wantPhase: rollout.PhasePaused},
 		{name: "passing metrics allow verification", metric: "0.1", optIn: true, allowed: true, wantPhase: rollout.PhaseVerifying},
 		{name: "failing metrics with manual rollback", metric: "0.9", allowed: true, wantPhase: rollout.PhaseFailed},
+		{name: "failing HTTP probe restores the reviewed baseline", httpStatus: http.StatusServiceUnavailable, optIn: true, allowed: true, wantPhase: rollout.PhaseRolledBack},
+		{name: "passing HTTP probe allows verification", httpStatus: http.StatusNoContent, optIn: true, allowed: true, wantPhase: rollout.PhaseVerifying},
+		{name: "unavailable HTTP probe pauses the canary", httpStatus: probeUnavailable, optIn: true, allowed: true, wantPhase: rollout.PhasePaused},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -64,16 +69,37 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 				t.Cleanup(provider.Close)
 				t.Setenv("ROLLOPS_PROMETHEUS_URL", provider.URL)
 			}
+			if tc.httpStatus != 0 {
+				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if sample := observations.Add(1); sample == 1 || sample > 2 {
+						w.WriteHeader(http.StatusNoContent)
+						return
+					}
+					if tc.httpStatus == probeUnavailable {
+						<-r.Context().Done()
+						return
+					}
+					w.WriteHeader(tc.httpStatus)
+				}))
+				t.Cleanup(provider.Close)
+				t.Setenv(config.HTTPProbeEnv, `{"readiness":"`+provider.URL+`"}`)
+			}
+			checkConfigured := tc.metric != "" || tc.httpStatus != 0
 			target.trackAppliedFingerprint = true
 			actor := rollout.Identity{Kind: "human", Name: "admin"}
 			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
 			env, rel, _ := seedDeployment(t, db, principal)
 			env.Targets[0].CanarySteps = []deployment.CanaryStep{{Weight: 25, Pause: time.Minute}, {Weight: 100}}
-			if tc.metric != "" {
+			if checkConfigured {
 				env.Targets[0].CanarySteps[1].Pause = time.Minute
+			}
+			if tc.metric != "" {
 				env.Targets[0].Prometheus = &verification.PrometheusCheck{
 					Metrics: []verification.PrometheusMetric{{Name: "signal", Query: "canary_failure_fixture"}}, Condition: "signal < 0.5",
 				}
+			}
+			if tc.httpStatus != 0 {
+				env.Targets[0].HTTPProbe = &verification.HTTPProbe{Endpoint: "readiness", ExpectStatus: http.StatusNoContent, Timeout: 500 * time.Millisecond}
 			}
 			_, err := db.Environments().Update(ctx, env)
 			mustDeploy(t, err)
@@ -121,7 +147,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			}
 			target.afterApply = func() {
 				target.healthUnknown = tc.unknown && target.fingerprint != baselineChecksum
-				target.unhealthy = tc.metric == "" && !tc.unknown && target.fingerprint != baselineChecksum
+				target.unhealthy = !checkConfigured && !tc.unknown && target.fingerprint != baselineChecksum
 			}
 			id, err := identity.ParsePlanID(proposal.GetId())
 			mustDeploy(t, err)
@@ -133,22 +159,28 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 				api.Wait()
 			} else {
 				_, err = svc.ApplyStoredPlan(ctx, id, actor, auth)
-				if tc.metric != "" {
+				if checkConfigured {
 					mustDeploy(t, err)
 					now = now.Add(time.Minute)
 					mustDeploy(t, eng.RecoverStoredDeployments(ctx))
 					if observations.Load() != 1 {
-						t.Fatalf("metrics ran before the final bake finished: %d observations", observations.Load())
+						t.Fatalf("verification ran before the final bake finished: %d observations", observations.Load())
 					}
 					now = now.Add(time.Minute)
 					_ = eng.RecoverStoredDeployments(ctx) // an explicit failed sample records a durable failed phase
 					if observations.Load() != 2 {
-						t.Errorf("the final bake did not obtain a metrics verdict, observations = %d", observations.Load())
+						t.Errorf("the final bake did not obtain a verification verdict, observations = %d", observations.Load())
 					}
+					var expectedCause string
 					if tc.metric == "0.9" {
+						expectedCause = event.FailureCauseCanaryAnalysis
+					} else if tc.httpStatus == http.StatusServiceUnavailable {
+						expectedCause = event.FailureCauseCanaryHTTP
+					}
+					if expectedCause != "" {
 						failure, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))
 						mustDeploy(t, err)
-						if failure.Type != event.DeploymentFailed || failure.Metadata[event.FailureCauseKey] != event.FailureCauseCanaryAnalysis {
+						if failure.Type != event.DeploymentFailed || failure.Metadata[event.FailureCauseKey] != expectedCause {
 							t.Errorf("unexpected failure evidence: %+v", failure)
 						}
 					}
@@ -176,10 +208,14 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			if len(target.applied) != wantWrites {
 				t.Fatalf("writes = %d, want %d", len(target.applied), wantWrites)
 			}
-			if tc.metric == "unavailable" {
+			if tc.metric == "unavailable" || tc.httpStatus == probeUnavailable {
 				paused, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))
 				mustDeploy(t, err)
-				if paused.Type != event.DeploymentPaused || paused.Metadata["reason"] != "canary metrics are inconclusive" {
+				pauseReason := "canary metrics are inconclusive"
+				if tc.httpStatus == probeUnavailable {
+					pauseReason = "canary HTTP probe is inconclusive"
+				}
+				if paused.Type != event.DeploymentPaused || paused.Metadata["reason"] != pauseReason {
 					t.Fatalf("unexpected pause evidence: %+v", paused)
 				}
 				_, err = eng.ResumeAdmitted(ctx, id, actor, "provider restored")

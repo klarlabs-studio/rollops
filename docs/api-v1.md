@@ -271,6 +271,10 @@ can be set up to 10 seconds. An unexpected status fails the check. A
 connection failure or timeout yields an inconclusive result. Either result
 blocks promotion, and `rollops verify` records the verdict.
 
+At the end of the final canary bake, an unexpected status fails the rollout.
+A reviewed automatic rollback can then restore the previous release. An
+unavailable probe pauses the rollout, and resuming starts the final bake again.
+
 Planning records a digest of the resolved probe without contacting the
 endpoint. An endpoint change before apply invalidates the plan. Verify and
 promote use the admitted snapshot. Public evidence includes the status and

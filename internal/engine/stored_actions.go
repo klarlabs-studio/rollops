@@ -147,7 +147,7 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 }
 
 // AutoRollbackAdmitted restores a reviewed baseline only after a recorded
-// canary health or metrics failure. Authorization and evidence are checked under the lease.
+// canary health, HTTP, or metrics failure. Authorization and evidence are checked under the lease.
 func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, deployedChecksum string, actor rollout.Identity,
 	authorize func(rollout.Rollout) error, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
@@ -168,6 +168,8 @@ func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, d
 				reason = "automatic rollback after canary health failure"
 			case event.FailureCauseCanaryAnalysis:
 				reason = "automatic rollback after canary metrics failure"
+			case event.FailureCauseCanaryHTTP:
+				reason = "automatic rollback after canary HTTP probe failure"
 			default:
 				return r, nil
 			}
