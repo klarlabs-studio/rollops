@@ -141,7 +141,7 @@ func TestShippedExamples(t *testing.T) {
 		"canary-with-feature-flags.example.yaml": "spec.featureFlags",
 		"helm-rollout.example.yaml":              "spec.target.spec.helm",
 		"hetero/kubernetes.yaml":                 "spec.risk",
-		"hetero/ssh.yaml":                        "spec.target.kind",
+		"hetero/ssh.yaml":                        "artifact.file",
 		"kubernetes-rollout.example.yaml":        "spec.target.spec.context",
 		"manifest-from.example.yaml":             "spec.target.spec.manifestFrom",
 		"rollout-config.example.yaml":            "spec.environments",

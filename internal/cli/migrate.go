@@ -21,7 +21,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 )
 
-const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>]"
+const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>]"
 
 func (a *App) migrate(raw []string) error {
 	if len(raw) > 0 && (raw[len(raw)-1] == "--help" || raw[len(raw)-1] == "-h") {
@@ -42,7 +42,7 @@ func (a *App) migrationPreview(raw []string) error {
 	if err != nil {
 		return err
 	}
-	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision"); err != nil {
+	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact"); err != nil {
 		return err
 	}
 	if args.position[0] != "config" {
@@ -52,9 +52,14 @@ func (a *App) migrationPreview(raw []string) error {
 	if err != nil {
 		return err
 	}
+	file := args.flags["--file-artifact"]
+	if file != "" && (len(docs) != 1 || (docs[0].Config.Spec.Target.Kind != "ssh" && docs[0].Config.Spec.Target.Kind != "ftp")) {
+		return invalid("--file-artifact requires one SSH or FTP rollout")
+	}
 	opts := migrate.Options{
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
+		FileArtifactPath: file,
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`
@@ -137,8 +142,10 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 		for _, t := range env.Targets {
 			options := make(map[string]*pb.Value, len(t.Config))
 			for k, ref := range t.Config {
-				// The translator emits only vetted literals. The wire message
-				// is a create request, so it requires the literal itself.
+				if ref.IsSecret() {
+					options[k] = &pb.Value{Value: &pb.Value_Secret{Secret: ref.SecretName()}}
+					continue
+				}
 				literal, err := ref.Resolve(nil)
 				if err != nil {
 					return migrationItem{}, errors.New("migration binding requires a literal value")
@@ -158,6 +165,8 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 	if art, rel := bundle.Artifact, bundle.Release; art != nil && rel != nil {
 		kind := pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE
 		switch art.Kind {
+		case artifact.KindFile:
+			kind = pb.ArtifactKind_ARTIFACT_KIND_FILE
 		case artifact.KindManifestBundle:
 			kind = pb.ArtifactKind_ARTIFACT_KIND_MANIFEST_BUNDLE
 		case artifact.KindHelmChart:

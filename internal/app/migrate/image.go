@@ -30,7 +30,7 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	var binding environment.TargetBinding
 	var image artifact.Artifact
 	if t.Kind != "kubernetes" {
-		return binding, image, []Loss{{Field: "spec.target.kind", Reason: "the typed compatibility planner supports single-image Kubernetes deployments; target options stay in v1"}}
+		return binding, image, []Loss{{Field: "spec.target.kind", Reason: "automatic config translation is unavailable for this target driver"}}
 	}
 
 	var losses []Loss

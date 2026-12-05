@@ -266,10 +266,10 @@ The command runs without a database, daemon, cluster, or image registry
 connection. Continue to use the rollout file with `rollops rollout`
 and GitOps.
 
-A deployable item requires a rolling Kubernetes rollout or health-gated
-Kubernetes canary bake, an explicit target environment that preserves its RBAC
-scope (use `prod` for production), and a namespace and matching workload.
-The inline path supports a single-container Deployment. Its container image,
+A deployable item requires an explicit target environment that preserves its
+RBAC scope (use `prod` for production). Rolling Kubernetes deployments and
+health-gated Kubernetes canary bakes also require a namespace and matching
+workload. The inline path supports a single-container Deployment. Its container image,
 or the effective `spec.target.spec.image` override, must name a repository and
 carry a full SHA-256 digest.
 
@@ -287,6 +287,18 @@ registers the archive digest, byte size, and `file:` locator. Package any
 required values into the chart and remove external values references before
 previewing the migration. Stage the same archive and review the rendered
 workload in the resulting deployment plan.
+
+For a rolling SSH or FTP deployment, add `--file-artifact path/to/payload`
+when previewing a single rollout. Supply the reviewed bytes you intend to
+deploy at a path relative to the rollout file's directory. The preview
+produces a file artifact registration with its digest, byte size, and
+`file:` locator. Copy the exact bytes under
+`$ROLLOPS_ARTIFACT_ROOT/<project-id>/` at that relative path. The destination
+paths and authentication references come from the rollout. SSH requires a
+pinned host public key and a `secret:<name>` reference for `privateKeyPath`.
+FTP requires a `secret:<name>` reference for `password`. Use a quoted string
+for an explicit port. Without a reviewed release file, the preview reports a
+loss and omits the artifact, release, and plan templates.
 
 Supply the HTTPS repository without credentials and the full Git commit
 that produced the artifact.
