@@ -94,6 +94,10 @@ withdraw them from the console.
 `rollops migrate config` carries a future `spec.schedule` into the v1 plan
 request. A past timestamp needs a new reviewed start time.
 
+A schedule queued before cutover stops at the ownership check once the
+target has an admitted v1 deployment. The original queue entry is retained.
+Use a newly reviewed v1 plan to schedule the release for that target.
+
 ## Retries and errors
 
 Pass `Idempotency-Key` in HTTP or `idempotency_key` in the gRPC request. The

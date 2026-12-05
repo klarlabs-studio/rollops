@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
@@ -144,6 +145,49 @@ func TestFireDueSchedules_PolicyFloorBlocks(t *testing.T) {
 	}
 	if len(fired) != 0 || len(fake.applied) != 0 {
 		t.Errorf("floor-gated scheduled apply must not deploy: fired=%d applied=%d", len(fired), len(fake.applied))
+	}
+}
+
+func TestFireDueSchedulesRespectV1TargetOwnership(t *testing.T) {
+	fake := &fakeTarget{}
+	e, db := newEngine(t, fake)
+	ctx := t.Context()
+	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+	const adopted, other = "demo/prod/api", "demo/prod/worker"
+	actor := rollout.Identity{Kind: "human", Name: "operator"}
+	for _, ref := range []string{adopted, other} {
+		if err := e.Schedule(ctx, rollout.ScheduledRollout{
+			ID: ref, TargetRef: ref, DueAt: now.Add(-time.Hour), Initiator: actor,
+			Desired: rollout.Manifest{Kind: "fake", Checksum: ref},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := identity.NewPlanID(identity.NewSequenceGenerator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveRollout(ctx, rollout.Rollout{ID: string(id), TargetRef: adopted,
+		Phase: rollout.PhasePromoted, Strategy: rollout.StrategyRolling, Initiator: actor,
+		CreatedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		fired, err := e.FireDueSchedules(ctx, now)
+		if !errors.Is(err, ErrCatalogManagedTarget) {
+			t.Fatalf("fire %d returned %v, want catalog ownership refusal", i, err)
+		}
+		if i == 0 && (len(fired) != 1 || fired[0].TargetRef != other) || i == 1 && len(fired) != 0 {
+			t.Fatalf("fire %d admitted %+v", i, fired)
+		}
+		if len(fake.applied) != 1 || fake.applied[0].Checksum != other {
+			t.Fatalf("fire %d wrote %+v, want only the independent target", i, fake.applied)
+		}
+	}
+	pending, err := db.DueSchedules(ctx, now)
+	if err != nil || len(pending) != 1 || pending[0].TargetRef != adopted {
+		t.Fatalf("stored schedules = %+v, error %v", pending, err)
 	}
 }
 
