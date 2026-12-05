@@ -43,8 +43,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	add(len(s.DependsOn) > 0, "spec.dependsOn",
 		"ordering between rollouts is a pipeline concern, which is phase two")
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
-		"verification depth is decided by the checks an environment declares, not by "+
-			"a word on the config")
+		"v1 GitOps drift repair uses rolling plans without a scheduled start, and always checks target drift when supported")
 
 	add(s.ContinueOnFailure, "spec.continueOnFailure", unrepresented)
 	return losses

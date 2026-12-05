@@ -472,8 +472,8 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 	}
 	var raw []struct {
 		Name, URL, Branch, Path string
-		CatalogEnvironmentID    string                `json:"catalogEnvironmentId"`
-		CatalogMode             reconcile.CatalogMode `json:"catalogMode"`
+		CatalogEnvironmentID    string             `json:"catalogEnvironmentId"`
+		CatalogMode             config.CatalogMode `json:"catalogMode"`
 		// Auth for a private repo. TokenFile/DeployKeyPath point at files (mount
 		// a Secret); Token is the inline value (env-substituted by the operator).
 		Token         string `json:"token"`

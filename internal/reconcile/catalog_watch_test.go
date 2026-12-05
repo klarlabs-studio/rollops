@@ -130,7 +130,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 		t.Fatalf("observation mutated deployment: %d applies, %d history rows", len(fake.applied), len(rows))
 	}
 
-	spec.CatalogMode = CatalogReconcile
+	spec.CatalogMode = config.CatalogReconcile
 	w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 	mustWatch(t, err)
 	if o := tick(); o.Err == nil || len(fake.applied) != 0 {

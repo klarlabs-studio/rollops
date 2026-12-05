@@ -49,10 +49,10 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 		out.Err = err
 		out.Outcome.Drift = observation.Drifted
 	}
-	if err == nil && observation.Transition != "" && w.logf != nil && r.spec.CatalogMode != CatalogDetect {
+	if err == nil && observation.Transition != "" && w.logf != nil && r.spec.CatalogMode != config.CatalogDetect {
 		w.logf("reconcile %s: %s for %s in %s", r.spec.Name, observation.Transition, rel, r.spec.CatalogEnvironment)
 	}
-	if err == nil && observation.Incident != "" && r.spec.CatalogMode == CatalogReconcile {
+	if err == nil && observation.Incident != "" && r.spec.CatalogMode == config.CatalogReconcile {
 		out.Outcome.Rollout, err = w.catalog.deploy.ReconcileDesiredRelease(ctx, r.spec.CatalogEnvironment, rel, actor, observation,
 			func(t config.Target) error {
 				scope := security.Scope{Env: t.Env, TargetRef: t.Ref}
@@ -86,11 +86,7 @@ func loadDesiredRelease(dir, path string) (identity.ReleaseID, error) {
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxSize {
 		return "", errors.New("watch: expected a small regular desired release file")
 	}
-	var desired struct {
-		APIVersion string `json:"apiVersion"`
-		Kind       string `json:"kind"`
-		ReleaseID  string `json:"releaseId"`
-	}
+	var desired config.DesiredRelease
 	dec := json.NewDecoder(io.LimitReader(file, maxSize+1))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&desired); err != nil {
@@ -99,7 +95,7 @@ func loadDesiredRelease(dir, path string) (identity.ReleaseID, error) {
 	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
 		return "", errors.New("watch: expected a single DesiredRelease object")
 	}
-	if desired.APIVersion != config.SchemaVersion || desired.Kind != "DesiredRelease" {
+	if desired.APIVersion != config.SchemaVersion || desired.Kind != config.KindDesiredRelease {
 		return "", errors.New("watch: expected a v1 DesiredRelease")
 	}
 	releaseID, err := identity.ParseReleaseID(desired.ReleaseID)

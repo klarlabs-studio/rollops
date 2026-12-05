@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/app/migrate"
 	"go.klarlabs.de/rollops/internal/config"
@@ -70,6 +71,43 @@ func TestTranslatePinnedImage(t *testing.T) {
 		if critical, _ := b.Environments[0].Targets[0].Config["criticality"].Resolve(nil); critical != "high" {
 			t.Fatalf("lost criticality: %q", critical)
 		}
+	}
+}
+
+func TestTranslateGitOpsDriftRepair(t *testing.T) {
+	t.Parallel()
+	for _, check := range []struct {
+		name         string
+		verification string
+		strategy     string
+		schedule     string
+		wantMode     config.CatalogMode
+		wantLoss     bool
+	}{
+		{name: "rolling repair", verification: "full", strategy: "rolling", wantMode: config.CatalogReconcile},
+		{name: "canary repair", verification: "full", strategy: "canary", wantLoss: true},
+		{name: "scheduled repair", verification: "full", strategy: "rolling", schedule: time.Now().Add(time.Hour).Format(time.RFC3339), wantLoss: true},
+		{name: "shallow", verification: "shallow", strategy: "rolling", wantLoss: true},
+		{name: "detect", verification: "detect", strategy: "rolling"},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			cfg := minimal()
+			cfg.Spec.Verification = check.verification
+			cfg.Spec.Strategy.Type = check.strategy
+			cfg.Spec.Schedule = check.schedule
+			result, err := migrate.TranslateRolloutConfig(cfg, options())
+			requireOK(t, err)
+			if result.GitOpsMode != check.wantMode {
+				t.Errorf("GitOps mode = %q, want %q", result.GitOpsMode, check.wantMode)
+			}
+			if check.wantLoss {
+				if len(result.Losses) != 1 || result.Losses[0].Field != "spec.verification" || result.Release != nil {
+					t.Fatalf("drift behavior needs a review, got losses %v and release %v", result.Losses, result.Release)
+				}
+			} else if len(result.Losses) != 0 || result.Release == nil {
+				t.Fatalf("unexpected migration loss, got %v and release %v", result.Losses, result.Release)
+			}
+		})
 	}
 }
 
