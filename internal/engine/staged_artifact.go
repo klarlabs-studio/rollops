@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 
 	"go.klarlabs.de/rollops/internal/config"
@@ -9,6 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/security"
 	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // StagedArtifact is the payload fetched for a release, with its immutable identity.
@@ -29,6 +31,10 @@ func (e *Engine) releaseManifest(cfg *config.Config, root string, staged *Staged
 	}
 	if policy := e.artifact; policy != nil && (policy.Mode == security.VerifyEnforce || policy.Mode == "" && policy.Verifier != nil) {
 		return pt.Manifest{}, fmt.Errorf("%w: enforcing artifact provenance requires a verifier for staged artifacts", ErrUnsupported)
+	}
+	// Leave room for the rest of the request under the Target v1 gRPC receive limit.
+	if m.Kind == "plugin" && len(staged.Content) > 3<<20 {
+		return pt.Manifest{}, fmt.Errorf("%w: plugin release file exceeds 3 MiB", ErrUnsupported)
 	}
 	content := bytes.Clone(staged.Content)
 	if !staged.Digest.Matches(content) {
@@ -59,6 +65,25 @@ func validateArtifactRollback(current, prior pt.Manifest) error {
 	d, err := digest.Parse(prior.Checksum)
 	if err != nil || !d.Matches(prior.Rendered) {
 		return fmt.Errorf("%w: stored artifact snapshot does not match its artifact digest", ErrDeploymentState)
+	}
+	return nil
+}
+
+// preflightPluginArtifact asks an installed plugin to admit the reviewed bytes.
+// Provider diagnostics can contain content and stay out of public plan errors.
+func preflightPluginArtifact(ctx context.Context, tgt *targetv1.Bound, m pt.Manifest, rejection error) error {
+	if m.Kind != "plugin" || !m.FileArtifact {
+		return nil
+	}
+	if !tgt.Can(targetv1.CapabilityFileArtifact) {
+		return ErrUnsupported
+	}
+	planned, err := tgt.Plan(ctx, targetv1.PlanRequest{Desired: desiredOf(m), Mode: targetv1.PlanPreflight})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || len(planned.Blockers) != 0 {
+		return fmt.Errorf("%w: plugin could not admit the release file", rejection)
 	}
 	return nil
 }

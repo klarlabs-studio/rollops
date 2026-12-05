@@ -9,9 +9,11 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/pluginhost"
 )
 
 func (s DeploymentService) releaseConfig(ctx context.Context, env environment.Environment, rel release.Release, strategy deployment.Strategy) (*config.Config, artifact.Artifact, error) {
@@ -80,6 +82,8 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		}
 	case "ssh", "ftp":
 		err = fileConfig(cfg, binding, a)
+	case "plugin":
+		err = pluginConfig(cfg, binding, a)
 	default:
 		err = ErrUnsupportedPlan
 	}
@@ -141,5 +145,31 @@ func fileConfig(cfg *config.Config, binding environment.TargetBinding, a artifac
 		return fmt.Errorf("%w: deployPath and stampPath must differ", ErrUnsupportedPlan)
 	}
 	cfg.Spec.Target.Spec = spec
+	return nil
+}
+
+func pluginConfig(cfg *config.Config, binding environment.TargetBinding, a artifact.Artifact) error {
+	if a.Kind != artifact.KindFile {
+		return ErrUnsupportedPlan
+	}
+	for key := range binding.Config {
+		switch key {
+		case "ref", "criticality", "binary", "sha256":
+		default:
+			return ErrUnsupportedPlan
+		}
+	}
+	binary, err := binding.Config["binary"].Resolve(nil)
+	if err != nil || !pluginhost.ValidInstalledName(binary) {
+		return fmt.Errorf("%w: plugin binary must be an installed plugin name", ErrUnsupportedPlan)
+	}
+	pin, err := binding.Config["sha256"].Resolve(nil)
+	if err != nil {
+		return fmt.Errorf("%w: plugin requires a SHA-256 pin", ErrUnsupportedPlan)
+	}
+	if _, err := digest.Parse("sha256:" + pin); err != nil {
+		return fmt.Errorf("%w: plugin requires a SHA-256 pin", ErrUnsupportedPlan)
+	}
+	cfg.Spec.Target.Spec = map[string]any{"installedBinary": binary, "sha256": pin}
 	return nil
 }
