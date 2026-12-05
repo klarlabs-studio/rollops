@@ -60,6 +60,9 @@ const FailureCauseCanaryCommand = "canary-command"
 // FailureCauseRollingVerification means a reviewed rolling deployment failed a definitive check.
 const FailureCauseRollingVerification = "rolling-verification"
 
+// FailureCauseBlueGreenVerification means an isolated candidate failed a definitive check.
+const FailureCauseBlueGreenVerification = "blue-green-verification"
+
 // The vocabulary of §16.3. The pipeline phase is deliberately absent until
 // there is a pipeline; an event type is public surface the moment it is
 // persisted, and one written early is one that must be tolerated forever.
