@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/domain/identity"
@@ -18,8 +19,8 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 		}
 		return ops.getPlan(ctx, a.position[1])
 	}
-	usage := command + " <environment-id> --release <release-id> --strategy rolling|canary [--automatic-rollback true|false]"
-	if err := a.check(1, usage, "--release", "--strategy", "--automatic-rollback", "--idempotency-key"); err != nil {
+	usage := command + " <environment-id> --release <release-id> --strategy rolling|canary [--automatic-rollback true|false] [--scheduled-for <RFC3339>]"
+	if err := a.check(1, usage, "--release", "--strategy", "--automatic-rollback", "--scheduled-for", "--idempotency-key"); err != nil {
 		return nil, err
 	}
 	if _, err := identity.ParseEnvironmentID(a.position[0]); err != nil {
@@ -33,9 +34,17 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 	if automatic != "" && automatic != "true" && automatic != "false" {
 		return nil, invalid("--automatic-rollback must be true or false")
 	}
+	var scheduled *timestamppb.Timestamp
+	if raw := a.flags["--scheduled-for"]; raw != "" {
+		at, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return nil, invalid("--scheduled-for must be an RFC3339 timestamp")
+		}
+		scheduled = timestamppb.New(at)
+	}
 	return invoke(ctx, ops, &pb.CreatePlanRequest{
 		EnvironmentId: a.position[0], ReleaseId: a.flags["--release"], Strategy: strategy, IdempotencyKey: a.key(),
-		AutomaticRollback: automatic == "true",
+		AutomaticRollback: automatic == "true", ScheduledFor: scheduled,
 	}, pb.RollOpsServer.CreatePlan, pb.RollOpsClient.CreatePlan)
 }
 
@@ -86,6 +95,9 @@ func (ops *TypedOperations) deploy(ctx context.Context, a commandArgs) (proto.Me
 		pb.RollOpsServer.ApplyPlan, pb.RollOpsClient.ApplyPlan)
 	if err != nil {
 		return nil, err
+	}
+	if d.GetStatus() == pb.DeploymentStatus_DEPLOYMENT_STATUS_QUEUED && d.GetTrigger().GetType() == pb.TriggerType_TRIGGER_TYPE_SCHEDULE {
+		return d, nil
 	}
 	return ops.waitForApply(ctx, d)
 }

@@ -49,6 +49,7 @@ type Bundle struct {
 	Artifact     *artifact.Artifact
 	Release      *release.Release
 	Strategy     deployment.Strategy
+	ScheduledFor time.Time
 	Losses       []Loss
 }
 
@@ -126,6 +127,15 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		remaining.Rollback.HealthCheck = nil
 	}
 	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil)...)
+
+	if raw := strings.TrimSpace(cfg.Spec.Schedule); raw != "" {
+		at, err := time.Parse(time.RFC3339, raw)
+		if err != nil || !at.After(time.Now()) {
+			add("spec.schedule", "choose a future RFC3339 start time before requesting a reviewed schedule")
+		} else {
+			out.ScheduledFor = at.UTC()
+		}
+	}
 
 	source := provenance.SourceRevision{
 		Provider: provenance.ProviderGit, Repository: opts.SourceRepository, Revision: opts.SourceRevision,

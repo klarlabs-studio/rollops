@@ -380,6 +380,9 @@ func scheduleLoop(ctx context.Context, eng *engine.Engine, deployments deploy.De
 				fmt.Fprintln(os.Stderr, "rollopsd: recovering interrupted rollbacks failed")
 			}
 			catalog.RecoverAutomaticRollbacks(ctx)
+			if err := catalog.FireDueSchedules(ctx, now.UTC()); err != nil {
+				fmt.Fprintln(os.Stderr, "rollopsd: processing reviewed deployment schedules failed")
+			}
 			// Surface fire failures: a schedule that silently fails to fire is an
 			// invisible missed deployment.
 			if fired, err := eng.FireDueSchedules(ctx, now.UTC()); err != nil {

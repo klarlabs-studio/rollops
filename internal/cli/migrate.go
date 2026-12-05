@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"gopkg.in/yaml.v3"
 
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
@@ -199,7 +200,11 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 			req.Artifacts = append(req.Artifacts, &pb.ReleaseArtifact{Role: a.Role})
 		}
 		item.Release = &catalogRequest{req}
-		item.Plan = &catalogRequest{&pb.CreatePlanRequest{Strategy: catalogStrategy(string(bundle.Strategy))}}
+		proposal := &pb.CreatePlanRequest{Strategy: catalogStrategy(string(bundle.Strategy))}
+		if !bundle.ScheduledFor.IsZero() {
+			proposal.ScheduledFor = timestamppb.New(bundle.ScheduledFor)
+		}
+		item.Plan = &catalogRequest{proposal}
 	}
 	return item, nil
 }

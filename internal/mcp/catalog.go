@@ -3,10 +3,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	mcpserver "go.klarlabs.de/mcp"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
@@ -34,11 +36,12 @@ type createReleaseArgs struct {
 }
 
 type planArgs struct {
-	EnvironmentID     string `json:"environment_id" jsonschema:"required"`
-	ReleaseID         string `json:"release_id" jsonschema:"required"`
-	Strategy          string `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN"`
-	IdempotencyKey    string `json:"idempotency_key,omitempty"`
-	AutomaticRollback bool   `json:"automatic_rollback,omitempty"`
+	EnvironmentID     string     `json:"environment_id" jsonschema:"required"`
+	ReleaseID         string     `json:"release_id" jsonschema:"required"`
+	Strategy          string     `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN"`
+	IdempotencyKey    string     `json:"idempotency_key,omitempty"`
+	AutomaticRollback bool       `json:"automatic_rollback,omitempty"`
+	ScheduledFor      *time.Time `json:"scheduled_for,omitempty" jsonschema:"RFC3339 future start time"`
 }
 
 type explainArgs struct {
@@ -100,8 +103,12 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		})
 	registerTypedTool(srv, "plan_deployment", "Store a deployment proposal and its policy decision without changing the target", service.CreatePlan,
 		func(a planArgs) *pb.CreatePlanRequest {
-			return &pb.CreatePlanRequest{EnvironmentId: a.EnvironmentID, ReleaseId: a.ReleaseID,
+			req := &pb.CreatePlanRequest{EnvironmentId: a.EnvironmentID, ReleaseId: a.ReleaseID,
 				Strategy: pb.Strategy(pb.Strategy_value[a.Strategy]), IdempotencyKey: a.IdempotencyKey, AutomaticRollback: a.AutomaticRollback}
+			if a.ScheduledFor != nil {
+				req.ScheduledFor = timestamppb.New(*a.ScheduledFor)
+			}
+			return req
 		})
 	registerTypedTool(srv, "explain_plan", "Read the stored plan, its hash, risk, and policy requirements", service.GetPlan,
 		func(a explainArgs) *pb.GetPlanRequest { return &pb.GetPlanRequest{Id: a.PlanID} })

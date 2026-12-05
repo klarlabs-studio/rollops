@@ -821,15 +821,15 @@ func (r planRepo) Create(ctx context.Context, p plan.DeploymentPlan) error {
 		result, err := q.ExecContext(ctx,
 			`INSERT INTO plans
 			   (id, project_id, environment_id, release_id, base_revision, strategy,
-			    operations, policy, rollback_plan, created_by, created_at, expires_at, hash)
-			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			    operations, policy, rollback_plan, created_by, created_at, expires_at, hash, scheduled_for)
+			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			 WHERE EXISTS (SELECT 1 FROM environments WHERE id = ? AND project_id = ?)
 			   AND EXISTS (SELECT 1 FROM releases WHERE id = ? AND project_id = ?)
 			   AND (? = '' OR EXISTS (SELECT 1 FROM releases WHERE id = ? AND project_id = ?))
 			 ON CONFLICT (id) DO NOTHING`,
 			p.ID, p.ProjectID, p.EnvironmentID, p.ReleaseID, p.BaseRevision, string(p.Strategy),
 			operations, decision, rollback, createdBy,
-			encodeTime(p.CreatedAt), encodeTime(p.ExpiresAt), p.Hash.String(),
+			encodeTime(p.CreatedAt), encodeTime(p.ExpiresAt), p.Hash.String(), scheduledPlanTime(p.ScheduledFor),
 			p.EnvironmentID, p.ProjectID, p.ReleaseID, p.ProjectID,
 			p.Rollback.ToRelease, p.Rollback.ToRelease, p.ProjectID,
 		)
@@ -859,7 +859,7 @@ func (r planRepo) Get(ctx context.Context, id identity.PlanID) (plan.DeploymentP
 }
 
 const planColumns = `SELECT id, project_id, environment_id, release_id, base_revision, strategy,
-	operations, policy, rollback_plan, created_by, created_at, expires_at, hash FROM plans`
+	operations, policy, rollback_plan, created_by, created_at, expires_at, hash, scheduled_for FROM plans`
 
 func scanPlan(sc scanner) (plan.DeploymentPlan, error) {
 	var (
@@ -867,11 +867,11 @@ func scanPlan(sc scanner) (plan.DeploymentPlan, error) {
 		strategy                        string
 		operations, decision, rollback  string
 		createdBy, createdAt, expiresAt string
-		hash                            string
+		hash, scheduledFor              string
 	)
 	if err := sc.Scan(&p.ID, &p.ProjectID, &p.EnvironmentID, &p.ReleaseID, &p.BaseRevision,
 		&strategy, &operations, &decision, &rollback, &createdBy, &createdAt, &expiresAt,
-		&hash); err != nil {
+		&hash, &scheduledFor); err != nil {
 		return plan.DeploymentPlan{}, err
 	}
 	p.Strategy = deployment.Strategy(strategy)
@@ -894,6 +894,11 @@ func scanPlan(sc scanner) (plan.DeploymentPlan, error) {
 	}
 	if p.ExpiresAt, err = decodeTime(expiresAt); err != nil {
 		return plan.DeploymentPlan{}, err
+	}
+	if scheduledFor != "" {
+		if p.ScheduledFor, err = decodeTime(scheduledFor); err != nil {
+			return plan.DeploymentPlan{}, err
+		}
 	}
 	if p.Hash, err = digest.Parse(hash); err != nil {
 		return plan.DeploymentPlan{}, fmt.Errorf("plan %s has an invalid stored hash: %w", p.ID, plan.ErrPlanTampered)

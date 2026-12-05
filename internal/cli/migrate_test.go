@@ -45,6 +45,8 @@ func TestMigrationPreview(t *testing.T) {
     count: 2
     interval: 5s
 `
+	at := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	cfg += "  schedule: " + at.Format(time.RFC3339) + "\n"
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +106,9 @@ func TestMigrationPreview(t *testing.T) {
 		release.GetVersion() != "1.0" || release.GetSource().GetRevision() != strings.Repeat("b", 40) ||
 		len(release.GetArtifacts()) != 1 || release.GetArtifacts()[0].GetRole() != "app" {
 		t.Fatalf("unexpected templates: %s", raw)
+	}
+	if !plan.GetScheduledFor().AsTime().Equal(at) {
+		t.Fatalf("schedule did not arrive in the v1 create-plan request: %v", plan.GetScheduledFor())
 	}
 	steps := env.GetTargets()[0].GetCanarySteps()
 	if plan.GetStrategy() != pb.Strategy_STRATEGY_CANARY || len(steps) != 2 ||

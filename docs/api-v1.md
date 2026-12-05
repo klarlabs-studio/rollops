@@ -56,6 +56,29 @@ from the bearer token. Requests do not include an actor.
    Use `:pause` to hold a canary at its current step and `:resume` to restart
    that step's bake. Both actions record the caller and accept a reason.
 
+## Schedule a reviewed deployment
+
+Add `scheduledFor` (an RFC 3339 timestamp) to the create-plan request, or
+pass `--scheduled-for` to `rollops plan`. The start time is visible in the
+plan and covered by its hash. The plan expires 30 minutes after that start
+time. Submit the exact plan ID and hash with the usual `:apply` request. It
+returns one queued deployment without contacting the target. `rollops status`
+and `rollops timeline` show its state and queue record.
+
+The daemon tries to admit due deployments on its scheduling tick. Admission
+uses the original caller's current `rollouts.apply` and `rollouts.schedule`
+permissions for the target. Configure a binding for the caller or their
+identity kind. Transient authentication groups are absent during scheduled
+execution. The normal approval, emergency freeze, environment revision,
+artifact integrity, and target fingerprint checks still apply. A stale plan
+or one that expires before admission ends with a recorded failure. The
+worker never creates a replacement plan. Running the same `rollops deploy`
+command at or after the scheduled time can also admit the queued plan locally.
+Use `rollops cancel` with a reason to withdraw a deployment before admission.
+
+`rollops migrate config` carries a future `spec.schedule` into the v1 plan
+request. A past timestamp needs a new reviewed start time.
+
 ## Retries and errors
 
 Pass `Idempotency-Key` in HTTP or `idempotency_key` in the gRPC request. The

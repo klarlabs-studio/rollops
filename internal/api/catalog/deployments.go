@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store"
 )
 
 func (s *Service) targetAuthorization(ctx context.Context, perm security.Permission) func(config.Target) error {
@@ -75,6 +77,17 @@ func (s *Service) CreatePlan(ctx context.Context, req *pb.CreatePlanRequest) (*p
 		return nil, err
 	}
 	fingerprintParts := []string{string(e), string(r), string(strategy)}
+	var scheduledFor time.Time
+	if at := req.GetScheduledFor(); at != nil {
+		if at.CheckValid() != nil {
+			return nil, errInvalid
+		}
+		scheduledFor = at.AsTime()
+		if scheduledFor.IsZero() {
+			return nil, errInvalid
+		}
+		fingerprintParts = append(fingerprintParts, "scheduled-for", scheduledFor.Format(time.RFC3339Nano))
+	}
 	if req.GetAutomaticRollback() {
 		if err := s.permit(ctx, security.PermRollback, environmentScope(env)); err != nil {
 			return nil, err
@@ -84,7 +97,7 @@ func (s *Service) CreatePlan(ctx context.Context, req *pb.CreatePlanRequest) (*p
 	return replay(ctx, s, "CreatePlan", req.GetIdempotencyKey(), fingerprint(fingerprintParts...), false,
 		func(ctx context.Context) (keyedResult[*pb.Plan], error) {
 			p, err := s.deploy.PlanDeploymentAuthorized(ctx, deploy.PlanCommand{
-				EnvironmentID: e, ReleaseID: r, Strategy: strategy, AutomaticRollback: req.GetAutomaticRollback(), Actor: principal(caller(ctx)), Lifetime: 30 * time.Minute,
+				EnvironmentID: e, ReleaseID: r, Strategy: strategy, AutomaticRollback: req.GetAutomaticRollback(), Actor: principal(caller(ctx)), Lifetime: 30 * time.Minute, ScheduledFor: scheduledFor,
 			}, func(t config.Target) error {
 				if err := s.targetAuthorization(ctx, security.PermPlan)(t); err != nil {
 					return err
@@ -138,6 +151,9 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 	if hash != p.Hash {
 		return nil, plan.ErrPlanStale
 	}
+	if !p.ScheduledFor.IsZero() {
+		return s.applyScheduledPlan(ctx, p, req)
+	}
 	return replay(ctx, s, "ApplyPlan", req.GetIdempotencyKey(), fingerprint(string(id), hash.String(), req.GetDetail()), false,
 		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
 			r, err := s.startApply(ctx, id)
@@ -158,6 +174,10 @@ type admission struct {
 }
 
 func (s *Service) startApply(ctx context.Context, id identity.PlanID) (rollout.Rollout, error) {
+	return s.startApplyAuthorized(ctx, id, s.targetAuthorization(ctx, security.PermApply))
+}
+
+func (s *Service) startApplyAuthorized(ctx context.Context, id identity.PlanID, authorize func(config.Target) error) (rollout.Rollout, error) {
 	// During admission the remote deadline still applies. From the moment the
 	// rollout is durable the daemon owns execution, including on disconnect.
 	s.workerMu.Lock()
@@ -173,7 +193,7 @@ func (s *Service) startApply(ctx context.Context, id identity.PlanID) (rollout.R
 	s.workers.Go(func() {
 		defer cancel()
 		defer stopLifetime()
-		r, err := s.deploy.ApplyStoredPlanWithAdmission(admitCtx, id, actor, s.targetAuthorization(admitCtx, security.PermApply),
+		r, err := s.deploy.ApplyStoredPlanWithAdmission(admitCtx, id, actor, authorize,
 			func(r rollout.Rollout) context.Context {
 				result <- admission{rollout: r}
 				close(admitted)
@@ -296,6 +316,9 @@ func (s *Service) getDeployment(ctx context.Context, raw string, perm security.P
 
 func (s *Service) GetDeployment(ctx context.Context, req *pb.GetDeploymentRequest) (*pb.Deployment, error) {
 	p, r, err := s.getDeployment(ctx, req.GetId(), security.PermStatus)
+	if errors.Is(err, store.ErrNotFound) && !p.ScheduledFor.IsZero() {
+		return s.queuedDeployment(ctx, p, security.PermStatus)
+	}
 	return deploymentView(p, r), err
 }
 
@@ -337,6 +360,23 @@ func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRe
 		}
 		items = append(items, deploymentView(p, r))
 	}
+	schedules, err := s.repos.PlanSchedules().ListForEnvironment(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, queued := range schedules {
+		p, err := s.repos.Plans().Get(ctx, queued.PlanID)
+		if err != nil {
+			return nil, err
+		}
+		scope, err := s.planScope(ctx, p, queued.TargetRef)
+		if err != nil {
+			return nil, err
+		}
+		if s.permit(ctx, security.PermStatus, scope) == nil {
+			items = append(items, queuedDeploymentView(p, queued))
+		}
+	}
 	slices.SortFunc(items, func(a, b *pb.Deployment) int {
 		if a.GetId() < b.GetId() {
 			return -1
@@ -352,6 +392,9 @@ func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRe
 
 func (s *Service) ListDeploymentEvents(ctx context.Context, req *pb.ListDeploymentEventsRequest) (*pb.ListDeploymentEventsResponse, error) {
 	p, _, err := s.getDeployment(ctx, req.GetDeploymentId(), security.PermStatus)
+	if errors.Is(err, store.ErrNotFound) && !p.ScheduledFor.IsZero() {
+		_, err = s.queuedDeployment(ctx, p, security.PermStatus)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -414,10 +457,14 @@ func (s *Service) CancelDeployment(ctx context.Context, req *pb.CancelDeployment
 	if reason == "" {
 		return nil, errInvalid
 	}
-	return s.action(ctx, "CancelDeployment", req.GetDeploymentId(), reason, req.GetIdempotencyKey(), security.PermApply,
+	d, err := s.action(ctx, "CancelDeployment", req.GetDeploymentId(), reason, req.GetIdempotencyKey(), security.PermApply,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
 			return s.engine.CancelAdmitted(ctx, p.ID, actor, reason)
 		})
+	if errors.Is(err, store.ErrNotFound) {
+		return s.cancelScheduledDeployment(ctx, req, reason)
+	}
+	return d, err
 }
 
 func (s *Service) PauseDeployment(ctx context.Context, req *pb.PauseDeploymentRequest) (*pb.Deployment, error) {
