@@ -1,0 +1,204 @@
+package cli
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+)
+
+func (ops *TypedOperations) plan(ctx context.Context, command string, a commandArgs) (proto.Message, error) {
+	if command == "plan" && len(a.position) > 0 && a.position[0] == "show" {
+		if err := a.check(2, "plan show <plan-id>"); err != nil {
+			return nil, err
+		}
+		return ops.getPlan(ctx, a.position[1])
+	}
+	usage := command + " <environment-id> --release <release-id> --strategy rolling"
+	if err := a.check(1, usage, "--release", "--strategy", "--idempotency-key"); err != nil {
+		return nil, err
+	}
+	if _, err := identity.ParseEnvironmentID(a.position[0]); err != nil {
+		return nil, invalid("an environment ID is required (for a config file use rollops rollout plan)")
+	}
+	strategyName := "STRATEGY_" + strings.ToUpper(strings.ReplaceAll(a.flags["--strategy"], "-", "_"))
+	strategy := pb.Strategy(pb.Strategy_value[strategyName])
+	if strategy == pb.Strategy_STRATEGY_UNSPECIFIED || a.flags["--release"] == "" {
+		return nil, invalid("usage: rollops " + usage)
+	}
+	return invoke(ctx, ops, &pb.CreatePlanRequest{
+		EnvironmentId: a.position[0], ReleaseId: a.flags["--release"], Strategy: strategy, IdempotencyKey: a.key(),
+	}, pb.RollOpsServer.CreatePlan, pb.RollOpsClient.CreatePlan)
+}
+
+func (ops *TypedOperations) getPlan(ctx context.Context, id string) (*pb.Plan, error) {
+	return invoke(ctx, ops, &pb.GetPlanRequest{Id: id}, pb.RollOpsServer.GetPlan, pb.RollOpsClient.GetPlan)
+}
+
+func (ops *TypedOperations) review(ctx context.Context, a commandArgs) (proto.Message, error) {
+	if err := a.check(1, "review <plan-id> --plan-hash <hash> --decision grant|deny", "--plan-hash", "--decision", "--reason", "--idempotency-key"); err != nil {
+		return nil, err
+	}
+	decision, hash, reason := a.flags["--decision"], a.flags["--plan-hash"], a.flags["--reason"]
+	if hash == "" || decision != "grant" && decision != "deny" || decision == "deny" && reason == "" {
+		return nil, invalid("review requires --plan-hash and --decision grant|deny; denial requires --reason")
+	}
+	granted := decision == "grant"
+	return invoke(ctx, ops, &pb.ReviewPlanRequest{PlanId: a.position[0], PlanHash: hash, Granted: &granted, Reason: reason,
+		IdempotencyKey: a.key()}, pb.RollOpsServer.ReviewPlan, pb.RollOpsClient.ReviewPlan)
+}
+
+func (ops *TypedOperations) deploy(ctx context.Context, a commandArgs) (proto.Message, error) {
+	usage := "deploy [environment-id] --plan-id <id> --plan-hash <hash>"
+	if len(a.position) > 1 {
+		return nil, invalid("usage: rollops " + usage)
+	}
+	if err := a.check(len(a.position), usage, "--plan-id", "--plan-hash", "--detail", "--idempotency-key"); err != nil {
+		return nil, err
+	}
+	id, hash := a.flags["--plan-id"], a.flags["--plan-hash"]
+	if id == "" || hash == "" {
+		return nil, invalid("usage: rollops " + usage)
+	}
+	if len(a.position) == 1 {
+		p, err := ops.getPlan(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if p.GetEnvironmentId() != a.position[0] {
+			return nil, invalid("the stored plan belongs to a different environment")
+		}
+	}
+	d, err := invoke(ctx, ops, &pb.ApplyPlanRequest{PlanId: id, PlanHash: hash, Detail: a.flags["--detail"], IdempotencyKey: a.key()},
+		pb.RollOpsServer.ApplyPlan, pb.RollOpsClient.ApplyPlan)
+	if err != nil {
+		return nil, err
+	}
+	return ops.waitForApply(ctx, d)
+}
+
+func (ops *TypedOperations) waitForApply(ctx context.Context, d *pb.Deployment) (*pb.Deployment, error) {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for d.GetStatus() == pb.DeploymentStatus_DEPLOYMENT_STATUS_APPLYING ||
+		d.GetStatus() == pb.DeploymentStatus_DEPLOYMENT_STATUS_QUEUED {
+		select {
+		case <-ctx.Done():
+			return nil, &commandError{Code: "WAIT_INTERRUPTED", Message: "deployment was admitted; use rollops status to check its state", ResourceID: d.GetId()}
+		case <-tick.C:
+			current, err := ops.getDeployment(ctx, d.GetId())
+			if err != nil {
+				problem := publicError(err)
+				problem.ResourceID = d.GetId()
+				return nil, problem
+			}
+			d = current
+		}
+	}
+	if d.GetStatus() == pb.DeploymentStatus_DEPLOYMENT_STATUS_FAILED {
+		return nil, &commandError{Code: "EXECUTION_FAILED", Message: "deployment failed; inspect its timeline", ResourceID: d.GetId()}
+	}
+	return d, nil
+}
+
+func (ops *TypedOperations) getDeployment(ctx context.Context, id string) (*pb.Deployment, error) {
+	return invoke(ctx, ops, &pb.GetDeploymentRequest{Id: id}, pb.RollOpsServer.GetDeployment, pb.RollOpsClient.GetDeployment)
+}
+
+func (ops *TypedOperations) deployment(ctx context.Context, command string, a commandArgs) (proto.Message, error) {
+	var flags []string
+	if command != "status" {
+		flags = append(flags, "--idempotency-key")
+	}
+	if command == "promote" || command == "rollback" || command == "cancel" {
+		flags = append(flags, "--reason")
+	}
+	if err := a.check(1, command+" <deployment-id>", flags...); err != nil {
+		return nil, err
+	}
+	id := a.position[0]
+	if command == "rollback" {
+		if _, err := identity.ParseEnvironmentID(id); err == nil {
+			latest, err := ops.latestDeployment(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			id = latest.GetId()
+		}
+	}
+	if _, err := identity.ParseDeploymentID(id); err != nil {
+		return nil, invalid("a typed deployment ID is required (for a legacy operation use rollops rollout)")
+	}
+	reason, key := a.flags["--reason"], a.key()
+	switch command {
+	case "status":
+		return ops.getDeployment(ctx, id)
+	case "verify":
+		res, err := invoke(ctx, ops, &pb.VerifyDeploymentRequest{DeploymentId: id, IdempotencyKey: key}, pb.RollOpsServer.VerifyDeployment, pb.RollOpsClient.VerifyDeployment)
+		if err == nil && res.GetRun().GetVerdict() != pb.Verdict_VERDICT_PASS {
+			return nil, &commandError{Code: "VERIFICATION_FAILED", Message: "deployment checks did not pass", ResourceID: res.GetRun().GetId()}
+		}
+		return res, err
+	case "promote":
+		return invoke(ctx, ops, &pb.PromoteDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
+			pb.RollOpsServer.PromoteDeployment, pb.RollOpsClient.PromoteDeployment)
+	case "rollback":
+		return invoke(ctx, ops, &pb.RollbackDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
+			pb.RollOpsServer.RollbackDeployment, pb.RollOpsClient.RollbackDeployment)
+	default:
+		return invoke(ctx, ops, &pb.CancelDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
+			pb.RollOpsServer.CancelDeployment, pb.RollOpsClient.CancelDeployment)
+	}
+}
+
+func (ops *TypedOperations) history(ctx context.Context, command string, a commandArgs) (proto.Message, error) {
+	object := "<environment-id>"
+	if command == "timeline" {
+		object = "<deployment-id>"
+	}
+	if err := a.check(1, command+" "+object, "--page-size", "--page-token"); err != nil {
+		return nil, err
+	}
+	page, err := a.page()
+	if err != nil {
+		return nil, err
+	}
+	if command == "timeline" {
+		return invoke(ctx, ops, &pb.ListDeploymentEventsRequest{DeploymentId: a.position[0], Page: page},
+			pb.RollOpsServer.ListDeploymentEvents, pb.RollOpsClient.ListDeploymentEvents)
+	}
+	return ops.listDeployments(ctx, a.position[0], page)
+}
+
+func (ops *TypedOperations) listDeployments(ctx context.Context, environment string, page *pb.PageRequest) (*pb.ListDeploymentsResponse, error) {
+	return invoke(ctx, ops, &pb.ListDeploymentsRequest{EnvironmentId: environment, Page: page}, pb.RollOpsServer.ListDeployments, pb.RollOpsClient.ListDeployments)
+}
+
+func (ops *TypedOperations) latestDeployment(ctx context.Context, environment string) (*pb.Deployment, error) {
+	var latest *pb.Deployment
+	page := &pb.PageRequest{PageSize: 500}
+	for {
+		res, err := ops.listDeployments(ctx, environment, page)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range res.GetDeployments() {
+			if latest == nil || d.GetCreatedAt().AsTime().After(latest.GetCreatedAt().AsTime()) ||
+				d.GetCreatedAt().AsTime().Equal(latest.GetCreatedAt().AsTime()) && d.GetId() > latest.GetId() {
+				latest = d
+			}
+		}
+		page.PageToken = res.GetNextPageToken()
+		if page.PageToken == "" {
+			break
+		}
+	}
+	if latest == nil {
+		return nil, &commandError{Code: "NOT_FOUND", Message: "the environment has no visible deployments"}
+	}
+	return latest, nil
+}

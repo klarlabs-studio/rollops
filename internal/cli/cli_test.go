@@ -117,7 +117,7 @@ func newAppWithClock(t *testing.T, fake *fakeTarget, idgen func() string, now fu
 
 func TestCLI_Plan(t *testing.T) {
 	app, buf, cfg := newApp(t)
-	if err := app.Run(context.Background(), []string{"plan", cfg}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "plan", cfg}); err != nil {
 		t.Fatalf("plan: %v", err)
 	}
 	if !strings.Contains(buf.String(), "demo/prod/app") {
@@ -150,7 +150,7 @@ spec:
 		t.Fatal(err)
 	}
 	app, buf, _ := newApp(t)
-	if err := app.Run(context.Background(), []string{"plan", path}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "plan", path}); err != nil {
 		t.Fatalf("plan: %v", err)
 	}
 	out := buf.String()
@@ -168,7 +168,7 @@ func TestCLI_ApplyThenStatus(t *testing.T) {
 		t.Errorf("apply output = %q", buf.String())
 	}
 	buf.Reset()
-	if err := app.Run(context.Background(), []string{"status", "ro-cli"}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "status", "ro-cli"}); err != nil {
 		t.Fatalf("status: %v", err)
 	}
 	if !strings.Contains(buf.String(), "verifying") {
@@ -183,7 +183,7 @@ func TestCLI_StatusShowsLatestHistoryNote(t *testing.T) {
 	var buf bytes.Buffer
 	app := &App{Ops: statusNoteOps{}, Out: &buf}
 	buf.Reset()
-	if err := app.Run(context.Background(), []string{"status", "ro-cli"}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "status", "ro-cli"}); err != nil {
 		t.Fatalf("status: %v", err)
 	}
 	if !strings.Contains(buf.String(), "database rollback: succeeded") {
@@ -284,7 +284,7 @@ func TestCLI_RollbackLast(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := app.Run(context.Background(), []string{"rollback", "demo/prod/app"}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "rollback", "demo/prod/app"}); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
 	if !strings.Contains(buf.String(), "rolled-back") {
@@ -315,14 +315,14 @@ func TestCLI_Version(t *testing.T) {
 
 func TestCLI_StatusRequiresID(t *testing.T) {
 	app, _, _ := newApp(t)
-	if err := app.Run(context.Background(), []string{"status"}); err == nil {
+	if err := app.Run(context.Background(), []string{"rollout", "status"}); err == nil {
 		t.Fatal("status without id should error")
 	}
 }
 
 func TestCLI_RollbackRequiresTargetRef(t *testing.T) {
 	app, _, _ := newApp(t)
-	if err := app.Run(context.Background(), []string{"rollback"}); err == nil {
+	if err := app.Run(context.Background(), []string{"rollout", "rollback"}); err == nil {
 		t.Fatal("rollback without target ref should error")
 	}
 }
@@ -569,7 +569,7 @@ func TestCLI_PlanRolloutSetAndRefuseApply(t *testing.T) {
 	if err := os.WriteFile(path, []byte(rolloutSetYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Run(context.Background(), []string{"plan", path}); err != nil {
+	if err := app.Run(context.Background(), []string{"rollout", "plan", path}); err != nil {
 		t.Fatalf("plan: %v", err)
 	}
 	out := buf.String()

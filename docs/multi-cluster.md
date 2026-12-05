@@ -122,7 +122,7 @@ Placeholders: `name`, `kubeconfig`, `context`, `cluster.name`,
 
 ## Plan and doctor
 
-`rollops plan path/to/set.yaml` and `rollops doctor path/to/set.yaml` expand the
+`rollops rollout plan path/to/set.yaml` and `rollops doctor path/to/set.yaml` expand the
 set the same way the watcher does and preview **all** generated targets
 (MCP/HTTP/gRPC `plan` too). `rollops apply` of a `RolloutSet` is refused —
 reconcile applies each generated config. For cluster generators, set

@@ -9,7 +9,7 @@
 #
 # Drift keys off the RENDERED output for a referenced source, so editing the
 # referenced files triggers a reconcile even under shallow verification. Preview
-# the resolved manifest with `rollops plan manifest-from.example.yaml`.
+# the resolved manifest with `rollops rollout plan manifest-from.example.yaml`.
 apiVersion: rollops.klarlabs.de/v1
 kind: RolloutConfig
 metadata:

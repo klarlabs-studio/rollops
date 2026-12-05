@@ -1,0 +1,90 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+)
+
+func printResult(out io.Writer, msg proto.Message) error {
+	var text strings.Builder
+	writeResult(&text, msg)
+	_, err := io.WriteString(out, text.String())
+	return err
+}
+
+func writeResult(out *strings.Builder, msg proto.Message) {
+	switch v := msg.(type) {
+	case *pb.Project:
+		fmt.Fprintln(out, v.GetId(), v.GetName())
+	case *pb.Environment:
+		fmt.Fprintln(out, v.GetId(), v.GetName(), enumLabel(v.GetKind().String(), "ENVIRONMENT_KIND_"))
+	case *pb.Artifact:
+		fmt.Fprintln(out, v.GetId(), v.GetDigest(), enumLabel(v.GetKind().String(), "ARTIFACT_KIND_"))
+	case *pb.Release:
+		fmt.Fprintln(out, v.GetId(), v.GetVersion())
+	case *pb.ListProjectsResponse:
+		writePage(out, v.GetProjects(), v.GetNextPageToken())
+	case *pb.ListEnvironmentsResponse:
+		writePage(out, v.GetEnvironments(), v.GetNextPageToken())
+	case *pb.ListArtifactsResponse:
+		writePage(out, v.GetArtifacts(), v.GetNextPageToken())
+	case *pb.ListReleasesResponse:
+		writePage(out, v.GetReleases(), v.GetNextPageToken())
+	case *pb.Deployment:
+		fmt.Fprintln(out, v.GetId(), enumLabel(v.GetStatus().String(), "DEPLOYMENT_STATUS_"), v.GetReleaseId())
+	case *pb.ListDeploymentsResponse:
+		writePage(out, v.GetDeployments(), v.GetNextPageToken())
+	case *pb.Event:
+		fmt.Fprintln(out, v.GetSequence(), v.GetType(), v.GetPrincipal().GetId())
+	case *pb.ListDeploymentEventsResponse:
+		writePage(out, v.GetEvents(), v.GetNextPageToken())
+	case *pb.Plan:
+		writePlan(out, v)
+	case *pb.Approval:
+		fmt.Fprintf(out, "%s  plan %s  granted %t\n", v.GetId(), v.GetPlanId(), v.GetGranted())
+	case *pb.VerifyDeploymentResponse:
+		run := v.GetRun()
+		fmt.Fprintln(out, v.GetDeployment().GetId(), run.GetId(), enumLabel(run.GetVerdict().String(), "VERDICT_"))
+	}
+}
+
+func writePage[T proto.Message](out *strings.Builder, items []T, next string) {
+	if len(items) == 0 {
+		fmt.Fprintln(out, "No results.")
+	}
+	for _, item := range items {
+		writeResult(out, item)
+	}
+	if next != "" {
+		fmt.Fprintln(out, "Next page:", next)
+	}
+}
+
+func writePlan(out *strings.Builder, p *pb.Plan) {
+	decision := p.GetPolicy()
+	risk := enumLabel(decision.GetRisk().GetLevel().String(), "RISK_LEVEL_")
+	fmt.Fprintf(out, "%s  %s\nEnvironment: %s  Release: %s\nPolicy allowed: %t  Risk: %s\n",
+		p.GetId(), p.GetHash(), p.GetEnvironmentId(), p.GetReleaseId(), decision.GetAllowed(), risk)
+	for _, requirement := range decision.GetRequirements() {
+		fmt.Fprintf(out, "  Required: %s %s\n", enumLabel(requirement.GetType().String(), "REQUIREMENT_TYPE_"), requirement.GetDetail())
+	}
+	for _, op := range p.GetOperations() {
+		fmt.Fprintln(out, op.GetTarget(), op.GetSummary())
+		for _, change := range op.GetChanges() {
+			if change.GetSensitive() {
+				fmt.Fprintln(out, " ", change.GetPath(), "(sensitive)")
+				continue
+			}
+			fmt.Fprintf(out, "  %s: %q → %q\n", change.GetPath(), change.GetFrom(), change.GetTo())
+		}
+	}
+}
+
+func enumLabel(name, prefix string) string {
+	return strings.ToLower(strings.TrimPrefix(name, prefix))
+}

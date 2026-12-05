@@ -14,7 +14,7 @@ With `ROLLOPS_DAEMON` set, the CLI sends the ID to the daemon's existing
 gRPC `Apply` method. The daemon checks the authenticated caller's
 `rollouts.apply` permission against the environment and target from the stored
 plan. In-process mode uses the invoking OS user and the local database. Use
-`rollops status "$PLAN_ID"` to inspect the rollout. Apply returns `verifying`
+`rollops rollout status "$PLAN_ID"` to inspect the rollout. Apply returns `verifying`
 when the target operation finishes successfully. Verification and promotion
 use the existing lifecycle. Repeating an applicable plan returns its current
 rollout state using the same ID.

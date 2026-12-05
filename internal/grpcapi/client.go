@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"gopkg.in/yaml.v3"
 
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -52,11 +53,11 @@ func (c *Client) recordVersion(md metadata.MD) {
 	c.daemonVersion = vals[0]
 }
 
-// versionInterceptor records the daemon version every call reports, so any
-// command — not only a probe — notices which daemon answered it.
+// versionInterceptor authenticates each call and records the responding daemon
+// version on both service generations.
 func (c *Client) versionInterceptor(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 	var md metadata.MD
-	err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&md))...)
+	err := invoker(c.ctx(ctx), method, req, reply, cc, append(opts, grpc.Header(&md))...)
 	c.recordVersion(md)
 	return err
 }
@@ -89,6 +90,9 @@ func Dial(addr, token string) (*Client, error) {
 	c.rpc, c.conn = rollopsv1.NewRolloutServiceClient(conn), conn
 	return c, nil
 }
+
+// V2 returns the typed client on the same connection and bearer identity.
+func (c *Client) V2() pb.RollOpsClient { return pb.NewRollOpsClient(c.conn) }
 
 // Close releases the connection.
 func (c *Client) Close() error { return c.conn.Close() }

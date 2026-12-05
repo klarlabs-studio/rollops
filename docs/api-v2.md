@@ -89,3 +89,76 @@ using the returned deployment ID. Tool failures expose `error.code` and
 `next_actions`. List tools use the same pagination fields as HTTP and gRPC.
 Pass `idempotency_key` to retry a mutation with the same authenticated
 principal. Legacy tools remain available under `rollouts.*`.
+
+## Release CLI
+
+The same commands run in-process with `ROLLOPS_DB` or against the daemon
+with `ROLLOPS_DAEMON` and `ROLLOPS_TOKEN`. In-process commands use the OS
+user as the principal. With `ROLLOPS_POLICY_FILE`, that user needs the
+appropriate role bindings. Without a policy file, the local user has the
+built-in admin role. Engine guardrails apply in both modes.
+
+Create a project with `rollops project create checkout --output json`.
+Use the returned `id` as `project_id` in the input files for these commands.
+
+| Command | v2 JSON request |
+| --- | --- |
+| `rollops environment create environment.json` | `CreateEnvironmentRequest` with `project_id`, `name`, `kind`, and deployment targets |
+| `rollops artifact register artifact.json` | `RegisterArtifactRequest` with `project_id`, an immutable `digest` and `locator`, and `kind` |
+| `rollops release create release.json` | `CreateReleaseRequest` with `project_id`, `version`, `source`, and artifact IDs |
+
+Use the [protobuf schema](../proto/rollops/v2/rollops.proto) for the JSON field
+names and enum values. For the currently supported rolling Kubernetes
+deployment, use a single target with driver `kubernetes`. Set `ref`,
+`namespace`, `resource`, and the inline single-container Deployment
+`manifest` in its `config`. Each setting is an object containing a
+`literal` string. Register a pinned OCI image and use its artifact ID with the
+role `app` in the release. Save the environment and release IDs from the CLI
+output.
+
+```sh
+rollops plan "$env_id" --release "$release_id" --strategy rolling --output json
+rollops plan show "$plan_id"
+# If required, a separate authorized reviewer runs this command.
+rollops review "$plan_id" --plan-hash "$plan_hash" --decision grant
+rollops deploy "$env_id" --plan-id "$plan_id" --plan-hash "$plan_hash"
+rollops status "$deployment_id"
+rollops verify "$deployment_id"
+rollops promote "$deployment_id"
+rollops history "$env_id" --output json
+rollops timeline "$deployment_id" --output json
+```
+
+Set `plan_id` and `plan_hash` from the plan's `id` and `hash`. The
+`deploy` command waits through apply, then prints the deployment and its ID.
+Verification and promotion are explicit steps. Waiting requires deployment
+read permission in addition to apply permission. A daemon continues an
+admitted deployment if the CLI disconnects. Use `diff` with the same arguments
+as `plan` to preview and record a proposal. Environment rollback uses the
+latest visible deployment and applies the service's rollback checks.
+
+Use `get <id>` or `list <project-id>` with `environment`, `artifact`, and
+`release`. `project list` needs no project ID. List commands and timeline
+accept `--page-size` and `--page-token`. Pass `--idempotency-key` to replay
+a mutation with the same principal and inputs. For file-based mutations, put
+`idempotency_key` in the JSON request where the schema supports it.
+
+`--output json` writes one JSON result to stdout. A success returns a v2
+resource or page. A failure returns an `error` object with `code` and
+`message`, and can also include `resource_id`. Diagnostic messages go to
+stderr.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Connection, interruption, or system failure |
+| 2 | Invalid input, missing resource, unsupported configuration, stale plan, or state conflict |
+| 3 | Authentication, authorization, or policy block |
+| 4 | Plan approval required |
+| 5 | Verification failed |
+| 6 | Deployment execution failed |
+
+Run existing RolloutConfig operations with `rollops rollout <operation>`.
+For example, migrate `rollops plan rollout.yaml` to
+`rollops rollout plan rollout.yaml`. The `apply` command also remains
+available at the top level.
