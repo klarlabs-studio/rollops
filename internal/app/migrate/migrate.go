@@ -144,7 +144,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
 	if route := remaining.TrafficRouting; route != nil && binding.Driver == "kubernetes" &&
-		releaseArtifact.Kind == artifact.KindOCIImage && strategy == deployment.StrategyCanary {
+		releaseArtifact.Kind == artifact.KindOCIImage && (strategy == deployment.StrategyCanary || strategy == deployment.StrategyBlueGreen) {
 		namespace, _ := binding.Config["namespace"].Resolve(nil)
 		if traffic := translateGateway(route, namespace); traffic != (deployment.GatewayTraffic{}) {
 			binding.GatewayTraffic = traffic
@@ -183,7 +183,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if driftRepair {
 		remaining.Verification = ""
 	}
-	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && !watchRepairs
+	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && !watchRepairs && strategy != deployment.StrategyBlueGreen
 	if automaticRollback {
 		remaining.Rollback.Auto = false
 	}
@@ -263,15 +263,15 @@ func targetStrategy(cfg config.Config) (deployment.Strategy, []deployment.Canary
 		}
 		return "", nil, []Loss{{Field: "spec.strategy.steps", Reason: "remove or explicitly translate steps from a rolling strategy"}}
 	case "blue-green":
-		if cfg.Spec.TrafficRouting != nil {
-			return "", nil, []Loss{{Field: "spec.strategy.type", Reason: "review the routed blue-green topology and cutover explicitly"}}
-		}
 		if len(s.Steps) != 0 {
 			return "", nil, []Loss{{Field: "spec.strategy.steps", Reason: "remove or explicitly translate steps from a single cutover"}}
 		}
+		if cfg.Spec.TrafficRouting != nil {
+			return deployment.StrategyBlueGreen, nil, nil
+		}
 		return deployment.StrategyDirect, nil, nil
 	default:
-		reason := "the typed planner supports direct cutovers, rolling and health-gated canary bakes"
+		reason := "the typed planner supports direct cutovers, rolling, health-gated canaries and reviewed Gateway blue-green cutovers"
 		if honest := cfg.HonestStrategy(); honest != "" {
 			reason += "; existing behavior is " + honest
 		}

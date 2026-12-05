@@ -176,6 +176,39 @@ func (e *Engine) checkReviewedGateway(ctx context.Context, p *reviewedGatewayPro
 	return checkGatewayExposure(ctx, e.reviewedGatewayBuild(), p.Review, p.Current)
 }
 
+func (e *Engine) observeGatewayPromotion(ctx context.Context, rolloutID string, p *reviewedGatewayProgress) (trafficrouting.GatewayExposure, error) {
+	if p.Pending == nil || p.Pending.Key != reviewedGatewayKey(rolloutID, "promote") {
+		return trafficrouting.GatewayExposure{}, ErrDeploymentState
+	}
+	gateway := e.reviewedGatewayBuild()
+	if err := checkGatewayTopology(ctx, gateway, p.Review); err != nil {
+		return trafficrouting.GatewayExposure{}, err
+	}
+	result, err := gateway.ObserveReviewedExposure(ctx, p.Review.change(), p.Current, p.Pending.Weights, p.Pending.Key)
+	if err != nil {
+		return trafficrouting.GatewayExposure{}, gatewayOperationError(err)
+	}
+	return result, nil
+}
+
+func (e *Engine) promoteReviewedGateway(ctx context.Context, r *rollout.Rollout, actor rollout.Identity) error {
+	if _, err := identity.ParsePlanID(r.ID); err != nil || r.Strategy != rollout.StrategyBlueGreen {
+		return nil
+	}
+	p, err := loadReviewedGateway(*r)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return ErrDeploymentState
+	}
+	weights := make([]trafficrouting.GatewayWeights, len(p.Current.Weights))
+	for i := range weights {
+		weights[i] = trafficrouting.GatewayWeights{Canary: 100}
+	}
+	return e.setReviewedGateway(ctx, r, p, "promote", weights, audit.ActionPromote, actor)
+}
+
 func (e *Engine) setReviewedGateway(ctx context.Context, r *rollout.Rollout, p *reviewedGatewayProgress, stage string,
 	weights []trafficrouting.GatewayWeights, action audit.Action, actor rollout.Identity) error {
 	key := reviewedGatewayKey(r.ID, stage)
@@ -211,9 +244,14 @@ func (e *Engine) setReviewedGateway(ctx context.Context, r *rollout.Rollout, p *
 	return nil
 }
 
-func (e *Engine) reviewedGatewayCheck(p *reviewedGatewayProgress) rolloutCheck {
+func (e *Engine) reviewedGatewayCheck(rolloutID string, p *reviewedGatewayProgress) rolloutCheck {
 	return rolloutCheck{name: GateGatewayTraffic, run: func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
-		err := e.checkReviewedGateway(ctx, p)
+		var err error
+		if p.Pending != nil && p.Pending.Key == reviewedGatewayKey(rolloutID, "promote") {
+			_, err = e.observeGatewayPromotion(ctx, rolloutID, p)
+		} else {
+			err = e.checkReviewedGateway(ctx, p)
+		}
 		switch {
 		case err == nil:
 			return verificationResult(verifyv1.VerdictPass, "reviewed Gateway exposure confirmed"), nil

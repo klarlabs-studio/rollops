@@ -296,7 +296,8 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 	if err != nil {
 		return r, err
 	}
-	controlStep := flagAtStep || gateway != nil
+	gatewayAtStep := gateway != nil && r.Strategy != rollout.StrategyBlueGreen
+	controlStep := flagAtStep || gatewayAtStep
 
 	recordStep := func() error {
 		cur := s.Context()
@@ -309,7 +310,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 				return err
 			}
 			stage := fmt.Sprintf("step:%d", i)
-			if gateway != nil {
+			if gatewayAtStep {
 				weights := make([]trafficrouting.GatewayWeights, len(gateway.Current.Weights))
 				for n := range weights {
 					weights[n] = trafficrouting.GatewayWeights{Stable: 100 - w, Canary: w}

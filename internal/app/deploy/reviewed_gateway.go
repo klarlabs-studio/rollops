@@ -13,10 +13,14 @@ import (
 
 const gatewayExposurePath = "gateway.exposure"
 
-func gatewayChanges(review engine.GatewayReview) ([]plan.Change, error) {
+func gatewayChanges(review engine.GatewayReview, strategy deployment.Strategy) ([]plan.Change, error) {
 	baseline, err := json.Marshal(review.Baseline)
 	if err != nil {
 		return nil, err
+	}
+	exposure := "reviewed canary steps"
+	if strategy == deployment.StrategyBlueGreen {
+		exposure = "one cutover on promotion"
 	}
 	return []plan.Change{
 		{Path: "gateway.route", To: review.Namespace + "/" + review.Control.Route},
@@ -24,11 +28,11 @@ func gatewayChanges(review engine.GatewayReview) ([]plan.Change, error) {
 		{Path: "gateway.canaryService", To: review.Control.CanaryService},
 		{Path: "gateway.workload", To: review.Workload},
 		{Path: "gateway.topology", To: review.Topology},
-		{Path: gatewayExposurePath, From: string(baseline), To: "reviewed canary steps"},
+		{Path: gatewayExposurePath, From: string(baseline), To: exposure},
 	}, nil
 }
 
-func readReviewedGateway(changes []plan.Change, control deployment.GatewayTraffic, target config.Target) (*engine.GatewayReview, []plan.Change, error) {
+func readReviewedGateway(changes []plan.Change, control deployment.GatewayTraffic, target config.Target, strategy deployment.Strategy) (*engine.GatewayReview, []plan.Change, error) {
 	if control == (deployment.GatewayTraffic{}) {
 		return nil, nil, nil
 	}
@@ -48,6 +52,6 @@ func readReviewedGateway(changes []plan.Change, control deployment.GatewayTraffi
 	if _, err := digest.Parse(review.Topology); err != nil || !review.Baseline.Valid() {
 		return nil, nil, plan.ErrPlanStale
 	}
-	expected, err := gatewayChanges(review)
+	expected, err := gatewayChanges(review, strategy)
 	return &review, expected, err
 }

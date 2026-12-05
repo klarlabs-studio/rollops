@@ -53,6 +53,13 @@ func TestReviewedGatewayIgnoresStatusAndReplaysAtomicExposure(t *testing.T) {
 	if !errors.Is(err, ErrGatewayUnavailable) {
 		t.Fatalf("lost response = %v", err)
 	}
+	observed, err := r.ObserveReviewedExposure(ctx, change, base, weights, key)
+	if err != nil || len(observed.Weights) != 1 || observed.Weights[0] != weights[0] || writes != 1 {
+		t.Fatalf("read-only confirmation = %+v, writes=%d, error=%v", observed, writes, err)
+	}
+	if _, err := r.ObserveReviewedExposure(ctx, change, base, weights, digest.Of([]byte("another operation")).String()); !errors.Is(err, ErrGatewayChanged) || writes != 1 {
+		t.Fatalf("unrelated update with identical weights = %v, writes=%d", err, writes)
+	}
 	result, err := r.SetReviewedExposure(ctx, change, base, weights, key)
 	if err != nil || len(result.Weights) != 1 || result.Weights[0] != weights[0] || writes != 1 {
 		t.Fatalf("patch replay = %+v, writes=%d, error=%v", result, writes, err)

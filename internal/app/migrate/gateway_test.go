@@ -8,6 +8,20 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 )
 
+func TestTranslateRoutedBlueGreen(t *testing.T) {
+	cfg := minimal()
+	cfg.Spec.Strategy.Type = "blue-green"
+	cfg.Spec.TrafficRouting = &config.TrafficRouting{Provider: "gateway", Route: "pay",
+		Namespace: "payments", StableService: "pay-stable", CanaryService: "pay-green"}
+	bundle, err := migrate.TranslateRolloutConfig(cfg, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bundle.Losses) != 0 || bundle.Artifact == nil || bundle.Strategy != deployment.StrategyBlueGreen {
+		t.Fatalf("blue-green migration did not preserve the reviewed cutover: %+v", bundle)
+	}
+}
+
 func TestTranslateGatewayInWorkloadNamespace(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

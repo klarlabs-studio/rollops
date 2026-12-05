@@ -47,6 +47,15 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 			return r, ErrDeploymentState
 		}
 		switch {
+		case gateway.Pending != nil && gateway.Pending.Key == reviewedGatewayKey(r.ID, "promote"):
+			confirmed, err := e.observeGatewayPromotion(ctx, r.ID, gateway)
+			if err != nil {
+				return r, err
+			}
+			gateway.Current, gateway.Pending = confirmed, nil
+			if err := e.saveReviewedGateway(ctx, &r, gateway); err != nil {
+				return r, err
+			}
 		case gateway.Pending != nil && gateway.Pending.Key != reviewedGatewayKey(r.ID, "rollback"):
 			return r, ErrDeploymentState
 		case gateway.Pending == nil:

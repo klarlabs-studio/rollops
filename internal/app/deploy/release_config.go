@@ -14,6 +14,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/pluginhost"
+	"go.klarlabs.de/rollops/internal/rollout"
 )
 
 func (s DeploymentService) releaseConfig(ctx context.Context, env environment.Environment, rel release.Release, strategy deployment.Strategy) (*config.Config, artifact.Artifact, error) {
@@ -62,8 +63,14 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 			Risk:     config.Risk{Threshold: binding.ApprovalRiskThreshold, History: binding.ApprovalRiskHistory},
 		},
 	}
+	gatewayTraffic := binding.GatewayTraffic != (deployment.GatewayTraffic{})
 	switch strategy {
 	case deployment.StrategyRolling, deployment.StrategyDirect:
+	case deployment.StrategyBlueGreen:
+		if !gatewayTraffic {
+			return nil, artifact.Artifact{}, fmt.Errorf("%w: blue-green requires a reviewed Gateway route", ErrUnsupportedPlan)
+		}
+		cfg.Spec.Strategy.Type = string(rollout.StrategyBlueGreen)
 	case deployment.StrategyCanary:
 		if err := deployment.ValidateCanarySteps(binding.CanarySteps); err != nil {
 			return nil, artifact.Artifact{}, fmt.Errorf("%w: %w", ErrUnsupportedPlan, err)
@@ -78,8 +85,8 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		flag.At != deployment.FlagAtPromote && strategy != deployment.StrategyCanary {
 		return nil, artifact.Artifact{}, fmt.Errorf("%w: step-based feature flags require a canary", ErrUnsupportedPlan)
 	}
-	if binding.GatewayTraffic != (deployment.GatewayTraffic{}) && (strategy != deployment.StrategyCanary || a.Kind != artifact.KindOCIImage) {
-		return nil, artifact.Artifact{}, fmt.Errorf("%w: Gateway traffic requires an inline Kubernetes image canary", ErrUnsupportedPlan)
+	if gatewayTraffic && (a.Kind != artifact.KindOCIImage || strategy != deployment.StrategyCanary && strategy != deployment.StrategyBlueGreen) {
+		return nil, artifact.Artifact{}, fmt.Errorf("%w: Gateway traffic requires an inline Kubernetes image canary or blue-green deployment", ErrUnsupportedPlan)
 	}
 	switch binding.Driver {
 	case "kubernetes":

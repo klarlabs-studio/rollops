@@ -1015,7 +1015,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	}
 
 	if expected := req.ReviewedGateway; expected != nil {
-		if req.StoredPlanID == "" || cfg.Spec.Strategy.Type != "canary" {
+		if req.StoredPlanID == "" || cfg.Spec.Strategy.Type != "canary" && cfg.Spec.Strategy.Type != "blue-green" {
 			return nil, ErrPlanChanged
 		}
 		current, err := e.ReviewGateway(ctx, cfg.Spec.Target, expected.Control)
@@ -1445,7 +1445,7 @@ func (e *Engine) Verify(ctx context.Context, rolloutID string) (VerifyReport, er
 		return VerifyReport{}, err
 	}
 	if gateway != nil {
-		checks = append(checks, e.reviewedGatewayCheck(gateway))
+		checks = append(checks, e.reviewedGatewayCheck(r.ID, gateway))
 	}
 	result, err := e.verifyRollout(ctx, r, checks...)
 	if err != nil {
@@ -1509,7 +1509,7 @@ func (e *Engine) promote(ctx context.Context, r rollout.Rollout, by rollout.Iden
 		}
 		var checks []rolloutCheck
 		if gateway != nil {
-			checks = append(checks, e.reviewedGatewayCheck(gateway))
+			checks = append(checks, e.reviewedGatewayCheck(r.ID, gateway))
 		}
 		result, err := e.verifyRollout(ctx, r, checks...)
 		if err != nil {
@@ -1521,9 +1521,6 @@ func (e *Engine) promote(ctx context.Context, r rollout.Rollout, by rollout.Iden
 		if result.verdict != verifyv1.VerdictPass {
 			return r, fmt.Errorf("engine: promote: %w: %s", ErrVerificationFailed, result.reason)
 		}
-	}
-	if err := e.promoteReviewedFlag(ctx, &r, by); err != nil {
-		return r, err
 	}
 	promoted, err := e.promoteWithNote(ctx, r.ID, note, by)
 	if err != nil {
@@ -1597,6 +1594,12 @@ func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string, ac
 		return r, err // not in a promotable phase
 	}
 	if err := e.checkRolloutGovernance(ctx, audit.ActionPromote, r, actor); err != nil {
+		return r, err
+	}
+	if err := e.promoteReviewedFlag(ctx, &r, actor); err != nil {
+		return r, err
+	}
+	if err := e.promoteReviewedGateway(ctx, &r, actor); err != nil {
 		return r, err
 	}
 	r.Phase = lc.Phase()

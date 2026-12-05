@@ -17,6 +17,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/governance"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
@@ -64,12 +65,13 @@ func TestGatewayBindingIsScopedAndPersisted(t *testing.T) {
 }
 
 type catalogGateway struct {
-	mu        sync.Mutex
-	topology  trafficrouting.GatewayWorkloadObservation
-	exposure  trafficrouting.GatewayExposure
-	lastKey   string
-	writes    int
-	dropReply bool
+	mu         sync.Mutex
+	topology   trafficrouting.GatewayWorkloadObservation
+	exposure   trafficrouting.GatewayExposure
+	lastKey    string
+	writes     int
+	dropReply  bool
+	failBefore bool
 }
 
 func (g *catalogGateway) InspectWorkload(context.Context, trafficrouting.Change, string) (trafficrouting.GatewayWorkloadObservation, error) {
@@ -84,6 +86,19 @@ func (g *catalogGateway) InspectExposure(context.Context, trafficrouting.Change)
 	return g.exposure, nil
 }
 
+func (g *catalogGateway) ObserveReviewedExposure(_ context.Context, _ trafficrouting.Change, before trafficrouting.GatewayExposure, weights []trafficrouting.GatewayWeights, key string) (trafficrouting.GatewayExposure, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.lastKey == key {
+		before.Generation++
+		before.Weights = weights
+	}
+	if !g.exposure.Matches(before) {
+		return trafficrouting.GatewayExposure{}, trafficrouting.ErrGatewayChanged
+	}
+	return g.exposure, nil
+}
+
 func (g *catalogGateway) SetReviewedExposure(_ context.Context, _ trafficrouting.Change, before trafficrouting.GatewayExposure, weights []trafficrouting.GatewayWeights, key string) (trafficrouting.GatewayExposure, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -92,6 +107,10 @@ func (g *catalogGateway) SetReviewedExposure(_ context.Context, _ trafficrouting
 	}
 	if !g.exposure.Matches(before) {
 		return trafficrouting.GatewayExposure{}, trafficrouting.ErrGatewayChanged
+	}
+	if g.failBefore {
+		g.failBefore = false
+		return trafficrouting.GatewayExposure{}, trafficrouting.ErrGatewayUnavailable
 	}
 	g.exposure.Generation++
 	g.exposure.Weights = weights
@@ -104,9 +123,10 @@ func (g *catalogGateway) SetReviewedExposure(_ context.Context, _ trafficrouting
 	return g.exposure, nil
 }
 
-func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
+func setupCatalogGateway(t *testing.T, steps []*pb.CanaryStep) (*catalogapi.Service, context.Context,
+	*sqlite.Store, *itarget.Registry, *blockedTarget, *catalogGateway, *pb.CreatePlanRequest, context.CancelFunc) {
+	t.Helper()
 	const ref = "checkout/dev/app"
-	const bake = time.Minute
 	shape, err := trafficrouting.GatewayManifestWorkload(testManifest)
 	must(t, err)
 	gateway := &catalogGateway{topology: trafficrouting.GatewayWorkloadObservation{Workload: shape, Topology: digest.Of([]byte("topology")).String()},
@@ -131,7 +151,7 @@ func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
 		Kind: pb.EnvironmentKind_ENVIRONMENT_KIND_DEVELOPMENT, Targets: []*pb.TargetSpec{{
 			Name: "app", Driver: "kubernetes",
 			GatewayTraffic: &pb.GatewayTraffic{Route: "checkout", StableService: "checkout-stable", CanaryService: "checkout-canary"},
-			CanarySteps:    []*pb.CanaryStep{{Weight: 10, Pause: durationpb.New(bake)}, {Weight: 100}},
+			CanarySteps:    steps,
 			Config:         map[string]*pb.Value{"ref": literal(ref), "namespace": literal("checkout"), "resource": literal("deployment/app"), "manifest": literal(testManifest)},
 		}}})
 	must(t, err)
@@ -145,6 +165,118 @@ func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
 	})
 	must(t, err)
 	req := &pb.CreatePlanRequest{EnvironmentId: env.GetId(), ReleaseId: release.GetId(), Strategy: pb.Strategy_STRATEGY_CANARY}
+	return svc, admin, db, reg, target, gateway, req, cancel
+}
+
+type denyPromotion struct{}
+
+func (denyPromotion) Evaluate(_ context.Context, req governance.Request) (governance.Decision, error) {
+	return governance.Decision{Allowed: req.Action != "promote"}, nil
+}
+
+func TestGatewayBlueGreenSwitchesOnlyAfterVerification(t *testing.T) {
+	svc, admin, db, reg, target, gateway, req, _ := setupCatalogGateway(t, nil)
+	req.Strategy = pb.Strategy_STRATEGY_BLUE_GREEN
+	p, err := svc.CreatePlan(admin, req)
+	must(t, err)
+	if gateway.writes != 0 || !strings.Contains(p.String(), "one cutover on promotion") {
+		t.Fatalf("plan did not bind a promotion-only change: %v", p)
+	}
+	d, err := svc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: p.GetId(), PlanHash: p.GetHash()})
+	must(t, err)
+	svc.Wait()
+	if gateway.writes != 0 || target.calls.Load() != 1 {
+		t.Fatalf("apply must stage only the candidate: route=%d target=%d", gateway.writes, target.calls.Load())
+	}
+	verify := &pb.VerifyDeploymentRequest{DeploymentId: d.GetId()}
+	promote := &pb.PromoteDeploymentRequest{DeploymentId: d.GetId(), IdempotencyKey: "promote-checkout"}
+	target.unhealthy.Store(true)
+	if _, err := svc.PromoteDeployment(admin, promote); !errors.Is(err, engine.ErrVerificationFailed) || gateway.writes != 0 {
+		t.Fatalf("unhealthy candidate was not held: route=%d err=%v", gateway.writes, err)
+	}
+	target.unhealthy.Store(false)
+	v, err := svc.VerifyDeployment(admin, verify)
+	must(t, err)
+	if v.GetRun().GetVerdict() != pb.Verdict_VERDICT_PASS || gateway.writes != 0 {
+		t.Fatalf("verify did not remain read-only: route=%d verdict=%v", gateway.writes, v.GetRun().GetVerdict())
+	}
+	withGateway := engine.WithReviewedGatewayBuilder(func() trafficrouting.ReviewedGateway { return gateway })
+	denied := catalogapi.New(t.Context(), engine.New(db, reg, withGateway, engine.WithGovernance(denyPromotion{})), db, security.DefaultRBACPolicy())
+	t.Cleanup(denied.Wait)
+	if _, err := denied.PromoteDeployment(admin, promote); !errors.Is(err, engine.ErrGovernanceDenied) || gateway.writes != 0 {
+		t.Fatalf("governance refused promotion after a route write: route=%d err=%v", gateway.writes, err)
+	}
+
+	gateway.failBefore = true
+	if _, err := svc.PromoteDeployment(admin, promote); !errors.Is(err, engine.ErrTargetUnavailable) || gateway.writes != 0 {
+		t.Fatalf("unavailable patch changed route: route=%d err=%v", gateway.writes, err)
+	}
+	target.unhealthy.Store(true)
+	if _, err := svc.PromoteDeployment(admin, promote); !errors.Is(err, engine.ErrVerificationFailed) || gateway.writes != 0 {
+		t.Fatalf("replayed intent exposed an unhealthy candidate: route=%d err=%v", gateway.writes, err)
+	}
+	target.unhealthy.Store(false)
+	gateway.dropReply = true
+	if _, err := svc.PromoteDeployment(admin, promote); !errors.Is(err, engine.ErrTargetUnavailable) {
+		t.Fatalf("unacknowledged cutover = %v", err)
+	}
+	if gateway.writes != 1 || gateway.exposure.Weights[0] != (trafficrouting.GatewayWeights{Canary: 100}) {
+		t.Fatalf("unexpected route after atomic cutover: writes=%d weights=%v", gateway.writes, gateway.exposure.Weights)
+	}
+	restarted := engine.New(db, reg, withGateway)
+	post := catalogapi.New(t.Context(), restarted, db, security.DefaultRBACPolicy())
+	t.Cleanup(post.Wait)
+	target.unhealthy.Store(true)
+	if _, err := post.PromoteDeployment(admin, promote); !errors.Is(err, engine.ErrVerificationFailed) {
+		t.Fatalf("promotion replay skipped health verification: %v", err)
+	}
+	target.unhealthy.Store(false)
+	_, err = post.PromoteDeployment(admin, promote)
+	must(t, err)
+	if gateway.writes != 1 || target.calls.Load() != 1 {
+		t.Fatalf("promotion replay duplicated work: route=%d target=%d", gateway.writes, target.calls.Load())
+	}
+
+	// The operator completes the stable handoff before staging another release.
+	exactStable := trafficrouting.GatewayWeights{Stable: 45}
+	gateway.exposure.Generation++
+	gateway.exposure.Weights = []trafficrouting.GatewayWeights{exactStable}
+	nextImage := digest.Of([]byte("next image")).String()
+	nextArtifact, err := post.RegisterArtifact(admin, &pb.RegisterArtifactRequest{ProjectId: p.GetProjectId(),
+		Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: nextImage, Locator: "oci://example.com/checkout@" + nextImage})
+	must(t, err)
+	next, err := post.CreateRelease(admin, &pb.CreateReleaseRequest{ProjectId: p.GetProjectId(), Version: "1.1.0",
+		Artifacts: []*pb.ReleaseArtifact{{Role: "app", ArtifactId: nextArtifact.GetId()}},
+		Source:    &pb.Source{Provider: "git", Repository: "checkout", Revision: strings.Repeat("b", 40)},
+	})
+	must(t, err)
+	req.ReleaseId = next.GetId()
+	nextPlan, err := post.CreatePlan(admin, req)
+	must(t, err)
+	second, err := post.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: nextPlan.GetId(), PlanHash: nextPlan.GetHash()})
+	must(t, err)
+	post.Wait()
+	gateway.dropReply = true
+	_, err = post.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: second.GetId()})
+	if !errors.Is(err, engine.ErrTargetUnavailable) {
+		t.Fatalf("unacknowledged second cutover = %v", err)
+	}
+	if _, err := post.CancelDeployment(admin, &pb.CancelDeploymentRequest{DeploymentId: second.GetId(), Reason: "stop the pending operation"}); !errors.Is(err, engine.ErrDeploymentState) {
+		t.Fatalf("cancel abandoned a potentially exposed candidate: %v", err)
+	}
+	_, err = post.RollbackDeployment(admin, &pb.RollbackDeploymentRequest{DeploymentId: second.GetId(), Reason: "restore reviewed exposure"})
+	must(t, err)
+	if gateway.writes != 3 || gateway.exposure.Weights[0] != exactStable || target.calls.Load() != 3 {
+		t.Fatalf("rollback did not restore the exact route and workload: weights=%v route=%d target=%d",
+			gateway.exposure.Weights, gateway.writes, target.calls.Load())
+	}
+}
+
+func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
+	const bake = time.Minute
+	steps := []*pb.CanaryStep{{Weight: 10, Pause: durationpb.New(bake)}, {Weight: 100}}
+	svc, admin, db, reg, target, gateway, req, cancel := setupCatalogGateway(t, steps)
+	withGateway := engine.WithReviewedGatewayBuilder(func() trafficrouting.ReviewedGateway { return gateway })
 	p, err := svc.CreatePlan(admin, req)
 	must(t, err)
 	if !strings.Contains(p.String(), "gateway.exposure") || gateway.writes != 0 {
@@ -205,10 +337,10 @@ func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
 		t.Fatalf("changed Gateway exposure passed verification: %v", v)
 	}
 	secondImage := digest.Of([]byte("next test image")).String()
-	nextArtifact, err := post.RegisterArtifact(admin, &pb.RegisterArtifactRequest{ProjectId: project.GetId(),
+	nextArtifact, err := post.RegisterArtifact(admin, &pb.RegisterArtifactRequest{ProjectId: p.GetProjectId(),
 		Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: secondImage, Locator: "oci://example.com/checkout@" + secondImage})
 	must(t, err)
-	next, err := post.CreateRelease(admin, &pb.CreateReleaseRequest{ProjectId: project.GetId(), Version: "1.1.0",
+	next, err := post.CreateRelease(admin, &pb.CreateReleaseRequest{ProjectId: p.GetProjectId(), Version: "1.1.0",
 		Artifacts: []*pb.ReleaseArtifact{{Role: "app", ArtifactId: nextArtifact.GetId()}},
 		Source:    &pb.Source{Provider: "git", Repository: "checkout", Revision: strings.Repeat("b", 40)},
 	})

@@ -19,7 +19,7 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 		}
 		return ops.getPlan(ctx, a.position[1])
 	}
-	usage := command + " <environment-id> --release <release-id> --strategy rolling|direct|canary [--automatic-rollback true|false] [--scheduled-for <RFC3339>]"
+	usage := command + " <environment-id> --release <release-id> --strategy rolling|direct|canary|blue-green [--automatic-rollback true|false] [--scheduled-for <RFC3339>]"
 	if err := a.check(1, usage, "--release", "--strategy", "--automatic-rollback", "--scheduled-for", "--idempotency-key"); err != nil {
 		return nil, err
 	}
