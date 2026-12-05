@@ -217,6 +217,8 @@ func checkCanaryHealthCapability(cfg *config.Config, tgt *targetv1.Bound) error 
 	return nil
 }
 
+var errCanaryUnhealthy = errors.New("target is unhealthy")
+
 func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted bool, healthErr *error) progressive.StepHealth {
 	return func(stepIndex, weight int) verifyv1.Verdict {
 		hs, err := e.healthWithRetry(ctx, tgt)
@@ -231,7 +233,7 @@ func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted b
 		case targetv1.HealthHealthy, targetv1.HealthDegraded:
 			return verifyv1.VerdictPass
 		case targetv1.HealthUnhealthy:
-			*healthErr = errors.New("target is unhealthy")
+			*healthErr = errCanaryUnhealthy
 			if !admitted {
 				*healthErr = fmt.Errorf("unhealthy: %s", hs.Reason)
 			}
@@ -412,6 +414,9 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 	r.Phase = lc.Phase()
 	if _, err := identity.ParsePlanID(r.ID); err == nil {
 		r.Phase = rollout.PhaseFailed
+		if r.Strategy == rollout.StrategyCanary && errors.Is(runErr, errCanaryUnhealthy) {
+			ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHealth)
+		}
 	}
 	r.UpdatedAt = e.now()
 	// The rollout row and its history are the durable record; the audit line
