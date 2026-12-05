@@ -181,6 +181,10 @@ func (e *Engine) verifyHealth(ctx context.Context, ref string, desired pt.Manife
 		return verificationResult(verifyv1.VerdictError, "health gate unavailable"), nil
 	}
 	defer closeTarget(tgt)
+	return e.verifyTargetHealth(ctx, tgt, desired)
+}
+
+func (e *Engine) verifyTargetHealth(ctx context.Context, tgt *targetv1.Bound, desired pt.Manifest) (verifyv1.VerificationResult, error) {
 	if !tgt.Can(targetv1.CapabilityHealthObservation) {
 		return verificationResult(verifyv1.VerdictInconclusive, "target does not provide health observations"), nil
 	}

@@ -58,6 +58,7 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	actor := rollout.Identity{Kind: "human", Name: "release-operator"}
 	principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
 	db, target, eng := deploymentEngine(t)
+	target.trackAppliedFingerprint = true
 	var renderChanged bool
 	if kind == artifact.KindHelmChart {
 		reg := itarget.NewRegistry()
@@ -148,7 +149,6 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	if len(target.applied) != 1 || !bytes.Equal(target.applied[0].Rendered, content) {
 		t.Fatal("apply did not deploy the verified manifest")
 	}
-	target.fingerprint = digest.Of(content).String()
 	_, err = eng.PromoteAdmitted(ctx, p.ID, actor, "")
 	mustDeploy(t, err)
 	mustDeploy(t, os.Remove(path))
@@ -187,7 +187,6 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	mustDeploy(t, db.SaveRollout(ctx, prior))
 	replacement, err := svc.ApplyStoredPlan(ctx, next.ID, actor, authorize)
 	mustDeploy(t, err)
-	target.fingerprint = digest.Of(newContent).String()
 	if _, err := eng.RollbackLastBy(ctx, replacement.TargetRef, true, actor); !errors.Is(err, engine.ErrDeploymentState) {
 		t.Fatalf("target-based rollback of typed deployment = %v, want conflict", err)
 	}
@@ -205,7 +204,6 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	if len(target.applied) != 3 || !bytes.Equal(target.applied[2].Rendered, content) {
 		t.Fatal("rollback did not restore the admitted manifest")
 	}
-	target.fingerprint = digest.Of(content).String()
 	afterRestore, err := svc.PlanDeploymentAuthorized(ctx, cmd, authorize, nil)
 	mustDeploy(t, err)
 	if afterRestore.Rollback.ToRelease != rel.ID {

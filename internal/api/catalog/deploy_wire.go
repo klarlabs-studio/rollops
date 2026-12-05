@@ -44,6 +44,7 @@ var phases = map[rollout.Phase]pb.DeploymentStatus{
 	rollout.PhasePaused:           pb.DeploymentStatus_DEPLOYMENT_STATUS_PAUSED,
 	rollout.PhaseVerifying:        pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING,
 	rollout.PhasePromoted:         pb.DeploymentStatus_DEPLOYMENT_STATUS_SUCCEEDED,
+	rollout.PhaseRollingBack:      pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLING_BACK,
 	rollout.PhaseRolledBack:       pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLED_BACK,
 	rollout.PhaseFailed:           pb.DeploymentStatus_DEPLOYMENT_STATUS_FAILED,
 	rollout.PhaseCancelled:        pb.DeploymentStatus_DEPLOYMENT_STATUS_CANCELLED,

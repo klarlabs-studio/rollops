@@ -31,17 +31,18 @@ type LifeContext struct {
 
 // Lifecycle event names.
 const (
-	EventValidate = "VALIDATE"  // pending -> validating
-	EventGate     = "GATE"      // validating -> deploying | awaiting-approval
-	EventApprove  = "APPROVE"   // awaiting-approval -> deploying
-	EventReject   = "REJECT"    // awaiting-approval -> rolled-back
-	EventDeployed = "DEPLOYED"  // deploying -> verifying
-	EventVerifyOK = "VERIFY_OK" // verifying -> promoted
-	EventRollback = "ROLLBACK"  // deploying|verifying|awaiting-approval|paused -> rolled-back
-	EventError    = "ERROR"     // validating|deploying -> rolled-back
-	EventPause    = "PAUSE"     // deploying -> paused (hold an in-flight canary)
-	EventResume   = "RESUME"    // paused -> deploying (continue stepping)
-	EventPromote  = "PROMOTE"   // deploying|paused -> verifying (skip remaining steps)
+	EventValidate      = "VALIDATE"       // pending -> validating
+	EventGate          = "GATE"           // validating -> deploying | awaiting-approval
+	EventApprove       = "APPROVE"        // awaiting-approval -> deploying
+	EventReject        = "REJECT"         // awaiting-approval -> rolled-back
+	EventDeployed      = "DEPLOYED"       // deploying -> verifying
+	EventVerifyOK      = "VERIFY_OK"      // verifying -> promoted
+	EventBeginRollback = "BEGIN_ROLLBACK" // promoted|verifying -> rolling-back
+	EventRollback      = "ROLLBACK"       // deploying|verifying|awaiting-approval|paused -> rolled-back
+	EventError         = "ERROR"          // validating|deploying -> rolled-back
+	EventPause         = "PAUSE"          // deploying -> paused (hold an in-flight canary)
+	EventResume        = "RESUME"         // paused -> deploying (continue stepping)
+	EventPromote       = "PROMOTE"        // deploying|paused -> verifying (skip remaining steps)
 )
 
 const (
@@ -86,10 +87,14 @@ func buildMachine(initial Phase) (*statekit.Interpreter[LifeContext], error) {
 		On(EventRollback).Target(statekit.StateID(PhaseRolledBack)).Done().
 		State(statekit.StateID(PhaseVerifying)).
 		On(EventVerifyOK).Target(statekit.StateID(PhasePromoted)).
+		On(EventBeginRollback).Target(statekit.StateID(PhaseRollingBack)).
 		On(EventRollback).Target(statekit.StateID(PhaseRolledBack)).Done().
 		// promoted is the steady state, but a completed deploy can still be
 		// reverted (GitOps rollback) → rolled-back.
 		State(statekit.StateID(PhasePromoted)).
+		On(EventBeginRollback).Target(statekit.StateID(PhaseRollingBack)).
+		On(EventRollback).Target(statekit.StateID(PhaseRolledBack)).Done().
+		State(statekit.StateID(PhaseRollingBack)).
 		On(EventRollback).Target(statekit.StateID(PhaseRolledBack)).Done().
 		State(statekit.StateID(PhaseRolledBack)).Final().Done().
 		Build()

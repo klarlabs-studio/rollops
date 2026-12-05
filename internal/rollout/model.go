@@ -29,6 +29,7 @@ const (
 	PhasePaused           Phase = "paused"
 	PhaseVerifying        Phase = "verifying"
 	PhasePromoted         Phase = "promoted"
+	PhaseRollingBack      Phase = "rolling-back"
 	PhaseRolledBack       Phase = "rolled-back"
 	PhaseCancelled        Phase = "cancelled"
 	PhaseFailed           Phase = "failed"
@@ -45,7 +46,7 @@ func (p Phase) Settled() bool {
 // or held mid-rollout (a paused canary). Drives in-flight UI and attention.
 func (p Phase) Active() bool {
 	switch p {
-	case PhasePending, PhaseValidating, PhaseDeploying, PhasePaused, PhaseVerifying:
+	case PhasePending, PhaseValidating, PhaseDeploying, PhasePaused, PhaseVerifying, PhaseRollingBack:
 		return true
 	default:
 		return false

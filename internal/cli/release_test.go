@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -25,7 +26,23 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
+	pt "go.klarlabs.de/rollops/pkg/target"
 )
+
+type releaseTarget struct {
+	fakeTarget
+	checksum atomic.Value
+}
+
+func (t *releaseTarget) Apply(_ context.Context, manifest pt.Manifest) (pt.Result, error) {
+	t.checksum.Store(manifest.Checksum)
+	return pt.Result{Changed: true}, nil
+}
+
+func (t *releaseTarget) Observe(context.Context) (pt.Fingerprint, error) {
+	checksum, _ := t.checksum.Load().(string)
+	return pt.Fingerprint{Value: checksum}, nil
+}
 
 func TestReleaseCLI(t *testing.T) {
 	for _, mode := range []string{"local", "daemon"} {
@@ -37,7 +54,7 @@ func TestReleaseCLI(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = db.Close() })
 			const ref = "checkout/dev/app"
-			child := &fakeTarget{}
+			child := &releaseTarget{}
 			reg := target.NewRegistry()
 			reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return child, nil }))
 			eng := engine.New(db, reg, engine.WithGuardrails(&security.Guardrails{

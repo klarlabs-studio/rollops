@@ -180,14 +180,14 @@ func (e *Engine) recoverInterrupted(ctx context.Context, r rollout.Rollout, why 
 	return &r, nil
 }
 
-// InFlight returns the newest deploying or paused rollout for targetRef.
+// InFlight returns the newest deploying, held, or restoring rollout for targetRef.
 func (e *Engine) InFlight(ctx context.Context, targetRef string) (rollout.Rollout, bool, error) {
 	rs, err := e.store.ListRollouts(ctx, 0)
 	if err != nil {
 		return rollout.Rollout{}, false, err
 	}
 	for _, r := range rs {
-		if r.TargetRef == targetRef && (r.Phase == rollout.PhaseDeploying || r.Phase == rollout.PhasePaused) {
+		if r.TargetRef == targetRef && (r.Phase == rollout.PhaseDeploying || r.Phase == rollout.PhasePaused || r.Phase == rollout.PhaseRollingBack) {
 			return r, true, nil
 		}
 	}
