@@ -11,6 +11,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/depgraph"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/git"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -27,6 +28,8 @@ type RepoSpec struct {
 	Ref       config.RepoRef // branch + path (defaults applied)
 	Auth      git.Auth
 	Initiator rollout.Identity
+	// CatalogEnvironment binds a DesiredRelease watch to an operator-selected environment.
+	CatalogEnvironment identity.EnvironmentID
 }
 
 // Watcher watches N repos and reconciles each on every tick — the always-on
@@ -47,6 +50,7 @@ type Watcher struct {
 	logf      func(format string, args ...any)
 	imageAuto *ImageAuto
 	metrics   MetricsSink
+	catalog   *catalogDriftWatch
 
 	// preflight asks every target in a repo whether its apply would be
 	// accepted, and refuses the whole tick if any says no. Default ON: the
@@ -147,6 +151,19 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 		orphans: newReaper(stuckAfterCycles), lastSeen: map[string]*config.Config{}}
 	for _, opt := range opts {
 		opt(w)
+	}
+	environments := make(map[identity.EnvironmentID]string)
+	for _, s := range specs {
+		if s.CatalogEnvironment == "" {
+			continue
+		}
+		if w.catalog == nil || w.catalog.policy == nil {
+			return nil, fmt.Errorf("watch: repo %q needs a catalog service and policy", s.Name)
+		}
+		if prior, ok := environments[s.CatalogEnvironment]; ok {
+			return nil, fmt.Errorf("watch: repos %q and %q select the same catalog environment", prior, s.Name)
+		}
+		environments[s.CatalogEnvironment] = s.Name
 	}
 	cloned := 0
 	for _, s := range specs {
@@ -272,6 +289,9 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 	}
 	// A fresh checkout is new desired state, however HEAD compares.
 	changed = changed || cloned
+	if r.spec.CatalogEnvironment != "" {
+		return []RepoOutcome{w.tickCatalog(ctx, r, changed)}
+	}
 	// A repo path may address a single config file or a directory of them
 	// (manage many apps from one repo). Each config reconciles independently.
 	configs, err := config.LoadAllFromDir(r.src.Dir(), r.spec.Ref)

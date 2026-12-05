@@ -1,0 +1,115 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+
+	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/event"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+)
+
+// DriftObservation describes the result of a catalog drift check.
+type DriftObservation struct {
+	Drifted    bool
+	Transition event.Type
+}
+
+// ObserveDesiredRelease checks an explicitly declared catalog release and
+// records drift transitions. It coordinates with deployment and rollback on
+// the same target lease. A busy target can be observed on a later tick.
+func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID identity.EnvironmentID, releaseID identity.ReleaseID,
+	actor identity.Principal, authorize func(config.Target) error) (DriftObservation, error) {
+	if err := actor.Validate(); err != nil {
+		return DriftObservation{}, err
+	}
+	if authorize == nil {
+		return DriftObservation{}, ErrPolicyRefused
+	}
+	env, err := s.repos.Environments().Get(ctx, envID)
+	if err != nil {
+		return DriftObservation{}, err
+	}
+	rel, err := s.repos.Releases().Get(ctx, releaseID)
+	if err != nil {
+		return DriftObservation{}, err
+	}
+	cfg, artifact, err := s.releaseConfig(ctx, env, rel, deployment.StrategyRolling)
+	if err != nil {
+		return DriftObservation{}, err
+	}
+	if err := authorize(cfg.Spec.Target); err != nil {
+		return DriftObservation{}, err
+	}
+	var observation DriftObservation
+	err = s.Engine.WithTargetLease(ctx, cfg.Spec.Target.Ref, func() error {
+		if _, active, err := s.Engine.InFlight(ctx, cfg.Spec.Target.Ref); err != nil || active {
+			return err
+		}
+		staged, err := s.loadStagedArtifact(ctx, artifact)
+		if err != nil {
+			return err
+		}
+		result, err := s.Engine.ObserveReleaseDrift(ctx, cfg, staged)
+		if err != nil {
+			return err
+		}
+		observation.Drifted = result.Drifted
+		payload := releaseDriftPayload{ReleaseID: rel.ID, Target: cfg.Spec.Target.Ref, Expected: result.Expected, Observed: result.Observed}
+		observation.Transition, err = s.recordDriftTransition(ctx, env.ID, actor, payload, result.Drifted)
+		return err
+	})
+	return observation, err
+}
+
+type releaseDriftPayload struct {
+	ReleaseID identity.ReleaseID `json:"releaseId"`
+	Target    string             `json:"target"`
+	Expected  string             `json:"expected"`
+	Observed  string             `json:"observed"`
+}
+
+func (s DeploymentService) recordDriftTransition(ctx context.Context, envID identity.EnvironmentID, by identity.Principal,
+	payload releaseDriftPayload, drifted bool) (event.Type, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	var recorded event.Type
+	err = s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
+		log := s.repos.Events()
+		latest, err := log.LatestForAggregate(ctx, event.AggregateEnvironment, string(envID))
+		if err != nil && !errors.Is(err, port.ErrNotFound) {
+			return err
+		}
+		change := event.Event{AggregateType: event.AggregateEnvironment, AggregateID: string(envID), Payload: body}
+		switch {
+		case drifted:
+			if latest.Type == event.DriftDetected && bytes.Equal(latest.Payload, body) {
+				return nil
+			}
+			change.Type = event.DriftDetected
+		case latest.Type == event.DriftDetected:
+			change.Type = event.DriftResolved
+			change.CorrelationID = latest.CorrelationID
+			change.CausationID = latest.ID
+		default:
+			return nil
+		}
+		entry, err := event.New(s.ids, s.clock, by, change)
+		if err != nil {
+			return err
+		}
+		_, err = log.Append(ctx, entry)
+		recorded = entry.Type
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return recorded, nil
+}
