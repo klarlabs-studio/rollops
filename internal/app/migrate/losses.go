@@ -9,7 +9,7 @@ import (
 //
 // Only a field that is set is reported: an absent analysis block is not
 // something the translation lost.
-func specLosses(s config.Spec, analysisTranslated bool) []Loss {
+func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 	unrepresented := "the release model has no counterpart for this yet, so it must be " +
 		"re-expressed as policy, verification or pipeline configuration"
 
@@ -26,14 +26,15 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 		"register a matching HTTP or TCP endpoint, or one matching command in ROLLOPS_SMOKE_COMMANDS when no separate smoke test is configured")
 	add(s.Rollback.SmokeTest != nil, "spec.rollback.smokeTest",
 		"register a unique matching command in ROLLOPS_SMOKE_COMMANDS or review a replacement check")
-	remaining := s.Rollback
-	remaining.HealthCheck = nil
-	remaining.SmokeTest = nil
-	rollbackReason := "review custom rollback triggers and database hooks separately from the target's health check"
-	if remaining.Auto {
-		rollbackReason = "for a rollout without GitOps repair, --automatic-rollback true opts in to a reviewed restore after a definitive failure"
+	rollbackReason := "pass --automatic-rollback true to opt in to a reviewed restore after a definitive failure"
+	if watchRepairs {
+		rollbackReason = "a v1 GitOps watch can explicitly restore a distinct reviewed baseline; automatic rollback during same-release repair requires review"
 	}
-	add(remaining != (config.Rollback{}), "spec.rollback", rollbackReason)
+	add(s.Rollback.Auto, "spec.rollback.auto", rollbackReason)
+	add(s.Rollback.Trigger != "", "spec.rollback.trigger",
+		"replace the custom trigger with a supported v1 verification check that captures the intended rollback condition")
+	add(s.Rollback.Database != nil, "spec.rollback.database",
+		"review the database rollback hook separately; v1 automatic restore only restores the reviewed deployment target")
 	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
 		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
 	add(s.FeatureFlags != nil, "spec.featureFlags", unrepresented)

@@ -122,10 +122,10 @@ func TestTranslateReviewedAutomaticRollback(t *testing.T) {
 		auto         bool
 		verification string
 		trigger      string
-		wantLoss     bool
+		wantLoss     string
 	}{
-		{name: "full GitOps verification retains the loss", auto: true, verification: "full", wantLoss: true},
-		{name: "custom trigger retains the loss", auto: true, trigger: "failed", wantLoss: true},
+		{name: "full GitOps verification retains the loss", auto: true, verification: "full", wantLoss: "spec.rollback.auto"},
+		{name: "custom trigger retains the loss", auto: true, trigger: "failed", wantLoss: "spec.rollback.trigger"},
 		{name: "default stays manual"},
 		{name: "reviewed rolling restore", auto: true},
 	} {
@@ -136,8 +136,8 @@ func TestTranslateReviewedAutomaticRollback(t *testing.T) {
 			opts.AutomaticRollback = true
 			bundle, err := migrate.TranslateRolloutConfig(cfg, opts)
 			requireOK(t, err)
-			if tc.wantLoss {
-				if len(bundle.Losses) != 1 || bundle.Losses[0].Field != "spec.rollback" || bundle.Release != nil {
+			if tc.wantLoss != "" {
+				if len(bundle.Losses) != 1 || bundle.Losses[0].Field != tc.wantLoss || bundle.Release != nil {
 					t.Fatalf("expected a blocking rollback loss: %+v", bundle)
 				}
 				return
@@ -146,6 +146,32 @@ func TestTranslateReviewedAutomaticRollback(t *testing.T) {
 				t.Fatalf("unexpected automatic rollback migration: %+v", bundle)
 			}
 		})
+	}
+}
+
+func TestTranslateSeparatesUnsupportedRollbackSettings(t *testing.T) {
+	t.Parallel()
+	cfg, opts := minimal(), options()
+	cfg.Spec.Verification = "full"
+	cfg.Spec.Rollback = config.Rollback{
+		Auto: true, Trigger: "nonportable-custom-condition",
+		Database: &config.DatabaseRollback{Command: []string{"private-db-operation"}},
+	}
+	opts.AutomaticRollback = true
+	bundle, err := migrate.TranslateRolloutConfig(cfg, opts)
+	requireOK(t, err)
+	want := []string{"spec.rollback.auto", "spec.rollback.trigger", "spec.rollback.database"}
+	if bundle.Release != nil || len(bundle.Losses) != len(want) {
+		t.Fatalf("expected separate blocking rollback losses: %+v", bundle)
+	}
+	if !strings.Contains(bundle.Losses[0].Reason, "distinct reviewed baseline") {
+		t.Fatalf("GitOps rollback guidance = %q", bundle.Losses[0].Reason)
+	}
+	for i, loss := range bundle.Losses {
+		if loss.Field != want[i] || strings.Contains(loss.Reason, "nonportable-custom-condition") ||
+			strings.Contains(loss.Reason, "private-db-operation") {
+			t.Fatalf("rollback loss %d = %+v, want field %q and redacted reason", i, loss, want[i])
+		}
 	}
 }
 
@@ -250,7 +276,7 @@ func TestLossesPreventDeployment(t *testing.T) {
 			c.Spec.Environments = []config.Environment{{Name: "dev"}, {Name: "prod", Promote: true}}
 		}},
 		{"spec.continueOnFailure", func(c *config.Config, _ *migrate.Options) { c.Spec.ContinueOnFailure = true }},
-		{"spec.rollback", func(c *config.Config, _ *migrate.Options) { c.Spec.Rollback.Auto = true }},
+		{"spec.rollback.auto", func(c *config.Config, _ *migrate.Options) { c.Spec.Rollback.Auto = true }},
 		{"spec.strategy.steps", func(c *config.Config, _ *migrate.Options) {
 			c.Spec.Strategy = config.Strategy{Type: "canary", Steps: []config.StrategyStep{{Weight: 25, Pause: "2minutes"}}}
 		}},

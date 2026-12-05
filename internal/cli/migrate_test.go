@@ -74,7 +74,7 @@ func TestMigrationPreview(t *testing.T) {
 	if err := app.Run(t.Context(), args); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `"field": "spec.rollback"`) || strings.Contains(out.String(), `"plan":`) {
+	if !strings.Contains(out.String(), `"field": "spec.rollback.auto"`) || strings.Contains(out.String(), `"plan":`) {
 		t.Fatalf("preview silently changed automatic rollback: %s", &out)
 	}
 	out.Reset()

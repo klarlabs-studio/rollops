@@ -169,7 +169,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if automaticRollback {
 		remaining.Rollback.Auto = false
 	}
-	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil)...)
+	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil, watchRepairs)...)
 
 	if raw := strings.TrimSpace(cfg.Spec.Schedule); raw != "" {
 		at, err := time.Parse(time.RFC3339, raw)
