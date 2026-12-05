@@ -12,6 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -45,7 +46,7 @@ type fakeTarget struct {
 	// applied last — what a real target's diff says about the live state —
 	// instead of the default of always reporting a difference.
 	liveAwareDiff bool
-	// referenced + rendered exercise the pt.Renderer capability: when referenced
+	// referenced + rendered exercise rendered-manifest planning: when referenced
 	// is true the engine stamps the checksum over rendered (default off, so
 	// existing tests are unaffected).
 	referenced bool
@@ -101,7 +102,7 @@ func newEngine(t *testing.T, fake *fakeTarget, extra ...Option) (*Engine, *sqlit
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return fake, nil }))
+	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return fake, nil }))
 
 	clock := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 	n := 0

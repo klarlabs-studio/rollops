@@ -28,6 +28,7 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -61,7 +62,7 @@ func TestDeploymentParity(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	target := &blockedTarget{release: make(chan struct{})}
 	reg := itarget.NewRegistry()
-	reg.Register("kubernetes", itarget.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return target, nil }))
+	reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return target, nil }))
 	const ref = "checkout/dev/app"
 	eng := engine.New(db, reg, engine.WithGuardrails(&security.Guardrails{
 		Floor: security.PolicyFloor{CriticalTargets: map[string]struct{}{ref: {}}},

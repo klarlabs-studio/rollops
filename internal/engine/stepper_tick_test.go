@@ -10,6 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -122,7 +123,7 @@ func TestTick_RestartMidPauseResumesFromSnapshot(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return fake, nil }))
+	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return fake, nil }))
 	clock := func() time.Time { return now }
 	e1 := New(db, reg, WithClock(clock), WithIDGen(func() string { return "ro-restart" }))
 	ctx := context.Background()

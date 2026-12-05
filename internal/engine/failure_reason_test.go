@@ -15,7 +15,7 @@ import (
 // container log, which rotated away within hours. The rollout row is the
 // durable record, so it must carry the reason.
 func TestApply_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
-	fake := &fakeTarget{applyErr: targetv1.Failf(targetv1.KindUnavailable, "Apply", nil, "connection refused")}
+	fake := &fakeTarget{applyErr: targetv1.Failf(targetv1.KindDenied, "Apply", nil, "permission denied")}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 
@@ -27,18 +27,18 @@ func TestApply_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
 	if got.Phase != rollout.PhaseRolledBack {
 		t.Fatalf("phase = %q, want rolled-back", got.Phase)
 	}
-	if !strings.Contains(got.Note, "unavailable") {
+	if !strings.Contains(got.Note, "denied") {
 		t.Errorf("rollout note = %q, want the failure reason", got.Note)
 	}
 	hist, _ := db.History(ctx, got.TargetRef)
 	// History is newest first.
-	if len(hist) == 0 || !strings.Contains(hist[0].Note, "unavailable") {
+	if len(hist) == 0 || !strings.Contains(hist[0].Note, "denied") {
 		t.Errorf("latest history entry %+v does not carry the reason", hist)
 	}
 }
 
 func TestApplyScheduled_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
-	fake := &fakeTarget{applyErr: targetv1.Failf(targetv1.KindUnavailable, "Apply", nil, "connection refused")}
+	fake := &fakeTarget{applyErr: targetv1.Failf(targetv1.KindDenied, "Apply", nil, "permission denied")}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 
@@ -52,7 +52,7 @@ func TestApplyScheduled_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
 		t.Fatal("expected apply error")
 	}
 	got, _ := db.LoadRollout(ctx, r.ID)
-	if !strings.Contains(got.Note, "unavailable") {
+	if !strings.Contains(got.Note, "denied") {
 		t.Errorf("rollout note = %q, want the failure reason", got.Note)
 	}
 }

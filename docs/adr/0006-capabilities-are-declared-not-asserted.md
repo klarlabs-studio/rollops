@@ -157,10 +157,10 @@ with no drift and a target that cannot detect drift are the same value, and
 only the error tells them apart.
 
 The ten axes in §9.5 live in `pkg/conformance/v1`, which takes a typed target
-factory. The three legacy checks in `pkg/conformance` still cover the original
-`Target`. `SuiteForV1` uses the adapter to run the ten typed checks against a
-legacy target factory, using the capabilities the adapter derives. The legacy
-suite is removed with the legacy interface at a major version boundary.
+factory. The initial transition retained three checks for the original
+contract and exposed an adapter for testing either contract. The ADR-0008
+cutover retired the original behavioral interfaces, their conformance suite,
+and the public adapter. All targets use the typed suite.
 
 ### 6. The idempotency key is minted by RollOps from durable state.
 

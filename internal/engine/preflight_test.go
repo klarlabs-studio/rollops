@@ -10,6 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -28,7 +29,7 @@ func (f *preflightFake) Preflight(context.Context, pt.Manifest) error {
 	return f.err
 }
 
-func engineWithTarget(t *testing.T, tgt pt.Target) *Engine {
+func engineWithTarget(t *testing.T, tgt testtarget.Double) *Engine {
 	t.Helper()
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "e.db"))
 	if err != nil {
@@ -36,7 +37,7 @@ func engineWithTarget(t *testing.T, tgt pt.Target) *Engine {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return tgt, nil }))
+	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return tgt, nil }))
 	clock := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 	return New(db, reg, WithClock(func() time.Time { return clock }), WithIDGen(func() string { return "ro-test" }))
 }

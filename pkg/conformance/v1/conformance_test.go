@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.klarlabs.de/rollops/internal/testtarget"
 	conformancev1 "go.klarlabs.de/rollops/pkg/conformance/v1"
 	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
@@ -444,22 +445,17 @@ func (v *v1mem) Health(context.Context) (v1.HealthStatus, error) {
 	return v1.HealthStatus{State: v1.HealthHealthy, Reason: "ready"}, nil
 }
 
-// TestAV1TargetConformsThroughTheAdapter measures the pair, not the legacy target
-// alone — which is the honest thing to measure, because the pair is what the
-// engine calls. Invalid is set so the typed-error axis reaches the legacy target
-// through the adapter: without it the axis stops at the adapter's own guard
-// clause, which is how the adapter flattened every underlying kind to internal
-// and passed this suite for as long as it did.
-func TestAV1TargetConformsThroughTheAdapter(t *testing.T) {
-	s := conformancev1.SuiteForV1(
-		func() (v1.Target, error) { return &v1mem{}, nil },
-		targetv1.Metadata{Kind: "mem", Name: "x/test/v1", Version: "1"},
-		desired(),
-	)
-	s.Invalid = malformed()
+func TestSuiteChecksErrorsReturnedByTheFixture(t *testing.T) {
+	s := conformancev1.Suite{
+		New: func() (targetv1.Target, error) {
+			return testtarget.New(&v1mem{}, targetv1.Metadata{Kind: "mem", Name: "x/test/mem", Version: "1"}), nil
+		},
+		Desired: desired(),
+		Invalid: malformed(),
+	}
 
 	if errs := s.Check(context.Background()); len(errs) != 0 {
-		t.Fatalf("a legacy target failed the typed suite: %v", errs)
+		t.Fatalf("the fixture failed the typed suite: %v", errs)
 	}
 }
 

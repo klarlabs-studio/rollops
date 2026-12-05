@@ -506,7 +506,7 @@ func selectorFromMatchLabels(j string) string {
 }
 
 // ReapTarget removes the resources carrying this target's marker. It implements
-// the optional pt.Reaper capability, invoked only when a RolloutConfig has been
+// the optional Target v1 prune capability, invoked only when a RolloutConfig has been
 // deleted (#154) and the target opted in via reapOnDelete.
 //
 // Refuses unless opted in. The engine should not call this on a target that did

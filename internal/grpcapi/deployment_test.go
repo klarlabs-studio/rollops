@@ -36,6 +36,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -328,7 +329,7 @@ func deploymentEngineAt(t *testing.T, path string, opts ...engine.Option) (*sqli
 	t.Cleanup(func() { _ = db.Close() })
 	target := &recordingDeploymentTarget{}
 	reg := itarget.NewRegistry()
-	reg.Register("kubernetes", itarget.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return target, nil }))
+	reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return target, nil }))
 	return db, target, engine.New(db, reg, opts...)
 }
 

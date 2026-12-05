@@ -22,6 +22,7 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -78,7 +79,7 @@ func dialBufWith(t *testing.T, idgen func() string, extra ...grpc.DialOption) ro
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return fakeTarget{}, nil }))
+	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return fakeTarget{}, nil }))
 	tick := 0
 	eng := engine.New(db, reg, engine.WithClock(func() time.Time {
 		tick++

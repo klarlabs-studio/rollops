@@ -17,7 +17,6 @@ import (
 	"go.klarlabs.de/fortify/retry"
 
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
-	"go.klarlabs.de/rollops/pkg/target/v1adapter"
 )
 
 // Policy tunes the resilience envelope around a target.
@@ -58,12 +57,8 @@ func Wrap(b *targetv1.Bound, p Policy) *targetv1.Bound {
 		threshold = 5
 	}
 	caps, _ := b.Capabilities(context.Background())
-	_, legacy := b.Unwrap().(*v1adapter.Adapter)
 	applyConfig := rc
 	applyConfig.IsRetryable = func(err error) bool {
-		if legacy {
-			return false
-		}
 		kind := targetv1.KindOf(err)
 		return kind == targetv1.KindUnavailable || kind == targetv1.KindTimeout
 	}

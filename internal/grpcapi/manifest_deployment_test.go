@@ -20,7 +20,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	itarget "go.klarlabs.de/rollops/internal/target"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -60,7 +60,7 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	var renderChanged bool
 	if kind == artifact.KindHelmChart {
 		reg := itarget.NewRegistry()
-		bind := itarget.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return target, nil })
+		bind := testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return target, nil })
 		reg.Register("kubernetes", func(cfg config.Target) (*targetv1.Bound, error) {
 			bound, err := bind(cfg)
 			if err != nil {
