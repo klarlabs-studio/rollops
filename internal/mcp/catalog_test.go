@@ -72,7 +72,7 @@ func TestTypedTools(t *testing.T) {
 	}
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift", "list_recent_target_activity",
+		"apply_plan", "review_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift", "list_recent_target_activity",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -129,7 +129,8 @@ func TestTypedTools(t *testing.T) {
 
 	responder := rollout.Identity{Kind: "agent", Name: "responder"}
 	auth := api.TokenAuth{"deployer": deployer, "reader": readOnly, "responder": responder,
-		"historian": {Kind: "agent", Name: "historian"}, "admin": admin}
+		"historian": {Kind: "agent", Name: "historian"}, "admin": admin,
+		"reviewer": {Kind: "human", Name: "reviewer"}}
 	addr := freeAddr(t)
 	go func() { _ = mcpserver.ServeHTTP(lifetime, srv, addr, AuthServeOptions(auth)...) }()
 	waitReady(t, addr)
@@ -308,10 +309,16 @@ func TestTypedTools(t *testing.T) {
 	apply["plan_hash"] = digest.Of([]byte("different plan")).String()
 	testCall("deployer", "apply_plan", apply, http.StatusOK, "PLAN_STALE")
 	apply["plan_hash"] = hash
-	reviewer := catalogapi.WithCaller(t.Context(), rollout.Identity{Kind: "human", Name: "reviewer"})
-	grant := true
-	_, err = service.ReviewPlan(reviewer, &pb.ReviewPlanRequest{PlanId: planID, PlanHash: hash, Granted: &grant})
-	mcpRequire(t, err)
+	review := map[string]any{"plan_id": planID, "plan_hash": hash, "granted": true, "idempotency_key": "review"}
+	testCall("deployer", "review_plan", review, http.StatusOK, "FORBIDDEN")
+	review["plan_hash"] = digest.Of([]byte("different plan")).String()
+	testCall("reviewer", "review_plan", review, http.StatusOK, "PLAN_STALE")
+	review["plan_hash"] = hash
+	granted := testCall("reviewer", "review_plan", review, http.StatusOK, "")
+	again := testCall("reviewer", "review_plan", review, http.StatusOK, "")
+	if granted["granted"] != true || granted["id"] == "" || !reflect.DeepEqual(granted, again) {
+		t.Fatalf("plan review did not replay the same recorded decision: %v, %v", granted, again)
+	}
 	admitted := testCall("deployer", "apply_plan", apply, http.StatusOK, "")
 	actor, ok := admitted["actor"].(map[string]any)
 	if !ok || actor["id"] != "deployer" || actor["type"] != "PRINCIPAL_TYPE_AGENT" {

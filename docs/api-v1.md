@@ -167,15 +167,17 @@ gRPC.
 | Workflow | Tools |
 | --- | --- |
 | Catalog | `rollops.list_projects`, `rollops.list_environments`, `rollops.inspect_environment`, `rollops.list_artifacts`, `rollops.list_releases`, `rollops.create_release` |
-| Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
+| Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.review_plan`, `rollops.apply_plan` |
 | Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline`, `rollops.list_target_history` |
 | Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |
 | Emergency controls | `rollops.set_freeze` |
 
 Tool results include a structured `data` object using the catalog field names.
 Plan results include `approval_required`, which describes the stored policy
-requirement. Pass the exact `plan_id` and `plan_hash` to apply, then poll
-using the returned deployment ID. Tool failures expose `error.code` and
+requirement. An authorized reviewer can call `rollops.review_plan` with the
+exact `plan_id`, `plan_hash`, and an explicit `granted` boolean. Set `reason`
+when denying. Review records the decision. Pass the same plan ID and hash to
+`rollops.apply_plan`, then poll using the returned deployment ID. Tool failures expose `error.code` and
 `error.message`. Approval and stale-plan failures also include
 `next_actions`. List tools use the same pagination fields as HTTP and gRPC.
 Pass `idempotency_key` to retry a mutation with the same authenticated

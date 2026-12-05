@@ -21,7 +21,9 @@ reasons, and requirements. `rollops.explain_plan` can retrieve the saved plan
 with its original hash.
 
 If `data.approval_required` is true, give the reviewer the plan ID and hash. An
-authorized human can record their decision with the CLI.
+authorized reviewer can record the decision with `rollops.review_plan` using
+`plan_id`, `plan_hash`, and `granted`. Denial requires a `reason`. Reviewers can
+also use the CLI.
 
 ```sh
 rollops review "$plan_id" --plan-hash "$plan_hash" --decision grant

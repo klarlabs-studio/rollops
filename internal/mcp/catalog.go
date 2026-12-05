@@ -61,6 +61,14 @@ type applyArgs struct {
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
+type reviewPlanArgs struct {
+	PlanID         string `json:"plan_id" jsonschema:"required"`
+	PlanHash       string `json:"plan_hash" jsonschema:"required"`
+	Granted        *bool  `json:"granted" jsonschema:"required"`
+	Reason         string `json:"reason,omitempty" jsonschema:"required when denying a plan"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
 type deploymentArgs struct {
 	DeploymentID string `json:"deployment_id" jsonschema:"required"`
 }
@@ -158,6 +166,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "apply_plan", "Admit a deployment for the exact stored plan ID and hash", service.ApplyPlan,
 		func(a applyArgs) *pb.ApplyPlanRequest {
 			return &pb.ApplyPlanRequest{PlanId: a.PlanID, PlanHash: a.PlanHash, Detail: a.Detail, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "review_plan", "Record an authorized review decision for the exact saved plan and hash", service.ReviewPlan,
+		func(a reviewPlanArgs) *pb.ReviewPlanRequest {
+			return &pb.ReviewPlanRequest{PlanId: a.PlanID, PlanHash: a.PlanHash, Granted: a.Granted, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
 		})
 	registerTypedTool(srv, "get_deployment", "Read the current deployment status", service.GetDeployment,
 		func(a deploymentArgs) *pb.GetDeploymentRequest { return &pb.GetDeploymentRequest{Id: a.DeploymentID} })
