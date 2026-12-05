@@ -53,6 +53,7 @@ spec:
       deployPath: public/site.bin
   strategy: {type: rolling}
 `
+			cfg += "  dependsOn: [payments/prod/assets]\n"
 			if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -74,6 +75,7 @@ spec:
 					Artifact     json.RawMessage
 					Environments []json.RawMessage
 					Plan         json.RawMessage
+					GitOps       struct{ DesiredRelease struct{ DependsOn []string } }
 					Losses       []struct{ Field string }
 				}
 			}
@@ -103,7 +105,7 @@ spec:
 			if err := protojson.Unmarshal(item.Plan, plan); err != nil {
 				t.Fatal(err)
 			}
-			if len(item.Losses) != 0 || reg.GetKind() != pb.ArtifactKind_ARTIFACT_KIND_FILE ||
+			if len(item.Losses) != 0 || strings.Join(item.GitOps.DesiredRelease.DependsOn, ",") != "payments/prod/assets" || reg.GetKind() != pb.ArtifactKind_ARTIFACT_KIND_FILE ||
 				reg.GetLocator() != "file:site.bin" || reg.GetSize() != int64(len(payload)) ||
 				reg.GetDigest() != digest.Of(payload).String() || plan.GetStrategy() != pb.Strategy_STRATEGY_ROLLING ||
 				len(env.GetTargets()) != 1 || env.GetTargets()[0].GetDriver() != "ftp" ||

@@ -45,6 +45,16 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 	authorize := func(target config.Target) error {
 		return w.catalog.policy.Authorize(who, security.PermStatus, security.Scope{Env: target.Env, TargetRef: target.Ref})
 	}
+	wait, err := w.catalog.deploy.WithPromotedDependencies(ctx, r.spec.CatalogEnvironment, desired.DependsOn, authorize, func() error {
+		out = w.tickCatalogRelease(ctx, r, desired, actor, who, authorize, out)
+		return out.Err
+	})
+	out.WaitingOn, out.Err = wait, err
+	return out
+}
+
+func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired config.DesiredRelease, actor identity.Principal,
+	who rollout.Identity, authorize func(config.Target) error, out RepoOutcome) RepoOutcome {
 	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, desired, actor, authorize, r.spec.CatalogMarkerOnly)
 	if !errors.Is(err, engine.ErrTargetBusy) {
 		out.Err = err
@@ -110,6 +120,9 @@ func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 		if _, err := identity.ParseDeploymentID(string(desired.ActivateAfterDeployment)); err != nil {
 			return config.DesiredRelease{}, errors.New("watch: activateAfterDeployment requires a v1 deployment ID")
 		}
+	}
+	if err := config.ValidateDependencies("", desired.DependsOn); err != nil {
+		return config.DesiredRelease{}, err
 	}
 	switch desired.Strategy {
 	case "", deployment.StrategyRolling, deployment.StrategyCanary:
