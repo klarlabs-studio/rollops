@@ -131,8 +131,14 @@ func (s DeploymentService) recordDriftTransition(ctx context.Context, envID iden
 		switch {
 		case drifted:
 			if latest.Type == event.DriftDetected && bytes.Equal(latest.Payload, body) {
-				incident = latest.CorrelationID
-				return nil
+				repaired, err := s.reconcileSucceeded(ctx, latest.CorrelationID)
+				if err != nil {
+					return err
+				}
+				if !repaired {
+					incident = latest.CorrelationID
+					return nil
+				}
 			}
 			change.Type = event.DriftDetected
 		case latest.Type == event.DriftDetected:
