@@ -43,6 +43,8 @@ func TestProviderContract(t *testing.T) {
 The published v0.1.0 releases for Flagsmith, GrowthBook, LaunchDarkly,
 OpenFeature, PostHog, Split, and Unleash serve the original `apply_flag` tool.
 The v1 marketplace omits those versions. To migrate a configuration with a
-flag, supply a provider that advertises both reviewed tools and pass its name
-with `rollops migrate config --feature-flag-provider`. The migration preview
-checks the existing flag coordinates and provider pin.
+flag, choose a provider that advertises both reviewed tools. Pass its name and
+the reviewed executable's SHA-256 digest to `rollops migrate config` with
+`--feature-flag-provider <name> --feature-flag-sha256 <hex>`. The offline
+preview validates the flag coordinates and digest format. The deployment
+runtime verifies the executable digest and checks the provider's tools.

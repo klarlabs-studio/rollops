@@ -190,6 +190,54 @@ func TestMigrationPreviewReportsLossWithoutCopyingValues(t *testing.T) {
 	}
 }
 
+func TestMigrationPreviewPinsReviewedFlagProvider(t *testing.T) {
+	oldPin, reviewedPin := strings.Repeat("c", 64), strings.Repeat("d", 64)
+	input, err := os.ReadFile("../../examples/kubernetes-rollout.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := strings.ReplaceAll(string(input), "      context: minikube\n", "")
+	cfg = strings.Replace(cfg, "    criticality: medium", "    criticality: medium\n    env: prod", 1)
+	cfg = strings.Replace(cfg, "registry.k8s.io/pause:3.9", "registry.k8s.io/pause@sha256:"+strings.Repeat("a", 64), 1)
+	cfg += "\n  featureFlags: {plugin: /private/old-provider, sha256: " + oldPin + ", flag: checkout, environment: prod, when: promote}\n"
+	path := filepath.Join(t.TempDir(), "rollops.yaml")
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"migrate", "config", path, "--version", "1.0", "--source-repository",
+		"https://github.com/example/pause", "--source-revision", strings.Repeat("b", 40)}
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "missing pin", args: []string{"--feature-flag-provider", "checkout-prod"}, want: "must be used together"},
+		{name: "missing provider", args: []string{"--feature-flag-sha256", reviewedPin}, want: "must be used together"},
+		{name: "invalid pin", args: []string{"--feature-flag-provider", "checkout-prod", "--feature-flag-sha256", "private-invalid-pin"}, want: "64 lowercase hex characters"},
+		{name: "replacement pin", args: []string{"--feature-flag-provider", "checkout-prod", "--feature-flag-sha256", reviewedPin}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			app := &cli.App{Out: &out}
+			err := app.Run(t.Context(), append(base, tt.args...))
+			if tt.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "private-invalid-pin") || out.Len() != 0 {
+					t.Fatalf("migration output = %q, error = %v", &out, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := out.String(); !strings.Contains(got, `"flagProviderRegistration":`) ||
+				!strings.Contains(got, `"sha256": "`+reviewedPin+`"`) || !strings.Contains(got, `"plan":`) ||
+				strings.Contains(got, oldPin) || strings.Contains(got, "/private/old-provider") {
+				t.Fatalf("unexpected migrated registration: %s", got)
+			}
+		})
+	}
+}
+
 func TestMigrationPreviewRegistersReferencedManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, artifact, strategy string

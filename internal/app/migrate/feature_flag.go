@@ -1,6 +1,8 @@
 package migrate
 
 import (
+	"strings"
+
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/digest"
@@ -16,7 +18,7 @@ type FlagProviderRequirement struct {
 	Environment string `json:"environment"`
 }
 
-func translateFeatureFlag(flag *config.FeatureFlags, provider, targetRef string, strategy deployment.Strategy) (deployment.FeatureFlag, *FlagProviderRequirement) {
+func translateFeatureFlag(flag *config.FeatureFlags, provider string, providerPin digest.Digest, targetRef string, strategy deployment.Strategy) (deployment.FeatureFlag, *FlagProviderRequirement) {
 	if flag == nil || flag.Plugin == "" {
 		return deployment.FeatureFlag{}, nil
 	}
@@ -24,11 +26,12 @@ func translateFeatureFlag(flag *config.FeatureFlags, provider, targetRef string,
 	if control.At == "" {
 		control.At = deployment.FlagAtBoth
 	}
-	if _, err := digest.Parse("sha256:" + flag.SHA256); err != nil || control.Validate() != nil ||
+	if providerPin.Algorithm() != digest.SHA256 || control.Validate() != nil ||
 		(control.At != deployment.FlagAtPromote && strategy != deployment.StrategyCanary) {
 		return deployment.FeatureFlag{}, nil
 	}
 	return control, &FlagProviderRequirement{
-		Name: provider, SHA256: flag.SHA256, TargetRef: targetRef, Flag: flag.Flag, Environment: flag.Environment,
+		Name: provider, SHA256: strings.TrimPrefix(providerPin.String(), "sha256:"),
+		TargetRef: targetRef, Flag: flag.Flag, Environment: flag.Environment,
 	}
 }

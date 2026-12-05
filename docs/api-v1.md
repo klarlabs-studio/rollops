@@ -695,8 +695,10 @@ store the replay receipt atomically with the update. See the
 compatibility with the published plugins.
 
 When converting a configuration, pass `--feature-flag-provider checkout-prod`
-to `rollops migrate config`. The preview keeps the flag coordinates, stage
-and SHA-256 pin. Complete its `flagProviderRegistration` with the local
+and `--feature-flag-sha256 <hex>` to `rollops migrate config`. Use the 64
+lowercase hex characters of the reviewed executable's SHA-256 digest. The
+preview keeps the flag coordinates and stage, and uses the supplied digest
+in `flagProviderRegistration`. Complete that registration with the local
 executable path and the environment ID returned by catalog registration.
 
 ## Watch a v1 release for drift
