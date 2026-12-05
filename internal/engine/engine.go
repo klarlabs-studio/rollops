@@ -565,6 +565,7 @@ func (e *Engine) planWithArtifact(ctx context.Context, c *config.Config, staged 
 
 // DriftItem reports the drift status of one target.
 type DriftItem struct {
+	RolloutID string `json:"-"` // rollout that supplied the desired fingerprint
 	TargetRef string
 	Phase     rollout.Phase
 	Desired   string // desired checksum
@@ -596,6 +597,7 @@ func (e *Engine) DriftReport(ctx context.Context) ([]DriftItem, error) {
 		seen[r.TargetRef] = true
 		observed := fps[r.TargetRef]
 		out = append(out, DriftItem{
+			RolloutID: r.ID,
 			TargetRef: r.TargetRef,
 			Phase:     r.Phase,
 			Desired:   r.Desired.Checksum,
@@ -789,7 +791,11 @@ func (e *Engine) EvaluateRisk(ctx context.Context, c *config.Config, in RiskInpu
 		Weights:       weights,
 		SensitiveExpr: c.Spec.Risk.Sensitive,
 	}
-	return g.Evaluate(risk.Signals{
+	if expr := c.Spec.Risk.BoundSensitivity; expr != "" {
+		g.SensitiveExpr = expr
+		g.BoundedSensitive = true
+	}
+	return g.EvaluateContext(ctx, risk.Signals{
 		Criticality:    c.Spec.Target.Criticality,
 		Environment:    in.Environment,
 		ChangeType:     in.ChangeType,

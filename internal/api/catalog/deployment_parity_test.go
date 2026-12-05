@@ -393,6 +393,27 @@ func TestDeploymentParity(t *testing.T) {
 			t.Fatalf("target detail for %s = %d %s", tc.token, response.Code, response.Body)
 		}
 	}
+	for _, tc := range []struct {
+		token           string
+		code            int
+		typed, retained bool
+	}{
+		{"dev-reader", http.StatusOK, true, false},
+		{"outsider", http.StatusOK, false, false},
+		{"admin", http.StatusOK, true, true},
+		{"", http.StatusUnauthorized, false, false},
+	} {
+		request := httptest.NewRequestWithContext(ui.WithIdentity(ctx, auth[tc.token]), http.MethodGet,
+			"/ui/api/dashboard", nil)
+		response := httptest.NewRecorder()
+		console.ServeHTTP(response, request)
+		body := response.Body.String()
+		if response.Code != tc.code || strings.Contains(body, p.GetId()) != tc.typed ||
+			strings.Contains(body, "previous-checkout") != tc.retained ||
+			strings.Contains(body, "other/dev/app") != tc.retained || strings.Contains(body, ref) != tc.typed {
+			t.Fatalf("dashboard for %q = %d %s", tc.token, response.Code, body)
+		}
+	}
 
 	all := new(pb.ListDeploymentsResponse)
 	httpCall("GET", "/v1/environments/"+env.GetId()+"/deployments", "admin", "", nil, all, http.StatusOK, "")

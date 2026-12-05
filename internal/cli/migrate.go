@@ -72,12 +72,14 @@ func (a *App) migrationPreview(raw []string) error {
 	probeEndpoints, _ := config.HTTPProbeEndpoints(os.Getenv(config.HTTPProbeEnv))
 	tcpEndpoints, _ := config.TCPProbeEndpoints(os.Getenv(config.TCPProbeEnv))
 	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
+	riskConditions, _ := config.RiskConditions(os.Getenv(config.RiskConditionsEnv))
 	opts := migrate.Options{
 		AutomaticRollback: automatic == "true",
 		Version:           args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
 		FileArtifactPath: file, ManifestArtifactPath: manifest, HelmArtifactPath: helm,
 		PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, TCPProbeEndpoints: tcpEndpoints, SmokeCommands: smokeCommands,
+		RiskConditions: riskConditions,
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`
@@ -177,7 +179,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 				}
 				options[k] = &pb.Value{Value: &pb.Value_Literal{Literal: literal}}
 			}
-			target := &pb.TargetSpec{Name: t.Name, Driver: t.Driver, Config: options, ApprovalRiskThreshold: t.ApprovalRiskThreshold}
+			target := &pb.TargetSpec{Name: t.Name, Driver: t.Driver, Config: options, ApprovalRiskThreshold: t.ApprovalRiskThreshold, ApprovalRiskCondition: t.ApprovalRiskCondition}
 			if history := t.ApprovalRiskHistory; history != (config.RiskHistory{}) {
 				target.ApprovalRiskHistory = &pb.RiskHistory{Lookback: int32(history.Lookback), Weight: history.Weight, MaxFailures: int32(history.MaxFailures)}
 			}

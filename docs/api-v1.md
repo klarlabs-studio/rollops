@@ -412,6 +412,9 @@ A grant scoped to a deployment's environment can read transitions for its
 reviewed binding. Rows preserve the phase, actor, and timestamp and identify
 either the v1 deployment or the original rollout. Free-form provider notes
 stay in storage. Use `rollops timeline` for detailed events for one deployment.
+The dashboard summary applies the same status permission to deployments and
+the corresponding drift rows before calculating counts. Readers with a grant
+scoped to an environment see activity for its reviewed bindings.
 
 To review a v1 plan in the dashboard, enter its `pln_` ID under **Review a
 deployment plan**. The resulting `/ui#plan=<id>` link opens the same plan for
@@ -559,12 +562,25 @@ When enabled, omitted fields use a `lookback` of 10 records, a `weight` of 0.15,
 and `maxFailures` of three. A plan with a contributing rollback records the
 `recent_rollbacks` factor. Apply reevaluates the history through the same gate.
 
+Set `approvalRiskCondition` to the name of a CEL rule in the operator's
+`ROLLOPS_RISK_CONDITIONS` JSON object. Set the registry in whichever process
+plans and applies releases. For example, `{"checkout-sensitive":"recentFailures > 0"}`
+registers a rule that requires approval when rollback history contributes a
+recent failure. A true rule requires approval even below the configured risk
+threshold. With a rule and no positive threshold, every rollout requires
+approval, matching the original sensitivity-only policy. Plans bind the exact
+registered rule by digest. An altered or missing registration requires a new
+plan. The expression stays in operator configuration.
+
 ## Preview a legacy config migration
 
 The preview carries the `spec.risk` threshold and history into
 `approvalRiskThreshold` and `approvalRiskHistory`. V1 release plans score the
 artifact rollout as a code change. Review the resulting policy in the first
-v1 plan. Sensitive CEL rules still require a migration decision.
+v1 plan. A sensitivity expression migrates when exactly one registered rule
+matches and its variables have the same meaning in both workflows. Rules that
+use `changeType`, `score`, or `blastRadius` require explicit review because v1
+can compute those signals differently.
 
 ```sh
 rollops migrate config rollops.yaml \

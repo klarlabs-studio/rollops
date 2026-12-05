@@ -21,7 +21,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	}
 
 	add(s.Risk != (config.Risk{}), "spec.risk",
-		"review the approval threshold and rollback history settings within v1 bounds, and replace sensitivity conditions explicitly")
+		"review the approval threshold and rollback history within v1 bounds, and register one matching sensitivity condition that uses portable signals in ROLLOPS_RISK_CONDITIONS")
 	add(s.Rollback.HealthCheck != nil, "spec.rollback.healthCheck",
 		"register a matching HTTP or TCP endpoint, or one matching command in ROLLOPS_SMOKE_COMMANDS when no separate smoke test is configured")
 	add(s.Rollback.SmokeTest != nil, "spec.rollback.smokeTest",

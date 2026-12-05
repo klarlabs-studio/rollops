@@ -245,14 +245,38 @@ type dashboardJSON struct {
 }
 
 func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
-	rollouts, err := s.be.List(r.Context(), 100)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	actor, ok := identityFrom(r.Context())
+	if !ok || actor.Name == "" || actor.Kind == "" {
+		writeErr(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
+	ctx := catalog.WithCaller(r.Context(), actor)
+	const recentLimit = 100
+	rollouts, err := s.be.List(ctx, 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not load deployments")
+		return
+	}
+	type deploymentKey struct{ id, ref string }
+	visibility := make(map[deploymentKey]bool)
+	canRead := func(id, ref string) bool {
+		key := deploymentKey{id, ref}
+		allowed, known := visibility[key]
+		if !known {
+			allowed = s.authorizeDeploymentStatus(ctx, actor, id, ref) == nil
+			visibility[key] = allowed
+		}
+		return allowed
+	}
 	counts := map[string]int{}
-	rs := make([]rolloutJSON, 0, len(rollouts))
+	rs := make([]rolloutJSON, 0, min(len(rollouts), recentLimit))
 	for _, rl := range rollouts {
+		if len(rs) == recentLimit {
+			break
+		}
+		if !canRead(rl.ID, rl.TargetRef) {
+			continue
+		}
 		counts[string(rl.Phase)]++
 		rs = append(rs, rolloutJSON{
 			ID: rl.ID, Target: rl.TargetRef, Phase: string(rl.Phase), Strategy: string(rl.Strategy),
@@ -261,9 +285,12 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 			StepIndex: rl.StepIndex, StepTotal: rl.StepTotal, StepWeight: rl.StepWeight,
 		})
 	}
-	drift, _ := s.be.DriftReport(r.Context())
+	drift, _ := s.be.DriftReport(ctx)
 	dj := make([]driftJSON, 0, len(drift))
 	for _, d := range drift {
+		if !canRead(d.RolloutID, d.TargetRef) {
+			continue
+		}
 		dj = append(dj, driftJSON{Target: d.TargetRef, Phase: string(d.Phase), Desired: d.Desired, Observed: d.Observed, Drifted: d.Drifted})
 	}
 	schedules, err := s.pendingSchedules(r.Context())
@@ -392,7 +419,7 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no rollouts for target")
 		return
 	}
-	if err := s.authorizeTargetDetail(ctx, actor, *latest); err != nil {
+	if err := s.authorizeDeploymentStatus(ctx, actor, latest.ID, latest.TargetRef); err != nil {
 		code, message := catalog.HTTPErrorDetails(err)
 		writeErr(w, code, message)
 		return
@@ -421,7 +448,7 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request) {
 	// diff text, which may carry a human "no changes" message.
 	if drift, derr := s.be.DriftReport(r.Context()); derr == nil {
 		for _, d := range drift {
-			if d.TargetRef == ref {
+			if d.TargetRef == ref && d.RolloutID == latest.ID {
 				out.Drifted = d.Drifted
 				break
 			}
@@ -467,13 +494,16 @@ func (s *Server) targetActivity(ctx context.Context, ref string) ([]historyJSON,
 	return history, nil
 }
 
-func (s *Server) authorizeTargetDetail(ctx context.Context, actor rollout.Identity, latest rollout.Rollout) error {
-	id, err := identity.DeploymentIDForPlan(identity.PlanID(latest.ID))
-	if err == nil && s.catalog != nil {
+func (s *Server) authorizeDeploymentStatus(ctx context.Context, actor rollout.Identity, rolloutID, ref string) error {
+	id, err := identity.DeploymentIDForPlan(identity.PlanID(rolloutID))
+	if err == nil {
+		if s.catalog == nil {
+			return errors.New("deployment catalog unavailable")
+		}
 		_, err := s.catalog.GetDeployment(ctx, &pb.GetDeploymentRequest{Id: string(id)})
 		return err
 	}
-	return s.authorize(actor, security.PermStatus, security.Scope{TargetRef: latest.TargetRef})
+	return s.authorize(actor, security.PermStatus, security.Scope{TargetRef: ref})
 }
 
 func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request) {
