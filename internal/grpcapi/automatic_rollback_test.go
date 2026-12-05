@@ -1,9 +1,11 @@
 package grpcapi
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,8 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/verification"
+	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 )
@@ -26,6 +30,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 		optIn     bool
 		allowed   bool
 		unknown   bool
+		metric    string
 		worker    bool
 		wantPhase rollout.Phase
 	}{
@@ -34,15 +39,42 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 		{name: "denied system caller", optIn: true, wantPhase: rollout.PhaseFailed},
 		{name: "inconclusive health", optIn: true, allowed: true, unknown: true, wantPhase: rollout.PhasePaused},
 		{name: "manual rollback only", allowed: true, wantPhase: rollout.PhaseFailed},
+		{name: "failing metrics restore the reviewed baseline", metric: "0.9", optIn: true, allowed: true, wantPhase: rollout.PhaseRolledBack},
+		{name: "unavailable metrics pause the canary", metric: "unavailable", optIn: true, allowed: true, wantPhase: rollout.PhasePaused},
+		{name: "passing metrics allow verification", metric: "0.1", optIn: true, allowed: true, wantPhase: rollout.PhaseVerifying},
+		{name: "failing metrics with manual rollback", metric: "0.9", allowed: true, wantPhase: rollout.PhaseFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			db, target, eng := deploymentEngine(t)
+			now := time.Now()
+			db, target, eng := deploymentEngine(t, engine.WithClock(func() time.Time { return now }))
+			var observations atomic.Int32
+			if tc.metric != "" {
+				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					if sample := observations.Add(1); sample == 1 || sample > 2 {
+						_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"scalar","result":[1700000000,"0.1"]}}`)
+						return
+					}
+					if tc.metric == "unavailable" {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"scalar","result":[1700000000,"`+tc.metric+`"]}}`)
+				}))
+				t.Cleanup(provider.Close)
+				t.Setenv("ROLLOPS_PROMETHEUS_URL", provider.URL)
+			}
 			target.trackAppliedFingerprint = true
 			actor := rollout.Identity{Kind: "human", Name: "admin"}
 			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
 			env, rel, _ := seedDeployment(t, db, principal)
 			env.Targets[0].CanarySteps = []deployment.CanaryStep{{Weight: 25, Pause: time.Minute}, {Weight: 100}}
+			if tc.metric != "" {
+				env.Targets[0].CanarySteps[1].Pause = time.Minute
+				env.Targets[0].Prometheus = &verification.PrometheusCheck{
+					Metrics: []verification.PrometheusMetric{{Name: "signal", Query: "canary_failure_fixture"}}, Condition: "signal < 0.5",
+				}
+			}
 			_, err := db.Environments().Update(ctx, env)
 			mustDeploy(t, err)
 			next := registerNextDeploymentRelease(t, db, principal, rel)
@@ -89,9 +121,11 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			}
 			target.afterApply = func() {
 				target.healthUnknown = tc.unknown && target.fingerprint != baselineChecksum
-				target.unhealthy = !tc.unknown && target.fingerprint != baselineChecksum
+				target.unhealthy = tc.metric == "" && !tc.unknown && target.fingerprint != baselineChecksum
 			}
 			id, err := identity.ParsePlanID(proposal.GetId())
+			mustDeploy(t, err)
+			deploymentID, err := identity.DeploymentIDForPlan(id)
 			mustDeploy(t, err)
 			if tc.worker {
 				_, err = api.ApplyPlan(catalog.WithCaller(ctx, actor), &pb.ApplyPlanRequest{PlanId: string(id), PlanHash: proposal.GetHash()})
@@ -99,7 +133,26 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 				api.Wait()
 			} else {
 				_, err = svc.ApplyStoredPlan(ctx, id, actor, auth)
-				if (err != nil) == tc.unknown {
+				if tc.metric != "" {
+					mustDeploy(t, err)
+					now = now.Add(time.Minute)
+					mustDeploy(t, eng.RecoverStoredDeployments(ctx))
+					if observations.Load() != 1 {
+						t.Fatalf("metrics ran before the final bake finished: %d observations", observations.Load())
+					}
+					now = now.Add(time.Minute)
+					_ = eng.RecoverStoredDeployments(ctx) // an explicit failed sample records a durable failed phase
+					if observations.Load() != 2 {
+						t.Errorf("the final bake did not obtain a metrics verdict, observations = %d", observations.Load())
+					}
+					if tc.metric == "0.9" {
+						failure, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))
+						mustDeploy(t, err)
+						if failure.Type != event.DeploymentFailed || failure.Metadata[event.FailureCauseKey] != event.FailureCauseCanaryAnalysis {
+							t.Errorf("unexpected failure evidence: %+v", failure)
+						}
+					}
+				} else if (err != nil) == tc.unknown {
 					t.Fatalf("unexpected canary apply error %v", err)
 				}
 				api.RecoverAutomaticRollbacks(ctx)
@@ -113,8 +166,6 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			wantWrites := 2
 			if tc.wantPhase == rollout.PhaseRolledBack {
 				wantWrites = 3
-				deploymentID, err := identity.DeploymentIDForPlan(id)
-				mustDeploy(t, err)
 				tail, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))
 				mustDeploy(t, err)
 				if target.fingerprint != baselineChecksum || tail.Type != event.RollbackCompleted ||
@@ -124,6 +175,26 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			}
 			if len(target.applied) != wantWrites {
 				t.Fatalf("writes = %d, want %d", len(target.applied), wantWrites)
+			}
+			if tc.metric == "unavailable" {
+				paused, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))
+				mustDeploy(t, err)
+				if paused.Type != event.DeploymentPaused || paused.Metadata["reason"] != "canary metrics are inconclusive" {
+					t.Fatalf("unexpected pause evidence: %+v", paused)
+				}
+				_, err = eng.ResumeAdmitted(ctx, id, actor, "provider restored")
+				mustDeploy(t, err)
+				mustDeploy(t, eng.RecoverStoredDeployments(ctx))
+				if observations.Load() != 2 {
+					t.Fatal("resuming skipped the renewed bake")
+				}
+				now = now.Add(time.Minute)
+				mustDeploy(t, eng.RecoverStoredDeployments(ctx))
+				r, err := eng.Status(ctx, string(id))
+				mustDeploy(t, err)
+				if r.Phase != rollout.PhaseVerifying || observations.Load() != 3 || len(target.applied) != wantWrites {
+					t.Fatalf("resume = %s, observations %d, writes %d", r.Phase, observations.Load(), len(target.applied))
+				}
 			}
 		})
 	}

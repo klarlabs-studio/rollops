@@ -147,7 +147,7 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 }
 
 // AutoRollbackAdmitted restores a reviewed baseline only after a recorded
-// canary health failure. Authorization and evidence are checked under the lease.
+// canary health or metrics failure. Authorization and evidence are checked under the lease.
 func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, deployedChecksum string, actor rollout.Identity,
 	authorize func(rollout.Rollout) error, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
@@ -159,7 +159,16 @@ func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, d
 			if err != nil {
 				return r, err
 			}
-			if failure.Type != event.DeploymentFailed || failure.Metadata[event.FailureCauseKey] != event.FailureCauseCanaryHealth {
+			if failure.Type != event.DeploymentFailed {
+				return r, nil
+			}
+			var reason string
+			switch failure.Metadata[event.FailureCauseKey] {
+			case event.FailureCauseCanaryHealth:
+				reason = "automatic rollback after canary health failure"
+			case event.FailureCauseCanaryAnalysis:
+				reason = "automatic rollback after canary metrics failure"
+			default:
 				return r, nil
 			}
 			if err := authorize(r); err != nil {
@@ -168,7 +177,7 @@ func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, d
 			if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, r, actor); err != nil {
 				return r, err
 			}
-			ctx := withCommandReason(ctx, "automatic rollback after canary health failure")
+			ctx := withCommandReason(ctx, reason)
 			return e.restoreReviewed(ctx, r, deployedChecksum, prior.Desired, actor, true)
 		})
 }

@@ -14,7 +14,7 @@ import (
 )
 
 // RecoverAutomaticRollbacks evaluates restores that may have been interrupted
-// after a definitive canary health failure and before rollback admission.
+// after a definitive canary failure and before rollback admission.
 func (s *Service) RecoverAutomaticRollbacks(ctx context.Context) {
 	rs, err := s.engine.List(ctx, 0)
 	if err != nil && ctx.Err() == nil {

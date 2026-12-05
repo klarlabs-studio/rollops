@@ -245,11 +245,11 @@ bindings:
     roles: [checkout-canary-rollback]
 ```
 
-A definitive unhealthy observation can start the restore. The worker checks
+A definitive unhealthy observation or failed Prometheus check can start the restore. The worker checks
 the current environment revision, target state, policy, and reviewed baseline
 before writing. The timeline attributes the rollback to the worker. Rollops
 verifies the restored release before marking it rolled back. If the daemon
-stops after the health failure, it reevaluates that failure on restart.
+stops after the canary failure, it reevaluates that failure on restart.
 
 ### Prometheus verification
 
@@ -277,8 +277,11 @@ an explicit `min`, `max`, `sum`, or `any` reduction. Keep credentials out of
 queries and expressions.
 
 Planning records a digest of the check and endpoint without querying the
-provider. A change before apply invalidates the plan. Verify and promote
-use the admitted check snapshot. Failed or incomplete measurements block
+provider. A change before apply invalidates the plan. After the final canary
+bake, Rollops uses the admitted check snapshot before entering verification.
+Missing or unusable observations pause the canary and record the reason.
+Resume restarts the final bake and checks again. Verify and promote also use
+the admitted check snapshot. Failed or incomplete measurements block
 promotion, and `rollops verify` records the verdict. Environment reads show
 whether a check is configured. Plans, environment reads, and verification
 output omit queries, conditions, and the endpoint.
