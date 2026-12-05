@@ -34,8 +34,11 @@ from the bearer token. Requests do not include an actor.
    `GET /v1/deployments/{id}/events`. Apply completion moves the deployment to
    verification. Use `:verify` to run the checks and obtain a verification
    run ID. Use `:promote` to run the promotion gates and finish the deployment.
-6. Use `:rollback` to restore the previous distinct, promoted deployment for
-   the same environment when the existing rollback safety checks allow it.
+6. When the live state matches a previously promoted v1 release in the same
+   environment, a new plan for a distinct release includes a rollback
+   operation with the reviewed release and snapshot checksum. Apply rejects
+   the plan if that baseline changes. Use `:rollback` to restore the reviewed
+   snapshot after deployment.
    Use `:cancel` with a `reason` to stop further work on an eligible deployment.
    The timeline records the caller and reason. Cancellation leaves changes that
    already reached the target in place.

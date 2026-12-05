@@ -140,21 +140,62 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, actor
 		if len(history) == 0 || history[0].ID != r.ID {
 			return r, ErrDeploymentState
 		}
-		for _, prior := range history[1:] {
-			if prior.Desired.Checksum == "" || prior.Desired.Checksum == r.Desired.Checksum {
-				continue
-			}
-			previous, err := identity.ParsePlanID(prior.ID)
-			if err != nil || prior.Phase != rollout.PhasePromoted {
-				return r, ErrDeploymentState
-			}
-			if err := validate(previous, prior.Desired.Checksum); err != nil {
-				return r, err
-			}
-			return e.applyRollback(ctx, &r, prior.Desired, "", nil, false, actor)
+		prior, ok := previousStoredBaseline(history[1:], r.Desired.Checksum)
+		if !ok {
+			return r, ErrDeploymentState
 		}
-		return r, ErrDeploymentState
+		if err := validate(identity.PlanID(prior.ID), prior.Desired.Checksum); err != nil {
+			return r, err
+		}
+		return e.applyRollback(ctx, &r, prior.Desired, "", nil, false, actor)
 	})
+}
+
+// StoredRollbackBaseline identifies the reviewed deployment that may represent
+// the observed state. The caller still verifies its plan and catalog scope.
+func (e *Engine) StoredRollbackBaseline(ctx context.Context, proposal Plan) (rollout.Rollout, bool, error) {
+	history, err := e.targetHistory(ctx, proposal.TargetRef)
+	if err != nil {
+		return rollout.Rollout{}, false, err
+	}
+	baseline, ok := previousStoredBaseline(history, proposal.Desired.Checksum)
+	if !ok || observedDigest(baseline.Desired.Checksum) != proposal.ObservedDigest() {
+		return rollout.Rollout{}, false, nil
+	}
+	if validateArtifactRollback(proposal.Desired, baseline.Desired) != nil ||
+		e.compareRollbackBaseline(ctx, proposal.TargetRef, proposal.Desired, baseline.Desired) != "" {
+		return rollout.Rollout{}, false, nil
+	}
+	return baseline, true, nil
+}
+
+// previousStoredBaseline selects the last settled state. After a restore, the
+// promoted deployment that originally reviewed the restored bytes is the source.
+func previousStoredBaseline(history []rollout.Rollout, desired string) (rollout.Rollout, bool) {
+	if len(history) == 0 {
+		return rollout.Rollout{}, false
+	}
+	active := history[0]
+	checksum := active.Desired.Checksum
+	if checksum == "" || checksum == desired {
+		return rollout.Rollout{}, false
+	}
+	if _, err := identity.ParsePlanID(active.ID); err != nil {
+		return rollout.Rollout{}, false
+	}
+	if active.Phase == rollout.PhasePromoted {
+		return active, true
+	}
+	if active.Phase == rollout.PhaseRolledBack {
+		for _, prior := range history[1:] {
+			if prior.Phase == rollout.PhasePromoted && prior.Desired.Checksum == checksum {
+				if _, err := identity.ParsePlanID(prior.ID); err == nil {
+					return prior, true
+				}
+			}
+		}
+	}
+	return rollout.Rollout{}, false
 }
 
 func (e *Engine) targetHistory(ctx context.Context, ref string) ([]rollout.Rollout, error) {

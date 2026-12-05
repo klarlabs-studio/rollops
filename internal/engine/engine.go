@@ -848,6 +848,9 @@ type ApplyRequest struct {
 	// ExpectedPlan binds execution to the desired and observed fingerprints.
 	// When StoredPlanID is set, Current.Value holds ObservedDigest.
 	ExpectedPlan *Plan
+	// CheckRollbackBaseline validates the rollback instructions against the live
+	// baseline under the target lease before admitting the deployment.
+	CheckRollbackBaseline func(context.Context, Plan) error
 	// StoredPlanID correlates a persisted plan with one legacy rollout record.
 	StoredPlanID identity.PlanID
 	// OnAdmitted runs after the deployment and its first event are committed.
@@ -956,6 +959,11 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		if actual != expected.Current.Value {
 			return nil, ErrPlanChanged
 		}
+		if req.CheckRollbackBaseline != nil {
+			if err := req.CheckRollbackBaseline(ctx, Plan{TargetRef: ref, Desired: m, Current: current}); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// 3. Resolve secret references in the target spec, then build the target.
@@ -1049,7 +1057,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	// Decide now, while the prior state is still observable, whether a failure
 	// may be auto-rolled back. Once the new manifest is applied, what was live
 	// before can no longer be compared.
-	if cfg.Spec.Rollback.Auto || req.StoredPlanID != "" {
+	if (cfg.Spec.Rollback.Auto || req.StoredPlanID != "") && req.CheckRollbackBaseline == nil {
 		r.RollbackBlocked = e.rollbackBaseline(ctx, ref, m)
 	}
 	checkAdmission := req.CheckPlanRevision
@@ -1780,6 +1788,12 @@ func (e *Engine) rollbackBaseline(ctx context.Context, ref string, desired pt.Ma
 	if !ok {
 		return ""
 	}
+	return e.compareRollbackBaseline(ctx, ref, desired, prior)
+}
+
+// compareRollbackBaseline checks the saved snapshot against live state when
+// the target exposes a drift capability beyond its fingerprint.
+func (e *Engine) compareRollbackBaseline(ctx context.Context, ref string, desired, prior pt.Manifest) string {
 	// Differ lives on the raw target, not the fortify wrapper Apply deploys
 	// through: asserting it on the wrapper never matches.
 	raw, err := e.rawTarget(ctx, ref, desired)
