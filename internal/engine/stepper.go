@@ -31,6 +31,9 @@ type stepperPersist struct {
 // ticks is the deploying/paused phase. A pause that has not elapsed is a
 // no-op (still deploying). Operator-paused rollouts are not advanced (C2).
 func (e *Engine) Tick(ctx context.Context, rolloutID string, cfg *config.Config) (*rollout.Rollout, error) {
+	if _, err := identity.ParsePlanID(rolloutID); err == nil {
+		return nil, fmt.Errorf("%w: admitted canaries use stored deployment recovery", ErrDeploymentState)
+	}
 	r, err := e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
 		return nil, err

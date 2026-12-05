@@ -26,7 +26,8 @@ func (s DeploymentService) RollbackDeployment(ctx context.Context, id identity.P
 	if err := current.VerifyHash(); err != nil {
 		return rollout.Rollout{}, err
 	}
-	if len(current.Operations) != 1 || len(current.Operations[0].Diff.Changes) == 0 {
+	if len(current.Operations) != 1 || len(current.Operations[0].Diff.Changes) == 0 ||
+		current.Rollback.ToRelease == "" || len(current.Rollback.Operations) != 1 {
 		return rollout.Rollout{}, engine.ErrDeploymentState
 	}
 	op := current.Operations[0]
@@ -36,11 +37,9 @@ func (s DeploymentService) RollbackDeployment(ctx context.Context, id identity.P
 		if err != nil {
 			return err
 		}
-		if current.Rollback.ToRelease != "" {
-			expected := restorePlan(current.ReleaseID, baseline, op.Target, deployedChecksum, checksum)
-			if !sameRollbackPlan(current.Rollback, expected) {
-				return engine.ErrDeploymentState
-			}
+		expected := restorePlan(current.ReleaseID, baseline, op.Target, deployedChecksum, checksum)
+		if !sameRollbackPlan(current.Rollback, expected) {
+			return engine.ErrDeploymentState
 		}
 		return nil
 	})

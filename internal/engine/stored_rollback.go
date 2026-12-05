@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"go.klarlabs.de/rollops/internal/audit"
@@ -18,7 +19,7 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior p
 	if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, r, actor); err != nil {
 		return r, err
 	}
-	if err := validateArtifactRollback(r.Desired, prior); err != nil {
+	if err := validateStoredRollback(r.Desired, prior); err != nil {
 		return r, err
 	}
 	// Typed releases currently have no database or delivery hooks. Refuse a
@@ -31,6 +32,20 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior p
 		return r, err
 	}
 	starting := r.Phase != rollout.PhaseRollingBack
+	alreadyRestored := false
+	if r.Phase == rollout.PhaseFailed {
+		fingerprint, err := e.inspectFailedDeployment(ctx, r)
+		if err != nil {
+			return r, err
+		}
+		switch fingerprint {
+		case prior.Checksum:
+			alreadyRestored = true
+		case r.Desired.Checksum:
+		default:
+			return r, ErrDeploymentState
+		}
+	}
 	if starting {
 		if _, err := lc.Send(rollout.EventBeginRollback); err != nil {
 			return r, err
@@ -45,7 +60,7 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior p
 		return r, ErrDeploymentState
 	}
 	ctx = WithRoot(ctx, prior.Root)
-	if err := e.restoreAndVerify(ctx, r, prior, starting); err != nil {
+	if err := e.restoreAndVerify(ctx, r, prior, starting, alreadyRestored); err != nil {
 		r.UpdatedAt = e.now()
 		r.Note = "restore requires verification; retry rollback after inspecting the target"
 		return r, errors.Join(err, e.saveTransition(ctx, r, actor, event.RollbackFailed))
@@ -59,14 +74,47 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior p
 	return r, e.saveTransition(ctx, r, actor, event.RollbackCompleted)
 }
 
-func (e *Engine) restoreAndVerify(ctx context.Context, r rollout.Rollout, snapshot pt.Manifest, starting bool) error {
+func validateStoredRollback(current, prior pt.Manifest) error {
+	if current.IsStagedArtifact() || prior.IsStagedArtifact() {
+		return validateArtifactRollback(current, prior)
+	}
+	// Inline OCI deployments bind exactly one named Kubernetes resource.
+	// Their manifests may change between releases, but the destination cannot.
+	type destination struct {
+		Namespace string `json:"namespace"`
+		Resource  string `json:"resource"`
+	}
+	var live, baseline destination
+	if current.Kind != "kubernetes" || prior.Kind != current.Kind ||
+		json.Unmarshal(current.Spec, &live) != nil || json.Unmarshal(prior.Spec, &baseline) != nil ||
+		live.Namespace == "" || live.Resource == "" || live != baseline {
+		return ErrDeploymentState
+	}
+	return nil
+}
+
+func (e *Engine) inspectFailedDeployment(ctx context.Context, r rollout.Rollout) (string, error) {
+	ctx = WithRoot(ctx, r.Desired.Root)
+	tgt, err := e.buildTarget(ctx, r.TargetRef, r.Desired)
+	if err != nil {
+		return "", errors.Join(ErrTargetUnavailable, err)
+	}
+	defer closeTarget(tgt)
+	observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
+	if err != nil {
+		return "", errors.Join(ErrTargetUnavailable, err)
+	}
+	return observed.Fingerprint, nil
+}
+
+func (e *Engine) restoreAndVerify(ctx context.Context, r rollout.Rollout, snapshot pt.Manifest, starting, alreadyRestored bool) error {
 	tgt, err := e.buildTarget(ctx, r.TargetRef, snapshot)
 	if err != nil {
 		return errors.Join(ErrTargetUnavailable, err)
 	}
 	defer closeTarget(tgt)
 	inspect := targetv1.InspectRequest{FingerprintOnly: true}
-	needsApply := starting
+	needsApply := starting && !alreadyRestored
 	if !starting {
 		observed, err := tgt.Inspect(ctx, inspect)
 		if err != nil {

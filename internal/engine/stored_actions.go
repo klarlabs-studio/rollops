@@ -131,7 +131,7 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 			return r, nil
 		}
 		switch r.Phase {
-		case rollout.PhasePromoted, rollout.PhaseVerifying:
+		case rollout.PhasePromoted, rollout.PhaseVerifying, rollout.PhaseFailed:
 			if r.Desired.Checksum != deployedChecksum || r.RollbackBlocked != "" {
 				return r, ErrDeploymentState
 			}
@@ -168,7 +168,7 @@ func (e *Engine) StoredRollbackBaseline(ctx context.Context, proposal Plan) (rol
 	if !ok || observedDigest(baseline.Desired.Checksum) != proposal.ObservedDigest() {
 		return rollout.Rollout{}, false, nil
 	}
-	if validateArtifactRollback(proposal.Desired, baseline.Desired) != nil ||
+	if validateStoredRollback(proposal.Desired, baseline.Desired) != nil ||
 		e.compareRollbackBaseline(ctx, proposal.TargetRef, proposal.Desired, baseline.Desired) != "" {
 		return rollout.Rollout{}, false, nil
 	}

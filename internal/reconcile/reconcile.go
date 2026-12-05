@@ -11,6 +11,7 @@ import (
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 )
@@ -57,6 +58,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, c *config.Config, by rollout
 	if inf, ok, err := r.eng.InFlight(ctx, c.Spec.Target.Ref); err != nil {
 		return Outcome{}, err
 	} else if ok {
+		if _, err := identity.ParsePlanID(inf.ID); err == nil {
+			return Outcome{Rollout: &inf}, nil
+		}
 		rl, tickErr := r.eng.Tick(ctx, inf.ID, c)
 		if tickErr != nil {
 			return Outcome{Rollout: rl}, fmt.Errorf("reconcile: tick: %w", tickErr)
@@ -179,6 +183,9 @@ func (r *Reconciler) stuckVerifying(ctx context.Context, targetRef, checksum str
 	for i := range rs { // newest first
 		if rs[i].TargetRef != targetRef {
 			continue
+		}
+		if _, err := identity.ParsePlanID(rs[i].ID); err == nil {
+			return nil, nil
 		}
 		if rs[i].Phase == rollout.PhaseVerifying && rs[i].Desired.Checksum == checksum {
 			return &rs[i], nil
