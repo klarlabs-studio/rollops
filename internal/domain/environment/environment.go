@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/name"
 	"go.klarlabs.de/rollops/internal/domain/value"
+	"go.klarlabs.de/rollops/internal/domain/verification"
 )
 
 var (
@@ -67,6 +68,7 @@ type TargetBinding struct {
 	Config      map[string]value.Ref
 	Labels      map[string]string
 	CanarySteps []deployment.CanaryStep
+	Prometheus  *verification.PrometheusCheck
 }
 
 // Validate reports whether the binding can be resolved to a target.
@@ -86,7 +88,12 @@ func (b TargetBinding) Validate() error {
 		}
 	}
 	if len(b.CanarySteps) > 0 {
-		return deployment.ValidateCanarySteps(b.CanarySteps)
+		if err := deployment.ValidateCanarySteps(b.CanarySteps); err != nil {
+			return err
+		}
+	}
+	if b.Prometheus != nil {
+		return b.Prometheus.Validate()
 	}
 	return nil
 }

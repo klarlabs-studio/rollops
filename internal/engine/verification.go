@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/cel-go/cel"
+
 	"go.klarlabs.de/rollops/internal/analysis"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/verification"
 	"go.klarlabs.de/rollops/internal/rollout"
 	pt "go.klarlabs.de/rollops/pkg/target"
@@ -66,8 +69,7 @@ type postDeployVerification struct {
 	analysisNote string
 }
 
-// captureVerificationChecks fills missing legacy descriptors without changing
-// checks that were captured earlier for this deployment.
+// captureVerificationChecks saves the descriptors used for this deployment.
 func captureVerificationChecks(r *rollout.Rollout, cfg *config.Config) {
 	if an := cfg.Spec.Analysis; len(r.Analysis) == 0 && an != nil {
 		r.Analysis, _ = json.Marshal(an)
@@ -96,13 +98,15 @@ func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout) (postDepl
 			}
 		}
 	}
-	if e.analysis && len(r.Analysis) > 0 {
+	_, planIDErr := identity.ParsePlanID(r.ID)
+	typed := planIDErr == nil
+	if (typed || e.analysis) && len(r.Analysis) > 0 {
 		var cfg config.Analysis
 		if err := json.Unmarshal(r.Analysis, &cfg); err != nil {
 			return postDeployVerification{}, errors.New("analysis descriptor unreadable")
 		}
 		metrics.run = func(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
-			return e.runAnalysis(ctx, req, &cfg)
+			return e.runAnalysis(ctx, req, &cfg, typed)
 		}
 	}
 	req := verifyv1.VerificationRequest{DeploymentID: r.ID, TargetRef: r.TargetRef}
@@ -273,9 +277,19 @@ func (e *Engine) verifySmoke(ctx context.Context, st config.SmokeTest) (verifyv1
 
 // runAnalysis binds the configured provider and observes the deployment through
 // the same verifier contract as the other post-deploy checks.
-func (e *Engine) runAnalysis(ctx context.Context, req verifyv1.VerificationRequest, a *config.Analysis) (verifyv1.VerificationResult, error) {
+func (e *Engine) runAnalysis(ctx context.Context, req verifyv1.VerificationRequest, a *config.Analysis, typed bool) (verifyv1.VerificationResult, error) {
 	provider := e.metrics
-	if provider == nil {
+	var programOptions []cel.ProgramOption
+	if typed {
+		if a.Provider != "prometheus" || a.Plugin != "" {
+			return verificationResult(verifyv1.VerdictError, "analysis has no configured metrics provider"), nil
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		provider = analysis.NewBoundedPrometheus(a.Address)
+		programOptions = append(programOptions, cel.CostLimit(100000))
+	} else if provider == nil {
 		switch {
 		case a.Plugin != "":
 			p, err := e.metricsBuild(ctx, a)
@@ -292,22 +306,14 @@ func (e *Engine) runAnalysis(ctx context.Context, req verifyv1.VerificationReque
 			return verificationResult(verifyv1.VerdictError, "analysis has no configured metrics provider"), nil
 		}
 	}
-	metrics := make([]analysis.Metric, 0, len(a.Metrics))
-	for _, m := range a.Metrics {
-		metrics = append(metrics, analysis.Metric{Name: m.Name, Query: m.Query, Aggregation: m.Aggregation})
-	}
-	interval, _ := time.ParseDuration(a.Interval)
-	an, err := analysis.New(provider, analysis.Template{
-		Metrics:      metrics,
-		Condition:    a.Condition,
-		Interval:     interval,
-		Count:        a.Count,
-		FailureLimit: a.FailureLimit,
-	})
+	an, err := analysis.New(provider, a.Template(), programOptions...)
 	if err != nil {
 		return verificationResult(verifyv1.VerdictError, "analysis configuration is invalid"), nil
 	}
 	result, err := an.Verify(ctx, req)
+	if typed && result.Verdict == verifyv1.VerdictInconclusive {
+		result.Reason = "metrics did not yield complete, finite measurements"
+	}
 	if err == nil {
 		prefix := string(result.Verdict)
 		switch result.Verdict {

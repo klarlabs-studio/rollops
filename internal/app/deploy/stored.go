@@ -12,6 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
@@ -108,6 +109,10 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 			return plan.DeploymentPlan{}, err
 		}
 	}
+	checkDigest, err := bindPrometheusCheck(cfg, env.Targets[0].Prometheus)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
 	staged, err := s.loadStagedArtifact(ctx, a)
 	if err != nil {
 		return plan.DeploymentPlan{}, err
@@ -116,7 +121,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	operation := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy)
+	operation := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checkDigest)
 	operation.Diff.Changes[0].From = observed.ObservedDigest()
 	operation.Diff.Changes[0].To = observed.Desired.Checksum
 	if observed.DriftAlert {
@@ -245,7 +250,14 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	}
 	op := p.Operations[0]
 	changes := op.Diff.Changes
-	want := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy)
+	checkDigest, err := bindPrometheusCheck(cfg, env.Targets[0].Prometheus)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", plan.ErrPlanStale, err)
+	}
+	if plannedPrometheusDigest(changes) != checkDigest.String() {
+		return nil, plan.ErrPlanStale
+	}
+	want := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checkDigest)
 	repair := len(changes) == len(want.Diff.Changes)+1 && changes[len(changes)-1] == releaseRepairChange()
 	if repair {
 		want.Diff.Changes = append(want.Diff.Changes, releaseRepairChange())
@@ -314,7 +326,7 @@ func releaseRepairChange() plan.Change {
 }
 
 // Image operation IDs and paths are part of the persisted v1 plan shape.
-func deploymentOperation(target string, a artifact.Artifact, strategy config.Strategy) plan.PlannedOperation {
+func deploymentOperation(target string, a artifact.Artifact, strategy config.Strategy, checkDigest digest.Digest) plan.PlannedOperation {
 	id, summary, digestPath := plan.OperationID("release-image"), "Deploy the pinned release image", "image.digest"
 	switch a.Kind {
 	case artifact.KindFile:
@@ -339,6 +351,9 @@ func deploymentOperation(target string, a artifact.Artifact, strategy config.Str
 				To:   step.Pause,
 			})
 		}
+	}
+	if !checkDigest.IsZero() {
+		changes = append(changes, plan.Change{Path: prometheusDigestPath, To: checkDigest.String()})
 	}
 	return plan.PlannedOperation{
 		ID: id, Target: target, Kind: plan.OperationApply, Summary: summary,

@@ -289,6 +289,22 @@ message CanaryStep {
   google.protobuf.Duration pause = 2;
 }
 
+// PrometheusMetric is a named PromQL query used by a CEL condition.
+message PrometheusMetric {
+  string name = 1;
+  string query = 2;
+  string aggregation = 3;
+}
+
+// PrometheusCheck gates verification against the operator-configured endpoint.
+message PrometheusCheck {
+  repeated PrometheusMetric metrics = 1;
+  string condition = 2;
+  google.protobuf.Duration interval = 3;
+  int32 count = 4;
+  int32 failure_limit = 5;
+}
+
 // TargetSpec declares a binding to a deployment substrate.
 //
 // driver is a plain string rather than an enum. It names a plugin resolved
@@ -300,6 +316,7 @@ message TargetSpec {
   map<string, Value> config = 3;
   map<string, string> labels = 4;
   repeated CanaryStep canary_steps = 5;
+  PrometheusCheck prometheus = 6;
 }
 
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
@@ -315,6 +332,7 @@ message TargetBinding {
 
   map<string, string> labels = 4;
   repeated CanaryStep canary_steps = 5;
+  bool prometheus_configured = 6;
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is

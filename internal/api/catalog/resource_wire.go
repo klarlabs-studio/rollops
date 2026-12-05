@@ -20,6 +20,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/provenance"
 	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/domain/value"
+	"go.klarlabs.de/rollops/internal/domain/verification"
 )
 
 var environmentKinds = map[pb.EnvironmentKind]environment.Kind{
@@ -87,7 +88,7 @@ func environmentView(e environment.Environment) *pb.Environment {
 		Revision: uint64(e.Revision), Labels: identity.RedactSecrets(e.Labels), VariableNames: slices.Sorted(maps.Keys(e.Variables)),
 		Targets: convert(e.Targets, func(t environment.TargetBinding) *pb.TargetBinding {
 			return &pb.TargetBinding{Name: t.Name, Driver: t.Driver, ConfigKeys: slices.Sorted(maps.Keys(t.Config)),
-				Labels: identity.RedactSecrets(t.Labels),
+				Labels: identity.RedactSecrets(t.Labels), PrometheusConfigured: t.Prometheus != nil,
 				CanarySteps: convert(t.CanarySteps, func(step deployment.CanaryStep) *pb.CanaryStep {
 					return &pb.CanaryStep{Weight: int32(step.Weight), Pause: durationpb.New(step.Pause)}
 				}),
@@ -133,6 +134,19 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 				return environment.Environment{}, errInvalid
 			}
 			binding.CanarySteps = append(binding.CanarySteps, deployment.CanaryStep{Weight: int(step.GetWeight()), Pause: pause.AsDuration()})
+		}
+		if check := target.GetPrometheus(); check != nil {
+			interval := check.GetInterval()
+			if interval != nil && (interval.CheckValid() != nil || !proto.Equal(interval, durationpb.New(interval.AsDuration()))) {
+				return environment.Environment{}, errInvalid
+			}
+			binding.Prometheus = &verification.PrometheusCheck{
+				Condition: check.GetCondition(), Interval: interval.AsDuration(),
+				Count: int(check.GetCount()), FailureLimit: int(check.GetFailureLimit()),
+				Metrics: convert(check.GetMetrics(), func(m *pb.PrometheusMetric) verification.PrometheusMetric {
+					return verification.PrometheusMetric{Name: m.GetName(), Query: m.GetQuery(), Aggregation: m.GetAggregation()}
+				}),
+			}
 		}
 		input.Targets = append(input.Targets, binding)
 	}

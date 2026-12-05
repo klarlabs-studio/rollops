@@ -25,11 +25,12 @@ import (
 // Options supplies release facts the legacy config may lack. A revision must
 // identify the source that built the image, which can differ from config Git.
 type Options struct {
-	Version          string
-	SourceRepository string
-	SourceRevision   string
-	ConfigRoot       string // resolves local artifact paths beside the configuration file
-	FileArtifactPath string // explicitly supplied release payload for an SSH or FTP target
+	Version            string
+	SourceRepository   string
+	SourceRevision     string
+	ConfigRoot         string // resolves local artifact paths beside the configuration file
+	FileArtifactPath   string // explicitly supplied release payload for an SSH or FTP target
+	PrometheusEndpoint string // operator-configured endpoint for catalog verification
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -117,7 +118,8 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	}
 	binding.CanarySteps = steps
 	out.Losses = append(out.Losses, strategyLosses...)
-	out.Losses = append(out.Losses, specLosses(cfg.Spec)...)
+	binding.Prometheus = translatePrometheusCheck(cfg.Spec.Analysis, opts.PrometheusEndpoint)
+	out.Losses = append(out.Losses, specLosses(cfg.Spec, binding.Prometheus != nil)...)
 
 	source := provenance.SourceRevision{
 		Provider: provenance.ProviderGit, Repository: opts.SourceRepository, Revision: opts.SourceRevision,

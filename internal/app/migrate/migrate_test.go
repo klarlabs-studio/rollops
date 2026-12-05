@@ -193,3 +193,44 @@ func TestShippedExamples(t *testing.T) {
 		t.Fatalf("saw %v, want %v", seen, want)
 	}
 }
+
+func TestTranslatePrometheusCheck(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, configEndpoint, operatorEndpoint string
+		wantCheck                              bool
+	}{
+		{"matching endpoints", "https://metrics.example.com/prometheus/", "https://metrics.example.com/prometheus", true},
+		{"endpoint is different", "https://metrics.example.com/old", "https://metrics.example.com/new", false},
+		{"endpoint uses credentials", "https://reader:password@metrics.example.com", "https://reader:password@metrics.example.com", false},
+		{"operator endpoint unset", "https://metrics.example.com", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := minimal()
+			cfg.Spec.Analysis = &config.Analysis{Provider: "prometheus", Address: tt.configEndpoint,
+				Metrics:   []config.AnalysisMetric{{Name: "failures", Query: "checkout_request_failure_ratio", Aggregation: "max"}},
+				Condition: "failures < 0.02", Interval: "5s", Count: 3, FailureLimit: 1}
+			opts := options()
+			opts.PrometheusEndpoint = tt.operatorEndpoint
+			bundle, err := migrate.TranslateRolloutConfig(cfg, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tt.wantCheck {
+				if len(bundle.Losses) != 1 || bundle.Losses[0].Field != "spec.analysis" || bundle.Release != nil {
+					t.Fatalf("expected a migration loss: %+v", bundle)
+				}
+				return
+			}
+			if len(bundle.Losses) != 0 || bundle.Release == nil {
+				t.Fatalf("expected a complete migration: %+v", bundle)
+			}
+			check := bundle.Environments[0].Targets[0].Prometheus
+			if check == nil || check.Count != 3 || check.FailureLimit != 1 || check.Interval.String() != "5s" ||
+				check.Condition != cfg.Spec.Analysis.Condition || check.Metrics[0].Query != cfg.Spec.Analysis.Metrics[0].Query ||
+				check.Metrics[0].Aggregation != "max" {
+				t.Fatalf("migration omitted analysis behavior: %+v", check)
+			}
+		})
+	}
+}

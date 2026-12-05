@@ -11,7 +11,7 @@ import (
 //
 // Only a field that is set is reported: an absent analysis block is not
 // something the translation lost.
-func specLosses(s config.Spec) []Loss {
+func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	unrepresented := "the release model has no counterpart for this yet, so it must be " +
 		"re-expressed as policy, verification or pipeline configuration"
 
@@ -28,9 +28,8 @@ func specLosses(s config.Spec) []Loss {
 	add(s.Rollback != (config.Rollback{}), "spec.rollback",
 		"a rollback is a recorded intent in the release model, not a configured "+
 			"automatic reaction with its own probes")
-	add(s.Analysis != nil, "spec.analysis",
-		"metric analysis is a verification concern and must be re-expressed as a "+
-			"check the environment declares")
+	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
+		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
 	add(s.FeatureFlags != nil, "spec.featureFlags", unrepresented)
 	add(s.TrafficRouting != nil, "spec.trafficRouting", unrepresented)
 	add(s.ImagePolicy != nil, "spec.imagePolicy",

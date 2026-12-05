@@ -67,7 +67,7 @@ func TestTheMetricsBuilderReceivesTheCallersContext(t *testing.T) {
 		}))
 
 	ctx := context.WithValue(context.Background(), marker, "yes")
-	_, _ = e.runAnalysis(ctx, verifyv1.VerificationRequest{}, &config.Analysis{Plugin: "/nonexistent/metrics-plugin"})
+	_, _ = e.runAnalysis(ctx, verifyv1.VerificationRequest{}, &config.Analysis{Plugin: "/nonexistent/metrics-plugin"}, false)
 
 	if got == nil {
 		t.Fatal("the metrics builder was never called")

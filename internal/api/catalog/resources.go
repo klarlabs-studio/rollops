@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/digest"
@@ -38,7 +40,17 @@ func (s *Service) CreateEnvironment(ctx context.Context, req *pb.CreateEnvironme
 	if err != nil {
 		return nil, err
 	}
-	return replay(ctx, s, "CreateEnvironment", req.GetIdempotencyKey(), fingerprint(string(p), req.GetName()), true,
+	parts := []string{string(p), req.GetName()}
+	for _, target := range req.GetTargets() {
+		if check := target.GetPrometheus(); check != nil {
+			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(check)
+			if err != nil {
+				return nil, errInvalid
+			}
+			parts = append(parts, target.GetName(), string(encoded))
+		}
+	}
+	return replay(ctx, s, "CreateEnvironment", req.GetIdempotencyKey(), fingerprint(parts...), true,
 		func(ctx context.Context) (keyedResult[*pb.Environment], error) {
 			input, err := environmentInput(p, req)
 			if err != nil {

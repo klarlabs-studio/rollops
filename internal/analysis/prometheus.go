@@ -1,14 +1,17 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // httpDoer is the slice of http.Client the provider needs (injectable in tests).
@@ -23,8 +26,17 @@ type httpDoer interface {
 // Other backends (Datadog, CloudWatch, a custom metrics service) implement
 // MetricsProvider the same way — Prometheus is just the first concrete one.
 type Prometheus struct {
-	Addr   string // e.g. http://prometheus:9090
-	Client httpDoer
+	Addr             string // e.g. http://prometheus:9090
+	Client           httpDoer
+	MaxResponseBytes int64
+}
+
+// NewBoundedPrometheus creates a provider with bounded response time and size.
+func NewBoundedPrometheus(address string) Prometheus {
+	return Prometheus{Addr: address, MaxResponseBytes: 1 << 20, Client: &http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 func (p Prometheus) client() httpDoer {
@@ -38,8 +50,8 @@ func (p Prometheus) client() httpDoer {
 type promResponse struct {
 	Status string `json:"status"`
 	Data   struct {
-		ResultType string            `json:"resultType"`
-		Result     []json.RawMessage `json:"result"`
+		ResultType string          `json:"resultType"`
+		Result     json.RawMessage `json:"result"`
 	} `json:"data"`
 	Error string `json:"error"`
 }
@@ -77,18 +89,43 @@ func (p Prometheus) QuerySeries(ctx context.Context, query string) ([]SeriesSamp
 		return nil, fmt.Errorf("analysis: prometheus status %d", resp.StatusCode)
 	}
 
+	body := io.Reader(resp.Body)
+	if p.MaxResponseBytes > 0 {
+		data, err := io.ReadAll(io.LimitReader(body, p.MaxResponseBytes+1))
+		if err != nil {
+			return nil, fmt.Errorf("analysis: cannot read Prometheus response: %w", err)
+		}
+		if int64(len(data)) > p.MaxResponseBytes {
+			return nil, fmt.Errorf("analysis: Prometheus response exceeds size limit")
+		}
+		body = bytes.NewReader(data)
+	}
 	var pr promResponse
-	if err := json.NewDecoder(resp.Body).Decode(&pr); err != nil {
+	if err := json.NewDecoder(body).Decode(&pr); err != nil {
 		return nil, fmt.Errorf("analysis: prometheus decode: %w", err)
 	}
 	if pr.Status != "success" {
 		return nil, fmt.Errorf("analysis: prometheus error: %s", pr.Error)
 	}
-	if len(pr.Data.Result) == 0 {
+	if pr.Data.ResultType == "scalar" {
+		sample, err := parseSample(pr.Data.ResultType, pr.Data.Result)
+		if err != nil {
+			return nil, err
+		}
+		return []SeriesSample{sample}, nil
+	}
+	if pr.Data.ResultType != "vector" {
+		return nil, fmt.Errorf("analysis: Prometheus returned an unsupported result type")
+	}
+	var results []json.RawMessage
+	if err := json.Unmarshal(pr.Data.Result, &results); err != nil {
+		return nil, fmt.Errorf("analysis: cannot decode Prometheus vector: %w", err)
+	}
+	if len(results) == 0 {
 		return nil, fmt.Errorf("analysis: prometheus query %q returned no data", query)
 	}
-	out := make([]SeriesSample, 0, len(pr.Data.Result))
-	for _, raw := range pr.Data.Result {
+	out := make([]SeriesSample, 0, len(results))
+	for _, raw := range results {
 		s, err := parseSample(pr.Data.ResultType, raw)
 		if err != nil {
 			return nil, err
