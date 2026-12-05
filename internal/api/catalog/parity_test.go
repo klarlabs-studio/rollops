@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -33,7 +34,7 @@ func TestVersionsAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	eng := engine.New(db, target.Builtin())
+	eng := engine.New(db, target.Builtin(), engine.WithGuardrails(&security.Guardrails{Freeze: security.NewFreeze()}))
 	auth := api.TokenAuth{
 		"admin": {Kind: "human", Name: "admin"},
 		"agent": {Kind: "agent", Name: "reader"},
@@ -71,6 +72,29 @@ func TestVersionsAndReplay(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		return w
 	}
+	t.Run("emergency freeze", func(t *testing.T) {
+		viewer := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer agent")
+		unfreeze := false
+		if _, err := client.SetFreeze(viewer, &pb.SetFreezeRequest{Active: &unfreeze}); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("viewer freeze RPC: %v", err)
+		}
+		if w := request("POST", "/v1/freeze", "admin", "", `{"active":true,"reason":"incident"}`); w.Code != http.StatusOK {
+			t.Fatalf("engage over HTTP: %d %s", w.Code, w.Body)
+		}
+		if w := request("POST", "/v1/freeze", "admin", "", `{}`); w.Code != http.StatusBadRequest {
+			t.Fatalf("missing active accepted: %d %s", w.Code, w.Body)
+		}
+		if state, err := db.LoadFreeze(ctx); err != nil || !state.Active || state.Reason != "incident" || state.By.Name != "admin" {
+			t.Fatalf("persisted switch = %+v, %v", state, err)
+		}
+		if state, err := client.SetFreeze(ctx, &pb.SetFreezeRequest{Active: &unfreeze}); err != nil || state.GetActive() {
+			t.Fatalf("lift over typed gRPC: %+v, %v", state, err)
+		}
+		if state, err := db.LoadFreeze(ctx); err != nil || state.Active || state.Reason != "" {
+			t.Fatalf("lift did not persist: %+v, %v", state, err)
+		}
+	})
+
 	for _, tc := range []struct {
 		method, path, token, body, code string
 		status                          int

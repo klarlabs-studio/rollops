@@ -82,9 +82,24 @@ service RollOps {
   // timeline entry leads — the completion event carries the run id.
   rpc GetVerificationRun(GetVerificationRunRequest) returns (VerificationRun);
 
+  // SetFreeze engages or lifts the persisted emergency deployment freeze.
+  rpc SetFreeze(SetFreezeRequest) returns (FreezeState);
+
   // ListDeploymentEvents returns a page of one deployment's events, oldest
   // first.
   rpc ListDeploymentEvents(ListDeploymentEventsRequest) returns (ListDeploymentEventsResponse);
+}
+
+// SetFreezeRequest sets the global switch. Active must be explicitly supplied.
+message SetFreezeRequest {
+  optional bool active = 1;
+  string reason = 2;
+}
+
+// FreezeState reports the resulting switch state and active reason.
+message FreezeState {
+  bool active = 1;
+  string reason = 2;
 }
 
 // PageRequest asks for a page. Every list takes one, from the start, because a

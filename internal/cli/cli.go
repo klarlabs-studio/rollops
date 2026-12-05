@@ -43,7 +43,6 @@ type Operations interface {
 	Resume(ctx context.Context, id string) (rollout.Rollout, error)
 	Abort(ctx context.Context, id string) (rollout.Rollout, error)
 	RollbackLast(ctx context.Context, targetRef string, force bool) (rollout.Rollout, error)
-	Freeze(ctx context.Context, on bool, reason string) (bool, string, error)
 }
 
 // EngineOps adapts an in-process *engine.Engine to Operations, supplying the
@@ -177,11 +176,6 @@ func (o EngineOps) Abort(ctx context.Context, id string) (rollout.Rollout, error
 	return o.Engine.Abort(ctx, id, o.Actor)
 }
 
-// Freeze toggles the emergency kill-switch, attributed to the local actor.
-func (o EngineOps) Freeze(ctx context.Context, on bool, reason string) (bool, string, error) {
-	return o.Engine.Freeze(ctx, on, o.Actor, reason)
-}
-
 type historyOperations interface {
 	History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error)
 }
@@ -273,6 +267,9 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		if len(rest) == 0 {
 			return fmt.Errorf("usage: rollops rollout <plan|apply|status|verify|promote|rollback|fleet|pause|resume|abort|approve|reject|freeze|unfreeze>")
 		}
+		if rest[0] == "freeze" || rest[0] == "unfreeze" {
+			return a.runTyped(ctx, rest[0], rest[1:])
+		}
 		return a.runLegacy(ctx, rest[0], rest[1:])
 	case "doctor":
 		return a.doctor(ctx, rest)
@@ -315,10 +312,6 @@ func (a *App) runLegacy(ctx context.Context, cmd string, rest []string) error {
 		return a.abort(ctx, rest)
 	case "rollback":
 		return a.rollback(ctx, rest)
-	case "freeze":
-		return a.freeze(ctx, rest, true)
-	case "unfreeze":
-		return a.freeze(ctx, rest, false)
 	default:
 		return fmt.Errorf("unknown command %q (see rollops help)", cmd)
 	}
@@ -686,22 +679,6 @@ func (a *App) reviewPlan(ctx context.Context, args []string, approve bool) error
 	}
 	_, err = fmt.Fprintln(a.Out, id)
 	return err
-}
-
-// freeze engages (on) or lifts (off) the emergency kill-switch. For freeze, any
-// args are joined into the reason.
-func (a *App) freeze(ctx context.Context, args []string, on bool) error {
-	reason := strings.Join(args, " ")
-	active, r, err := a.Ops.Freeze(ctx, on, reason)
-	if err != nil {
-		return err
-	}
-	if active {
-		_, _ = fmt.Fprintf(a.Out, "frozen: %s\n", r)
-	} else {
-		_, _ = fmt.Fprintln(a.Out, "unfrozen")
-	}
-	return nil
 }
 
 func (a *App) rollback(ctx context.Context, args []string) error {

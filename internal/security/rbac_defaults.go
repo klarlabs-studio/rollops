@@ -15,6 +15,16 @@ const (
 // known. RoleAgentDeploy exists unbound so a policy file can opt one agent in
 // without widening agent:*.
 func DefaultRBACPolicy() *Policy {
+	policy := LocalRBACPolicy()
+	policy.Bind("human:admin", RoleAdmin)
+	policy.Bind("agent:*", RoleAgent)
+	return policy
+}
+
+// LocalRBACPolicy defines the standard roles without granting them to any
+// operating-system user. The CLI binds its caller explicitly when no policy
+// file is supplied.
+func LocalRBACPolicy() *Policy {
 	policy := NewPolicy()
 	policy.DefineRole(Role{Name: RoleAdmin, Grants: []Grant{
 		{Perm: PermManageCatalog},
@@ -27,13 +37,11 @@ func DefaultRBACPolicy() *Policy {
 		{Perm: PermSchedule},
 		{Perm: PermFreeze},
 	}})
-	policy.Bind("human:admin", RoleAdmin)
 
 	policy.DefineRole(Role{Name: RoleAgent, Grants: []Grant{
 		{Perm: PermPlan},
 		{Perm: PermStatus},
 	}})
-	policy.Bind("agent:*", RoleAgent)
 
 	policy.DefineRole(Role{Name: RoleAgentDeploy, Grants: []Grant{
 		{Perm: PermPlan},

@@ -476,6 +476,15 @@ func (s *Server) rolloutAction(ctx context.Context, id string, perm security.Per
 // Freeze implements the Freeze RPC (emergency kill-switch).
 func (s *Server) Freeze(ctx context.Context, req *rollopsv1.FreezeRequest) (*rollopsv1.FreezeResponse, error) {
 	actor := identityFrom(ctx)
+	if s.catalog != nil {
+		active := req.GetActive()
+		state, err := s.catalog.SetFreeze(catalogapi.WithCaller(ctx, actor),
+			&rollopscatalogv1.SetFreezeRequest{Active: &active, Reason: req.GetReason()})
+		if err != nil {
+			return nil, catalogapi.GRPCError(err)
+		}
+		return &rollopsv1.FreezeResponse{Active: state.GetActive(), Reason: state.GetReason()}, nil
+	}
 	if err := s.policy.Authorize(actor, security.PermFreeze, security.Scope{}); err != nil {
 		return nil, status.Error(codes.PermissionDenied, err.Error())
 	}

@@ -19,6 +19,12 @@ func printResult(out io.Writer, msg proto.Message) error {
 
 func writeResult(out *strings.Builder, msg proto.Message) {
 	switch v := msg.(type) {
+	case *pb.FreezeState:
+		if v.GetActive() {
+			fmt.Fprintf(out, "frozen: %s\n", v.GetReason())
+		} else {
+			fmt.Fprintln(out, "unfrozen")
+		}
 	case *pb.Project:
 		fmt.Fprintln(out, v.GetId(), v.GetName())
 	case *pb.Environment:
