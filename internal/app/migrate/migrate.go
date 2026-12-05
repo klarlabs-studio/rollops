@@ -116,8 +116,9 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		delete(t.Spec, "context")
 		delete(t.Spec, "kubeconfig")
 	}
-	if len(cfg.Spec.Environments) > 0 {
-		add("spec.environments", "promotion stages become environment names; promotion order, overrides and automation require explicit configuration")
+	stages := cfg.Spec.Environments
+	if len(stages) > 1 || (len(stages) == 1 && (stages[0].Name != t.Env || stages[0].Promote || stages[0].Strategy != nil)) {
+		add("spec.environments", "review explicit v1 environment bindings and configure the intended promotion order and strategy overrides")
 	} else if t.Env != deploy.EnvironmentStage(out.Environments[0]) {
 		add("spec.target.env", "set a valid target environment that retains the same RBAC scope in the typed planner")
 	}

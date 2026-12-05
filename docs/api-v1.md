@@ -879,7 +879,10 @@ connection. Continue to use the rollout file with `rollops rollout`
 and GitOps.
 
 A deployable item requires an explicit target environment that preserves its
-RBAC scope (use `prod` for production). Rolling Kubernetes deployments and
+RBAC scope (use `prod` for production). A single `spec.environments` entry
+can migrate when its name matches `spec.target.env` and it has no promotion
+or strategy override. A stage chain requires explicit v1 environment bindings.
+Rolling Kubernetes deployments and
 health-gated Kubernetes canary bakes also require a namespace and matching
 workload. The inline path supports a single-container Deployment. Its container image,
 or the effective `spec.target.spec.image` override, must name a repository and
