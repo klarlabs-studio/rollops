@@ -7,11 +7,8 @@ import (
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
-	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
-	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/identity"
-	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 )
@@ -57,20 +54,7 @@ func testFailedStoredCanaryRollback(t *testing.T, baselinePresent bool, wantWrit
 	mustDeploy(t, err)
 	baselineChecksum := target.fingerprint
 
-	ids, clock := identity.NewGenerator(), identity.NewSystemClock()
-	image := digest.Of([]byte("next immutable image"))
-	a, err := artifact.New(ids, clock, artifact.Artifact{
-		ProjectID: env.ProjectID, Kind: artifact.KindOCIImage,
-		Digest: image, Locator: "example.com/checkout@" + image.String(),
-	})
-	mustDeploy(t, err)
-	mustDeploy(t, db.Artifacts().Create(ctx, a))
-	next, err := release.New(ids, clock, principal, release.Release{
-		ProjectID: env.ProjectID, Source: baseline.Source, Version: "1.1.0",
-		Artifacts: []release.Artifact{{ArtifactID: a.ID, Role: "app"}},
-	})
-	mustDeploy(t, err)
-	mustDeploy(t, db.Releases().Create(ctx, next))
+	next := registerNextDeploymentRelease(t, db, principal, baseline)
 	now = now.Add(time.Second)
 	cmd.ReleaseID, cmd.Strategy = next.ID, deployment.StrategyCanary
 	canary, err := svc.PlanDeployment(ctx, cmd, nil)

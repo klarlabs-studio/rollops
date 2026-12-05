@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"go.klarlabs.de/rollops/internal/audit"
@@ -18,7 +19,7 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior p
 	if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, r, actor); err != nil {
 		return r, err
 	}
-	if err := validateArtifactRollback(r.Desired, prior); err != nil {
+	if err := validateStoredRollback(r.Desired, prior); err != nil {
 		return r, err
 	}
 	// Typed releases currently have no database or delivery hooks. Refuse a
@@ -71,6 +72,25 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior p
 	r.UpdatedAt = e.now()
 	r.Note = "restored release verified"
 	return r, e.saveTransition(ctx, r, actor, event.RollbackCompleted)
+}
+
+func validateStoredRollback(current, prior pt.Manifest) error {
+	if current.IsStagedArtifact() || prior.IsStagedArtifact() {
+		return validateArtifactRollback(current, prior)
+	}
+	// Inline OCI deployments bind exactly one named Kubernetes resource.
+	// Their manifests may change between releases, but the destination cannot.
+	type destination struct {
+		Namespace string `json:"namespace"`
+		Resource  string `json:"resource"`
+	}
+	var live, baseline destination
+	if current.Kind != "kubernetes" || prior.Kind != current.Kind ||
+		json.Unmarshal(current.Spec, &live) != nil || json.Unmarshal(prior.Spec, &baseline) != nil ||
+		live.Namespace == "" || live.Resource == "" || live != baseline {
+		return ErrDeploymentState
+	}
+	return nil
 }
 
 func (e *Engine) inspectFailedDeployment(ctx context.Context, r rollout.Rollout) (string, error) {

@@ -46,6 +46,9 @@ from the bearer token. Requests do not include an actor.
    A failed deployment can be rolled back when its plan pinned a baseline
    and the live fingerprint matches the failed release or the reviewed
    baseline. A different fingerprint returns a conflict.
+   The reviewed snapshot must target the same destination. An inline OCI
+   deployment cannot roll back to a snapshot for a different Kubernetes
+   namespace or resource.
    Use `:cancel` with a `reason` to stop further work on an eligible deployment.
    The timeline records the caller and reason. Cancellation leaves changes that
    already reached the target in place.
