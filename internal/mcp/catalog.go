@@ -18,7 +18,7 @@ type environmentArgs struct {
 	EnvironmentID string `json:"environment_id" jsonschema:"required"`
 }
 
-type listProjectsArgs struct {
+type pageArgs struct {
 	PageSize  int32  `json:"page_size,omitempty" jsonschema:"min=0"`
 	PageToken string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
 }
@@ -120,7 +120,7 @@ type typedToolOutput struct {
 
 func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "list_projects", "List catalog projects with pagination", service.ListProjects,
-		func(a listProjectsArgs) *pb.ListProjectsRequest {
+		func(a pageArgs) *pb.ListProjectsRequest {
 			return &pb.ListProjectsRequest{Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
 	registerTypedTool(srv, "list_environments", "List a project's environments with pagination", service.ListEnvironments,
@@ -168,6 +168,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "get_fleet_status", "Summarize the latest visible rollout per target for a rollout group", service.GetFleetStatus,
 		func(a fleetArgs) *pb.GetFleetStatusRequest {
 			return &pb.GetFleetStatusRequest{Filter: a.Filter, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
+	registerTypedTool(srv, "list_target_drift", "Read the recorded desired-versus-observed status for the fleet", service.ListTargetDrift,
+		func(a pageArgs) *pb.ListTargetDriftRequest {
+			return &pb.ListTargetDriftRequest{Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
 	registerTypedTool(srv, "list_target_history", "Read authorized deployment transitions by target ref or original rollout ID", service.ListTargetHistory,
 		func(a targetHistoryArgs) *pb.ListTargetHistoryRequest {

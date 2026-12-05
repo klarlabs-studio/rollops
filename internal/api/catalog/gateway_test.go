@@ -323,8 +323,12 @@ func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
 			r.Phase, r.StepWeight, gateway.writes, target.calls.Load())
 	}
 
-	post := catalogapi.New(t.Context(), restarted, db, security.DefaultRBACPolicy())
-	t.Cleanup(post.Wait)
+	postLifetime, stopPost := context.WithCancel(t.Context())
+	post := catalogapi.New(postLifetime, restarted, db, security.DefaultRBACPolicy())
+	t.Cleanup(func() {
+		stopPost()
+		post.Wait()
+	})
 	admin = catalogapi.WithCaller(t.Context(), rollout.Identity{Kind: "human", Name: "admin"})
 	_, err = post.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: first.GetId()})
 	must(t, err)
@@ -350,6 +354,20 @@ func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
 	must(t, err)
 	second, err := post.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: nextPlan.GetId(), PlanHash: nextPlan.GetHash()})
 	must(t, err)
+	// Stop the worker during its bake, once the saved step can be recovered.
+	// The fake clock stays fixed until shutdown.
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		checkpoint, err := db.LoadRollout(t.Context(), nextPlan.GetId())
+		must(t, err)
+		if checkpoint.Phase == rollout.PhaseDeploying && checkpoint.StepIndex == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("next deployment did not record its first bake: phase=%s step=%d", checkpoint.Phase, checkpoint.StepIndex)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stopPost()
 	post.Wait()
 	now = now.Add(bake)
 	must(t, restarted.RecoverStoredDeployments(t.Context()))

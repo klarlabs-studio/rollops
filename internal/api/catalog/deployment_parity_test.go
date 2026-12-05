@@ -449,6 +449,29 @@ func TestDeploymentParity(t *testing.T) {
 	}
 	httpCall("GET", "/v1/target-groups?filter="+ref, "outsider", "", nil, nil, http.StatusForbidden, "FORBIDDEN")
 
+	// Drift compares only persisted observations using the same view across transports.
+	must(t, db.SaveObservedState(ctx, rollout.TargetState{
+		TargetRef: priorRollback.TargetRef, Observed: rollout.Fingerprint{Value: "outside-change"}, ObservedAt: time.Now(),
+	}))
+	httpCall("GET", "/v1/target-drift", "dev-reader", "", nil, nil, http.StatusForbidden, "FORBIDDEN")
+	driftRequest := &pb.ListTargetDriftRequest{Page: &pb.PageRequest{PageSize: 1}}
+	driftPage, err := rpc.ListTargetDrift(admin, driftRequest)
+	must(t, err)
+	httpDrift := new(pb.ListTargetDriftResponse)
+	httpCall("GET", "/v1/target-drift?page_size=1", "admin", "", nil, httpDrift, http.StatusOK, "")
+	if !proto.Equal(driftPage, httpDrift) || len(driftPage.GetTargets()) != 1 ||
+		driftPage.GetTargets()[0].GetDeploymentId() != d.GetId() || driftPage.GetTargets()[0].GetDrifted() ||
+		driftPage.GetNextPageToken() == "" {
+		t.Fatalf("drift gRPC=%v HTTP=%v", driftPage, httpDrift)
+	}
+	driftRequest.Page.PageToken = driftPage.GetNextPageToken()
+	driftNext, err := rpc.ListTargetDrift(admin, driftRequest)
+	must(t, err)
+	if len(driftNext.GetTargets()) != 1 || driftNext.GetTargets()[0].GetRolloutId() != priorRollback.ID ||
+		!driftNext.GetTargets()[0].GetDrifted() {
+		t.Fatalf("drift after page token = %v", driftNext)
+	}
+
 	all := new(pb.ListDeploymentsResponse)
 	httpCall("GET", "/v1/environments/"+env.GetId()+"/deployments", "admin", "", nil, all, http.StatusOK, "")
 	if len(all.GetDeployments()) != 1 || all.GetDeployments()[0].GetId() != d.GetId() {

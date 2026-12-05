@@ -214,9 +214,7 @@ func TestTools_FailClosedWithoutIdentity(t *testing.T) {
 	if _, err := tl.List(ctx, ListInput{}); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("List without identity = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := tl.Drift(ctx, DriftInput{}); !errors.Is(err, ErrUnauthenticated) {
-		t.Errorf("Drift without identity = %v, want ErrUnauthenticated", err)
-	}
+
 }
 
 func TestTools_Rollback(t *testing.T) {
@@ -269,7 +267,7 @@ func TestNewServer_RegistersTools(t *testing.T) {
 	}
 	for _, name := range []string{
 		"rollouts.plan", "rollouts.apply", "rollouts.rollback",
-		"rollouts.list", "rollouts.drift",
+		"rollouts.list",
 	} {
 		if _, ok := srv.GetTool(name); !ok {
 			t.Errorf("tool %q not registered", name)
@@ -277,7 +275,7 @@ func TestNewServer_RegistersTools(t *testing.T) {
 	}
 }
 
-func TestTools_ListAndDrift(t *testing.T) {
+func TestTools_List(t *testing.T) {
 	tl := newTools(t)
 	ctx := asAgent("nomi")
 	if _, err := tl.Apply(ctx, ApplyInput{Config: cfgYAML}); err != nil {
@@ -290,13 +288,7 @@ func TestTools_ListAndDrift(t *testing.T) {
 	if len(listed.Rollouts) != 1 || listed.Rollouts[0].RolloutID != "ro-mcp-1" || listed.Rollouts[0].Target != "demo/staging/app" {
 		t.Errorf("list = %+v", listed)
 	}
-	drift, err := tl.Drift(ctx, DriftInput{})
-	if err != nil {
-		t.Fatalf("Drift: %v", err)
-	}
-	if len(drift.Items) != 1 || drift.Items[0].Target != "demo/staging/app" {
-		t.Errorf("drift = %+v", drift)
-	}
+
 }
 
 func TestTools_ListDeniedWithoutStatus(t *testing.T) {

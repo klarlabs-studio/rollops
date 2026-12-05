@@ -71,6 +71,10 @@ func (e *Engine) CancelAdmitted(ctx context.Context, id identity.PlanID, actor r
 				return r, ErrDeploymentState
 			}
 		}
+		prune, err := loadReviewedPrune(r)
+		if err != nil || prune != nil && prune.Started {
+			return r, errors.Join(ErrDeploymentState, err)
+		}
 		database, err := loadReviewedDatabase(r)
 		if err != nil {
 			return r, err

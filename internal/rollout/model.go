@@ -102,6 +102,8 @@ type Rollout struct {
 	DeliveryFlag    []byte
 	// ReviewedDatabase holds the v1 hook names, exact digests and execution state.
 	ReviewedDatabase []byte
+	// ReviewedPrune holds exact target identities and the cleanup write checkpoint.
+	ReviewedPrune []byte
 	// Analysis holds the captured metric-analysis descriptor (config.Analysis)
 	// as JSON for the post-deploy verification check.
 	Analysis []byte

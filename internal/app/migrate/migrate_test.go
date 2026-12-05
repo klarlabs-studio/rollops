@@ -310,6 +310,40 @@ func TestLossesPreventDeployment(t *testing.T) {
 	}
 }
 
+func TestTranslateOneExplicitEnvironment(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		stage    config.Environment
+		wantLoss bool
+	}{
+		{name: "matching", stage: config.Environment{Name: "prod"}},
+		{name: "changed scope", stage: config.Environment{Name: "dev"}, wantLoss: true},
+		{name: "promotion", stage: config.Environment{Name: "prod", Promote: true}, wantLoss: true},
+		{name: "strategy override", stage: config.Environment{Name: "prod", Strategy: &config.Strategy{Type: "blue-green"}}, wantLoss: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := minimal()
+			cfg.Spec.Environments = []config.Environment{tc.stage}
+			bundle, err := migrate.TranslateRolloutConfig(cfg, options())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantLoss {
+				if bundle.Environments[0].CanDeploy() || !slices.ContainsFunc(bundle.Losses, func(loss migrate.Loss) bool {
+					return loss.Field == "spec.environments"
+				}) {
+					t.Fatalf("expected a blocking environment loss, got %+v", bundle)
+				}
+				return
+			}
+			if len(bundle.Losses) != 0 || !bundle.Environments[0].CanDeploy() || bundle.Environments[0].Name != cfg.Spec.Target.Env {
+				t.Fatalf("expected a deployable environment in the original scope, got %+v", bundle)
+			}
+		})
+	}
+}
+
 func TestShippedExamples(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{

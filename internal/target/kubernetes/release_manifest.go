@@ -42,42 +42,50 @@ func ValidateReleaseManifest(manifest []byte, namespace, resource string) error 
 }
 
 func (scope releaseManifestScope) validate(manifest []byte) error {
+	_, err := scope.inventory(manifest)
+	return err
+}
+
+func (scope releaseManifestScope) inventory(manifest []byte) (map[string]PruneObject, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(manifest))
-	seen := map[string]bool{}
+	seen := map[string]PruneObject{}
 	for {
 		var object *releaseManifestObject
 		if err := dec.Decode(&object); err == io.EOF {
 			break
 		} else if err != nil {
-			return errors.New("expected a stream of valid Kubernetes YAML objects")
+			return nil, errors.New("expected a stream of valid Kubernetes YAML objects")
 		}
 		if object == nil {
 			continue
 		}
 		if object.Metadata.Name == "" || object.Metadata.Namespace != "" && object.Metadata.Namespace != scope.namespace {
-			return errors.New("every object must be named and in the binding namespace")
+			return nil, errors.New("every object must be named and in the binding namespace")
 		}
 		resource := strings.ToLower(object.Kind) + "/" + object.Metadata.Name
-		if seen[resource] {
-			return errors.New("duplicate object in manifest bundle")
+		if _, exists := seen[resource]; exists {
+			return nil, errors.New("duplicate object in manifest bundle")
 		}
-		seen[resource] = true
+		seen[resource] = PruneObject{
+			APIVersion: object.APIVersion, Kind: object.Kind,
+			Namespace: scope.namespace, Name: object.Metadata.Name,
+		}
 		switch object.APIVersion + "/" + object.Kind {
 		case "apps/v1/Deployment", "apps/v1/StatefulSet", "apps/v1/DaemonSet":
 			if resource != scope.resource || !object.hasPinnedImages() {
-				return errors.New("expected the bound workload with digest-pinned images")
+				return nil, errors.New("expected the bound workload with digest-pinned images")
 			}
 		case "v1/Service", "v1/ConfigMap", "v1/ServiceAccount", "v1/PersistentVolumeClaim",
 			"networking.k8s.io/v1/Ingress", "networking.k8s.io/v1/NetworkPolicy",
 			"autoscaling/v2/HorizontalPodAutoscaler", "policy/v1/PodDisruptionBudget":
 		default:
-			return errors.New("unsupported object kind in manifest bundle")
+			return nil, errors.New("unsupported object kind in manifest bundle")
 		}
 	}
-	if !seen[scope.resource] {
-		return errors.New("manifest bundle is missing the bound workload")
+	if _, exists := seen[scope.resource]; !exists {
+		return nil, errors.New("manifest bundle is missing the bound workload")
 	}
-	return nil
+	return seen, nil
 }
 
 func (o releaseManifestObject) hasPinnedImages() bool {

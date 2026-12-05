@@ -96,6 +96,10 @@ service RollOps {
   // GetFleetStatus summarizes the latest visible rollout for each observed
   // target matching a rollout group, including retained pre-catalog targets.
   rpc GetFleetStatus(GetFleetStatusRequest) returns (GetFleetStatusResponse);
+
+  // ListTargetDrift reports recorded desired-versus-observed state for the fleet.
+  // It requires unscoped status permission and performs no live target calls.
+  rpc ListTargetDrift(ListTargetDriftRequest) returns (ListTargetDriftResponse);
 }
 
 // SetFreezeRequest sets the global switch. Active must be explicitly supplied.
@@ -1068,4 +1072,29 @@ message FleetTarget {
   // Exactly one of deployment_id or rollout_id is populated.
   string deployment_id = 3;
   string rollout_id = 4;
+}
+
+
+// ListTargetDriftRequest selects a page ordered by target ref.
+message ListTargetDriftRequest {
+  PageRequest page = 1;
+}
+
+// ListTargetDriftResponse contains the last recorded comparison per target.
+message ListTargetDriftResponse {
+  repeated TargetDrift targets = 1;
+  string next_page_token = 2;
+}
+
+// TargetDrift identifies the rollout whose desired fingerprint was compared.
+message TargetDrift {
+  string target_ref = 1;
+  string deployment_id = 2;
+  string rollout_id = 3;
+  string phase = 4;
+  // Fingerprint digests are computed from the recorded values. An absent value
+  // has an empty digest. Raw provider observations are never returned.
+  string desired_fingerprint_digest = 5;
+  string observed_fingerprint_digest = 6;
+  bool drifted = 7;
 }

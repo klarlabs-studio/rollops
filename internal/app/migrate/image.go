@@ -36,6 +36,8 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	condition, losses := healthCondition(t)
 	exclusions, ignoreLosses := ignoreDifferences(t)
 	losses = append(losses, ignoreLosses...)
+	_, pruneLosses := kubernetesPrune(t, false)
+	losses = append(losses, pruneLosses...)
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(t.Ref) {
 		add("spec.target.ref", "supply a stable Kubernetes target identity")
@@ -48,10 +50,10 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	unknownOptions := false
 	for _, key := range slices.Sorted(maps.Keys(t.Spec)) {
 		switch key {
-		case "resource", "namespace", "manifest", "image", "healthCondition", "ignoreDifferences":
+		case "resource", "namespace", "manifest", "image", "healthCondition", "ignoreDifferences", "prune":
 		case "context", "kubeconfig":
 			add("spec.target.spec."+key, "register a single matching cluster and namespace in ROLLOPS_CLUSTERS")
-		case "ignore", "prune", "reapOnDelete", "reapTypes",
+		case "ignore", "reapOnDelete", "reapTypes",
 			"manifestFrom", "helm", "kustomize", "oci", "bucket":
 			add("spec.target.spec."+key, "the typed compatibility planner cannot retain this target option")
 		default:

@@ -222,49 +222,6 @@ func (t *Tools) List(ctx context.Context, in ListInput) (ListOutput, error) {
 	return ListOutput{Rollouts: out}, nil
 }
 
-// DriftInput is the input to rollouts.drift (no fields; fleet-wide read).
-type DriftInput struct{}
-
-// DriftItemOut is one target's desired-vs-observed row.
-type DriftItemOut struct {
-	Target   string `json:"target"`
-	Phase    string `json:"phase"`
-	Desired  string `json:"desired,omitempty"`
-	Observed string `json:"observed,omitempty"`
-	Drifted  bool   `json:"drifted"`
-}
-
-// DriftOutput is the result of rollouts.drift.
-type DriftOutput struct {
-	Items []DriftItemOut `json:"items"`
-}
-
-// Drift implements rollouts.drift. Authorized as status.
-func (t *Tools) Drift(ctx context.Context, _ DriftInput) (DriftOutput, error) {
-	id, err := t.caller(ctx)
-	if err != nil {
-		return DriftOutput{}, err
-	}
-	if err := t.policy.Authorize(id, security.PermStatus, security.Scope{}); err != nil {
-		return DriftOutput{}, err
-	}
-	items, err := t.eng.DriftReport(ctx)
-	if err != nil {
-		return DriftOutput{}, err
-	}
-	out := make([]DriftItemOut, 0, len(items))
-	for _, it := range items {
-		out = append(out, DriftItemOut{
-			Target:   it.TargetRef,
-			Phase:    string(it.Phase),
-			Desired:  it.Desired,
-			Observed: it.Observed,
-			Drifted:  it.Drifted,
-		})
-	}
-	return DriftOutput{Items: out}, nil
-}
-
 // Rollback implements rollouts.rollback.
 func (t *Tools) Rollback(ctx context.Context, in RollbackInput) (RollbackOutput, error) {
 	id, err := t.caller(ctx)
@@ -445,7 +402,6 @@ func Register(srv *mcpserver.Server, t *Tools) {
 	srv.Tool("rollouts.abort").Description("Stop an in-flight canary and roll it back. Authorized as rollouts.apply").Handler(t.Abort)
 	srv.Tool("rollouts.verify").Description("Dry-run a rollout's post-deploy gate (health, smoke, metric analysis) and report each one. Changes nothing — use before rollouts.promote").Handler(t.Verify)
 	srv.Tool("rollouts.list").Description("List recent rollouts, newest first").Handler(t.List)
-	srv.Tool("rollouts.drift").Description("Report desired-vs-observed drift for every target").Handler(t.Drift)
 	if t.catalog != nil {
 		registerCatalog(srv, t.catalog)
 	}

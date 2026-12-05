@@ -67,6 +67,17 @@ over MCP for the same report. The member list is paginated. An entry carries
 either a v1 deployment ID or the retained rollout ID. Totals respect the
 caller's status permissions.
 
+## Read recorded fleet drift
+
+Use `rollops target-drift --output json`, `GET /v1/target-drift`,
+`rollops.v1.RollOps/ListTargetDrift`, or the MCP tool
+`rollops.list_target_drift`. The report requires unscoped `rollouts.status`
+and is paginated by target reference. It compares each target's recorded
+observation with the desired fingerprint of its latest rollout. Only promoted
+or rolled-back rollouts assert drift. Fingerprint digests allow comparison
+without exposing raw provider observations. The query reads stored state and
+makes no live target calls.
+
 ## Engage or lift an emergency freeze
 
 Use `rollops freeze [reason...]` and `rollops unfreeze` to set the global
@@ -214,6 +225,11 @@ Set a literal `healthCondition` such as `Available` to require a named
 The value appears in the reviewed plan. Verification requires the condition
 to be present and `True`. The migration preview carries this option forward
 for pinned images, manifest bundles, and packaged charts.
+
+For a manifest bundle or Helm chart, set `config.prune` to
+`{"literal":"true"}` to review removal of supporting objects omitted from the
+new release. Plans with removals require approval and perform the exact
+cleanup during promotion. See [reviewed pruning](kubernetes-sources.md#reviewed-pruning-in-v1).
 
 To use a canary bake, supply `canarySteps` on a target that supports health
 observations when creating the environment, then plan with `--strategy canary`.
@@ -658,6 +674,12 @@ receipts atomically. Rollops reuses the saved request when the provider's
 response is lost. An external edit invalidates the plan before apply or
 blocks further changes after admission.
 
+Provider authors can run `flagconformance.RunReviewed` from
+`go.klarlabs.de/rollops/pkg/flagconformance`. Supply a disposable backend and a
+factory that can reopen the provider against that same backend. The checks
+exercise the exposure range and restoration, stale revisions, competing
+writers, restart replay, mismatched idempotency keys, and cancelled updates.
+
 The published Flagsmith plugin exposes the RolloutConfig `apply_flag` tool.
 For a v1 deployment, choose a provider that advertises both `inspect_flag`
 and `apply_reviewed_flag`. A provider needs an atomic revision check and
@@ -857,7 +879,10 @@ connection. Continue to use the rollout file with `rollops rollout`
 and GitOps.
 
 A deployable item requires an explicit target environment that preserves its
-RBAC scope (use `prod` for production). Rolling Kubernetes deployments and
+RBAC scope (use `prod` for production). A single `spec.environments` entry
+can migrate when its name matches `spec.target.env` and it has no promotion
+or strategy override. A stage chain requires explicit v1 environment bindings.
+Rolling Kubernetes deployments and
 health-gated Kubernetes canary bakes also require a namespace and matching
 workload. The inline path supports a single-container Deployment. Its container image,
 or the effective `spec.target.spec.image` override, must name a repository and

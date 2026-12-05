@@ -37,7 +37,8 @@ type kubectlCluster struct {
 	// ingresses, configmaps, secrets and PVCs).
 	reapTypes  []string // garbage-collect resources removed from desired
 	pruneVal   string   // label value selecting this target's resources
-	healthCond string   // explicit status.conditions type to gate on (CRDs)
+	pruneOwner string
+	healthCond string // explicit status.conditions type to gate on (CRDs)
 }
 
 func newKubectl(s spec, ref string, conf security.Confinement) (*kubectlCluster, error) {
@@ -80,6 +81,10 @@ func newKubectl(s spec, ref string, conf security.Confinement) (*kubectlCluster,
 		kctx = ""
 	}
 
+	owner := ""
+	if s.boolVal("releaseManifest") {
+		owner = releaseOwner(ref, ns, s.str("resource"))
+	}
 	return &kubectlCluster{
 		kubeconfig:   kubeconfig,
 		context:      kctx,
@@ -88,6 +93,7 @@ func newKubectl(s spec, ref string, conf security.Confinement) (*kubectlCluster,
 		resource:     s.str("resource"),
 		prune:        s.boolVal("prune"),
 		pruneVal:     labelValue(ref),
+		pruneOwner:   owner,
 		reapOnDelete: s.boolVal("reapOnDelete"),
 		reapTypes:    s.strSlice("reapTypes"),
 		healthCond:   s.str("healthCondition"),
@@ -169,7 +175,7 @@ func (k *kubectlCluster) runKubectl(ctx context.Context, stdin []byte, args ...s
 // The manifest is labelled first, exactly as Apply labels it, because the
 // label is part of what gets submitted and a policy could reject on it.
 func (k *kubectlCluster) Preflight(ctx context.Context, manifest []byte) error {
-	labeled, err := labelManifest(manifest, k.pruneVal)
+	labeled, err := markManifest(manifest, k.pruneVal, k.pruneOwner)
 	if err != nil {
 		return fmt.Errorf("kubernetes: label target resources: %w", err)
 	}
@@ -226,12 +232,12 @@ func (k *kubectlCluster) Apply(ctx context.Context, manifest []byte, stamp apply
 	// turning prune on later covered only what happened to be re-applied
 	// afterwards — silently missing everything that was not.
 	//
-	// Safe on a live workload: labelManifest writes top-level metadata.labels
+	// Safe on a live workload: markManifest writes top-level metadata.labels
 	// only. It does not touch spec.selector, which is immutable on a Deployment
 	// and would fail every subsequent apply, nor spec.template.metadata.labels,
 	// which would roll every pod. TestLabelManifest_LeavesSelectorAndPodTemplateAlone
 	// holds that line.
-	labeled, err := labelManifest(manifest, k.pruneVal)
+	labeled, err := markManifest(manifest, k.pruneVal, k.pruneOwner)
 	if err != nil {
 		return fmt.Errorf("kubernetes: label target resources: %w", err)
 	}
@@ -320,7 +326,7 @@ func isNotFound(err error) bool {
 // CompareApply checks all desired objects against the API server's
 // dry-run result with admission and defaulting applied.
 func (k *kubectlCluster) CompareApply(ctx context.Context, manifest []byte, ignore []string) (bool, error) {
-	labeled, err := labelManifest(manifest, k.pruneVal)
+	labeled, err := markManifest(manifest, k.pruneVal, k.pruneOwner)
 	if err != nil {
 		return false, err
 	}
@@ -489,7 +495,7 @@ func (k *kubectlCluster) Diff(ctx context.Context, manifest []byte) (string, err
 	// and that label lands in last-applied-configuration; diffing the unlabelled
 	// manifest therefore shows the label's removal on every in-sync target,
 	// which reads as drift where there is none.
-	if labeled, err := labelManifest(manifest, k.pruneVal); err == nil {
+	if labeled, err := markManifest(manifest, k.pruneVal, k.pruneOwner); err == nil {
 		manifest = labeled
 	}
 	out, err := k.run(ctx, manifest, "diff", "-f", "-")

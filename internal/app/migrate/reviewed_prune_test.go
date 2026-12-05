@@ -1,0 +1,65 @@
+package migrate_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"go.klarlabs.de/rollops/internal/app/migrate"
+)
+
+func TestTranslateKubernetesPrune(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "workload.yaml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		bundle    bool
+		setting   any
+		wantPrune bool
+		wantLoss  bool
+	}{
+		{name: "bundle removes reviewed objects", bundle: true, setting: true, wantPrune: true},
+		{name: "disabled bundle", bundle: true, setting: false},
+		{name: "disabled inline", setting: false},
+		{name: "inline lacks a supporting object inventory", setting: true, wantLoss: true},
+		{name: "malformed value", bundle: true, setting: "sometimes", wantLoss: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := minimal()
+			cfg.Spec.Target.Spec["prune"] = tc.setting
+			opts := options()
+			if tc.bundle {
+				delete(cfg.Spec.Target.Spec, "manifest")
+				cfg.Spec.Target.Spec["manifestFrom"] = map[string]any{"path": "workload.yaml"}
+				opts.ConfigRoot = root
+			}
+			b, err := migrate.TranslateRolloutConfig(cfg, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantLoss {
+				if b.Release != nil || !slices.ContainsFunc(b.Losses, func(loss migrate.Loss) bool {
+					return loss.Field == "spec.target.spec.prune"
+				}) {
+					t.Fatalf("expected a blocking prune loss, got %+v", b)
+				}
+				return
+			}
+			if len(b.Losses) > 0 || !b.Environments[0].CanDeploy() {
+				t.Fatalf("expected deployable environment, got %+v", b)
+			}
+			ref, present := b.Environments[0].Targets[0].Config["prune"]
+			if present != tc.wantPrune {
+				t.Fatalf("prune present=%v, want %v", present, tc.wantPrune)
+			}
+			if present {
+				if got, err := ref.Resolve(nil); err != nil || got != "true" {
+					t.Fatalf("prune = %q, err=%v", got, err)
+				}
+			}
+		})
+	}
+}

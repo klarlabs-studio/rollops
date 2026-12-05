@@ -36,7 +36,7 @@ metadata:
   labels:
     app: web
 `)
-	out, err := labelManifest(manifest, "shop-web")
+	out, err := markManifest(manifest, "shop-web", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +90,9 @@ spec:
         - name: api
           image: api:1
 `
-	out, err := labelManifest([]byte(deploy), "demo-prod-app")
+	out, err := markManifest([]byte(deploy), "demo-prod-app", "")
 	if err != nil {
-		t.Fatalf("labelManifest: %v", err)
+		t.Fatalf("markManifest: %v", err)
 	}
 	var doc map[string]any
 	if err := yaml.Unmarshal(out, &doc); err != nil {

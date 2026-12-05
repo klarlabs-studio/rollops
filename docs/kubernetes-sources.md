@@ -235,3 +235,25 @@ For a v1 Kubernetes target binding, give `config.ignoreDifferences` a literal
 JSON array of paths, such as `["/spec/replicas"]`. The migration preview maps the
 RolloutConfig list to that literal, and the reviewed plan records the selected
 paths. Changing the paths requires a new plan.
+
+## Reviewed pruning in v1
+
+Set `config.prune` to the literal `"true"` on a v1 Kubernetes binding for a
+manifest bundle, a rendered Kustomize bundle, or a packaged Helm chart. The
+migration preview carries a bundle's `spec.target.spec.prune: true` into that
+binding. The first typed deployment establishes ownership for subsequent
+release cleanup.
+
+Rollops compares the new rendered bundle with the verified prior deployment
+for the same environment and destination. The plan lists retired supporting
+objects by namespace, name, UID, and resource version. A separate approval is
+required when the list contains deletions. Planning runs Kubernetes dry-run
+deletes and apply checks the reviewed identities again before staging the
+release. Promotion removes the reviewed objects after the candidate passes
+verification. Kubernetes must confirm the deletion before promotion completes.
+
+Supported cleanup includes ConfigMaps, Services, ServiceAccounts, Ingresses,
+NetworkPolicies, HorizontalPodAutoscalers, and PodDisruptionBudgets. An omitted
+PersistentVolumeClaim requires separate handling. A reviewed rollback
+reapplies the previous immutable bundle, including supporting objects removed
+during promotion.

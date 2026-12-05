@@ -849,6 +849,7 @@ Delivery:
   rollback <deployment-id|environment-id>
   history <environment-id>               list deployments
   fleet <group>                          summarize the latest phase per target
+  target-drift                            list recorded fleet drift
   target-history <target-ref>             list retained rollout transitions
   target-history --rollout-id <id>         list transitions for one original rollout
   timeline <deployment-id|plan-id>       list deployment or plan events
