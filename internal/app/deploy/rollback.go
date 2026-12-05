@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
@@ -57,6 +58,9 @@ func (s DeploymentService) reviewRollbackBaseline(ctx context.Context, env envir
 	prior, ok, err := s.Engine.StoredRollbackBaseline(ctx, proposal)
 	if err != nil || !ok {
 		return plan.RollbackPlan{}, err
+	}
+	if env.Targets[0].GatewayTraffic != (deployment.GatewayTraffic{}) && !engine.SameGatewayWorkload(proposal.Desired, prior.Desired) {
+		return plan.RollbackPlan{}, nil
 	}
 	baseline, err := s.reviewedBaseline(ctx, identity.PlanID(prior.ID), env.ProjectID, env.ID, prior.Desired.Checksum)
 	if errors.Is(err, port.ErrNotFound) || errors.Is(err, engine.ErrDeploymentState) {

@@ -60,6 +60,9 @@ func (s *Service) CreateEnvironment(ctx context.Context, req *pb.CreateEnvironme
 			}
 			parts = append(parts, target.GetName(), "featureFlag", string(encoded))
 		}
+		if route := target.GetGatewayTraffic(); route != nil {
+			parts = append(parts, target.GetName(), "gatewayTraffic", route.GetRoute(), route.GetStableService(), route.GetCanaryService())
+		}
 		if check := target.GetPrometheus(); check != nil {
 			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(check)
 			if err != nil {

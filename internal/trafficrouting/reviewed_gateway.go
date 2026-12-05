@@ -40,7 +40,8 @@ func (s GatewayExposure) Matches(other GatewayExposure) bool {
 	return s.Layout == other.Layout && s.Generation == other.Generation && slices.Equal(s.Weights, other.Weights)
 }
 
-func (s GatewayExposure) valid() bool {
+// Valid reports whether an exposure can be used as a reviewed baseline.
+func (s GatewayExposure) Valid() bool {
 	_, err := digest.Parse(s.Layout)
 	return err == nil && s.Generation > 0 && len(s.Weights) != 0 && validGatewayWeights(s.Weights)
 }
@@ -57,7 +58,7 @@ func validGatewayWeights(weights []GatewayWeights) bool {
 // ReviewedGateway manages a reviewed Gateway route and observes its workload.
 type ReviewedGateway interface {
 	InspectExposure(context.Context, Change) (GatewayExposure, error)
-	InspectWorkload(context.Context, Change, string) (string, error)
+	InspectWorkload(context.Context, Change, string) (GatewayWorkloadObservation, error)
 	SetReviewedExposure(context.Context, Change, GatewayExposure, []GatewayWeights, string) (GatewayExposure, error)
 }
 
@@ -75,7 +76,7 @@ func (r *gatewayRouter) InspectExposure(ctx context.Context, change Change) (Gat
 // SetReviewedExposure commits weights and a retry receipt in one conditional
 // patch. The receipt is accepted only with the resulting spec generation.
 func (r *gatewayRouter) SetReviewedExposure(ctx context.Context, change Change, expected GatewayExposure, weights []GatewayWeights, key string) (GatewayExposure, error) {
-	if _, err := digest.Parse(key); err != nil || !expected.valid() || len(weights) != len(expected.Weights) || !validGatewayWeights(weights) {
+	if _, err := digest.Parse(key); err != nil || !expected.Valid() || len(weights) != len(expected.Weights) || !validGatewayWeights(weights) {
 		return GatewayExposure{}, ErrGatewayChanged
 	}
 	want := GatewayExposure{Layout: expected.Layout, Generation: expected.Generation, Weights: weights}
@@ -166,6 +167,10 @@ func gatewayExposure(hr httpRoute, pairs []gatewayPair) (GatewayExposure, error)
 		if json.Unmarshal(rules[p.rule]["backendRefs"], &refs) != nil {
 			return GatewayExposure{}, ErrGatewayChanged
 		}
+		if !weightOnlyFilters(rules[p.rule]["filters"]) || !weightOnlyFilters(refs[p.stable]["filters"]) ||
+			!weightOnlyFilters(refs[p.canary]["filters"]) {
+			return GatewayExposure{}, ErrGatewayChanged
+		}
 		delete(refs[p.stable], "weight")
 		delete(refs[p.canary], "weight")
 		rules[p.rule]["backendRefs"], _ = json.Marshal(refs)
@@ -177,8 +182,29 @@ func gatewayExposure(hr httpRoute, pairs []gatewayPair) (GatewayExposure, error)
 		return GatewayExposure{}, ErrGatewayChanged
 	}
 	state.Layout = digest.Of(append([]byte(hr.Metadata.UID+"\x00"), body...)).String()
-	if !state.valid() {
+	if !state.Valid() {
 		return GatewayExposure{}, ErrGatewayChanged
 	}
 	return state, nil
+}
+
+// Filters that mirror, redirect, or delegate routing can bypass the weights.
+func weightOnlyFilters(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	var filters []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &filters) != nil {
+		return false
+	}
+	for _, filter := range filters {
+		switch filter.Type {
+		case "RequestHeaderModifier", "ResponseHeaderModifier", "URLRewrite":
+		default:
+			return false
+		}
+	}
+	return true
 }

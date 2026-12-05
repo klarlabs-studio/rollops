@@ -63,3 +63,21 @@ func TestReviewedGatewayIgnoresStatusAndReplaysAtomicExposure(t *testing.T) {
 		t.Fatalf("external edit with retained receipt = %v, writes=%d", err, writes)
 	}
 }
+
+func TestReviewedGatewayRejectsParallelExposureFromBackendFilters(t *testing.T) {
+	const original = `{
+	  "metadata":{"namespace":"prod","uid":"route-uid","generation":7,"resourceVersion":"123"},
+	  "spec":{"rules":[{"filters":[{"type":"RequestMirror","requestMirror":{"backendRef":{"name":"web-canary","port":80}}}],
+	    "backendRefs":[{"name":"web-stable","weight":80},{"name":"web-canary","weight":0}]}]}
+	}`
+	r := &gatewayRouter{run: func(_ context.Context, _ []byte, args ...string) (string, error) {
+		if args[0] != "get" {
+			t.Fatalf("read-only observation attempted a write: %v", args)
+		}
+		return original, nil
+	}}
+	change := Change{Route: "web", Namespace: "prod", StableService: "web-stable", CanaryService: "web-canary"}
+	if _, err := r.InspectExposure(t.Context(), change); !errors.Is(err, ErrGatewayChanged) {
+		t.Fatalf("route advertising zero exposure while mirroring requests was accepted: %v", err)
+	}
+}

@@ -19,6 +19,7 @@ func TestReviewedGatewayWorkloadIsolation(t *testing.T) {
 		{name: "shared selector", stable: strings.ReplaceAll(stable, `,"track":"stable"`, ""), canary: canary, workload: workload, wantError: true},
 		{name: "selectorless canary", stable: stable, canary: strings.ReplaceAll(canary, `"app":"web","track":"canary"`, ""), workload: workload, wantError: true},
 		{name: "canary selects other track", stable: stable, canary: strings.ReplaceAll(canary, `"track":"canary"`, `"track":"staging"`), workload: workload, wantError: true},
+		{name: "zero replica canary", stable: stable, canary: canary, workload: strings.ReplaceAll(workload, `"spec":{`, `"spec":{"replicas":0,`), wantError: true},
 		{name: "canary selector covers stable track", stable: stable, canary: strings.ReplaceAll(canary, `,"track":"canary"`, ""), workload: workload, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -39,8 +40,8 @@ func TestReviewedGatewayWorkloadIsolation(t *testing.T) {
 			}}
 			change := Change{Namespace: "prod", StableService: "stable", CanaryService: "canary"}
 			topology, err := r.InspectWorkload(t.Context(), change, "web")
-			if tc.wantError && !errors.Is(err, ErrGatewayChanged) || !tc.wantError && (err != nil || topology == "") {
-				t.Fatalf("inspect topology = %q, %v", topology, err)
+			if tc.wantError && !errors.Is(err, ErrGatewayChanged) || !tc.wantError && (err != nil || topology.Topology == "" || topology.Workload == "") {
+				t.Fatalf("inspect topology = %+v, %v", topology, err)
 			}
 		})
 	}
