@@ -54,14 +54,13 @@ func (r *gatewayRouter) kubectl(ctx context.Context, stdin []byte, args ...strin
 // httpRoute is the minimal shape we read to locate weighted backendRefs.
 type httpRoute struct {
 	Metadata struct {
-		Namespace       string `json:"namespace"`
-		ResourceVersion string `json:"resourceVersion"`
+		Namespace       string            `json:"namespace"`
+		ResourceVersion string            `json:"resourceVersion"`
+		UID             string            `json:"uid"`
+		Generation      int64             `json:"generation"`
+		Annotations     map[string]string `json:"annotations"`
 	} `json:"metadata"`
-	Spec struct {
-		Rules []struct {
-			BackendRefs []httpBackendRef `json:"backendRefs"`
-		} `json:"rules"`
-	} `json:"spec"`
+	Spec json.RawMessage `json:"spec"`
 }
 
 type httpBackendRef struct {
@@ -69,6 +68,7 @@ type httpBackendRef struct {
 	Group     string `json:"group"`
 	Kind      string `json:"kind"`
 	Namespace string `json:"namespace"`
+	Weight    *int   `json:"weight"`
 }
 
 func (r httpBackendRef) localService(namespace string) bool {
@@ -86,9 +86,6 @@ type patchOp struct {
 // stable and canary Services. A revision test keeps offsets and weights tied to
 // the exact object that was read.
 func (r *gatewayRouter) SetWeight(ctx context.Context, c Change) error {
-	if c.StableService == "" || c.CanaryService == "" || c.StableService == c.CanaryService {
-		return fmt.Errorf("trafficrouting: gateway: distinct stable and canary Services are required")
-	}
 	raw, err := r.run(ctx, nil, "get", "httproute", c.Route, "-n", c.Namespace, "-o", "json")
 	if err != nil {
 		return fmt.Errorf("trafficrouting: gateway: get httproute: %w", err)
@@ -100,12 +97,54 @@ func (r *gatewayRouter) SetWeight(ctx context.Context, c Change) error {
 	if hr.Metadata.ResourceVersion == "" {
 		return fmt.Errorf("trafficrouting: gateway: httproute has no resource version")
 	}
+	pairs, err := gatewayPairs(hr, c)
+	if err != nil {
+		return err
+	}
+	ops := []patchOp{{Op: "test", Path: "/metadata/resourceVersion", Value: hr.Metadata.ResourceVersion}}
+	for _, pair := range pairs {
+		ops = append(ops, pair.patch(GatewayWeights{Stable: 100 - c.Weight, Canary: c.Weight})...)
+	}
+	body, err := json.Marshal(ops)
+	if err != nil {
+		return err
+	}
+	if _, err := r.run(ctx, nil, "patch", "httproute", c.Route, "-n", c.Namespace, "--type=json", "-p", string(body)); err != nil {
+		return fmt.Errorf("trafficrouting: gateway: patch weights: %w", err)
+	}
+	return nil
+}
+
+type gatewayPair struct {
+	rule, stable, canary int
+	weights              GatewayWeights
+}
+
+func (p gatewayPair) patch(weights GatewayWeights) []patchOp {
+	return []patchOp{
+		{Op: "add", Path: fmt.Sprintf("/spec/rules/%d/backendRefs/%d/weight", p.rule, p.stable), Value: weights.Stable},
+		{Op: "add", Path: fmt.Sprintf("/spec/rules/%d/backendRefs/%d/weight", p.rule, p.canary), Value: weights.Canary},
+	}
+}
+
+func gatewayPairs(hr httpRoute, c Change) ([]gatewayPair, error) {
+	if c.StableService == "" || c.CanaryService == "" || c.StableService == c.CanaryService {
+		return nil, fmt.Errorf("trafficrouting: gateway: distinct stable and canary Services are required")
+	}
+	var spec struct {
+		Rules []struct {
+			BackendRefs []httpBackendRef `json:"backendRefs"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(hr.Spec, &spec); err != nil {
+		return nil, fmt.Errorf("trafficrouting: gateway: parse rules: %w", err)
+	}
 	namespace := hr.Metadata.Namespace
 	if namespace == "" {
 		namespace = c.Namespace
 	}
-	ops := []patchOp{{Op: "test", Path: "/metadata/resourceVersion", Value: hr.Metadata.ResourceVersion}}
-	for ri, rule := range hr.Spec.Rules {
+	var pairs []gatewayPair
+	for ri, rule := range spec.Rules {
 		stable, canary := -1, -1
 		for bi, ref := range rule.BackendRefs {
 			switch ref.Name {
@@ -120,22 +159,21 @@ func (r *gatewayRouter) SetWeight(ctx context.Context, c Change) error {
 		}
 		if len(rule.BackendRefs) != 2 || stable < 0 || canary < 0 ||
 			!rule.BackendRefs[stable].localService(namespace) || !rule.BackendRefs[canary].localService(namespace) {
-			return fmt.Errorf("trafficrouting: gateway: httproute rule %d must reference exactly the configured stable and canary Services in the route namespace", ri)
+			return nil, fmt.Errorf("trafficrouting: gateway: httproute rule %d must reference exactly the configured stable and canary Services in the route namespace", ri)
 		}
-		ops = append(ops,
-			patchOp{Op: "add", Path: fmt.Sprintf("/spec/rules/%d/backendRefs/%d/weight", ri, stable), Value: 100 - c.Weight},
-			patchOp{Op: "add", Path: fmt.Sprintf("/spec/rules/%d/backendRefs/%d/weight", ri, canary), Value: c.Weight},
-		)
+		pairs = append(pairs, gatewayPair{rule: ri, stable: stable, canary: canary, weights: GatewayWeights{
+			Stable: backendWeight(rule.BackendRefs[stable]), Canary: backendWeight(rule.BackendRefs[canary]),
+		}})
 	}
-	if len(ops) == 1 {
-		return fmt.Errorf("trafficrouting: gateway: httproute %s/%s has no stable and canary backend pair", namespace, c.Route)
+	if len(pairs) == 0 {
+		return nil, fmt.Errorf("trafficrouting: gateway: httproute %s/%s has no stable and canary backend pair", namespace, c.Route)
 	}
-	body, err := json.Marshal(ops)
-	if err != nil {
-		return err
+	return pairs, nil
+}
+
+func backendWeight(ref httpBackendRef) int {
+	if ref.Weight == nil {
+		return 1
 	}
-	if _, err := r.run(ctx, nil, "patch", "httproute", c.Route, "-n", c.Namespace, "--type=json", "-p", string(body)); err != nil {
-		return fmt.Errorf("trafficrouting: gateway: patch weights: %w", err)
-	}
-	return nil
+	return *ref.Weight
 }
