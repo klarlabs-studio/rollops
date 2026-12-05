@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/audit"
@@ -20,7 +21,7 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 	if err := validateStoredRollback(r.Desired, prior); err != nil {
 		return r, err
 	}
-	if len(r.DBMigrateCmd)+len(r.DBRollbackCmd)+len(r.DeliveryTraffic) != 0 {
+	if len(r.DBMigrateCmd)+len(r.DBRollbackCmd) != 0 {
 		return r, ErrDeploymentState
 	}
 	flag, err := loadReviewedFlag(r)
@@ -33,6 +34,23 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 			return r, ErrDeploymentState
 		case flag.Pending == nil:
 			if err := e.checkReviewedFlag(ctx, r, flag); err != nil {
+				return r, err
+			}
+		}
+	}
+	gateway, err := loadReviewedGateway(r)
+	if err != nil {
+		return r, err
+	}
+	if gateway != nil {
+		if !SameGatewayWorkload(r.Desired, prior) {
+			return r, ErrDeploymentState
+		}
+		switch {
+		case gateway.Pending != nil && gateway.Pending.Key != reviewedGatewayKey(r.ID, "rollback"):
+			return r, ErrDeploymentState
+		case gateway.Pending == nil:
+			if err := e.checkReviewedGateway(ctx, gateway); err != nil {
 				return r, err
 			}
 		}
@@ -71,6 +89,11 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 			return r, err
 		}
 	}
+	if gateway != nil && (gateway.Pending != nil || !slices.Equal(gateway.Current.Weights, gateway.Review.Baseline.Weights)) {
+		if err := e.setReviewedGateway(ctx, &r, gateway, "rollback", gateway.Review.Baseline.Weights, audit.ActionRollback, actor); err != nil {
+			return r, err
+		}
+	}
 	if flag != nil && (flag.Pending != nil || flag.Current.Value != flag.Review.Baseline.Value) {
 		if err := e.setReviewedFlag(ctx, &r, flag, "rollback", flag.Review.Baseline.Value, audit.ActionRollback, actor); err != nil {
 			return r, err
@@ -79,6 +102,9 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 	err = e.restoreAndVerify(ctx, tgt, r.ID, prior, observed.Fingerprint != prior.Checksum)
 	if err == nil && flag != nil {
 		err = e.checkReviewedFlag(ctx, r, flag)
+	}
+	if err == nil && gateway != nil {
+		err = e.checkReviewedGateway(ctx, gateway)
 	}
 	if err != nil {
 		r.UpdatedAt = e.now()

@@ -491,6 +491,44 @@ check expects exit code zero and preserves a supported timeout. A config with
 both command checks reports a loss so the operator can review how to combine
 them.
 
+### Reviewed Gateway traffic
+
+An inline Kubernetes image canary can shift HTTPRoute traffic at each reviewed
+step. Set the following fields on its environment target.
+
+```json
+{
+  "gatewayTraffic": {
+    "route": "checkout",
+    "stableService": "checkout-stable",
+    "canaryService": "checkout-canary"
+  }
+}
+```
+
+Create the route and both Services in the workload namespace and use the same
+Kubernetes context for the target and the route. Create the canary Deployment
+with a positive replica count before planning. Its pod labels must match the
+canary Service. Use disjoint selectors for the stable Service and the canary
+Deployment. Keep the Deployment selector and pod labels intact across releases.
+
+Each managed rule must address exactly the two local Services. Initialize its
+stable weight above zero and its canary weight to zero before each new canary.
+Rollops rejects rules that can bypass the managed weights, such as a filter
+that mirrors requests. A Gateway controller must be installed and configured to
+serve the route.
+
+Planning records the HTTPRoute identity, observed generation, original weights,
+and workload topology. Apply rechecks them before changing the workload. Each
+step patches both weights and a retry receipt together, then starts its bake
+after confirmation. Verification and promotion check that the reviewed exposure
+is still in place. Rollback restores the exact reviewed weights before
+restoring the previous compatible workload. Move traffic back to a stable
+release through your Gateway handoff procedure before planning another canary.
+
+`rollops migrate config` translates the built-in `spec.trafficRouting` when it
+uses the workload namespace and context with an inline Kubernetes image canary.
+
 ### Reviewed feature flags
 
 A target can manage exposure for one flag on the same deployment plan.

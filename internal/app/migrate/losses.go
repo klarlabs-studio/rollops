@@ -39,7 +39,8 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
 	add(s.FeatureFlags != nil, "spec.featureFlags",
 		"select a provider with --feature-flag-provider, keep a SHA-256 pin, and use canary strategy for step-based exposure")
-	add(s.TrafficRouting != nil, "spec.trafficRouting", unrepresented)
+	add(s.TrafficRouting != nil, "spec.trafficRouting",
+		"use the built-in Gateway API with an inline Kubernetes image canary and a route in the workload namespace and context")
 	add(s.ImagePolicy != nil && s.ImagePolicy.Mode != "none", "spec.imagePolicy",
 		"image automation resolves what to deploy, which the release model settles "+
 			"by registering an artifact instead")

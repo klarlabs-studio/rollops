@@ -368,10 +368,14 @@ func insertTargets(ctx context.Context, q querier, e environment.Environment) er
 		if err != nil {
 			return err
 		}
+		gateway, err := json.Marshal(t.GatewayTraffic)
+		if err != nil {
+			return err
+		}
 		if _, err := q.ExecContext(ctx,
-			`INSERT INTO target_bindings (environment_id, name, driver, config, labels, position, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history, approval_risk_condition, feature_flag_control)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			e.ID, t.Name, t.Driver, config, labels, i, string(steps), string(check), string(probe), string(command), string(tcp), t.ApprovalRiskThreshold, string(riskHistory), t.ApprovalRiskCondition, string(flag),
+			`INSERT INTO target_bindings (environment_id, name, driver, config, labels, position, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history, approval_risk_condition, feature_flag_control, gateway_traffic)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			e.ID, t.Name, t.Driver, config, labels, i, string(steps), string(check), string(probe), string(command), string(tcp), t.ApprovalRiskThreshold, string(riskHistory), t.ApprovalRiskCondition, string(flag), string(gateway),
 		); err != nil {
 			return wrap("insert target binding", err)
 		}
@@ -384,18 +388,18 @@ func insertTargets(ctx context.Context, q querier, e environment.Environment) er
 // written with rather than one sorted by name.
 func withTargets(ctx context.Context, q querier, e environment.Environment) (environment.Environment, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT name, driver, config, labels, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history, approval_risk_condition, feature_flag_control FROM target_bindings
+		`SELECT name, driver, config, labels, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history, approval_risk_condition, feature_flag_control, gateway_traffic FROM target_bindings
 		 WHERE environment_id = ? ORDER BY position`, e.ID)
 	if err != nil {
 		return environment.Environment{}, wrap("load target bindings", err)
 	}
 	e.Targets, err = collect(rows, func(sc scanner) (environment.TargetBinding, error) {
 		var (
-			t                                                    environment.TargetBinding
-			config, labels                                       string
-			steps, check, probe, command, tcp, riskHistory, flag []byte
+			t                                                             environment.TargetBinding
+			config, labels                                                string
+			steps, check, probe, command, tcp, riskHistory, flag, gateway []byte
 		)
-		if err := sc.Scan(&t.Name, &t.Driver, &config, &labels, &steps, &check, &probe, &command, &tcp, &t.ApprovalRiskThreshold, &riskHistory, &t.ApprovalRiskCondition, &flag); err != nil {
+		if err := sc.Scan(&t.Name, &t.Driver, &config, &labels, &steps, &check, &probe, &command, &tcp, &t.ApprovalRiskThreshold, &riskHistory, &t.ApprovalRiskCondition, &flag, &gateway); err != nil {
 			return environment.TargetBinding{}, err
 		}
 		if t.Config, err = decodeRefMap(config); err != nil {
@@ -424,6 +428,9 @@ func withTargets(ctx context.Context, q querier, e environment.Environment) (env
 		}
 		if err := json.Unmarshal(flag, &t.FeatureFlag); err != nil {
 			return environment.TargetBinding{}, wrap("decode target binding feature flag control", err)
+		}
+		if err := json.Unmarshal(gateway, &t.GatewayTraffic); err != nil {
+			return environment.TargetBinding{}, wrap("decode target binding Gateway traffic", err)
 		}
 		return t, nil
 	})
