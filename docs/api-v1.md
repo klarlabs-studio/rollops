@@ -416,6 +416,13 @@ The dashboard summary applies the same status permission to deployments and
 the corresponding drift rows before calculating counts. Readers with a grant
 scoped to an environment see activity for its reviewed bindings.
 
+To review a v1 plan in the dashboard, enter its `pln_` ID under **Review a
+deployment plan**. The resulting `/ui#plan=<id>` link opens the same plan for
+another authorized operator. The dashboard shows the operations, policy, and
+exact plan hash. Approval or rejection records the authenticated reviewer's
+answer through the same catalog operation as the CLI. Rejection requires a
+reason, and applying remains a separate operation.
+
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and
 `message`, and can also include `resource_id`. Diagnostic messages go to

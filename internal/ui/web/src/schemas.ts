@@ -48,6 +48,45 @@ export const DashboardSchema = z.object({
   freezeReason: z.string().nullish().transform((v) => v ?? ''),
 });
 
+const PlannedOperationSchema = z.object({
+  id: z.string(),
+  target: z.string(),
+  kind: z.string(),
+  summary: z.string(),
+  reversible: z.boolean(),
+  dependencies: list(z.string()),
+  changes: list(z.object({ path: z.string(), from: z.string(), to: z.string(), sensitive: z.boolean() })),
+});
+
+export const PlanSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  environmentId: z.string(),
+  releaseId: z.string(),
+  baseRevision: z.string(),
+  strategy: z.string(),
+  hash: z.string(),
+  createdBy: z.object({ id: z.string() }),
+  expiresAt: z.string(),
+  scheduledFor: z.string().optional(),
+  operations: list(PlannedOperationSchema),
+  policy: z.object({
+    allowed: z.boolean(),
+    requirements: list(z.object({ type: z.string(), role: z.string(), count: z.number(), detail: z.string() })),
+    reasons: list(z.object({ code: z.string(), message: z.string() })),
+    risk: z.object({
+      level: z.string(),
+      score: z.number(),
+      factors: list(z.object({ code: z.string(), message: z.string() })),
+    }).optional(),
+  }),
+  rollback: z.object({
+    toRelease: z.string(),
+    automatic: z.boolean(),
+    operations: list(PlannedOperationSchema),
+  }).optional(),
+});
+
 export const ResourceSchema = z.object({
   kind: z.string(),
   name: z.string(),
@@ -89,6 +128,7 @@ export const TargetSchema = z.object({
 export type Drift = z.infer<typeof DriftSchema>;
 export type Rollout = z.infer<typeof RolloutSchema>;
 export type Dashboard = z.infer<typeof DashboardSchema>;
+export type Plan = z.infer<typeof PlanSchema>;
 export type Resource = z.infer<typeof ResourceSchema>;
 export type History = z.infer<typeof HistorySchema>;
 export type Target = z.infer<typeof TargetSchema>;

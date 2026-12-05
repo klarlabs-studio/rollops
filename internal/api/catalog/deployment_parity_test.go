@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"math"
 	"net"
 	"net/http"
@@ -94,6 +95,7 @@ func TestDeploymentParity(t *testing.T) {
 		{Perm: security.PermStatus, Scope: security.Scope{Env: "dev"}},
 	}})
 	policy.Bind("human:dev-reader", "dev-reader")
+	policy.Bind("human:reviewer", "dev-reader")
 	ctx, shutdown := context.WithCancel(t.Context())
 	service := catalogapi.New(ctx, eng, db, policy)
 	t.Cleanup(func() { shutdown(); service.Wait() })
@@ -141,6 +143,7 @@ func TestDeploymentParity(t *testing.T) {
 		t.Helper()
 		request := httptest.NewRequestWithContext(ui.WithIdentity(ctx, auth[token]), http.MethodPost, "/ui/api/"+action,
 			strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		console.ServeHTTP(response, request)
 		if response.Code != status || target.calls.Load() != writes {
@@ -301,6 +304,40 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatalf("out-of-scope review: %v", err)
 	}
 	httpCall("POST", "/v1/deployment-plans/"+p.GetId()+":review", "outsider", "review", review, nil, http.StatusForbidden, "FORBIDDEN")
+	consolePlanPath := "/ui/api/plans/" + p.GetId()
+	for _, tc := range []struct {
+		token string
+		want  int
+	}{{"reviewer", http.StatusOK}, {"outsider", http.StatusForbidden}, {"", http.StatusUnauthorized}} {
+		request := httptest.NewRequestWithContext(ui.WithIdentity(ctx, auth[tc.token]), http.MethodGet, consolePlanPath, nil)
+		response := httptest.NewRecorder()
+		console.ServeHTTP(response, request)
+		if response.Code != tc.want {
+			t.Fatalf("dashboard plan by %q = %d %s", tc.token, response.Code, response.Body)
+		}
+		if tc.want == http.StatusOK {
+			view := new(pb.Plan)
+			must(t, protojson.Unmarshal(response.Body.Bytes(), view))
+			if !proto.Equal(p, view) {
+				t.Fatal("dashboard plan differs from catalog plan")
+			}
+		}
+	}
+	reviewAction := "plans/" + p.GetId() + "/review"
+	reviewBody := fmt.Sprintf(`{"planHash":%q,"granted":true,"idempotencyKey":"review"}`, p.GetHash())
+	consoleCall(reviewAction, "dev-reader", reviewBody, http.StatusForbidden, 0)
+	consoleCall(reviewAction, "admin", reviewBody, http.StatusForbidden, 0)
+	consoleCall(reviewAction, "reviewer", fmt.Sprintf(`{"planHash":"sha256:%s","granted":true}`, strings.Repeat("0", 64)), http.StatusConflict, 0)
+	rejectAction := "plans/" + before.GetId() + "/review"
+	consoleCall(rejectAction, "reviewer", fmt.Sprintf(`{"planHash":%q,"granted":false}`, before.GetHash()), http.StatusBadRequest, 0)
+	consoleCall(rejectAction, "reviewer", fmt.Sprintf(`{"planHash":%q,"granted":false,"reason":"inspect rollout first"}`, before.GetHash()), http.StatusOK, 0)
+	rejected, err := rpc.ListDeploymentEvents(as("reviewer"), &pb.ListDeploymentEventsRequest{PlanId: before.GetId()})
+	must(t, err)
+	if events := rejected.GetEvents(); len(events) != 2 || events[1].GetType() != "deployment.approval.rejected" ||
+		events[1].GetPrincipal().GetId() != "reviewer" {
+		t.Fatalf("dashboard rejection missing from v1 event history: %v", rejected)
+	}
+	consoleCall(reviewAction, "reviewer", reviewBody, http.StatusOK, 0)
 	a, err := rpc.ReviewPlan(as("reviewer"), review)
 	must(t, err)
 	if a.GetPrincipal().GetId() != "reviewer" {

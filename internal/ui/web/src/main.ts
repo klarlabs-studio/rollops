@@ -9,9 +9,11 @@ import { select, type Selection } from 'd3-selection';
 import { zoom, zoomIdentity, type ZoomBehavior } from 'd3-zoom';
 import {
   DashboardSchema,
+  PlanSchema,
   TargetSchema,
   type Dashboard,
   type Drift,
+  type Plan,
   type Rollout,
   type Target,
   type GraphNode,
@@ -113,6 +115,12 @@ interface State {
   ref: string | null;
   dash: Dashboard;
   detail: Target | null;
+  planInput: string;
+  plan: Plan | null;
+  planError: string;
+  planLoading: boolean;
+  reviewReason: string;
+  reviewDecision: string;
   mode: 'graph' | 'list';
   zt: { x: number; y: number; k: number };
   sel: string | null;
@@ -145,6 +153,12 @@ const App = defineComponent({
       ref: null,
       dash: emptyDash,
       detail: null,
+      planInput: '',
+      plan: null,
+      planError: '',
+      planLoading: false,
+      reviewReason: '',
+      reviewDecision: '',
       mode: 'graph',
       zt: { x: 0, y: 0, k: 1 },
       sel: null,
@@ -189,8 +203,14 @@ const App = defineComponent({
         } else if (this.view === 'detail') this.back();
       }
     });
-    const m = location.hash.match(/target=(.+)$/);
-    if (m && m[1]) this.open(decodeURIComponent(m[1]));
+    const link = new URLSearchParams(location.hash.slice(1));
+    const ref = link.get('target');
+    const plan = link.get('plan');
+    if (ref) this.open(ref);
+    else if (plan) {
+      this.planInput = plan;
+      void this.loadPlan();
+    }
   },
   updated() {
     // Lazily bind d3-zoom once the canvas exists (after detail renders).
@@ -200,7 +220,15 @@ const App = defineComponent({
     async fetchJSON(u: string): Promise<unknown> {
       const r = await fetch(u);
       if (!r.ok) {
-        const e = new Error(await r.text()) as Error & { status?: number };
+        const body = await r.text();
+        let message = body;
+        try {
+          const parsed = JSON.parse(body) as { error?: string };
+          if (parsed.error) message = parsed.error;
+        } catch {
+          // Other endpoints may return a plain-text error.
+        }
+        const e = new Error(message.trim() || 'HTTP ' + r.status) as Error & { status?: number };
         e.status = r.status;
         throw e;
       }
@@ -244,8 +272,35 @@ const App = defineComponent({
     back(): void {
       this.view = 'dashboard';
       this.ref = null;
-      location.hash = '';
+      location.hash = this.plan ? 'plan=' + encodeURIComponent(this.plan.id) : '';
       void this.refresh();
+    },
+    async loadPlan(): Promise<void> {
+      const id = this.planInput.trim();
+      if (!id || this.planLoading || this.busy) return;
+      this.plan = null;
+      this.planError = '';
+      this.planLoading = true;
+      this.reviewReason = '';
+      this.reviewDecision = '';
+      location.hash = 'plan=' + encodeURIComponent(id);
+      try {
+        this.plan = PlanSchema.parse(await this.fetchJSON('/ui/api/plans/' + encodeURIComponent(id)));
+      } catch (e) {
+        this.planError = e instanceof Error ? e.message : 'Could not load the plan';
+      } finally {
+        this.planLoading = false;
+      }
+    },
+    async reviewPlan(granted: boolean): Promise<void> {
+      const plan = this.plan;
+      const reason = this.reviewReason.trim();
+      if (!plan || this.busy || this.reviewDecision || (!granted && !reason)) return;
+      const decision = granted ? 'Plan approved' : 'Plan rejected';
+      if (await this.act('/ui/api/plans/' + encodeURIComponent(plan.id) + '/review',
+        { planHash: plan.hash, granted, reason }, decision)) {
+        this.reviewDecision = decision;
+      }
     },
     flash(msg: string, err?: boolean): void {
       this.toast = msg;
@@ -254,8 +309,9 @@ const App = defineComponent({
         this.toast = '';
       }, 3200);
     },
-    async act(u: string, body: Record<string, string | boolean>, label: string): Promise<void> {
+    async act(u: string, body: Record<string, string | boolean>, label: string): Promise<boolean> {
       this.busy = true;
+      let success = false;
       try {
         const r = await fetch(u, {
           method: 'POST',
@@ -264,12 +320,16 @@ const App = defineComponent({
         });
         const j = (await r.json().catch(() => ({}))) as { error?: string };
         if (!r.ok || j.error) this.flash('✗ ' + (j.error || 'HTTP ' + r.status), true);
-        else this.flash('✓ ' + label);
+        else {
+          success = true;
+          this.flash('✓ ' + label);
+        }
       } catch (e) {
         this.flash('✗ ' + (e as Error).message, true);
       }
       this.busy = false;
       void this.refresh();
+      return success;
     },
     approve(id: string): void {
       void this.act('/ui/api/approve', { id }, 'approved').then(() => this.burst());
