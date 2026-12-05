@@ -25,7 +25,7 @@ func imageConfig(cfg *config.Config, binding environment.TargetBinding, a artifa
 	for key, ref := range binding.Config {
 		switch key {
 		case "resource", "namespace", "manifest", "healthCondition", "ignoreDifferences":
-		case "ref", "criticality":
+		case "ref", "criticality", "cluster":
 			continue
 		default:
 			return ErrUnsupportedPlan

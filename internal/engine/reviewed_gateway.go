@@ -12,6 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/target/kubernetes"
 	"go.klarlabs.de/rollops/internal/trafficrouting"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
@@ -23,11 +24,13 @@ func WithReviewedGatewayBuilder(build func() trafficrouting.ReviewedGateway) Opt
 
 // GatewayReview pins traffic intent and its read-only baseline to a deployment.
 type GatewayReview struct {
-	Control   deployment.GatewayTraffic      `json:"control"`
-	Namespace string                         `json:"namespace"`
-	Workload  string                         `json:"workload"`
-	Topology  string                         `json:"topology"`
-	Baseline  trafficrouting.GatewayExposure `json:"baseline"`
+	Control      deployment.GatewayTraffic      `json:"control"`
+	Namespace    string                         `json:"namespace"`
+	Workload     string                         `json:"workload"`
+	Cluster      string                         `json:"cluster,omitempty"`
+	NamespaceUID string                         `json:"namespaceUID,omitempty"`
+	Topology     string                         `json:"topology"`
+	Baseline     trafficrouting.GatewayExposure `json:"baseline"`
 }
 
 func (r GatewayReview) change() trafficrouting.Change {
@@ -37,7 +40,7 @@ func (r GatewayReview) change() trafficrouting.Change {
 
 func (r GatewayReview) matches(other GatewayReview) bool {
 	return r.Control == other.Control && r.Namespace == other.Namespace && r.Workload == other.Workload &&
-		r.Topology == other.Topology && r.Baseline.Matches(other.Baseline)
+		r.Cluster == other.Cluster && r.NamespaceUID == other.NamespaceUID && r.Topology == other.Topology && r.Baseline.Matches(other.Baseline)
 }
 
 // ReviewGateway observes a stable-only route and confirms that the new image
@@ -55,7 +58,12 @@ func (e *Engine) ReviewGateway(ctx context.Context, target config.Target, contro
 		return GatewayReview{}, err
 	}
 	review := GatewayReview{Control: control, Namespace: namespace, Workload: workload}
-	gateway := e.reviewedGatewayBuild()
+	review.Cluster, _ = target.Spec["cluster"].(string)
+	review.NamespaceUID, _ = target.Spec["clusterNamespaceUID"].(string)
+	gateway, err := e.reviewedGatewayClient(review)
+	if err != nil {
+		return GatewayReview{}, err
+	}
 	topology, err := gateway.InspectWorkload(ctx, review.change(), workload)
 	if err != nil {
 		return GatewayReview{}, err
@@ -115,7 +123,8 @@ func loadReviewedGateway(r rollout.Rollout) (*reviewedGatewayProgress, error) {
 	}
 	var p reviewedGatewayProgress
 	if json.Unmarshal(r.DeliveryTraffic, &p) != nil || p.Review.Control.Validate() != nil ||
-		!p.Review.Baseline.Valid() || !p.Current.Valid() || p.Review.Workload == "" || p.Review.Namespace == "" {
+		!p.Review.Baseline.Valid() || !p.Current.Valid() || p.Review.Workload == "" || p.Review.Namespace == "" ||
+		(p.Review.Cluster == "") != (p.Review.NamespaceUID == "") {
 		return nil, ErrDeploymentState
 	}
 	return &p, nil
@@ -169,18 +178,36 @@ func checkGatewayExposure(ctx context.Context, gateway trafficrouting.ReviewedGa
 	return checkGatewayTopology(ctx, gateway, review)
 }
 
+func (e *Engine) reviewedGatewayClient(review GatewayReview) (trafficrouting.ReviewedGateway, error) {
+	if review.Cluster == "" && review.NamespaceUID == "" {
+		return e.reviewedGatewayBuild(), nil
+	}
+	run, err := kubernetes.ReviewedClusterRunner(review.Cluster, review.Namespace, review.NamespaceUID)
+	if err != nil {
+		return nil, gatewayOperationError(trafficrouting.ErrGatewayUnavailable)
+	}
+	return trafficrouting.NewReviewedGatewayWithRunner(run), nil
+}
+
 func (e *Engine) checkReviewedGateway(ctx context.Context, p *reviewedGatewayProgress) error {
 	if p.Pending != nil {
 		return gatewayOperationError(trafficrouting.ErrGatewayUnavailable)
 	}
-	return checkGatewayExposure(ctx, e.reviewedGatewayBuild(), p.Review, p.Current)
+	gateway, err := e.reviewedGatewayClient(p.Review)
+	if err != nil {
+		return err
+	}
+	return checkGatewayExposure(ctx, gateway, p.Review, p.Current)
 }
 
 func (e *Engine) observeGatewayPromotion(ctx context.Context, rolloutID string, p *reviewedGatewayProgress) (trafficrouting.GatewayExposure, error) {
 	if p.Pending == nil || p.Pending.Key != reviewedGatewayKey(rolloutID, "promote") {
 		return trafficrouting.GatewayExposure{}, ErrDeploymentState
 	}
-	gateway := e.reviewedGatewayBuild()
+	gateway, err := e.reviewedGatewayClient(p.Review)
+	if err != nil {
+		return trafficrouting.GatewayExposure{}, err
+	}
 	if err := checkGatewayTopology(ctx, gateway, p.Review); err != nil {
 		return trafficrouting.GatewayExposure{}, err
 	}
@@ -218,7 +245,10 @@ func (e *Engine) setReviewedGateway(ctx context.Context, r *rollout.Rollout, p *
 	if p.LastKey == key {
 		return e.checkReviewedGateway(ctx, p)
 	}
-	gateway := e.reviewedGatewayBuild()
+	gateway, err := e.reviewedGatewayClient(p.Review)
+	if err != nil {
+		return err
+	}
 	if err := checkGatewayTopology(ctx, gateway, p.Review); err != nil {
 		return err
 	}

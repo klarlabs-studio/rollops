@@ -194,7 +194,10 @@ or DaemonSet and pin every container and init container image by digest.
 It can also include Services, ConfigMaps, ServiceAccounts, PersistentVolumeClaims,
 Ingresses, NetworkPolicies, HorizontalPodAutoscalers, and PodDisruptionBudgets
 in the binding namespace. Omit the namespace to inherit the binding. Use
-Kubernetes Secret references for sensitive values. Rollback reapplies the
+Kubernetes Secret references for sensitive values. A literal `config.cluster`
+can select an operator-registered cluster for an OCI image, manifest bundle,
+or chart. The reviewed plan pins the registered namespace UID. See the
+[cluster registration guide](multi-cluster.md#reviewed-v1-cluster-bindings). Rollback reapplies the
 prior bundle. Objects omitted by that bundle are retained.
 
 For a packaged Helm chart, register the `.tgz` with kind

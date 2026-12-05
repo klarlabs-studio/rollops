@@ -13,6 +13,7 @@ const (
 	riskConditionDigestPath       = "policy.risk-condition.digest"
 	kubernetesConditionPath       = "verification.kubernetes.condition"
 	kubernetesDriftExclusionsPath = "target.kubernetes.ignoreDifferences"
+	kubernetesClusterPath         = "target.kubernetes.cluster"
 )
 
 func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]plan.Change, error) {
@@ -63,6 +64,10 @@ func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]pl
 		}
 		changes = append(changes, plan.Change{Path: kubernetesDriftExclusionsPath, To: string(encoded)})
 	}
+	if alias, _ := cfg.Spec.Target.Spec["cluster"].(string); cfg.Spec.Target.Kind == "kubernetes" && alias != "" {
+		uid, _ := cfg.Spec.Target.Spec["clusterNamespaceUID"].(string)
+		changes = append(changes, plan.Change{Path: kubernetesClusterPath, To: alias + "/" + uid})
+	}
 	return changes, nil
 }
 
@@ -70,7 +75,7 @@ func planChecksMatch(reviewed, current []plan.Change) bool {
 	var reviewedCount int
 	for _, change := range reviewed {
 		switch change.Path {
-		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath, kubernetesConditionPath, kubernetesDriftExclusionsPath,
+		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath, kubernetesConditionPath, kubernetesDriftExclusionsPath, kubernetesClusterPath,
 			"database.forward.command", "database.forward.digest", "database.forward.when", "database.forward.backward-compatible",
 			"database.reverse.command", "database.reverse.digest":
 			if reviewedCount == len(current) || change != current[reviewedCount] {

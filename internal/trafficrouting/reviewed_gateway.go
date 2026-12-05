@@ -69,6 +69,12 @@ func NewReviewedGateway(kubeconfig, kubeContext string) ReviewedGateway {
 	return newGatewayRouter(kubeconfig, kubeContext)
 }
 
+// NewReviewedGatewayWithRunner uses the same destination guard as the reviewed
+// workload for observation and mutation of its route.
+func NewReviewedGatewayWithRunner(run func(context.Context, []byte, ...string) (string, error)) ReviewedGateway {
+	return &gatewayRouter{run: run}
+}
+
 func (r *gatewayRouter) InspectExposure(ctx context.Context, change Change) (GatewayExposure, error) {
 	_, _, state, err := r.readExposure(ctx, change)
 	return state, err

@@ -56,7 +56,7 @@ func TestNewKubectl_ClusterConfinement(t *testing.T) {
 		if err != nil {
 			t.Fatalf("newKubectl: %v", err)
 		}
-		got := strings.Join(cc.(*kubectlCluster).baseArgs(), " ")
+		got := strings.Join(cc.baseArgs(), " ")
 		if want := "-n web"; got != want {
 			t.Errorf("confined baseArgs = %q, want %q (no --kubeconfig/--context)", got, want)
 		}
@@ -67,7 +67,7 @@ func TestNewKubectl_ClusterConfinement(t *testing.T) {
 		if err != nil {
 			t.Fatalf("newKubectl: %v", err)
 		}
-		got := strings.Join(cc.(*kubectlCluster).baseArgs(), " ")
+		got := strings.Join(cc.baseArgs(), " ")
 		want := "--kubeconfig /host/creds/prod.kubeconfig --context prod -n web"
 		if got != want {
 			t.Errorf("unconfined baseArgs = %q, want %q", got, want)

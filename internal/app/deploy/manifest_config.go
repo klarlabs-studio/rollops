@@ -17,7 +17,7 @@ func manifestConfig(cfg *config.Config, binding environment.TargetBinding, kind 
 	spec := map[string]any{"releaseManifest": true}
 	for key, ref := range binding.Config {
 		switch key {
-		case "ref", "criticality":
+		case "ref", "criticality", "cluster":
 			continue
 		case "ignoreDifferences":
 			literal, err := ref.Resolve(nil)

@@ -80,7 +80,9 @@ func (a *App) migrationPreview(raw []string) error {
 	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
 	riskConditions, _ := config.RiskConditions(os.Getenv(config.RiskConditionsEnv))
 	databaseCommands, _ := config.ParseDatabaseCommands(os.Getenv(config.DatabaseCommandsEnv))
+	clusters, _ := config.LoadClustersFile(os.Getenv(config.ClusterRegistryEnv))
 	opts := migrate.Options{
+		Clusters:          clusters,
 		AutomaticRollback: automatic == "true", FeatureFlagProvider: flagProvider,
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),

@@ -4,20 +4,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
+
+	"go.klarlabs.de/rollops/internal/domain/name"
 )
 
 // Cluster is one entry in the daemon's cluster registry (ROLLOPS_CLUSTERS).
 // RolloutSet cluster generators select from this list; kubeconfigs are paths
 // to mounted credentials, never stored by Rollops.
 type Cluster struct {
-	Name       string            `yaml:"name"`
-	Kubeconfig string            `yaml:"kubeconfig,omitempty"`
-	Context    string            `yaml:"context,omitempty"`
-	Labels     map[string]string `yaml:"labels,omitempty"`
+	Name          string            `yaml:"name"`
+	Kubeconfig    string            `yaml:"kubeconfig,omitempty"`
+	Context       string            `yaml:"context,omitempty"`
+	Labels        map[string]string `yaml:"labels,omitempty"`
+	NamespaceUIDs map[string]string `yaml:"namespaceUIDs,omitempty"`
 }
 
 var (
@@ -142,7 +146,7 @@ func LoadClusterRegistryEnv(getenv func(string) string) error {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	path := getenv("ROLLOPS_CLUSTERS")
+	path := getenv(ClusterRegistryEnv)
 	if path == "" {
 		return nil
 	}
@@ -152,4 +156,37 @@ func LoadClusterRegistryEnv(getenv func(string) string) error {
 	}
 	SetClusterRegistry(clusters)
 	return nil
+}
+
+// ClusterRegistryEnv points to the host-owned Kubernetes cluster registry.
+const ClusterRegistryEnv = "ROLLOPS_CLUSTERS"
+
+var namespaceUID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,127}$`)
+
+// NamespaceUID verifies the registration permits the named namespace and
+// pins its live identity. Components selecting credentials stay host-local.
+func (c Cluster) NamespaceUID(namespace string) (string, bool) {
+	uid := c.NamespaceUIDs[namespace]
+	_, pathErr := safeConfigPath(c.Kubeconfig)
+	validPath := c.Kubeconfig == "" || pathErr == nil
+	return uid, namespaceUID.MatchString(uid) && validPath &&
+		name.Validate("cluster", c.Name) == nil &&
+		(c.Kubeconfig != "" || c.Context != "") && !strings.ContainsAny(c.Context, "\x00\r\n")
+}
+
+// ResolveCluster returns the operator coordinates for a reviewed namespace.
+func ResolveCluster(alias, namespace string) (Cluster, string, error) {
+	clusters, err := LoadClustersFile(os.Getenv(ClusterRegistryEnv))
+	if err != nil {
+		return Cluster{}, "", fmt.Errorf("kubernetes cluster registry is unavailable")
+	}
+	for _, c := range clusters {
+		if c.Name == alias {
+			if uid, ok := c.NamespaceUID(namespace); ok {
+				return c, uid, nil
+			}
+			break
+		}
+	}
+	return Cluster{}, "", fmt.Errorf("kubernetes cluster and namespace are not registered")
 }

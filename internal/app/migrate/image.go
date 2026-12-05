@@ -49,7 +49,9 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	for _, key := range slices.Sorted(maps.Keys(t.Spec)) {
 		switch key {
 		case "resource", "namespace", "manifest", "image", "healthCondition", "ignoreDifferences":
-		case "context", "kubeconfig", "ignore", "prune", "reapOnDelete", "reapTypes",
+		case "context", "kubeconfig":
+			add("spec.target.spec."+key, "register a single matching cluster and namespace in ROLLOPS_CLUSTERS")
+		case "ignore", "prune", "reapOnDelete", "reapTypes",
 			"manifestFrom", "helm", "kustomize", "oci", "bucket":
 			add("spec.target.spec."+key, "the typed compatibility planner cannot retain this target option")
 		default:

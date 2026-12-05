@@ -39,6 +39,8 @@ func readReviewedGateway(changes []plan.Change, control deployment.GatewayTraffi
 	namespace, _ := target.Spec["namespace"].(string)
 	resource, _ := target.Spec["resource"].(string)
 	review := engine.GatewayReview{Control: control, Namespace: namespace, Workload: strings.TrimPrefix(resource, "deployment/")}
+	review.Cluster, _ = target.Spec["cluster"].(string)
+	review.NamespaceUID, _ = target.Spec["clusterNamespaceUID"].(string)
 	for _, change := range changes {
 		switch change.Path {
 		case "gateway.topology":
