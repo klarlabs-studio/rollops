@@ -39,7 +39,7 @@ func TestLocalEmergencyFreezeHonorsPolicy(t *testing.T) {
 			}
 			err := run(t.Context(), tc.args)
 			if tc.retired {
-				if err == nil || !strings.Contains(err.Error(), `unknown command "unfreeze"`) {
+				if err == nil || !strings.Contains(err.Error(), "rollops migrate config") {
 					t.Fatalf("run(%v): %v, want unknown command", tc.args, err)
 				}
 			} else if tc.denied && (err == nil || cli.ReportError(io.Discard, io.Discard, err) != 3) || !tc.denied && err != nil {

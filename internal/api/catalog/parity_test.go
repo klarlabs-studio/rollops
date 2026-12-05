@@ -23,7 +23,6 @@ import (
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/grpcapi"
-	v1 "go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
@@ -44,7 +43,7 @@ func TestVersionsAndReplay(t *testing.T) {
 	policy := security.DefaultRBACPolicy()
 	service := catalogapi.New(t.Context(), eng, db, policy)
 	handler := api.Handler(service, auth)
-	srv := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithCatalog(service))
+	srv := grpcapi.NewGRPCServer(service, auth)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
@@ -56,9 +55,6 @@ func TestVersionsAndReplay(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	if pb.RollOps_ServiceDesc.ServiceName != "rollops.v1.RollOps" {
 		t.Errorf("catalog gRPC service = %q, want rollops.v1.RollOps", pb.RollOps_ServiceDesc.ServiceName)
-	}
-	if v1.RolloutService_ServiceDesc.ServiceName != "rollops.v1.RolloutService" {
-		t.Errorf("legacy gRPC service = %q, want rollops.v1.RolloutService", v1.RolloutService_ServiceDesc.ServiceName)
 	}
 	client := pb.NewRollOpsClient(conn)
 	ctx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer admin")
@@ -82,6 +78,16 @@ func TestVersionsAndReplay(t *testing.T) {
 		}
 		if w := request("GET", "/v1/rollouts/original", "admin", "", ""); w.Code != http.StatusNotFound {
 			t.Errorf("GET /v1/rollouts/original = %d, want 404", w.Code)
+		}
+	})
+	t.Run("original gRPC service is retired", func(t *testing.T) {
+		const previousService = "rollops.v1.RolloutService"
+		if _, exists := srv.GetServiceInfo()[previousService]; exists {
+			t.Errorf("%s is still registered", previousService)
+		}
+		err := conn.Invoke(ctx, "/"+previousService+"/Status", &pb.GetPlanRequest{Id: "original"}, new(pb.GetPlanRequest))
+		if status.Code(err) != codes.Unimplemented {
+			t.Fatalf("previous Status RPC = %v, want Unimplemented", err)
 		}
 	})
 	t.Run("emergency freeze", func(t *testing.T) {

@@ -2,9 +2,7 @@
 
 The daemon serves catalog resources under `/v1` over HTTP/JSON and as
 `rollops.v1.RollOps` over gRPC. Both use daemon authentication and the same
-RBAC and deployment policy. The original `rollops.v1.RolloutService` gRPC
-service is available for finishing work started through the original commands.
-The [protobuf schema](../proto/rollops/v1/catalog.proto) defines catalog requests,
+RBAC and deployment policy. The [protobuf schema](../proto/rollops/v1/catalog.proto) defines catalog requests,
 responses, and enums. HTTP uses protobuf JSON with snake_case field names.
 
 Catalog creation requires `catalog.manage`, which the default administrator
@@ -511,12 +509,10 @@ stderr.
 | 5 | Verification failed |
 | 6 | Deployment execution failed |
 
-Run existing RolloutConfig operations with `rollops rollout <operation>`.
-For example, migrate `rollops plan rollout.yaml` to
-`rollops rollout plan rollout.yaml`. The `apply` command also remains
-available at the top level. Once a target has an admitted catalog deployment,
-use v1 deployment operations for that target reference. The config watcher
-skips its reconcile, and removing its old config cannot reap its resources.
+Use `rollops migrate config` to translate a RolloutConfig. Use
+`rollops target-history --rollout-id <id>` to read retained transitions.
+Once a target has an admitted catalog deployment, the original config watcher
+skips its reconcile and removing its old config cannot reap its resources.
 
 ### Named smoke commands
 
@@ -903,8 +899,8 @@ The command reads a `RolloutConfig` or `RolloutSet` and prints a JSON
 as a preview. Each `items[]` entry represents one rollout.
 Cluster-generated sets use the local registry in `ROLLOPS_CLUSTERS`.
 The command runs without a database, daemon, cluster, or image registry
-connection. Continue to use the rollout file with `rollops rollout`
-and GitOps.
+connection. Follow the upgrade steps below before deploying the translated
+configuration.
 
 A deployable item requires an explicit target environment that preserves its
 RBAC scope (use `prod` for production). A single `spec.environments` entry
@@ -1011,8 +1007,8 @@ project and environment names for review. Deployment bindings, artifact
 and release templates and the plan template are emitted only for an item with
 no losses. The report covers settings such as cluster overrides, Helm and dynamic manifest
 sources, traffic routing, promotion stages, risk and rollback settings,
-verification overrides, hooks, and legacy metadata labels. Keep using
-`rollops rollout` for inputs with reported losses during the cutover. For a `RolloutSet`,
+verification overrides, hooks, and metadata labels. Resolve each reported loss
+before deploying the v1 configuration. For a `RolloutSet`,
 apply source and version flags to the set only if those build facts are
 shared across its members.
 

@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 
-	"go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 )
 
 func writeCertKey(t *testing.T, cert tls.Certificate) (certPath, keyPath string) {
@@ -48,7 +48,7 @@ func TestDial_PlaintextWhenTLSUnset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gs := NewGRPCServer(newTestServer(t))
+	gs := newTestServer(t)
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
 
@@ -59,8 +59,8 @@ func TestDial_PlaintextWhenTLSUnset(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err = c.rpc.Status(c.ctx(ctx), &rollopsv1.StatusRequest{Id: "unknown"})
-	if status.Code(err) == codes.Unavailable {
+	_, err = c.Catalog().GetPlan(ctx, &pb.GetPlanRequest{Id: missingPlanID})
+	if status.Code(err) != codes.NotFound {
 		t.Fatalf("plaintext Dial must reach the RPC layer: %v", err)
 	}
 }
@@ -81,7 +81,7 @@ func TestDial_UsesTLSWhenConfigured(t *testing.T) {
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{serverCert},
 	}
-	gs := NewGRPCServer(newTestServer(t), grpc.Creds(credentials.NewTLS(serverTLS)))
+	gs := newTestServer(t, grpc.Creds(credentials.NewTLS(serverTLS)))
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
 
@@ -92,8 +92,8 @@ func TestDial_UsesTLSWhenConfigured(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err = c.rpc.Status(c.ctx(ctx), &rollopsv1.StatusRequest{Id: "unknown"})
-	if status.Code(err) == codes.Unavailable {
+	_, err = c.Catalog().GetPlan(ctx, &pb.GetPlanRequest{Id: missingPlanID})
+	if status.Code(err) != codes.NotFound {
 		t.Fatalf("TLS Dial must complete the handshake, got transport error: %v", err)
 	}
 }

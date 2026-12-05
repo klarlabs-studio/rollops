@@ -76,9 +76,8 @@ never has to live in a config file that gets committed:
 | `ROLLOPS_GOVERNANCE_TOKEN` | Optional. Sent as `Authorization: Bearer`. Needed when the governor sits behind ordinary API authentication — a signature proves the body is intact, not who is asking, so the two are independent and can be used together. |
 | `ROLLOPS_GOVERNANCE_TIMEOUT` | Optional Go duration, default `5s`. A mistyped value keeps the default rather than failing startup. |
 
-Both the daemon and the one-shot CLI read these. Wiring only the daemon would leave
-`rollops rollout apply` on a laptop as the way around the gate, and a gate you can walk
-around is not one.
+Configure these variables wherever Rollops deploys releases, including any
+in-process CLI used by operators or CI.
 
 `rollops doctor` reports reachability, because a fail-closed dependency on the deploy
 path should not be discovered during an incident. Its probe sends
@@ -161,9 +160,8 @@ Review the plan's policy decision and hash before recording an answer. The CLI
 accepts the same commands in local and daemon mode.
 
 ```sh
-rollops rollout approve --plan-id "$plan_id" --plan-hash "$plan_hash"
-rollops rollout reject --plan-id "$plan_id" --plan-hash "$plan_hash"
-rollops rollout apply --plan-id "$plan_id"
+rollops review "$plan_id" --plan-hash "$plan_hash" --decision grant
+rollops deploy --plan-id "$plan_id" --plan-hash "$plan_hash"
 ```
 
 A review records a human principal's answer and prints the approval ID. The
@@ -174,10 +172,9 @@ the daemon roles granting that permission on that scope.
 Apply checks the stored policy decision and current policy. An approval counts
 only for the reviewed plan ID and hash. A stale environment revision requires a
 fresh plan and review. A recorded rejection blocks that plan. Repeating the
-same review returns the original approval ID. Legacy `approve <rollout-id>`
-continues to resume an awaiting config-based rollout.
+same review returns the original approval ID. To deny a plan, use
+`--decision deny --reason "$reason"` when reviewing it.
 
-The governor is consulted again when a legacy approval or scheduled rollout
-would start an apply. Promotion and rollback send `promote` and `rollback`
+Rollops consults the governor again when a reviewed schedule starts. Promotion and rollback send `promote` and `rollback`
 actions through the same hook, including automatic transitions. Governors can
 use the action to apply a separate recovery policy.

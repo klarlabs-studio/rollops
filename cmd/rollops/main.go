@@ -18,7 +18,6 @@ import (
 
 	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
-	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/boot"
 	"go.klarlabs.de/rollops/internal/cli"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -49,8 +48,7 @@ func run(ctx context.Context, args []string) error {
 	daemonAddr := os.Getenv("ROLLOPS_DAEMON")
 	token := os.Getenv("ROLLOPS_TOKEN")
 	app := &cli.App{
-		Out:   os.Stdout,
-		Actor: localUser(),
+		Out: os.Stdout,
 		Doctor: cli.Doctor{
 			DBPath:     dbPath,
 			DaemonAddr: daemonAddr,
@@ -63,7 +61,7 @@ func run(ctx context.Context, args []string) error {
 	app.Doctor.GovernorURL = os.Getenv("ROLLOPS_GOVERNANCE_URL")
 
 	// Offline commands need no engine or daemon.
-	if len(args) > 0 && (args[0] == "doctor" || args[0] == "plugin" || args[0] == "migrate") {
+	if len(args) == 0 || !cli.IsTypedCommand(args[0]) {
 		return app.Run(ctx, args)
 	}
 
@@ -75,7 +73,7 @@ func run(ctx context.Context, args []string) error {
 			return cli.StartupError(args, err, "could not configure the daemon connection")
 		}
 		defer func() { _ = client.Close() }()
-		app.Ops, app.Typed = client, cli.Remote(client.Catalog())
+		app.Typed = cli.Remote(client.Catalog())
 		err = app.Run(ctx, args)
 		// The daemon runs the rollouts; the CLI only asks. A daemon on another
 		// version is running different rollout logic from the one this binary
@@ -102,21 +100,18 @@ func run(ctx context.Context, args []string) error {
 		return cli.StartupError(args, err, "could not configure the local rollout engine")
 	}
 	eng := engine.New(db, target.Builtin(), opts...)
-	deployments := deploy.New(eng, db)
-	app.Ops = cli.EngineOps{Engine: eng, Actor: app.Actor, Deployments: &deployments}
-	if len(args) > 0 && cli.IsTypedCommand(args[0]) {
-		policy := security.LocalRBACPolicy()
-		if path := os.Getenv("ROLLOPS_POLICY_FILE"); path != "" {
-			if err := security.LoadPolicyFile(policy, path); err != nil {
-				return cli.StartupError(args, err, "could not load the local RBAC policy")
-			}
-		} else {
-			policy.Bind(app.Actor.Kind+":"+app.Actor.Name, security.RoleAdmin)
+	actor := localUser()
+	policy := security.LocalRBACPolicy()
+	if path := os.Getenv("ROLLOPS_POLICY_FILE"); path != "" {
+		if err := security.LoadPolicyFile(policy, path); err != nil {
+			return cli.StartupError(args, err, "could not load the local RBAC policy")
 		}
-		service := catalogapi.New(ctx, eng, db, policy)
-		defer service.Wait()
-		app.Typed = cli.InProcess(service, app.Actor)
+	} else {
+		policy.Bind(actor.Kind+":"+actor.Name, security.RoleAdmin)
 	}
+	service := catalogapi.New(ctx, eng, db, policy)
+	defer service.Wait()
+	app.Typed = cli.InProcess(service, actor)
 	return app.Run(ctx, args)
 }
 

@@ -24,7 +24,7 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 		return nil, err
 	}
 	if _, err := identity.ParseEnvironmentID(a.position[0]); err != nil {
-		return nil, invalid("an environment ID is required (for a config file use rollops rollout plan)")
+		return nil, invalid("an environment ID is required (for a config file use rollops migrate config)")
 	}
 	strategy := catalogStrategy(a.flags["--strategy"])
 	if strategy == pb.Strategy_STRATEGY_UNSPECIFIED || a.flags["--release"] == "" {
@@ -155,7 +155,7 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 		}
 	}
 	if _, err := identity.ParseDeploymentID(id); err != nil {
-		return nil, invalid("a typed deployment ID is required (for a legacy operation use rollops rollout)")
+		return nil, invalid("a typed deployment ID is required (for a saved rollout ID use rollops target-history --rollout-id)")
 	}
 	reason, key := a.flags["--reason"], a.key()
 	switch command {

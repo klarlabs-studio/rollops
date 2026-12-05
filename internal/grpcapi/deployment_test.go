@@ -13,6 +13,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"go.klarlabs.de/rollops/internal/api"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/cli"
@@ -30,7 +33,6 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/engine"
-	"go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store"
@@ -41,7 +43,6 @@ import (
 )
 
 type recordingDeploymentTarget struct {
-	fakeTarget
 	applied                 []rollout.Manifest
 	fingerprint             string
 	trackAppliedFingerprint bool
@@ -65,14 +66,14 @@ func (f *recordingDeploymentTarget) Observe(context.Context) (rollout.Fingerprin
 	return rollout.Fingerprint{Value: f.fingerprint}, nil
 }
 
-func (f *recordingDeploymentTarget) Health(ctx context.Context) (targetv1.HealthStatus, error) {
+func (f *recordingDeploymentTarget) Health(context.Context) (targetv1.HealthStatus, error) {
 	if f.healthUnknown {
 		return targetv1.HealthStatus{State: targetv1.HealthUnknown}, nil
 	}
 	if f.unhealthy {
 		return targetv1.HealthStatus{State: targetv1.HealthUnhealthy}, nil
 	}
-	return f.fakeTarget.Health(ctx)
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 func TestStoredDeploymentPlanThroughCLI(t *testing.T) {
@@ -97,26 +98,28 @@ func TestStoredDeploymentPlanThroughCLI(t *testing.T) {
 			}
 
 			actor := rollout.Identity{Kind: "human", Name: "felix"}
-			var ops cli.Operations = cli.EngineOps{Engine: eng, Actor: actor, Deployments: &svc}
+			rbac := security.LocalRBACPolicy()
+			rbac.Bind("human:felix", security.RoleAdmin)
+			rbac.Bind("agent:viewer", security.RoleAgent)
+			service := catalogapi.New(ctx, eng, db, rbac)
+			ops := cli.InProcess(service, actor)
 			if mode == "daemon" {
-				rpc := dialServer(t, serverFor(eng, &svc))
-				denied := &Client{rpc: rpc, token: "t-bot"}
-				if _, err := denied.ApplyStoredPlan(ctx, string(p.ID)); status.Code(err) != codes.PermissionDenied {
+				addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{
+					"t-felix": actor, "t-viewer": {Kind: "agent", Name: "viewer"},
+				}))
+				denied := dialCatalog(t, addr, "t-viewer")
+				req := &pb.ApplyPlanRequest{PlanId: string(p.ID), PlanHash: p.Hash.String()}
+				if _, err := denied.Catalog().ApplyPlan(ctx, req); status.Code(err) != codes.PermissionDenied {
 					t.Fatalf("viewer apply = %v, want PermissionDenied", err)
 				}
-				_, err := rpc.Apply(withToken("t-felix"), &rollopsv1.ApplyRequest{Config: cfgYAML, PlanId: string(p.ID)})
-				if status.Code(err) != codes.InvalidArgument {
-					t.Fatalf("mixed apply = %v, want InvalidArgument", err)
-				}
-				ops = &Client{rpc: rpc, token: "t-felix"}
+				ops = cli.Remote(dialCatalog(t, addr, "t-felix").Catalog())
 			}
 			var out bytes.Buffer
-			app := &cli.App{Ops: ops, Out: &out, Actor: actor}
+			app := &cli.App{Typed: ops, Out: &out}
 			for range 2 {
-				if err := app.Run(ctx, []string{"rollout", "apply", "--plan-id", string(p.ID)}); err != nil {
-					t.Fatal(err)
-				}
+				mustDeploy(t, app.Run(ctx, []string{"deploy", "--plan-id", string(p.ID), "--plan-hash", p.Hash.String(), "--idempotency-key", "apply-reviewed"}))
 			}
+			service.Wait()
 			if len(target.applied) != 1 || !bytes.Contains(target.applied[0].Spec, []byte(image)) {
 				t.Fatalf("target apply count = %d, want one apply of %s", len(target.applied), image)
 			}
@@ -283,11 +286,11 @@ func TestStoredDeploymentPlanRefusals(t *testing.T) {
 		{name: "expired", expire: true, want: plan.ErrPlanExpired, wantCode: codes.FailedPrecondition},
 		{name: "environment revision changed", revise: true, want: plan.ErrPlanStale, wantCode: codes.FailedPrecondition},
 		{name: "target changed", drift: true, want: engine.ErrPlanChanged, wantCode: codes.FailedPrecondition},
-		{name: "freeze", freeze: true, want: security.ErrFrozen, wantCode: codes.FailedPrecondition},
+		{name: "freeze", freeze: true, want: security.ErrFrozen, wantCode: codes.PermissionDenied},
 		{name: "policy denied", decision: policy.Decision{Reasons: []policy.Reason{{Code: "denied"}}},
 			want: deploy.ErrPolicyRefused, wantCode: codes.PermissionDenied},
 		{name: "pending approval", decision: policy.Decision{Allowed: true, Requirements: []policy.Requirement{{Type: policy.RequireApproval, Count: 1}}},
-			want: deploy.ErrPolicyRefused, wantCode: codes.PermissionDenied},
+			want: deploy.ErrPolicyRefused, wantCode: codes.FailedPrecondition},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -326,12 +329,15 @@ func TestStoredDeploymentPlanRefusals(t *testing.T) {
 			if tc.freeze {
 				freeze.Engage(actor, "maintenance")
 			}
-			local := cli.EngineOps{Engine: eng, Actor: actor, Deployments: &svc}
-			if _, err := local.ApplyStoredPlan(ctx, string(p.ID)); !errors.Is(err, tc.want) {
+			if _, err := svc.ApplyStoredPlan(ctx, p.ID, actor, func(config.Target) error { return nil }); !errors.Is(err, tc.want) {
 				t.Fatalf("local apply = %v, want %v", err, tc.want)
 			}
-			remote := &Client{rpc: dialServer(t, serverFor(eng, &svc)), token: "t-felix"}
-			if _, err := remote.ApplyStoredPlan(ctx, string(p.ID)); status.Code(err) != tc.wantCode {
+			rbac := security.LocalRBACPolicy()
+			rbac.Bind("human:felix", security.RoleAdmin)
+			service := catalogapi.New(ctx, eng, db, rbac)
+			addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-felix": actor}))
+			remote := dialCatalog(t, addr, "t-felix")
+			if _, err := remote.Catalog().ApplyPlan(ctx, &pb.ApplyPlanRequest{PlanId: string(p.ID), PlanHash: p.Hash.String()}); status.Code(err) != tc.wantCode {
 				t.Fatalf("daemon apply = %v, want %s", err, tc.wantCode)
 			}
 			if _, err := db.LoadRollout(ctx, string(p.ID)); !errors.Is(err, store.ErrNotFound) {
