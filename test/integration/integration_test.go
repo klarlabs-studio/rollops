@@ -19,8 +19,8 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/target/ftp"
 	"go.klarlabs.de/rollops/internal/target/ssh"
-	"go.klarlabs.de/rollops/pkg/conformance"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	conformancev1 "go.klarlabs.de/rollops/pkg/conformance/v1"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func env(t *testing.T, key string) string {
@@ -51,23 +51,24 @@ func TestSSHTarget_Live(t *testing.T) {
 		t.Fatalf("connect ssh: %v", err)
 	}
 
-	sample := pt.Manifest{Kind: "ssh", Spec: []byte(`{"app":"api","v":1}`), Checksum: "live-ssh-v1"}
+	t.Cleanup(func() { _ = tgt.Close() })
+	sample := targetv1.DesiredState{Kind: "ssh", Spec: []byte(`{"app":"api","v":1}`), Checksum: "live-ssh-v1"}
 
 	// Full conformance against the live server: idempotency, fingerprint
 	// stability, health.
-	conformance.Run(t, func() (pt.Target, error) { return ssh.New(cfg) }, sample)
+	(conformancev1.Suite{New: func() (targetv1.Target, error) { return ssh.New(cfg) }, Desired: sample}).Run(t)
 
 	// End-to-end deploy + observe round-trip.
 	ctx := context.Background()
-	if _, err := tgt.Apply(ctx, sample); err != nil {
+	if _, err := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: t.Name()}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	fp, err := tgt.Observe(ctx)
+	fp, err := tgt.Observe(ctx, targetv1.ObserveRequest{})
 	if err != nil {
 		t.Fatalf("observe: %v", err)
 	}
-	if fp.Value != sample.Checksum {
-		t.Errorf("live observed %q, want %q", fp.Value, sample.Checksum)
+	if fp.Fingerprint != sample.Checksum {
+		t.Errorf("live observed %q, want %q", fp.Fingerprint, sample.Checksum)
 	}
 }
 
@@ -84,10 +85,10 @@ func TestFTPTarget_Live(t *testing.T) {
 			"deployPath": getenv("FTP_DEPLOY_PATH", "index.html"),
 		},
 	}
-	sample := pt.Manifest{Kind: "ftp", Spec: []byte("<html>live</html>"), Checksum: "live-ftp-v1"}
+	sample := targetv1.DesiredState{Kind: "ftp", Spec: []byte("<html>live</html>"), Checksum: "live-ftp-v1"}
 
 	// vsftpd can drop the first connections during cold start; retry briefly.
-	var tgt pt.Target
+	var tgt *targetv1.Bound
 	var err error
 	for attempt := 0; attempt < 8; attempt++ {
 		tgt, err = ftp.New(cfg)
@@ -99,16 +100,17 @@ func TestFTPTarget_Live(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect ftp after retries: %v", err)
 	}
+	t.Cleanup(func() { _ = tgt.Close() })
 	ctx := context.Background()
-	if _, err := tgt.Apply(ctx, sample); err != nil {
+	if _, err := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: t.Name()}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	fp, err := tgt.Observe(ctx)
+	fp, err := tgt.Observe(ctx, targetv1.ObserveRequest{})
 	if err != nil {
 		t.Fatalf("observe: %v", err)
 	}
-	if fp.Value != sample.Checksum {
-		t.Errorf("live ftp observed %q, want %q", fp.Value, sample.Checksum)
+	if fp.Fingerprint != sample.Checksum {
+		t.Errorf("live ftp observed %q, want %q", fp.Fingerprint, sample.Checksum)
 	}
 }
 

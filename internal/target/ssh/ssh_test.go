@@ -5,8 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"go.klarlabs.de/rollops/pkg/conformance"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // fakeTransport is an in-memory host: a file map plus a command runner.
@@ -56,20 +55,14 @@ func (f *fakeTransport) ReadFile(_ context.Context, path string) ([]byte, error)
 
 func (f *fakeTransport) Close() error { f.closed = true; return nil }
 
-var sample = pt.Manifest{Kind: "ssh", Spec: []byte(`{"app":"api","ver":3}`), Checksum: "sum-ssh-v3"}
-
-func TestConformance(t *testing.T) {
-	conformance.Run(t, func() (pt.Target, error) {
-		return newWith(newFakeTransport(), spec{"deployPath": "/srv/app"}), nil
-	}, sample)
-}
+var sample = targetv1.DesiredState{Kind: "ssh", Spec: []byte(`{"app":"api","ver":3}`), Checksum: "sum-ssh-v3"}
 
 func TestApply_StampsAndIsIdempotent(t *testing.T) {
 	tr := newFakeTransport()
-	tgt := newWith(tr, spec{"deployPath": "/srv/app"})
+	tgt := newWith(tr, spec{"deployPath": "/srv/app"}, "ssh/test")
 	ctx := context.Background()
 
-	res, err := tgt.Apply(ctx, sample)
+	res, err := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: "initial"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,35 +72,35 @@ func TestApply_StampsAndIsIdempotent(t *testing.T) {
 	if string(tr.files["/srv/app"]) != `{"app":"api","ver":3}` {
 		t.Errorf("payload not written: %q", tr.files["/srv/app"])
 	}
-	fp, _ := tgt.Observe(ctx)
-	if fp.Value != sample.Checksum {
-		t.Errorf("observed %q, want %q", fp.Value, sample.Checksum)
+	fp, _ := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
+	if fp.Fingerprint != sample.Checksum {
+		t.Errorf("observed %q, want %q", fp.Fingerprint, sample.Checksum)
 	}
-	res2, _ := tgt.Apply(ctx, sample)
+	res2, _ := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: "converge"})
 	if res2.Changed {
 		t.Error("re-apply of same checksum must be a no-op")
 	}
 }
 
 func TestObserve_NeverDeployed(t *testing.T) {
-	tgt := newWith(newFakeTransport(), spec{"deployPath": "/srv/app"})
-	fp, err := tgt.Observe(context.Background())
+	tgt := newWith(newFakeTransport(), spec{"deployPath": "/srv/app"}, "ssh/test")
+	fp, err := tgt.Inspect(context.Background(), targetv1.InspectRequest{FingerprintOnly: true})
 	if err != nil {
 		t.Fatalf("observe on fresh host should not error: %v", err)
 	}
-	if fp.Value != "" {
-		t.Errorf("fresh host fingerprint = %q, want empty", fp.Value)
+	if fp.Fingerprint != "" {
+		t.Errorf("fresh host fingerprint = %q, want empty", fp.Fingerprint)
 	}
 }
 
 func TestHealth_CommandExit(t *testing.T) {
 	tr := newFakeTransport()
-	tgt := newWith(tr, spec{"deployPath": "/srv/app", "healthCmd": "systemctl is-active api"})
-	if hs, _ := tgt.Health(context.Background()); hs.State != pt.HealthHealthy {
-		t.Errorf("exit 0 health = %v, want healthy", hs.State)
+	tgt := newWith(tr, spec{"deployPath": "/srv/app", "healthCmd": "systemctl is-active api"}, "ssh/test")
+	if hs, _ := tgt.Observe(context.Background(), targetv1.ObserveRequest{HealthOnly: true}); hs.Health.State != targetv1.HealthHealthy {
+		t.Errorf("exit 0 health = %v, want healthy", hs.Health.State)
 	}
 	tr.fail = true
-	if hs, _ := tgt.Health(context.Background()); hs.State != pt.HealthUnhealthy {
-		t.Errorf("nonzero exit health = %v, want unhealthy", hs.State)
+	if hs, _ := tgt.Observe(context.Background(), targetv1.ObserveRequest{HealthOnly: true}); hs.Health.State != targetv1.HealthUnhealthy {
+		t.Errorf("nonzero exit health = %v, want unhealthy", hs.Health.State)
 	}
 }
