@@ -1664,6 +1664,7 @@ type TargetSpec struct {
 	// greater than zero and at most one to enable this additional policy.
 	ApprovalRiskThreshold float64      `protobuf:"fixed64,10,opt,name=approval_risk_threshold,json=approvalRiskThreshold,proto3" json:"approval_risk_threshold,omitempty"`
 	ApprovalRiskHistory   *RiskHistory `protobuf:"bytes,11,opt,name=approval_risk_history,json=approvalRiskHistory,proto3" json:"approval_risk_history,omitempty"`
+	ApprovalRiskCondition string       `protobuf:"bytes,12,opt,name=approval_risk_condition,json=approvalRiskCondition,proto3" json:"approval_risk_condition,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -1775,6 +1776,13 @@ func (x *TargetSpec) GetApprovalRiskHistory() *RiskHistory {
 	return nil
 }
 
+func (x *TargetSpec) GetApprovalRiskCondition() string {
+	if x != nil {
+		return x.ApprovalRiskCondition
+	}
+	return ""
+}
+
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
 // binding sets, and never what they resolve to.
 type TargetBinding struct {
@@ -1793,6 +1801,7 @@ type TargetBinding struct {
 	TcpProbeConfigured     bool              `protobuf:"varint,9,opt,name=tcp_probe_configured,json=tcpProbeConfigured,proto3" json:"tcp_probe_configured,omitempty"`
 	ApprovalRiskThreshold  float64           `protobuf:"fixed64,10,opt,name=approval_risk_threshold,json=approvalRiskThreshold,proto3" json:"approval_risk_threshold,omitempty"`
 	ApprovalRiskHistory    *RiskHistory      `protobuf:"bytes,11,opt,name=approval_risk_history,json=approvalRiskHistory,proto3" json:"approval_risk_history,omitempty"`
+	ApprovalRiskCondition  string            `protobuf:"bytes,12,opt,name=approval_risk_condition,json=approvalRiskCondition,proto3" json:"approval_risk_condition,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -1902,6 +1911,13 @@ func (x *TargetBinding) GetApprovalRiskHistory() *RiskHistory {
 		return x.ApprovalRiskHistory
 	}
 	return nil
+}
+
+func (x *TargetBinding) GetApprovalRiskCondition() string {
+	if x != nil {
+		return x.ApprovalRiskCondition
+	}
+	return ""
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is
@@ -6247,7 +6263,7 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12\x1f\n" +
 	"\vexpect_exit\x18\x02 \x01(\x05R\n" +
 	"expectExit\x123\n" +
-	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\xde\x05\n" +
+	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\x96\x06\n" +
 	"\n" +
 	"TargetSpec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
@@ -6264,13 +6280,14 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\ttcp_probe\x18\t \x01(\v2\x14.rollops.v1.TCPProbeR\btcpProbe\x126\n" +
 	"\x17approval_risk_threshold\x18\n" +
 	" \x01(\x01R\x15approvalRiskThreshold\x12K\n" +
-	"\x15approval_risk_history\x18\v \x01(\v2\x17.rollops.v1.RiskHistoryR\x13approvalRiskHistory\x1aL\n" +
+	"\x15approval_risk_history\x18\v \x01(\v2\x17.rollops.v1.RiskHistoryR\x13approvalRiskHistory\x126\n" +
+	"\x17approval_risk_condition\x18\f \x01(\tR\x15approvalRiskCondition\x1aL\n" +
 	"\vConfigEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
 	"\x05value\x18\x02 \x01(\v2\x11.rollops.v1.ValueR\x05value:\x028\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xeb\x04\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa3\x05\n" +
 	"\rTargetBinding\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06driver\x18\x02 \x01(\tR\x06driver\x12\x1f\n" +
@@ -6284,7 +6301,8 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\x14tcp_probe_configured\x18\t \x01(\bR\x12tcpProbeConfigured\x126\n" +
 	"\x17approval_risk_threshold\x18\n" +
 	" \x01(\x01R\x15approvalRiskThreshold\x12K\n" +
-	"\x15approval_risk_history\x18\v \x01(\v2\x17.rollops.v1.RiskHistoryR\x13approvalRiskHistory\x1a9\n" +
+	"\x15approval_risk_history\x18\v \x01(\v2\x17.rollops.v1.RiskHistoryR\x13approvalRiskHistory\x126\n" +
+	"\x17approval_risk_condition\x18\f \x01(\tR\x15approvalRiskCondition\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"a\n" +

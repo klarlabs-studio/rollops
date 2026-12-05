@@ -77,6 +77,8 @@ type TargetBinding struct {
 	// ApprovalRiskThreshold requires approval at or above the configured score. Zero disables it.
 	ApprovalRiskThreshold float64
 	ApprovalRiskHistory   policy.RiskHistory
+	// ApprovalRiskCondition names an operator-registered CEL rule.
+	ApprovalRiskCondition string
 }
 
 // Validate reports whether the binding can be resolved to a target.
@@ -120,6 +122,11 @@ func (b TargetBinding) Validate() error {
 	}
 	if err := b.ApprovalRiskHistory.Validate(); err != nil {
 		return err
+	}
+	if b.ApprovalRiskCondition != "" {
+		if err := name.Validate("risk condition", b.ApprovalRiskCondition); err != nil {
+			return fmt.Errorf("environment: invalid risk condition name")
+		}
 	}
 	if b.CommandCheck != nil {
 		return b.CommandCheck.Validate()

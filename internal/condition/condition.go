@@ -10,6 +10,8 @@
 package condition
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/cel-go/cel"
@@ -41,21 +43,23 @@ func (in Input) activation() map[string]any {
 	}
 }
 
-// env is the shared CEL environment declaring the variable schema. Built once;
-// CEL environments are safe for concurrent use.
-var env = mustEnv()
+// CEL environments are safe for concurrent use. The portable environment
+// exposes only inputs with the same meaning on both sides of the v1 cutover.
+var (
+	portableEnv = mustEnv()
+	env         = mustEnv(cel.Variable("changeType", cel.StringType),
+		cel.Variable("blastRadius", cel.IntType), cel.Variable("score", cel.DoubleType))
+)
 
-func mustEnv() *cel.Env {
-	e, err := cel.NewEnv(
+func mustEnv(opts ...cel.EnvOption) *cel.Env {
+	vars := []cel.EnvOption{
 		cel.Variable("criticality", cel.StringType),
 		cel.Variable("environment", cel.StringType),
-		cel.Variable("changeType", cel.StringType),
-		cel.Variable("blastRadius", cel.IntType),
 		cel.Variable("strategy", cel.StringType),
-		cel.Variable("score", cel.DoubleType),
 		cel.Variable("recentFailures", cel.IntType),
 		cel.Variable("historyRisk", cel.DoubleType),
-	)
+	}
+	e, err := cel.NewEnv(append(vars, opts...)...)
 	if err != nil {
 		panic(fmt.Sprintf("condition: build CEL env: %v", err))
 	}
@@ -114,4 +118,57 @@ func Eval(expr string, in Input) (bool, error) {
 func Check(expr string) error {
 	_, err := Compile(expr)
 	return err
+}
+
+// PortableRiskExpression reports whether the expression uses stable signals
+// that have the same meaning in both the rollout config and v1 planner.
+func PortableRiskExpression(expr string) bool {
+	_, err := compileBounded(portableEnv, expr)
+	return err == nil
+}
+
+// CheckBoundedRiskExpression validates a registered policy without returning
+// diagnostics that might expose its operator-provided contents.
+func CheckBoundedRiskExpression(expr string) error {
+	_, err := compileBounded(env, expr)
+	return err
+}
+
+// EvalBoundedRiskExpression evaluates a registered CEL rule with a runtime
+// cost limit and request cancellation.
+func EvalBoundedRiskExpression(ctx context.Context, expr string, in Input) (bool, error) {
+	p, err := compileBounded(env, expr)
+	if err != nil {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	result, _, err := p.ContextEval(ctx, in.activation())
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+		return false, errors.New("condition: registered risk expression could not be evaluated within its limits")
+	}
+	value, ok := result.Value().(bool)
+	if !ok {
+		return false, errors.New("condition: registered risk expression did not return a boolean")
+	}
+	return value, nil
+}
+
+func compileBounded(env *cel.Env, expr string) (cel.Program, error) {
+	if len(expr) == 0 || len(expr) > 4096 {
+		return nil, errors.New("condition: registered risk expression has an invalid size")
+	}
+	ast, iss := env.Compile(expr)
+	if (iss != nil && iss.Err() != nil) || ast.OutputType() != cel.BoolType {
+		return nil, errors.New("condition: registered risk expression must be a valid CEL boolean")
+	}
+	p, err := env.Program(ast, cel.CostLimit(100000), cel.InterruptCheckFrequency(16))
+	if err != nil {
+		return nil, errors.New("condition: registered risk expression could not be compiled")
+	}
+	return p, nil
 }

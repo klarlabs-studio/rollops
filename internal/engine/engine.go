@@ -791,7 +791,11 @@ func (e *Engine) EvaluateRisk(ctx context.Context, c *config.Config, in RiskInpu
 		Weights:       weights,
 		SensitiveExpr: c.Spec.Risk.Sensitive,
 	}
-	return g.Evaluate(risk.Signals{
+	if expr := c.Spec.Risk.BoundSensitivity; expr != "" {
+		g.SensitiveExpr = expr
+		g.BoundedSensitive = true
+	}
+	return g.EvaluateContext(ctx, risk.Signals{
 		Criticality:    c.Spec.Target.Criticality,
 		Environment:    in.Environment,
 		ChangeType:     in.ChangeType,

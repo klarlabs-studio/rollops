@@ -1,6 +1,8 @@
 package condition
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -91,5 +93,22 @@ func TestCompile_ErrorMentionsExpression(t *testing.T) {
 	_, err := Compile(`bad ===`)
 	if err == nil || !strings.Contains(err.Error(), "condition") {
 		t.Fatalf("error should be namespaced to condition, got: %v", err)
+	}
+}
+
+func TestBoundedRiskExpressionLimitsAndCancellation(t *testing.T) {
+	list := "[" + strings.Repeat("1,", 63) + "1]"
+	expensive := list + ".all(i, " + list + ".all(j, " + list + ".all(k, i + j + k > 0)))"
+	if err := CheckBoundedRiskExpression(expensive); err != nil {
+		t.Fatalf("fixture did not compile: %v", err)
+	}
+	if _, err := EvalBoundedRiskExpression(t.Context(), expensive, Input{}); err == nil ||
+		!strings.Contains(err.Error(), "limits") || strings.Contains(err.Error(), expensive) {
+		t.Fatalf("cost limit did not safely stop evaluation: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := EvalBoundedRiskExpression(ctx, `true`, Input{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled expression returned %v", err)
 	}
 }

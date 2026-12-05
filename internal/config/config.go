@@ -227,6 +227,8 @@ type Risk struct {
 	Threshold float64     `yaml:"threshold,omitempty" json:"threshold,omitempty"`
 	Sensitive string      `yaml:"sensitive,omitempty" json:"sensitive,omitempty"` // CEL bool
 	History   RiskHistory `yaml:"history,omitempty" json:"history,omitempty"`
+	// BoundSensitivity is resolved from the operator registry for a v1 request.
+	BoundSensitivity string `yaml:"-" json:"-"`
 }
 
 // RiskHistory weights recent rollback transitions for this target.

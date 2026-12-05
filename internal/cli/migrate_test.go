@@ -34,9 +34,16 @@ func TestMigrationPreview(t *testing.T) {
 	const probeURL = "https://checkout.example.com/ready"
 	t.Setenv(config.HTTPProbeEnv, `{"checkout-ready":"`+probeURL+`"}`)
 	t.Setenv(config.SmokeCommandsEnv, `{"checkout-smoke":["/usr/bin/true","private-argument"]}`)
+	const sensitivity = `environment == "private-migration-signal" || recentFailures > 0`
+	registry, err := json.Marshal(map[string]string{"checkout-sensitive": sensitivity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROLLOPS_RISK_CONDITIONS", string(registry))
 	cfg += `
   risk:
     threshold: 0.4
+    sensitive: '` + sensitivity + `'
     history: {lookback: 5, weight: 0.3, maxFailures: 2}
   rollback:
     auto: true
@@ -75,7 +82,7 @@ func TestMigrationPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := out.String()
-	if strings.Contains(raw, "private-comment") || strings.Contains(raw, metricsEndpoint) || strings.Contains(raw, probeURL) || strings.Contains(raw, "private-argument") {
+	if strings.Contains(raw, "private-migration-signal") || strings.Contains(raw, "private-comment") || strings.Contains(raw, metricsEndpoint) || strings.Contains(raw, probeURL) || strings.Contains(raw, "private-argument") {
 		t.Fatal("the output contained manifest comments or the operator endpoint")
 	}
 	var document struct {
@@ -125,6 +132,9 @@ func TestMigrationPreview(t *testing.T) {
 	}
 	if !plan.GetScheduledFor().AsTime().Equal(at) || !plan.GetAutomaticRollback() {
 		t.Fatalf("schedule and automatic rollback did not arrive in the v1 create-plan request: %v", plan)
+	}
+	if !strings.Contains(string(item.Environments[0]), "checkout-sensitive") {
+		t.Fatalf("sensitivity did not arrive in the v1 create-environment request: %s", item.Environments[0])
 	}
 	if env.GetTargets()[0].GetApprovalRiskThreshold() != 0.4 {
 		t.Fatalf("risk threshold did not arrive in the v1 create-environment request: %s", item.Environments[0])
