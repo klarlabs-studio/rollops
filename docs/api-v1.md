@@ -650,9 +650,11 @@ creating that plan and review the pinned rollback operations. Custom rollback
 triggers, database hooks, and automatic rollback during GitOps repair still
 require a migration decision.
 
-For an unscheduled rolling or canary deployment with `spec.verification: full` or
-`shallow`, the preview also emits `items[].gitops`. A shallow watch adds
-`catalogMarkerOnly: true`. Once you register the release, put its
+The preview emits `items[].gitops` for rollouts with `spec.verification: detect`
+or the default verification setting. Their watches use `catalogMode: alert`
+to report drift without writing to the target. For unscheduled rolling or
+canary deployments, `full` and `shallow` use `catalogMode: reconcile`. A shallow
+watch adds `catalogMarkerOnly: true`. Once you register the release, put its
 ID in the `desiredRelease.releaseId` field and commit that desired release
 object to the watched Git repository. Point the watch's `path` at that file,
 set `catalogEnvironmentId` to the registered environment ID, and copy

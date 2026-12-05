@@ -199,6 +199,9 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		if driftRepair {
 			out.GitOpsMode = config.CatalogReconcile
 			out.GitOpsMarkerOnly = markerOnly
+		} else if !watchRepairs {
+			// The v0 default and explicit detect mode both alerted without repairing.
+			out.GitOpsMode = config.CatalogAlert
 		}
 		out.Release = &release.Release{
 			Version: version, Source: source, Artifacts: []release.Artifact{{Role: "app"}},
