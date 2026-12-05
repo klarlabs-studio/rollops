@@ -9,7 +9,6 @@ import (
 
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
-	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
@@ -60,7 +59,7 @@ func (s DeploymentService) ReconcileDesiredRelease(ctx context.Context, env iden
 	if err != nil {
 		return nil, err
 	}
-	if p.EnvironmentID != env || p.ReleaseID != release {
+	if p.EnvironmentID != env || p.ReleaseID != release || p.Strategy != observation.Strategy {
 		return nil, nil
 	}
 	return s.executeReconciliation(ctx, p, by, observation, checkTarget)
@@ -69,7 +68,7 @@ func (s DeploymentService) ReconcileDesiredRelease(ctx context.Context, env iden
 func (s DeploymentService) planReconciliation(ctx context.Context, env identity.EnvironmentID, release identity.ReleaseID,
 	by identity.Principal, observation DriftObservation, authorize func(config.Target) error) (identity.PlanID, error) {
 	p, err := s.planDeployment(ctx, PlanCommand{EnvironmentID: env, ReleaseID: release,
-		Actor: by, Strategy: deployment.StrategyRolling, Lifetime: 30 * time.Minute}, authorize,
+		Actor: by, Strategy: observation.Strategy, Lifetime: 30 * time.Minute}, authorize,
 		func(_ context.Context, req PolicyRequest) (policy.Decision, error) {
 			changes := req.Operations[0].Diff.Changes
 			if changes[0].From == changes[0].To && (observation.MarkerOnly || changes[len(changes)-1] != releaseRepairChange()) {
@@ -101,8 +100,8 @@ func (s DeploymentService) executeReconciliation(ctx context.Context, p plan.Dep
 		return nil, err
 	}
 	actor := rollout.Identity{Kind: string(by.Type), Name: by.ID}
-	r, err := s.Engine.Status(ctx, string(p.ID))
-	if errors.Is(err, store.ErrNotFound) {
+	r, statusErr := s.Engine.Status(ctx, string(p.ID))
+	if errors.Is(statusErr, store.ErrNotFound) {
 		if !observation.Drifted {
 			return nil, nil
 		}
@@ -127,9 +126,10 @@ func (s DeploymentService) executeReconciliation(ctx context.Context, p plan.Dep
 			return applied, err
 		}
 		r = *applied
-	} else if err != nil {
-		return nil, err
+	} else if statusErr != nil {
+		return nil, statusErr
 	}
+	var err error
 	if r.Phase == rollout.PhaseVerifying {
 		r, err = s.Engine.PromoteAdmittedChecked(ctx, p.ID, actor, "restore the declared release", func(r rollout.Rollout) error {
 			if r.TargetRef != observation.Target.Ref {
@@ -168,7 +168,8 @@ func (s DeploymentService) checkReconcileIncident(ctx context.Context, p plan.De
 	}
 	var payload releaseDriftPayload
 	if tail.CorrelationID != observation.Incident || requireDrift && tail.Type != event.DriftDetected ||
-		json.Unmarshal(tail.Payload, &payload) != nil || payload.ReleaseID != p.ReleaseID || payload.Target != observation.Target.Ref || requireDrift && payload.MarkerOnly != observation.MarkerOnly {
+		json.Unmarshal(tail.Payload, &payload) != nil || payload.ReleaseID != p.ReleaseID || payload.Target != observation.Target.Ref || payload.Strategy != driftEventStrategy(p.Strategy) ||
+		requireDrift && payload.MarkerOnly != observation.MarkerOnly {
 		return plan.ErrPlanStale
 	}
 	return nil

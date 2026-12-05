@@ -1,5 +1,10 @@
 package config
 
+import (
+	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+)
+
 // CatalogMode controls how a typed desired-release watch responds to drift.
 type CatalogMode string
 
@@ -14,7 +19,8 @@ const KindDesiredRelease = "DesiredRelease"
 
 // DesiredRelease identifies the immutable catalog release a GitOps watch tracks.
 type DesiredRelease struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	ReleaseID  string `json:"releaseId,omitempty"`
+	APIVersion string              `json:"apiVersion"`
+	Kind       string              `json:"kind"`
+	ReleaseID  identity.ReleaseID  `json:"releaseId,omitempty"`
+	Strategy   deployment.Strategy `json:"strategy,omitempty"`
 }

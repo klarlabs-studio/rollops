@@ -10,6 +10,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -34,7 +35,7 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 		out.Err = errors.New("watch: catalog service and policy required")
 		return out
 	}
-	rel, err := loadDesiredRelease(r.src.Dir(), r.spec.Ref.Path)
+	desired, err := loadDesiredRelease(r.src.Dir(), r.spec.Ref.Path)
 	if err != nil {
 		out.Err = err
 		return out
@@ -44,16 +45,16 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 	authorize := func(target config.Target) error {
 		return w.catalog.policy.Authorize(who, security.PermStatus, security.Scope{Env: target.Env, TargetRef: target.Ref})
 	}
-	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, rel, actor, authorize, r.spec.CatalogMarkerOnly)
+	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, desired, actor, authorize, r.spec.CatalogMarkerOnly)
 	if !errors.Is(err, engine.ErrTargetBusy) {
 		out.Err = err
 		out.Outcome.Drift = observation.Drifted
 	}
 	if err == nil && observation.Transition != "" && w.logf != nil && r.spec.CatalogMode != config.CatalogDetect {
-		w.logf("reconcile %s: %s for %s in %s", r.spec.Name, observation.Transition, rel, r.spec.CatalogEnvironment)
+		w.logf("reconcile %s: %s for %s in %s", r.spec.Name, observation.Transition, desired.ReleaseID, r.spec.CatalogEnvironment)
 	}
 	if err == nil && observation.Incident != "" && r.spec.CatalogMode == config.CatalogReconcile {
-		out.Outcome.Rollout, err = w.catalog.deploy.ReconcileDesiredRelease(ctx, r.spec.CatalogEnvironment, rel, actor, observation,
+		out.Outcome.Rollout, err = w.catalog.deploy.ReconcileDesiredRelease(ctx, r.spec.CatalogEnvironment, desired.ReleaseID, actor, observation,
 			func(t config.Target) error {
 				scope := security.Scope{Env: t.Env, TargetRef: t.Ref}
 				for _, perm := range []security.Permission{security.PermPlan, security.PermApply, security.PermPromote} {
@@ -70,37 +71,42 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 	return out
 }
 
-func loadDesiredRelease(dir, path string) (identity.ReleaseID, error) {
+func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", fmt.Errorf("watch: open checkout: %w", err)
+		return config.DesiredRelease{}, fmt.Errorf("watch: open checkout: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	file, err := root.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("watch: open desired release: %w", err)
+		return config.DesiredRelease{}, fmt.Errorf("watch: open desired release: %w", err)
 	}
 	defer func() { _ = file.Close() }()
 	const maxSize = 4096
 	fi, err := file.Stat()
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxSize {
-		return "", errors.New("watch: expected a small regular desired release file")
+		return config.DesiredRelease{}, errors.New("watch: expected a small regular desired release file")
 	}
 	var desired config.DesiredRelease
 	dec := json.NewDecoder(io.LimitReader(file, maxSize+1))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&desired); err != nil {
-		return "", errors.New("watch: invalid DesiredRelease JSON")
+		return config.DesiredRelease{}, errors.New("watch: invalid DesiredRelease JSON")
 	}
 	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-		return "", errors.New("watch: expected a single DesiredRelease object")
+		return config.DesiredRelease{}, errors.New("watch: expected a single DesiredRelease object")
 	}
 	if desired.APIVersion != config.SchemaVersion || desired.Kind != config.KindDesiredRelease {
-		return "", errors.New("watch: expected a v1 DesiredRelease")
+		return config.DesiredRelease{}, errors.New("watch: expected a v1 DesiredRelease")
 	}
-	releaseID, err := identity.ParseReleaseID(desired.ReleaseID)
+	_, err = identity.ParseReleaseID(string(desired.ReleaseID))
 	if err != nil {
-		return "", errors.New("watch: DesiredRelease requires a catalog release ID")
+		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires a catalog release ID")
 	}
-	return releaseID, nil
+	switch desired.Strategy {
+	case "", deployment.StrategyRolling, deployment.StrategyCanary:
+		return desired, nil
+	default:
+		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires rolling or canary strategy")
+	}
 }

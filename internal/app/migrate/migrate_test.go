@@ -161,10 +161,10 @@ func TestTranslateGitOpsDriftRepair(t *testing.T) {
 		wantLoss       bool
 	}{
 		{name: "rolling repair", verification: "full", strategy: "rolling", wantMode: config.CatalogReconcile},
-		{name: "canary repair", verification: "full", strategy: "canary", wantLoss: true},
+		{name: "canary repair", verification: "full", strategy: "canary", wantMode: config.CatalogReconcile},
 		{name: "scheduled repair", verification: "full", strategy: "rolling", schedule: time.Now().Add(time.Hour).Format(time.RFC3339), wantLoss: true},
 		{name: "shallow", verification: "shallow", strategy: "rolling", wantMode: config.CatalogReconcile, wantMarkerOnly: true},
-		{name: "shallow canary", verification: "shallow", strategy: "canary", wantLoss: true},
+		{name: "shallow canary", verification: "shallow", strategy: "canary", wantMode: config.CatalogReconcile, wantMarkerOnly: true},
 		{name: "detect", verification: "detect", strategy: "rolling"},
 	} {
 		t.Run(check.name, func(t *testing.T) {

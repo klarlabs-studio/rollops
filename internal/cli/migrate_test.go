@@ -175,26 +175,30 @@ func TestMigrationPreviewReportsLossWithoutCopyingValues(t *testing.T) {
 
 func TestMigrationPreviewRegistersReferencedManifest(t *testing.T) {
 	for _, tc := range []struct {
-		name, source, artifact string
-		markerOnly             bool
+		name, source, artifact, strategy string
+		markerOnly                       bool
 	}{
-		{name: "local", source: "manifestFrom: {path: deployment.yaml}", markerOnly: true},
-		{name: "referenced Kustomize", source: "manifestFrom: {kustomize: https://unreachable.invalid/overlay}", artifact: "./deployment.yaml"},
-		{name: "flat Kustomize", source: "kustomize: {path: private/overlay}", artifact: "deployment.yaml"},
+		{name: "local", source: "manifestFrom: {path: deployment.yaml}", strategy: "canary", markerOnly: true},
+		{name: "referenced Kustomize", source: "manifestFrom: {kustomize: https://unreachable.invalid/overlay}", artifact: "./deployment.yaml", strategy: "rolling"},
+		{name: "flat Kustomize", source: "kustomize: {path: private/overlay}", artifact: "deployment.yaml", strategy: "rolling"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testMigrationPreviewManifest(t, tc.source, tc.artifact, tc.markerOnly)
+			testMigrationPreviewManifest(t, tc.source, tc.artifact, tc.strategy, tc.markerOnly)
 		})
 	}
 }
 
-func testMigrationPreviewManifest(t *testing.T, source, artifact string, markerOnly bool) {
+func testMigrationPreviewManifest(t *testing.T, source, artifact, strategy string, markerOnly bool) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rollops.yaml")
 	verification := "full"
 	if markerOnly {
 		verification = "shallow"
+	}
+	strategySpec := "{type: rolling}"
+	if strategy == "canary" {
+		strategySpec = "{type: canary, steps: [{weight: 25, pause: 1m}]}"
 	}
 	cfg := []byte(`apiVersion: rollops.klarlabs.de/v1
 kind: RolloutConfig
@@ -209,7 +213,7 @@ spec:
       namespace: payments
       resource: deployment/web
       ` + source + `
-  strategy: {type: rolling}
+  strategy: ` + strategySpec + `
   verification: ` + verification + "\n")
 	manifest := []byte(`# internal-manifest-comment
 apiVersion: apps/v1
@@ -250,6 +254,7 @@ spec:
 					APIVersion string
 					Kind       string
 					ReleaseID  string
+					Strategy   string
 				}
 			}
 		}
@@ -263,7 +268,7 @@ spec:
 	}
 	gitops := document.Items[0].GitOps
 	if gitops.CatalogMode != "reconcile" || gitops.CatalogMarkerOnly != markerOnly || gitops.DesiredRelease.APIVersion != config.SchemaVersion ||
-		gitops.DesiredRelease.Kind != "DesiredRelease" || gitops.DesiredRelease.ReleaseID != "" {
+		gitops.DesiredRelease.Kind != "DesiredRelease" || gitops.DesiredRelease.ReleaseID != "" || gitops.DesiredRelease.Strategy != strategy {
 		t.Fatalf("unexpected GitOps config templates: %+v", gitops)
 	}
 	reg := new(pb.RegisterArtifactRequest)

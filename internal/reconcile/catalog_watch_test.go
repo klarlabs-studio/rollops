@@ -107,7 +107,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 		svc := deploy.New(eng, db)
 		actor := identity.Principal{ID: "gitops:catalog", Type: identity.PrincipalSystem}
 		authorize := func(config.Target) error { return nil }
-		obs, err := svc.ObserveDesiredRelease(ctx, env.ID, rel.ID, actor, authorize, false)
+		obs, err := svc.ObserveDesiredRelease(ctx, env.ID, config.DesiredRelease{ReleaseID: rel.ID}, actor, authorize, false)
 		mustWatch(t, err)
 		draft, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
 			EnvironmentID: env.ID, ReleaseID: rel.ID, Actor: actor, Strategy: deployment.StrategyRolling, Lifetime: time.Hour,
@@ -304,6 +304,9 @@ func TestLoadDesiredRelease(t *testing.T) {
 		valid      bool
 	}{
 		{name: "release ID", file: document, valid: true},
+		{name: "explicit rolling", file: document[:len(document)-1] + `,"strategy":"rolling"}`, valid: true},
+		{name: "explicit canary", file: document[:len(document)-1] + `,"strategy":"canary"}`, valid: true},
+		{name: "unavailable strategy", file: document[:len(document)-1] + `,"strategy":"recreate"}`},
 		{name: "arbitrary target", file: document[:len(document)-1] + `,"target":"prod"}`},
 		{name: "second document", file: document + document},
 		{name: "mutable release", file: `{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":"latest"}`},
@@ -312,11 +315,11 @@ func TestLoadDesiredRelease(t *testing.T) {
 			dir := t.TempDir()
 			mustWatch(t, os.WriteFile(filepath.Join(dir, "rollops.json"), []byte(tt.file), 0600))
 			got, err := loadDesiredRelease(dir, "rollops.json")
-			if tt.valid && (err != nil || got != id) {
-				t.Fatalf("release = %q, error = %v", got, err)
+			if tt.valid && (err != nil || got.ReleaseID != id) {
+				t.Fatalf("release = %+v, error = %v", got, err)
 			}
 			if !tt.valid && err == nil {
-				t.Fatalf("invalid declaration selected %q", got)
+				t.Fatalf("invalid declaration selected %+v", got)
 			}
 		})
 	}
@@ -325,6 +328,6 @@ func TestLoadDesiredRelease(t *testing.T) {
 	mustWatch(t, os.WriteFile(outside, []byte(document), 0600))
 	mustWatch(t, os.Symlink(outside, filepath.Join(dir, "rollops.json")))
 	if id, err := loadDesiredRelease(dir, "rollops.json"); err == nil {
-		t.Fatalf("checkout symlink selected %q from outside the repository", id)
+		t.Fatalf("checkout symlink selected %+v from outside the repository", id)
 	}
 }
