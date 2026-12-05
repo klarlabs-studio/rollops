@@ -94,6 +94,53 @@ func TestTargetHistoryPreservesScopedTransitionsAcrossCutover(t *testing.T) {
 		third.Records[0].Phase != string(rollout.PhaseDeploying) || third.NextPageToken != "" {
 		t.Fatalf("third page = %d %s", w.Code, w.Body)
 	}
+	exact := func(id, target, token, bearer string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		q := url.Values{"rollout_id": {id}, "target_ref": {target}, "page_size": {"1"}}
+		if token != "" {
+			q.Set("page_token", token)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/v1/target-history?"+q.Encode(), nil)
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	w = exact(previous.ID, "", "", "reader")
+	var exactFirst historyPage
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &exactFirst) != nil ||
+		len(exactFirst.Records) != 1 || exactFirst.Records[0].RolloutID != previous.ID ||
+		exactFirst.Records[0].Phase != string(rollout.PhasePromoted) || exactFirst.NextPageToken == "" ||
+		strings.Contains(w.Body.String(), previous.Note) {
+		t.Fatalf("exact history first page = %d %s", w.Code, w.Body)
+	}
+	w = exact(previous.ID, ref, exactFirst.NextPageToken, "reader")
+	var exactSecond historyPage
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &exactSecond) != nil ||
+		len(exactSecond.Records) != 1 || exactSecond.Records[0].RolloutID != previous.ID ||
+		exactSecond.Records[0].Phase != string(rollout.PhaseDeploying) || exactSecond.NextPageToken != "" {
+		t.Fatalf("exact history second page = %d %s", w.Code, w.Body)
+	}
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"unknown":      exact("missing-id", "", "", "reader"),
+		"unauthorized": exact(another.ID, "", "", "reader"),
+		"mismatched":   exact(previous.ID, other, "", "reader"),
+	} {
+		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "NOT_FOUND") {
+			t.Errorf("%s exact history = %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := exact(previous.ID, "", "", ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated exact history = %d %s", w.Code, w.Body)
+	}
+	if w := exact(string(planID), "", "", "reader"); w.Code != http.StatusBadRequest {
+		t.Fatalf("typed plan ID in original rollout filter = %d %s", w.Code, w.Body)
+	}
+	if w := exact(previous.ID, "", first.NextPageToken, "reader"); w.Code != http.StatusBadRequest {
+		t.Fatalf("unrelated page token in exact history = %d %s", w.Code, w.Body)
+	}
 	if w := list(other, first.NextPageToken); w.Code != http.StatusForbidden {
 		t.Fatalf("cross-target history = %d %s", w.Code, w.Body)
 	}

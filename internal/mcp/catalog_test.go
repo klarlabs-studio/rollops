@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -166,6 +167,12 @@ func TestTypedTools(t *testing.T) {
 	if originalRow["rollout_id"] != original.ID || originalRow["phase"] != string(original.Phase) {
 		t.Fatalf("target history row = %v", originalRow)
 	}
+
+	exact := testCall("historian", "list_target_history", map[string]any{"rollout_id": original.ID}, http.StatusOK, "")
+	if !reflect.DeepEqual(exact, page) {
+		t.Fatalf("history by rollout ID differs from target history: %v", exact)
+	}
+	testCall("historian", "list_target_history", map[string]any{"rollout_id": original.ID, "target_ref": "another/prefix"}, http.StatusOK, "NOT_FOUND")
 
 	testCall("historian", "get_fleet_status", map[string]any{"filter": "another/prefix"}, http.StatusOK, "FORBIDDEN")
 	fleetReport := testCall("historian", "get_fleet_status", map[string]any{"filter": ref}, http.StatusOK, "")

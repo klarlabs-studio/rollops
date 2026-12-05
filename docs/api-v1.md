@@ -433,6 +433,12 @@ same history is available in the dashboard and through
 `GET /v1/targets/payments%2Fprod%2Fcheckout/history`, gRPC `ListTargetHistory`,
 and MCP `rollops.list_target_history`. The API supports the usual page size
 and token. `rollouts.status` scoped to the target covers both sets of records.
+To look up a retained rollout when you only have its original ID, run
+`rollops target-history --rollout-id <id>`. The equivalent is
+`GET /v1/target-history?rollout_id=<id>` or the `rollout_id` argument to
+`ListTargetHistory` or `rollops.list_target_history`. Results include the
+stored target ref. Missing rollouts and rollouts outside the caller's target
+scope both return `NOT_FOUND`.
 A grant scoped to a deployment's environment can read transitions for its
 reviewed binding. Rows preserve the phase, actor, and timestamp and identify
 either the v1 deployment or the original rollout. Free-form provider notes
