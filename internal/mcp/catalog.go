@@ -59,6 +59,12 @@ type deploymentArgs struct {
 	DeploymentID string `json:"deployment_id" jsonschema:"required"`
 }
 
+type listDeploymentsArgs struct {
+	EnvironmentID string `json:"environment_id" jsonschema:"required"`
+	PageSize      int32  `json:"page_size,omitempty" jsonschema:"min=0"`
+	PageToken     string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
+}
+
 type verifyArgs struct {
 	DeploymentID   string `json:"deployment_id" jsonschema:"required"`
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -118,6 +124,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		})
 	registerTypedTool(srv, "get_deployment", "Read the current deployment status", service.GetDeployment,
 		func(a deploymentArgs) *pb.GetDeploymentRequest { return &pb.GetDeploymentRequest{Id: a.DeploymentID} })
+	registerTypedTool(srv, "list_deployments", "List deployment history for one environment with pagination", service.ListDeployments,
+		func(a listDeploymentsArgs) *pb.ListDeploymentsRequest {
+			return &pb.ListDeploymentsRequest{EnvironmentId: a.EnvironmentID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
 	registerTypedTool(srv, "verify_deployment", "Run checks for the current deployment and record a verification run", service.VerifyDeployment,
 		func(a verifyArgs) *pb.VerifyDeploymentRequest {
 			return &pb.VerifyDeploymentRequest{DeploymentId: a.DeploymentID, IdempotencyKey: a.IdempotencyKey}

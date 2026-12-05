@@ -55,7 +55,7 @@ func TestTypedTools(t *testing.T) {
 	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
 	for _, name := range []string{
 		"inspect_environment", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "get_deployment", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline",
+		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -217,6 +217,19 @@ func TestTypedTools(t *testing.T) {
 	testCall("deployer", "pause_deployment", deploymentArgs, http.StatusOK, "CONFLICT")
 	testCall("deployer", "resume_deployment", deploymentArgs, http.StatusOK, "CONFLICT")
 	testCall("deployer", "rollback_deployment", deploymentArgs, http.StatusOK, "CONFLICT")
+	listArgs := map[string]any{"environment_id": env.GetId(), "page_size": 1}
+	testCall("", "list_deployments", listArgs, http.StatusForbidden, "")
+	listed := testCall("reader", "list_deployments", listArgs, http.StatusOK, "")
+	deployments, ok := listed["deployments"].([]any)
+	if !ok || len(deployments) != 1 {
+		t.Fatalf("deployment list = %v", listed)
+	}
+	first, ok := deployments[0].(map[string]any)
+	if !ok || first["id"] != admitted["id"] || first["status"] != promoted["status"] {
+		t.Fatalf("listing differs from the deployment detail: %v", first)
+	}
+	listArgs["page_token"] = "invalid"
+	testCall("reader", "list_deployments", listArgs, http.StatusOK, "INVALID_ARGUMENT")
 }
 
 func callMCP(t *testing.T, addr, token, name string, args map[string]any) (int, []byte) {
