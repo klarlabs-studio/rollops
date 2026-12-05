@@ -284,7 +284,7 @@ bindings:
     roles: [checkout-canary-rollback]
 ```
 
-A definitive failure in target health, a named HTTP or smoke command check, or
+A definitive failure in target health, a named HTTP, TCP, or smoke command check, or
 Prometheus analysis can start the restore. Rolling plans run these checks
 after apply. The daemon retries an inconclusive observation. A passing result
 awaits explicit promotion, which checks the release again. Use the deployment
@@ -328,6 +328,26 @@ verdict. The endpoint remains operator configuration.
 exactly one operator endpoint matches and the timeout is supported. It
 emits the probe name and expects HTTP 200. Review losses for unmatched or
 unsupported checks.
+
+### TCP verification
+
+Set `ROLLOPS_TCP_PROBES` on the daemon and on any in-process CLI that plans
+or admits deployments. It maps endpoint names to a host and numeric port,
+for example `{"checkout-port":"checkout.example.com:8443"}`. Add
+`"tcpProbe": {"endpoint": "checkout-port", "timeout": "2s"}` to a target
+in the v1 create-environment request.
+
+The check opens and closes one TCP connection. The timeout defaults to 5
+seconds and can be set up to 10 seconds. A refused connection fails the
+check and can trigger a reviewed canary rollback. A timeout or resolution
+failure is inconclusive and pauses a final canary bake. Both outcomes
+block promotion.
+
+The plan records a digest without opening a connection. Changing the
+endpoint before admission invalidates the plan. Verification and promotion
+use the admitted snapshot and keep the address out of public evidence.
+`rollops migrate config` translates `spec.rollback.healthCheck.tcp` if
+exactly one operator endpoint matches and the timeout is supported.
 
 ### Prometheus verification
 
@@ -424,6 +444,12 @@ and can trigger reviewed automatic rollback during a canary.
 `rollops migrate config` translates `spec.rollback.smokeTest` when its argv
 matches exactly one registered command. The migration preview returns the
 registration name and expected exit code.
+
+It also translates `spec.rollback.healthCheck.command` when its argv matches
+exactly one registered command and the rollout has no separate smoke test. The
+check expects exit code zero and preserves a supported timeout. A config with
+both command checks reports a loss so the operator can review how to combine
+them.
 
 ## Watch a v1 release for drift
 
@@ -531,7 +557,7 @@ required values into the chart and remove external values references before
 previewing the migration. Stage the same archive and review the rendered
 workload in the resulting deployment plan.
 
-For a rolling SSH or FTP deployment, add `--file-artifact path/to/payload`
+For a rolling SSH, FTP, or file-artifact plugin deployment, add `--file-artifact path/to/payload`
 when previewing a single rollout. Supply the reviewed bytes you intend to
 deploy at a path relative to the rollout file's directory. The preview
 produces a file artifact registration with its digest, byte size, and
@@ -542,6 +568,11 @@ pinned host public key and a `secret:<name>` reference for `privateKeyPath`.
 FTP requires a `secret:<name>` reference for `password`. Use a quoted string
 for an explicit port. Without a reviewed release file, the preview reports a
 loss and omits the artifact, release, and plan templates.
+For plugins, use the absolute path of a binary directly inside
+`ROLLOPS_PLUGIN_DIR` and provide its SHA-256 pin. The catalog template uses
+the installed name. Move provider-specific options into the operator-managed
+installation. Planning verifies the pin and negotiates the plugin's
+`FileArtifact` capability.
 
 Supply the HTTPS repository without credentials and the full Git commit
 that produced the artifact.

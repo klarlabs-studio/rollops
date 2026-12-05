@@ -27,6 +27,7 @@ const (
 	GateHealth   = "health"
 	GateSmoke    = "smoke"
 	GateHTTP     = "http"
+	GateTCP      = "tcp"
 	GateAnalysis = "analysis"
 )
 
@@ -70,10 +71,11 @@ type postDeployVerification struct {
 	analysisNote string
 }
 
-// smokeCheckSnapshot retains the old command fields and can carry an admitted HTTP probe.
+// smokeCheckSnapshot retains the old command fields and holds admitted probes.
 type smokeCheckSnapshot struct {
 	config.SmokeTest
 	HTTP         *config.HTTPProbe       `json:"http,omitempty"`
+	TCP          *config.TCPProbe        `json:"tcp,omitempty"`
 	NamedCommand *config.CommandSnapshot `json:"namedCommand,omitempty"`
 }
 
@@ -82,8 +84,8 @@ func captureVerificationChecks(r *rollout.Rollout, cfg *config.Config) {
 	if an := cfg.Spec.Analysis; len(r.Analysis) == 0 && an != nil {
 		r.Analysis, _ = json.Marshal(an)
 	}
-	if st := cfg.Spec.Rollback.SmokeTest; len(r.SmokeTest) == 0 && st != nil && (len(st.Command) > 0 || st.HTTP != nil || st.NamedCommand != nil) {
-		r.SmokeTest, _ = json.Marshal(smokeCheckSnapshot{SmokeTest: *st, HTTP: st.HTTP, NamedCommand: st.NamedCommand})
+	if st := cfg.Spec.Rollback.SmokeTest; len(r.SmokeTest) == 0 && st != nil && (len(st.Command) > 0 || st.HTTP != nil || st.TCP != nil || st.NamedCommand != nil) {
+		r.SmokeTest, _ = json.Marshal(smokeCheckSnapshot{SmokeTest: *st, HTTP: st.HTTP, TCP: st.TCP, NamedCommand: st.NamedCommand})
 	}
 }
 
@@ -119,6 +121,11 @@ func (e *Engine) smokeChecks(r rollout.Rollout) ([]rolloutCheck, error) {
 	if snapshot.HTTP != nil {
 		checks = append(checks, rolloutCheck{name: GateHTTP, run: func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
 			return runHTTPProbe(ctx, *snapshot.HTTP)
+		}})
+	}
+	if snapshot.TCP != nil {
+		checks = append(checks, rolloutCheck{name: GateTCP, run: func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+			return runTCPProbe(ctx, *snapshot.TCP)
 		}})
 	}
 	switch {

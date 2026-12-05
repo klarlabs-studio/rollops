@@ -70,6 +70,7 @@ type TargetBinding struct {
 	CanarySteps  []deployment.CanaryStep
 	Prometheus   *verification.PrometheusCheck
 	HTTPProbe    *verification.HTTPProbe
+	TCPProbe     *verification.TCPProbe
 	CommandCheck *verification.CommandCheck
 }
 
@@ -101,6 +102,11 @@ func (b TargetBinding) Validate() error {
 	}
 	if b.HTTPProbe != nil {
 		if err := b.HTTPProbe.Validate(); err != nil {
+			return err
+		}
+	}
+	if b.TCPProbe != nil {
+		if err := b.TCPProbe.Validate(); err != nil {
 			return err
 		}
 	}

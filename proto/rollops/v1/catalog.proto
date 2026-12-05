@@ -327,6 +327,12 @@ message HTTPProbe {
   google.protobuf.Duration timeout = 3;
 }
 
+// TCPProbe checks a connection to a named, operator-configured endpoint.
+message TCPProbe {
+  string endpoint = 1;
+  google.protobuf.Duration timeout = 2;
+}
+
 // CommandCheck expects an exit code from an operator-registered smoke command.
 message CommandCheck {
   string command = 1;
@@ -348,6 +354,7 @@ message TargetSpec {
   PrometheusCheck prometheus = 6;
   HTTPProbe http_probe = 7;
   CommandCheck command_check = 8;
+  TCPProbe tcp_probe = 9;
 }
 
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
@@ -366,6 +373,7 @@ message TargetBinding {
   bool prometheus_configured = 6;
   bool http_probe_configured = 7;
   bool command_check_configured = 8;
+  bool tcp_probe_configured = 9;
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is

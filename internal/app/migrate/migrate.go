@@ -29,10 +29,11 @@ type Options struct {
 	SourceRepository     string
 	SourceRevision       string
 	ConfigRoot           string              // resolves local artifact paths beside the configuration file
-	FileArtifactPath     string              // explicitly supplied release payload for an SSH or FTP target
+	FileArtifactPath     string              // explicitly supplied release payload for a file target
 	ManifestArtifactPath string              // explicitly supplied render of a Kustomize overlay
 	PrometheusEndpoint   string              // operator-configured endpoint for catalog verification
 	HTTPProbeEndpoints   map[string]string   // operator-configured, validated HTTP probe URLs
+	TCPProbeEndpoints    map[string]string   // operator-configured TCP service addresses
 	SmokeCommands        map[string][]string // operator-configured, validated smoke commands
 }
 
@@ -105,6 +106,8 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	_, referenced := t.Spec["manifestFrom"]
 	kustomize := kustomizeSource(t)
 	switch {
+	case t.Kind == "plugin":
+		binding, releaseArtifact, targetLosses = pluginBinding(t, opts)
 	case t.Kind == "ssh" || t.Kind == "ftp":
 		binding, releaseArtifact, targetLosses = fileBinding(t, opts)
 	case kustomize != "" && opts.ConfigRoot != "":
@@ -121,20 +124,27 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	}
 	out.Losses = append(out.Losses, targetLosses...)
 	strategy, steps, strategyLosses := targetStrategy(cfg)
-	if (t.Kind == "ssh" || t.Kind == "ftp") && strategy == deployment.StrategyCanary {
+	if FileArtifactTarget(t.Kind) && strategy == deployment.StrategyCanary {
 		add("spec.strategy.type", "review a rolling strategy for this file deployment")
 	}
 	binding.CanarySteps = steps
 	out.Losses = append(out.Losses, strategyLosses...)
 	binding.Prometheus = translatePrometheusCheck(cfg.Spec.Analysis, opts.PrometheusEndpoint)
 	binding.HTTPProbe = translateHTTPProbe(cfg.Spec.Rollback.HealthCheck, opts.HTTPProbeEndpoints)
+	binding.TCPProbe = translateTCPProbe(cfg.Spec.Rollback.HealthCheck, opts.TCPProbeEndpoints)
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
-	if binding.HTTPProbe != nil {
+	if binding.HTTPProbe != nil || binding.TCPProbe != nil {
 		remaining.Rollback.HealthCheck = nil
 	}
 	if binding.CommandCheck != nil {
 		remaining.Rollback.SmokeTest = nil
+	}
+	if cfg.Spec.Rollback.SmokeTest == nil {
+		if cmd := translateHealthCommand(cfg.Spec.Rollback.HealthCheck, opts.SmokeCommands); cmd != nil {
+			binding.CommandCheck = cmd
+			remaining.Rollback.HealthCheck = nil
+		}
 	}
 	// The catalog watch repairs through the rolling planner. Keep reporting a
 	// loss when activation would replace a canary or bypass a reviewed start time.

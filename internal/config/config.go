@@ -327,6 +327,7 @@ type SmokeTest struct {
 	Command      []string         `yaml:"command" json:"command"`
 	ExpectExit   int              `yaml:"expectExit,omitempty" json:"expectExit,omitempty"`
 	HTTP         *HTTPProbe       `yaml:"-" json:"-"`
+	TCP          *TCPProbe        `yaml:"-" json:"-"`
 	NamedCommand *CommandSnapshot `yaml:"-" json:"-"`
 }
 

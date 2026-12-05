@@ -56,6 +56,13 @@ func (s *Service) CreateEnvironment(ctx context.Context, req *pb.CreateEnvironme
 			}
 			parts = append(parts, target.GetName(), "httpProbe", string(encoded))
 		}
+		if probe := target.GetTcpProbe(); probe != nil {
+			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(probe)
+			if err != nil {
+				return nil, errInvalid
+			}
+			parts = append(parts, target.GetName(), "tcpProbe", string(encoded))
+		}
 		if check := target.GetCommandCheck(); check != nil {
 			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(check)
 			if err != nil {

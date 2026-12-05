@@ -24,7 +24,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 		"risk is computed from the plan and gated by policy, so a declared threshold "+
 			"and its CEL expressions have nowhere to land")
 	add(s.Rollback.HealthCheck != nil, "spec.rollback.healthCheck",
-		"register a matching credential-free HTTP probe in ROLLOPS_HTTP_PROBES or review a replacement check")
+		"register a matching HTTP or TCP endpoint, or one matching command in ROLLOPS_SMOKE_COMMANDS when no separate smoke test is configured")
 	add(s.Rollback.SmokeTest != nil, "spec.rollback.smokeTest",
 		"register a unique matching command in ROLLOPS_SMOKE_COMMANDS or review a replacement check")
 	remaining := s.Rollback
