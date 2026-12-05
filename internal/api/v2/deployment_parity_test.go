@@ -145,6 +145,38 @@ func TestDeploymentParity(t *testing.T) {
 	})
 	must(t, err)
 
+	// Both routes and gRPC use the same stored catalog and views.
+	projectPath := "/v2/projects/" + project.GetId()
+	for _, tc := range []struct {
+		path    string
+		id      string
+		message proto.Message
+	}{
+		{projectPath, project.GetId(), new(pb.Project)},
+		{"/v2/environments/" + env.GetId(), env.GetId(), new(pb.Environment)},
+		{"/v2/artifacts/" + art.GetId(), art.GetId(), new(pb.Artifact)},
+		{"/v2/releases/" + rel.GetId(), rel.GetId(), new(pb.Release)},
+		{projectPath + "/environments", env.GetId(), new(pb.ListEnvironmentsResponse)},
+		{projectPath + "/artifacts", art.GetId(), new(pb.ListArtifactsResponse)},
+		{projectPath + "/releases", rel.GetId(), new(pb.ListReleasesResponse)},
+	} {
+		body := httpCall("GET", tc.path, "admin", "", nil, tc.message, http.StatusOK, "")
+		if !strings.Contains(body, tc.id) {
+			t.Errorf("%s is missing %q in %s", tc.path, tc.id, body)
+		}
+	}
+	releaseReplay := &pb.CreateReleaseRequest{Version: "1.1.1", Artifacts: []*pb.ReleaseArtifact{{Role: "app", ArtifactId: art.GetId()}},
+		Source: &pb.Source{Provider: "git", Repository: "checkout", Revision: strings.Repeat("a", 40)}}
+	anotherRelease := new(pb.Release)
+	httpCall("POST", projectPath+"/releases", "admin", "release", releaseReplay, anotherRelease, http.StatusOK, "")
+	releaseReplay.ProjectId, releaseReplay.IdempotencyKey = project.GetId(), "release"
+	releaseReplay.Annotations = map[string]string{"note": "description edit"}
+	repeated, err := rpc.CreateRelease(admin, releaseReplay)
+	must(t, err)
+	if !proto.Equal(repeated, anotherRelease) {
+		t.Fatalf("release replay returned %v, want %v", repeated, anotherRelease)
+	}
+
 	p := new(pb.Plan)
 	planInput := &pb.CreatePlanRequest{ReleaseId: rel.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING}
 	httpCall("POST", "/v2/environments/"+env.GetId()+"/deployments:plan", "admin", "plan", planInput, p, http.StatusOK, "")
@@ -156,6 +188,14 @@ func TestDeploymentParity(t *testing.T) {
 	must(t, err)
 	if replayed.GetId() != p.GetId() {
 		t.Fatal("cross-transport plan replay changed ID")
+	}
+
+	httpCall("GET", "/v2/deployment-plans/"+p.GetId(), "admin", "", nil, new(pb.Plan), http.StatusOK, "")
+	_, err = rpc.CreatePlan(admin, &pb.CreatePlanRequest{
+		EnvironmentId: env.GetId(), ReleaseId: rel.GetId(), Strategy: pb.Strategy_STRATEGY_CANARY,
+	})
+	if reason(err) != "CAPABILITY_UNSUPPORTED" {
+		t.Fatalf("unsupported strategy: %v", err)
 	}
 
 	applyPath := "/v2/deployment-plans/" + p.GetId() + ":apply"
@@ -189,11 +229,17 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatal("cross-transport apply replay changed ID")
 	}
 	close(target.release)
-	waitForStatus(t, func() (*pb.Deployment, error) {
+	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
 		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: d.GetId()})
 	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
 	if target.calls.Load() != 1 {
 		t.Fatalf("target writes = %d", target.calls.Load())
+	}
+
+	all := new(pb.ListDeploymentsResponse)
+	httpCall("GET", "/v2/environments/"+env.GetId()+"/deployments", "admin", "", nil, all, http.StatusOK, "")
+	if len(all.GetDeployments()) != 1 || all.GetDeployments()[0].GetId() != d.GetId() {
+		t.Fatalf("deployment list = %v", all)
 	}
 
 	report := new(pb.VerifyDeploymentResponse)
@@ -212,6 +258,9 @@ func TestDeploymentParity(t *testing.T) {
 	if !proto.Equal(stored, v.GetRun()) {
 		t.Fatalf("stored evidence: %v", stored)
 	}
+
+	httpCall("GET", "/v2/verification-runs/"+v.GetRun().GetId(), "admin", "", nil, new(pb.VerificationRun), http.StatusOK, "")
+	httpCall("GET", path+"/events?page_token=invalid", "admin", "", nil, nil, http.StatusBadRequest, "INVALID_ARGUMENT")
 
 	events := new(pb.ListDeploymentEventsResponse)
 	httpCall("GET", path+"/events?page_size=1", "admin", "", nil, events, http.StatusOK, "")
@@ -263,7 +312,7 @@ func TestDeploymentParity(t *testing.T) {
 	originalChecksum := target.checksum.Load()
 	replacement, err := rpc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: next.GetId(), PlanHash: next.GetHash()})
 	must(t, err)
-	waitForStatus(t, func() (*pb.Deployment, error) {
+	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
 		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: replacement.GetId()})
 	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
 	if target.checksum.Load() == originalChecksum {
@@ -278,9 +327,33 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatalf("rollback = %v, target writes = %d", rolledBack, target.calls.Load())
 	}
 
+	cancelPlan, err := rpc.CreatePlan(admin, &pb.CreatePlanRequest{
+		EnvironmentId: env.GetId(), ReleaseId: nextRelease.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING,
+	})
+	must(t, err)
+	cancelReview := &pb.ReviewPlanRequest{PlanId: cancelPlan.GetId(), PlanHash: cancelPlan.GetHash(), Granted: &granted, IdempotencyKey: "cancel-review"}
+	savedReview, err := rpc.ReviewPlan(as("reviewer"), cancelReview)
+	must(t, err)
+	replayedReview := new(pb.Approval)
+	httpCall("POST", "/v2/deployment-plans/"+cancelPlan.GetId()+":review", "reviewer", "cancel-review", cancelReview, replayedReview, http.StatusOK, "")
+	if !proto.Equal(replayedReview, savedReview) {
+		t.Fatalf("review replay = %v, want %v", replayedReview, savedReview)
+	}
+	forCancel, err := rpc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: cancelPlan.GetId(), PlanHash: cancelPlan.GetHash()})
+	must(t, err)
+	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
+		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: forCancel.GetId()})
+	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
+	cancelled, err := rpc.CancelDeployment(admin, &pb.CancelDeploymentRequest{
+		DeploymentId: forCancel.GetId(), Reason: "stop before promotion", IdempotencyKey: "cancel",
+	})
+	must(t, err)
+	if cancelled.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_CANCELLED || target.calls.Load() != 4 {
+		t.Fatalf("cancel = %v, target writes = %d", cancelled, target.calls.Load())
+	}
 }
 
-func waitForStatus(t *testing.T, lookup func() (*pb.Deployment, error), want pb.DeploymentStatus) {
+func waitForStatus(t *testing.T, eng *engine.Engine, ref string, lookup func() (*pb.Deployment, error), want pb.DeploymentStatus) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	var got pb.DeploymentStatus
@@ -288,7 +361,7 @@ func waitForStatus(t *testing.T, lookup func() (*pb.Deployment, error), want pb.
 		d, err := lookup()
 		must(t, err)
 		got = d.GetStatus()
-		if got == want {
+		if got == want && eng.WithTargetLease(t.Context(), ref, func() error { return nil }) == nil {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

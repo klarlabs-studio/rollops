@@ -71,6 +71,10 @@ func TestVersionsAndReplay(t *testing.T) {
 	}{
 		{"GET", "/v2/unknown", "", "", "UNAUTHORIZED", http.StatusUnauthorized},
 		{"GET", "/v2/unknown", "admin", "", "NOT_FOUND", http.StatusNotFound},
+		{"GET", "/v2/projects/invalid", "admin", "", "INVALID_ARGUMENT", http.StatusBadRequest},
+		{"GET", "/v2/projects?page_size=-1", "admin", "", "INVALID_ARGUMENT", http.StatusBadRequest},
+		{"GET", "/v2/projects?page_token=a&page_token=b", "admin", "", "INVALID_ARGUMENT", http.StatusBadRequest},
+		{"POST", "/v2/projects", "admin", `{"name":"example","idempotency_key":"other"}`, "INVALID_ARGUMENT", http.StatusBadRequest},
 		{"PUT", "/v2/projects", "admin", "", "NOT_FOUND", http.StatusNotFound},
 		{"POST", "/v2/projects", "agent", `{"name":"example"}`, "FORBIDDEN", http.StatusForbidden},
 		{"POST", "/v2/projects", "admin", `{"name":"example","actor":"spoof"}`, "INVALID_ARGUMENT", http.StatusBadRequest},
@@ -97,6 +101,22 @@ func TestVersionsAndReplay(t *testing.T) {
 	_, err = client.ListProjects(t.Context(), &pb.ListProjectsRequest{})
 	if got := reason(err); got != "UNAUTHORIZED" {
 		t.Fatalf("unauthenticated: %s (%v)", got, err)
+	}
+
+	_, err = client.CreateProject(ctx, &pb.CreateProjectRequest{Name: "other"})
+	must(t, err)
+	projects, err := client.ListProjects(ctx, &pb.ListProjectsRequest{Page: &pb.PageRequest{PageSize: 1}})
+	must(t, err)
+	if len(projects.GetProjects()) != 1 || projects.GetNextPageToken() == "" {
+		t.Fatalf("project page = %v", projects)
+	}
+	w = request("GET", "/v2/projects?page_size=1&page_token="+projects.GetNextPageToken(), "admin", "", "")
+	if w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte(`"name":"other"`)) {
+		t.Fatalf("project continuation = %d %s", w.Code, w.Body)
+	}
+	_, err = client.ListProjects(ctx, &pb.ListProjectsRequest{Page: &pb.PageRequest{PageSize: -1}})
+	if reason(err) != "INVALID_ARGUMENT" {
+		t.Fatalf("negative page size: %v", err)
 	}
 
 	if w := request("GET", "/v1/fleet?prefix=app", "admin", "", ""); w.Code != http.StatusOK {
