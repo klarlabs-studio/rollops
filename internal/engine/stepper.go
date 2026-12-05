@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -217,7 +218,10 @@ func checkCanaryHealthCapability(cfg *config.Config, tgt *targetv1.Bound) error 
 	return nil
 }
 
-var errCanaryUnhealthy = errors.New("target is unhealthy")
+var (
+	errCanaryUnhealthy = errors.New("target is unhealthy")
+	errCanaryAnalysis  = errors.New("canary metrics exceeded the reviewed failure limit")
+)
 
 func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted bool, healthErr *error) progressive.StepHealth {
 	return func(stepIndex, weight int) verifyv1.Verdict {
@@ -314,6 +318,8 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
 	}
 
+	_, planIDErr := identity.ParsePlanID(r.ID)
+	checkMetrics := planIDErr == nil && r.Strategy == rollout.StrategyCanary && len(r.Analysis) > 0
 	for !s.Complete() && !s.Aborted() {
 		idx := s.Context().Index
 		if idx < 0 || idx >= len(plan.Steps) {
@@ -322,6 +328,22 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		pause := plan.Steps[idx].Pause
 		if pause > 0 && e.now().Sub(enteredAt) < pause {
 			break
+		}
+		if checkMetrics && idx == len(plan.Steps)-1 {
+			verdict, err := e.observeCanaryAnalysis(ctx, r, s, plan, enteredAt)
+			if err != nil {
+				return r, err
+			}
+			switch verdict {
+			case verifyv1.VerdictPass:
+			case verifyv1.VerdictFail:
+				return e.failProgressive(ctx, lc, r, cfg, r.Desired, errCanaryAnalysis, actor)
+			default:
+				const reason = "canary metrics are inconclusive"
+				worker := rollout.Identity{Kind: "system", Name: "rollops"}
+				paused, err := e.saveCanaryPause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason)
+				return &paused, err
+			}
 		}
 		if pause == 0 {
 			s.Next()
@@ -390,6 +412,29 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 	return r, nil
 }
 
+// observeCanaryAnalysis checkpoints the due bake before contacting Prometheus so
+// recovery can retry an interrupted observation without applying again.
+func (e *Engine) observeCanaryAnalysis(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (verifyv1.Verdict, error) {
+	checkpoint, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(checkpoint, r.StepperSnap) {
+		r.StepperSnap = checkpoint
+		r.UpdatedAt = e.now()
+		if err := e.store.SaveRollout(ctx, *r); err != nil {
+			return "", err
+		}
+	}
+	check, err := e.analysisCheck(*r, true)
+	if err != nil {
+		return verifyv1.VerdictError, nil
+	}
+	req := verifyv1.VerificationRequest{DeploymentID: r.ID, TargetRef: r.TargetRef}
+	result := executeCheck(ctx, req, check)
+	return result.Verdict, ctx.Err()
+}
+
 // failProgressive is the deploy-step failure path: auto-rollback to a prior
 // good manifest when configured, otherwise mark rolled-back. The caller MUST
 // already hold the target lock (Apply and Tick both do).
@@ -414,8 +459,13 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 	r.Phase = lc.Phase()
 	if _, err := identity.ParsePlanID(r.ID); err == nil {
 		r.Phase = rollout.PhaseFailed
-		if r.Strategy == rollout.StrategyCanary && errors.Is(runErr, errCanaryUnhealthy) {
-			ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHealth)
+		if r.Strategy == rollout.StrategyCanary {
+			switch {
+			case errors.Is(runErr, errCanaryUnhealthy):
+				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHealth)
+			case errors.Is(runErr, errCanaryAnalysis):
+				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryAnalysis)
+			}
 		}
 	}
 	r.UpdatedAt = e.now()

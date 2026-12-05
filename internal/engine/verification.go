@@ -86,7 +86,6 @@ func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout) (postDepl
 		return e.verifyHealth(ctx, req.TargetRef, r.Desired)
 	}}
 	smoke := rolloutCheck{name: GateSmoke, skipDetail: "no smoke test configured"}
-	metrics := rolloutCheck{name: GateAnalysis, skipDetail: "no metric analysis configured"}
 	if len(r.SmokeTest) > 0 {
 		var st config.SmokeTest
 		if err := json.Unmarshal(r.SmokeTest, &st); err != nil {
@@ -100,17 +99,27 @@ func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout) (postDepl
 	}
 	_, planIDErr := identity.ParsePlanID(r.ID)
 	typed := planIDErr == nil
-	if (typed || e.analysis) && len(r.Analysis) > 0 {
-		var cfg config.Analysis
-		if err := json.Unmarshal(r.Analysis, &cfg); err != nil {
-			return postDeployVerification{}, errors.New("analysis descriptor unreadable")
-		}
-		metrics.run = func(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
-			return e.runAnalysis(ctx, req, &cfg, typed)
-		}
+	metrics, err := e.analysisCheck(r, typed)
+	if err != nil {
+		return postDeployVerification{}, err
 	}
 	req := verifyv1.VerificationRequest{DeploymentID: r.ID, TargetRef: r.TargetRef}
 	return runVerification(ctx, req, health, smoke, metrics), nil
+}
+
+func (e *Engine) analysisCheck(r rollout.Rollout, typed bool) (rolloutCheck, error) {
+	check := rolloutCheck{name: GateAnalysis, skipDetail: "no metric analysis configured"}
+	if (!typed && !e.analysis) || len(r.Analysis) == 0 {
+		return check, nil
+	}
+	var cfg config.Analysis
+	if err := json.Unmarshal(r.Analysis, &cfg); err != nil {
+		return rolloutCheck{}, errors.New("analysis descriptor unreadable")
+	}
+	check.run = func(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+		return e.runAnalysis(ctx, req, &cfg, typed)
+	}
+	return check, nil
 }
 
 // runVerification retains the legacy report order. A non-passing check stops

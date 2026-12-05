@@ -45,6 +45,9 @@ const FailureCauseKey = "cause"
 // FailureCauseCanaryHealth means a v1 canary explicitly reported unhealthy.
 const FailureCauseCanaryHealth = "canary-health"
 
+// FailureCauseCanaryAnalysis means measured metrics failed a reviewed canary check.
+const FailureCauseCanaryAnalysis = "canary-analysis"
+
 // The vocabulary of §16.3. The pipeline phase is deliberately absent until
 // there is a pipeline; an event type is public surface the moment it is
 // persisted, and one written early is one that must be tolerated forever.
