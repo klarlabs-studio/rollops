@@ -64,6 +64,12 @@ func TestEvalConditions_MissingRequestedType(t *testing.T) {
 	}
 }
 
+func TestEvalConditions_RequiresExplicitConditionWhenStatusIsAbsent(t *testing.T) {
+	if ok, reason, err := evalConditions("", "Available"); err != nil || ok || !strings.Contains(reason, "Available") {
+		t.Fatalf("absent explicit condition passed: ok=%v reason=%q err=%v", ok, reason, err)
+	}
+}
+
 func TestBaseArgs_MultiCluster(t *testing.T) {
 	cc, err := newKubectl(spec{
 		"kubeconfig": "/creds/prod-east.kubeconfig",

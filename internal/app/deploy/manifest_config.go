@@ -8,6 +8,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/target/kubernetes"
 )
 
 var kubernetesName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
@@ -18,10 +19,18 @@ func manifestConfig(cfg *config.Config, binding environment.TargetBinding, kind 
 		switch key {
 		case "ref", "criticality":
 			continue
-		case "namespace", "resource", "releaseName":
+		case "namespace", "resource", "releaseName", "healthCondition":
 			value, err := ref.Resolve(nil)
 			if err != nil {
 				return ErrUnsupportedPlan
+			}
+			if key == "healthCondition" {
+				if value == "" {
+					continue
+				}
+				if !kubernetes.ValidHealthCondition(value) {
+					return ErrUnsupportedPlan
+				}
 			}
 			if key == "releaseName" {
 				if kind != artifact.KindHelmChart {

@@ -80,7 +80,7 @@ func manifestArtifactBinding(target config.Target, root, path, sourceKey, field 
 }
 
 func referencedKubernetesBinding(target config.Target, sourceKey string) (environment.TargetBinding, string, string, []Loss) {
-	var losses []Loss
+	condition, losses := healthCondition(target)
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(target.Ref) {
 		add("spec.target.ref", "supply a stable Kubernetes target identity")
@@ -96,7 +96,7 @@ func referencedKubernetesBinding(target config.Target, sourceKey string) (enviro
 		add("spec.target.spec", "supply an explicit namespace and a named Kubernetes workload")
 	}
 	for key := range target.Spec {
-		if key != "namespace" && key != "resource" && key != sourceKey {
+		if key != "namespace" && key != "resource" && key != sourceKey && key != "healthCondition" {
 			add("spec.target.spec", "the v1 Kubernetes binding cannot retain additional target options")
 			break
 		}
@@ -104,6 +104,9 @@ func referencedKubernetesBinding(target config.Target, sourceKey string) (enviro
 	binding := environment.TargetBinding{Driver: target.Kind, Config: map[string]value.Ref{
 		"ref": value.Literal(target.Ref), "namespace": value.Literal(namespace), "resource": value.Literal(resource),
 	}}
+	if condition != "" {
+		binding.Config["healthCondition"] = value.Literal(condition)
+	}
 	if target.Criticality != "" {
 		binding.Config["criticality"] = value.Literal(target.Criticality)
 	}
