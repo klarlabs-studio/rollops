@@ -3,14 +3,19 @@ package grpcapi
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/app/migrate"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
@@ -18,7 +23,6 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/release"
-	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	itarget "go.klarlabs.de/rollops/internal/target"
@@ -35,43 +39,56 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 			actor := rollout.Identity{Kind: "human", Name: "release-operator"}
 			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
 			db, _, _ := deploymentEngine(t)
-			env, template, _ := seedDeployment(t, db, principal)
-			binding := &env.Targets[0]
-			binding.Driver = driver
-			binding.Config = map[string]value.Ref{
-				"ref": value.Literal("checkout/dev/app"), "host": value.Literal("deploy.example"),
-				"deployPath": value.Literal("payload"),
+			env, _, _ := seedDeployment(t, db, principal)
+			cfg := config.Config{
+				APIVersion: config.SchemaVersion, Kind: config.Kind, Metadata: config.Metadata{Name: "checkout"},
+				Spec: config.Spec{
+					Target: config.Target{
+						Kind: driver, Ref: "checkout/dev/app", Env: "dev",
+						Spec: map[string]any{"host": "deploy.example", "deployPath": "payload"},
+					},
+					Strategy: config.Strategy{Type: "rolling"},
+				},
 			}
 			if driver == "ssh" {
-				binding.Config["privateKeyPath"] = value.Secret("key-path")
-				binding.Config["hostKey"] = value.Literal("pinned key")
+				key, err := ssh.NewPublicKey(make(ed25519.PublicKey, ed25519.PublicKeySize))
+				mustDeploy(t, err)
+				cfg.Spec.Target.Spec["privateKeyPath"] = "secret:key-path"
+				cfg.Spec.Target.Spec["hostKey"] = string(ssh.MarshalAuthorizedKey(key))
 			} else {
-				binding.Config["password"] = value.Secret("ftp-password")
+				cfg.Spec.Target.Spec["password"] = "secret:ftp-password"
 			}
-			_, err := db.Environments().Update(ctx, env)
-			mustDeploy(t, err)
 			projectRoot := filepath.Join(root, string(env.ProjectID))
 			mustDeploy(t, os.Mkdir(projectRoot, 0700))
 
 			ids, clock := identity.NewGenerator(), identity.NewSystemClock()
-			stage := func(version string, contents []byte) (release.Release, string) {
+			stage := func(version string, contents []byte) (migrate.Bundle, string) {
 				t.Helper()
 				name := version + ".bin"
 				path := filepath.Join(projectRoot, name)
 				mustDeploy(t, os.WriteFile(path, contents, 0600))
-				a, err := artifact.New(ids, clock, artifact.Artifact{
-					ProjectID: env.ProjectID, Kind: artifact.KindFile, Digest: digest.Of(contents),
-					Locator: "file:" + name, Size: int64(len(contents)),
+				bundle, err := migrate.TranslateRolloutConfig(cfg, migrate.Options{
+					Version: version, SourceRepository: "https://github.com/example/checkout",
+					SourceRevision: strings.Repeat("a", 40), ConfigRoot: projectRoot, FileArtifactPath: name,
 				})
+				mustDeploy(t, err)
+				if len(bundle.Losses) > 0 {
+					t.Fatalf("migration losses: %v", bundle.Losses)
+				}
+				return bundle, path
+			}
+			register := func(bundle migrate.Bundle) release.Release {
+				t.Helper()
+				bundle.Artifact.ProjectID = env.ProjectID
+				a, err := artifact.New(ids, clock, *bundle.Artifact)
 				mustDeploy(t, err)
 				mustDeploy(t, db.Artifacts().Create(ctx, a))
-				rel, err := release.New(ids, clock, principal, release.Release{
-					ProjectID: env.ProjectID, Version: version, Source: template.Source,
-					Artifacts: []release.Artifact{{ArtifactID: a.ID, Role: "app"}},
-				})
+				bundle.Release.ProjectID = env.ProjectID
+				bundle.Release.Artifacts[0].ArtifactID = a.ID
+				rel, err := release.New(ids, clock, principal, *bundle.Release)
 				mustDeploy(t, err)
 				mustDeploy(t, db.Releases().Create(ctx, rel))
-				return rel, path
+				return rel
 			}
 
 			files := map[string][]byte{}
@@ -110,7 +127,11 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 				}, authorize, nil)
 			}
 			first := []byte("first binary payload\x00\xff")
-			rel, firstPath := stage("2.0.0", first)
+			firstBundle, firstPath := stage("2.0.0", first)
+			env.Targets = firstBundle.Environments[0].Targets
+			_, err := db.Environments().Update(ctx, env)
+			mustDeploy(t, err)
+			rel := register(firstBundle)
 			p, err := planFile(rel)
 			mustDeploy(t, err)
 			if payloadWrites != 0 || p.Operations[0].Diff.Changes[1].To != digest.Of(first).String() {
@@ -162,7 +183,7 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 			}
 
 			other, _ := stage("2.1.0", nil)
-			p2, err := planFile(other)
+			p2, err := planFile(register(other))
 			mustDeploy(t, err)
 			_, err = svc.ApplyStoredPlan(ctx, p2.ID, actor, authorize)
 			mustDeploy(t, err)

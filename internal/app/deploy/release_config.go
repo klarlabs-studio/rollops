@@ -97,6 +97,17 @@ func fileConfig(cfg *config.Config, binding environment.TargetBinding, a artifac
 	if a.Kind != artifact.KindFile {
 		return ErrUnsupportedPlan
 	}
+	spec, err := FileTargetSpec(binding)
+	if err != nil {
+		return err
+	}
+	cfg.Spec.Target.Spec = spec
+	return nil
+}
+
+// FileTargetSpec validates a v1 SSH or FTP binding and materializes its driver
+// options. Credentials remain references until the engine binds the target.
+func FileTargetSpec(binding environment.TargetBinding) (map[string]any, error) {
 	authKey := "password"
 	if binding.Driver == "ssh" {
 		authKey = "privateKeyPath"
@@ -108,31 +119,31 @@ func fileConfig(cfg *config.Config, binding environment.TargetBinding, a artifac
 			continue
 		case key == authKey:
 			if !ref.IsSecret() || ref.Validate() != nil {
-				return fmt.Errorf("%w: %s requires a secret reference", ErrUnsupportedPlan, key)
+				return nil, fmt.Errorf("%w: %s requires a secret reference", ErrUnsupportedPlan, key)
 			}
 			spec[key] = "secret:" + ref.SecretName()
 			continue
 		case key == "host", key == "port", key == "user", key == "deployPath", key == "stampPath":
 		case binding.Driver == "ssh" && (key == "hostKey" || key == "healthCmd"):
 		default:
-			return ErrUnsupportedPlan
+			return nil, ErrUnsupportedPlan
 		}
 		v, err := ref.Resolve(nil)
 		if err != nil || strings.HasPrefix(v, "secret:") {
-			return ErrUnsupportedPlan
+			return nil, ErrUnsupportedPlan
 		}
 		spec[key] = v
 	}
 	if host, _ := spec["host"].(string); strings.TrimSpace(host) == "" {
-		return fmt.Errorf("%w: file target requires a host", ErrUnsupportedPlan)
+		return nil, fmt.Errorf("%w: file target requires a host", ErrUnsupportedPlan)
 	}
 	if _, ok := spec[authKey]; !ok {
-		return fmt.Errorf("%w: file target requires a %s secret reference", ErrUnsupportedPlan, authKey)
+		return nil, fmt.Errorf("%w: file target requires a %s secret reference", ErrUnsupportedPlan, authKey)
 	}
 	payloadPath, _ := spec["deployPath"].(string)
 	if binding.Driver == "ssh" {
 		if key, _ := spec["hostKey"].(string); strings.TrimSpace(key) == "" {
-			return fmt.Errorf("%w: SSH file target requires a pinned host key", ErrUnsupportedPlan)
+			return nil, fmt.Errorf("%w: SSH file target requires a pinned host key", ErrUnsupportedPlan)
 		}
 		if payloadPath == "" {
 			payloadPath = "/srv/rollops/payload"
@@ -142,10 +153,9 @@ func fileConfig(cfg *config.Config, binding environment.TargetBinding, a artifac
 	}
 	stampPath, _ := spec["stampPath"].(string)
 	if stampPath != "" && path.Clean(stampPath) == path.Clean(payloadPath) {
-		return fmt.Errorf("%w: deployPath and stampPath must differ", ErrUnsupportedPlan)
+		return nil, fmt.Errorf("%w: deployPath and stampPath must differ", ErrUnsupportedPlan)
 	}
-	cfg.Spec.Target.Spec = spec
-	return nil
+	return spec, nil
 }
 
 func pluginConfig(cfg *config.Config, binding environment.TargetBinding, a artifact.Artifact) error {

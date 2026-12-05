@@ -28,7 +28,8 @@ type Options struct {
 	Version          string
 	SourceRepository string
 	SourceRevision   string
-	ConfigRoot       string // resolves local manifest paths beside the configuration file
+	ConfigRoot       string // resolves local artifact paths beside the configuration file
+	FileArtifactPath string // explicitly supplied release payload for an SSH or FTP target
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -95,18 +96,25 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	var binding environment.TargetBinding
 	var releaseArtifact artifact.Artifact
 	var targetLosses []Loss
-	if _, referenced := t.Spec["manifestFrom"]; t.Kind == "kubernetes" && referenced && opts.ConfigRoot != "" {
+	_, referenced := t.Spec["manifestFrom"]
+	switch {
+	case t.Kind == "ssh" || t.Kind == "ftp":
+		binding, releaseArtifact, targetLosses = fileBinding(t, opts)
+	case t.Kind == "kubernetes" && referenced && opts.ConfigRoot != "":
 		sources, _ := t.Spec["manifestFrom"].(map[string]any)
 		if chart, ok := sources["helm"].(map[string]any); ok && len(sources) == 1 {
 			binding, releaseArtifact, targetLosses = helmArchiveBinding(t, opts.ConfigRoot, chart)
 		} else {
 			binding, releaseArtifact, targetLosses = manifestBinding(t, opts.ConfigRoot)
 		}
-	} else {
+	default:
 		binding, releaseArtifact, targetLosses = targetBinding(t)
 	}
 	out.Losses = append(out.Losses, targetLosses...)
 	strategy, steps, strategyLosses := targetStrategy(cfg)
+	if (t.Kind == "ssh" || t.Kind == "ftp") && strategy == deployment.StrategyCanary {
+		add("spec.strategy.type", "review a rolling strategy for this file deployment")
+	}
 	binding.CanarySteps = steps
 	out.Losses = append(out.Losses, strategyLosses...)
 	out.Losses = append(out.Losses, specLosses(cfg.Spec)...)
