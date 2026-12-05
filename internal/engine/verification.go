@@ -23,11 +23,12 @@ var ErrVerificationFailed = errors.New("verification failed")
 
 // Post-deploy gate names in VerifyReport.
 const (
-	GateHealth   = "health"
-	GateSmoke    = "smoke"
-	GateHTTP     = "http"
-	GateTCP      = "tcp"
-	GateAnalysis = "analysis"
+	GateHealth      = "health"
+	GateSmoke       = "smoke"
+	GateHTTP        = "http"
+	GateTCP         = "tcp"
+	GateAnalysis    = "analysis"
+	GateFeatureFlag = "feature-flag"
 )
 
 // Post-deploy gate statuses in VerifyReport.
@@ -90,7 +91,7 @@ func captureVerificationChecks(r *rollout.Rollout, cfg *config.Config) {
 
 // verifyRollout runs the same checks for automatic and manual verification.
 // The smoke and analysis descriptors belong to the rollout under observation.
-func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout) (postDeployVerification, error) {
+func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout, additional ...rolloutCheck) (postDeployVerification, error) {
 	health := rolloutCheck{name: GateHealth, run: func(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
 		return e.verifyHealth(ctx, req.TargetRef, r.Desired)
 	}}
@@ -105,7 +106,8 @@ func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout) (postDepl
 	}
 	req := verifyv1.VerificationRequest{DeploymentID: r.ID, TargetRef: r.TargetRef}
 	checks := append([]rolloutCheck{health}, smoke...)
-	return runVerification(ctx, req, append(checks, metrics)...), nil
+	checks = append(checks, metrics)
+	return runVerification(ctx, req, append(checks, additional...)...), nil
 }
 
 func (e *Engine) smokeChecks(r rollout.Rollout) ([]rolloutCheck, error) {

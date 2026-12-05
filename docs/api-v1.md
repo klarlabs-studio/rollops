@@ -477,6 +477,48 @@ check expects exit code zero and preserves a supported timeout. A config with
 both command checks reports a loss so the operator can review how to combine
 them.
 
+### Reviewed feature flags
+
+A target can manage exposure for one flag on the same deployment plan.
+Configure the target with a named provider registration and the intended stage.
+
+```json
+{
+  "featureFlag": {
+    "provider": "checkout-prod",
+    "key": "checkout_v2",
+    "environment": "prod",
+    "at": "both"
+  }
+}
+```
+
+Set `at` to `step`, `promote`, or `both`. Steps require a canary. Their
+reviewed weights set the flag's percentage and each bake starts when Rollops
+confirms the update. Promotion sets full exposure when the configuration
+includes `promote`. Verification checks that the current state still matches
+the recorded flag revision. Reviewed rollback restores the original percentage
+and disabled state alongside the reviewed workload baseline.
+
+Register the executable with `ROLLOPS_FLAG_PROVIDERS` on the daemon and on each
+in-process CLI that runs the deployment. The JSON object is keyed by provider
+name. Each entry supplies `path` (absolute executable path), `sha256` (binary
+pin), `environmentId` (the catalog environment ID), `targetRef`, `flag`,
+and `environment`. Grant the plugin access to provider credentials through
+the host's explicit environment allowlist. Plans record the binding digest,
+flag revision and exposure. Executable paths and credentials stay local.
+
+Use a v1 provider built with `ServeReviewedFlagProvider`. It must observe
+the authoritative revision and commit conditional writes and idempotency
+receipts atomically. Rollops reuses the saved request when the provider's
+response is lost. An external edit invalidates the plan before apply or
+blocks further changes after admission.
+
+When converting a configuration, pass `--feature-flag-provider checkout-prod`
+to `rollops migrate config`. The preview keeps the flag coordinates, stage
+and SHA-256 pin. Complete its `flagProviderRegistration` with the local
+executable path and the environment ID returned by catalog registration.
+
 ## Watch a v1 release for drift
 
 Set `catalogEnvironmentId` to an existing environment ID in the daemon's

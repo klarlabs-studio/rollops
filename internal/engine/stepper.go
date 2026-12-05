@@ -10,11 +10,13 @@ import (
 
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/notify"
 	"go.klarlabs.de/rollops/internal/progressive"
 	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/pkg/plugin"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 	"go.klarlabs.de/statekit"
@@ -128,7 +130,7 @@ func (e *Engine) tickLocked(ctx context.Context, r rollout.Rollout, cfg *config.
 		idx := s.Context().Index
 		if idx >= 0 && idx < len(persisted.Plan.Steps) {
 			pause := persisted.Plan.Steps[idx].Pause
-			baking := pause > 0 && e.now().Sub(persisted.EnteredAt) < pause
+			baking := r.StepIndex == idx+1 && pause > 0 && e.now().Sub(persisted.EnteredAt) < pause
 			if admitted || baking {
 				switch health(idx, s.Context().Weight) {
 				case verifyv1.VerdictFail:
@@ -284,11 +286,29 @@ func (e *Engine) startStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rollout.Rollout, cfg *config.Config, plan progressive.Plan, s *progressive.Stepper, clk *statekit.FakeClock, enteredAt time.Time, healthErr *error, actor rollout.Identity) (*rollout.Rollout, error) {
 	defer s.Stop()
 
+	flag, err := loadReviewedFlag(*r)
+	if err != nil {
+		return r, err
+	}
+	flagAtStep := flag != nil && flag.Review.Control.At != deployment.FlagAtPromote
+
 	recordStep := func() error {
 		cur := s.Context()
 		i, total, w := cur.Index+1, len(plan.Steps), cur.Weight
 		if r.StepIndex == i && r.StepWeight == w {
 			return nil // already persisted this step (Tick restore)
+		}
+		if flagAtStep {
+			if err := e.checkpointFlagStep(ctx, r, s, plan, enteredAt); err != nil {
+				return err
+			}
+			stage := fmt.Sprintf("step:%d", i)
+			if err := e.setReviewedFlag(ctx, r, flag, stage, plugin.FlagValue{Percentage: w}, audit.ActionApply, actor); err != nil {
+				return err
+			}
+			enteredAt = e.now()
+			r.StepIndex, r.StepTotal, r.StepWeight = i, total, w
+			return e.checkpointFlagStep(ctx, r, s, plan, enteredAt)
 		}
 		r.StepIndex, r.StepTotal, r.StepWeight = i, total, w
 		r.Note = fmt.Sprintf("%s step %d/%d (%d%%) passed health gate", plan.Strategy, i, total, w)
@@ -316,8 +336,14 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 	if s.Context().Inconclusive {
 		return e.holdForInconclusiveHealth(ctx, r, lc, s, plan, enteredAt)
 	}
-	if err := recordStep(); err != nil {
+	failStep := func(err error) (*rollout.Rollout, error) {
+		if flagAtStep {
+			return r, err
+		}
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
+	}
+	if err := recordStep(); err != nil {
+		return failStep(err)
 	}
 
 	_, planIDErr := identity.ParsePlanID(r.ID)
@@ -330,6 +356,11 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		pause := plan.Steps[idx].Pause
 		if pause > 0 && e.now().Sub(enteredAt) < pause {
 			break
+		}
+		if flagAtStep {
+			if err := e.checkReviewedFlag(ctx, *r, flag); err != nil {
+				return r, err
+			}
 		}
 		if checkCanary && idx == len(plan.Steps)-1 {
 			gate, verdict, err := e.observeCanaryChecks(ctx, r, s, plan, enteredAt)
@@ -388,7 +419,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 			enteredAt = e.now()
 			if !s.Complete() {
 				if err := recordStep(); err != nil {
-					return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
+					return failStep(err)
 				}
 			}
 			continue
@@ -429,6 +460,18 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		return nil, err
 	}
 	return r, nil
+}
+
+// checkpointFlagStep ties a provider request to the exact stepper state, even
+// when the process loses the first provider response before a bake has begun.
+func (e *Engine) checkpointFlagStep(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) error {
+	checkpoint, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
+	if err != nil {
+		return err
+	}
+	r.StepperSnap = checkpoint
+	r.UpdatedAt = e.now()
+	return e.store.SaveRollout(ctx, *r)
 }
 
 // observeCanaryChecks checkpoints the due bake before contacting a provider so

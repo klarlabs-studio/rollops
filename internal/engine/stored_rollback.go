@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -19,10 +20,22 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 	if err := validateStoredRollback(r.Desired, prior); err != nil {
 		return r, err
 	}
-	// Typed releases currently have no database or delivery hooks. Refuse a
-	// restore that would also need to reverse uncataloged side effects.
-	if len(r.DBMigrateCmd)+len(r.DBRollbackCmd)+len(r.DeliveryTraffic)+len(r.DeliveryFlag) != 0 {
+	if len(r.DBMigrateCmd)+len(r.DBRollbackCmd)+len(r.DeliveryTraffic) != 0 {
 		return r, ErrDeploymentState
+	}
+	flag, err := loadReviewedFlag(r)
+	if err != nil {
+		return r, err
+	}
+	if flag != nil {
+		switch {
+		case flag.Pending != nil && flag.Pending.Key != reviewedFlagKey(r.ID, "rollback"):
+			return r, ErrDeploymentState
+		case flag.Pending == nil:
+			if err := e.checkReviewedFlag(ctx, r, flag); err != nil {
+				return r, err
+			}
+		}
 	}
 	lc, err := rollout.ResumeLifecycle(r.Phase, rollout.LifeContext{PlanProduced: true})
 	if err != nil {
@@ -58,7 +71,16 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 			return r, err
 		}
 	}
-	if err := e.restoreAndVerify(ctx, tgt, r.ID, prior, observed.Fingerprint != prior.Checksum); err != nil {
+	if flag != nil && (flag.Pending != nil || flag.Current.Value != flag.Review.Baseline.Value) {
+		if err := e.setReviewedFlag(ctx, &r, flag, "rollback", flag.Review.Baseline.Value, audit.ActionRollback, actor); err != nil {
+			return r, err
+		}
+	}
+	err = e.restoreAndVerify(ctx, tgt, r.ID, prior, observed.Fingerprint != prior.Checksum)
+	if err == nil && flag != nil {
+		err = e.checkReviewedFlag(ctx, r, flag)
+	}
+	if err != nil {
 		r.UpdatedAt = e.now()
 		r.Note = "restore requires verification; retry rollback after inspecting the target"
 		return r, errors.Join(err, e.saveTransition(ctx, r, actor, event.RollbackFailed))
