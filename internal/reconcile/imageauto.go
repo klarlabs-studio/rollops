@@ -52,6 +52,8 @@ const (
 	ImageOutcomePinned ImageOutcome = "pinned"
 	// ImageOutcomeError: the cycle failed; see the accompanying error.
 	ImageOutcomeError ImageOutcome = "error"
+	// ImageOutcomeAwaitingRelease means a registry candidate lacks a matching immutable catalog release.
+	ImageOutcomeAwaitingRelease ImageOutcome = "awaiting-release"
 )
 
 // AwaitingGit reports whether a newer image exists that Git has not adopted.
@@ -106,6 +108,9 @@ func (s ImageStatus) Short() string {
 // GitOps replacement for keel's registry watching.
 type ImageAuto struct {
 	Scanner TagLister
+	// CatalogScanner and CatalogRegistries constrain v1 scans to operator-approved registries.
+	CatalogScanner    TagLister
+	CatalogRegistries []string
 }
 
 // Process scans nc's tracked image and, when a newer tag qualifies, patches the
@@ -190,75 +195,30 @@ func (ia ImageAuto) Process(ctx context.Context, src *git.Source, nc config.Name
 // This is what keeps a protected branch and the running target consistent.
 func (ia ImageAuto) proposeViaPR(ctx context.Context, src *git.Source, nc config.NamedConfig, patched []byte, msg, from, to string, seen ImageStatus) (*config.Config, string, ImageStatus, error) {
 	head := prBranchName(nc.Config.Metadata.Name)
-
-	// Do not COMMIT when the branch already carries this bump. Committing
-	// would produce a new sha for identical content — the branch is rebuilt
-	// from the tracked branch each time — and force-pushing that refreshes the
-	// proposal once per reconcile. Where CI cancels in-progress runs per ref,
-	// that cancels the very checks the pull request is waiting on, so it can
-	// never merge and the bump never deploys.
-	//
-	// It still has to ensure the PULL REQUEST exists. Those are different
-	// questions, and this used to answer only the first: a branch carrying the
-	// bump was taken as proof a proposal stood, so if the PR had been closed —
-	// or was never opened, because the cycle that pushed the branch then failed
-	// at OpenPullRequest — every later cycle took this path, reported `pending`,
-	// and never proposed anything again. The bump sat on a branch nobody was
-	// looking at, and the target waited for a merge that could not happen.
-	// Observed on pet-medical, where server and web sat pending for twelve days
-	// with their branches ahead of main and no open PR.
-	if src.RemoteFileMatches(ctx, head, nc.Path, patched) {
-		return ia.ensureProposal(ctx, src, nc, head, msg, from, to, seen)
-	}
-
-	committed, err := src.CommitFileOnBranch(ctx, head, nc.Path, patched, msg)
-	if err != nil {
-		return nc.Config, "", withOutcome(seen, ImageOutcomeError), fmt.Errorf("imageauto: pr commit: %w", err)
-	}
-	if !committed {
-		// Same case reached a different way: the branch already carries exactly
-		// this bump. Ensure the proposal for the same reason as above.
-		//
-		// DEFENSIVE, AND NOT COVERED BY A TEST. RemoteFileMatches above answers
-		// nearly the same question and returns first, so no test reaches here;
-		// mutation testing confirmed that removing this line changes nothing
-		// the suite can see. It stays because the two checks are not identical
-		// — one reads the remote branch, the other the result of resetting from
-		// the tracked branch — and the cost of the belt is a line.
-		return ia.ensureProposal(ctx, src, nc, head, msg, from, to, seen)
-	}
-	if err := src.PushBranch(ctx, head); err != nil {
-		return nc.Config, "", withOutcome(seen, ImageOutcomeError), fmt.Errorf("imageauto: pr push: %w", err)
-	}
-	if _, _, err := src.OpenPullRequest(ctx, head, src.Branch(), msg, proposalBody(nc.Path, from, to)); err != nil {
-		return nc.Config, "", withOutcome(seen, ImageOutcomeError), fmt.Errorf("imageauto: open pr: %w", err)
-	}
-	return nc.Config, "", withOutcome(seen, ImageOutcomeProposed), nil
+	outcome, err := proposeGitUpdate(ctx, src, nc.Path, head, patched, msg, proposalBody(nc.Path, from, to))
+	return nc.Config, "", withOutcome(seen, outcome), err
 }
 
-// ensureProposal makes sure a pull request exists for a branch that already
-// carries the bump, without touching the branch itself.
-//
-// OpenPullRequest is create-or-find (see createOrFindPR), so this is a no-op
-// against an open proposal and reopens a missing one. It pushes nothing, so the
-// force-push hazard the caller avoids does not apply.
-//
-// A failure here is an ERROR, where this path used to report `pending`. A
-// proposal that cannot be opened is not something to wait for: it is the reason
-// the wait will never end, and saying so is what lets the operator see it.
-func (ia ImageAuto) ensureProposal(
-	ctx context.Context, src *git.Source, nc config.NamedConfig,
-	head, msg, from, to string, seen ImageStatus,
-) (*config.Config, string, ImageStatus, error) {
-	if _, _, err := src.OpenPullRequest(ctx, head, src.Branch(), msg, proposalBody(nc.Path, from, to)); err != nil {
-		return nc.Config, "", withOutcome(seen, ImageOutcomeError),
-			fmt.Errorf("imageauto: ensure pr for %s: %w", head, err)
+// proposeGitUpdate ensures the proposal without restarting CI on an unchanged
+// branch. A previous failure to create the PR is recoverable on the next poll.
+func proposeGitUpdate(ctx context.Context, src *git.Source, path, head string, content []byte, title, body string) (ImageOutcome, error) {
+	outcome := ImageOutcomePending
+	if !src.RemoteFileMatches(ctx, head, path, content) {
+		committed, err := src.CommitFileOnBranch(ctx, head, path, content, title)
+		if err != nil {
+			return ImageOutcomeError, fmt.Errorf("imageauto: pr commit: %w", err)
+		}
+		if committed {
+			if err := src.PushBranch(ctx, head); err != nil {
+				return ImageOutcomeError, fmt.Errorf("imageauto: pr push: %w", err)
+			}
+			outcome = ImageOutcomeProposed
+		}
 	}
-
-	// Pending, not proposed: Git still has not adopted the image. Whether the
-	// pull request was opened just now or was already standing, the deploy is
-	// waiting on the same merge.
-	return nc.Config, "", withOutcome(seen, ImageOutcomePending), nil
+	if _, _, err := src.OpenPullRequest(ctx, head, src.Branch(), title, body); err != nil {
+		return ImageOutcomeError, fmt.Errorf("imageauto: open pr: %w", err)
+	}
+	return outcome, nil
 }
 
 // proposalBody is the pull request description, in one place so the body a

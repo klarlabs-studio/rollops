@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Scanner lists the tags a container repository publishes, via the Docker
@@ -16,16 +17,35 @@ import (
 // private repositories. This is what lets Rollops poll for new image versions
 // the way keel does, instead of waiting for an external trigger.
 type Scanner struct {
-	HTTP     *http.Client
-	Username string // optional, for private registries
-	Password string // optional token/PAT
+	HTTP               *http.Client
+	Username           string // optional, for private registries
+	Password           string // optional token/PAT
+	CredentialHost     string // only this registry may use configured credentials when endpoints are constrained
+	ConstrainEndpoints bool   // follow requests only within the scanned HTTPS registry trust domain
 }
 
-func (s Scanner) client() *http.Client {
-	if s.HTTP != nil {
-		return s.HTTP
+func (s Scanner) client(host string) *http.Client {
+	base := s.HTTP
+	if base == nil {
+		base = http.DefaultClient
 	}
-	return http.DefaultClient
+	if !s.ConstrainEndpoints {
+		return base
+	}
+	client := *base
+	if client.Timeout == 0 {
+		client.Timeout = 10 * time.Second
+	}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !realmTrusted(req.URL.String(), host) || len(via) >= 10 {
+			return fmt.Errorf("imageupdate: redirect outside the registry scope or limit")
+		}
+		if base.CheckRedirect != nil {
+			return base.CheckRedirect(req, via)
+		}
+		return nil
+	}
+	return &client
 }
 
 // ParseRef splits an image reference into registry host and repository path,
@@ -72,6 +92,9 @@ func (s Scanner) Tags(ctx context.Context, image string) ([]string, error) {
 	// far fewer). 1000 pages × 100 tags = 100k tags — orders beyond any real repo.
 	const pageCap = 1000
 	for i := 0; endpoint != "" && i < pageCap; i++ {
+		if s.ConstrainEndpoints && !realmTrusted(endpoint, host) {
+			return nil, fmt.Errorf("imageupdate: pagination outside the registry scope")
+		}
 		body, link, err := s.get(ctx, endpoint, repo, host)
 		if err != nil {
 			return nil, err
@@ -118,7 +141,7 @@ var bearerRe = regexp.MustCompile(`(\w+)="([^"]*)"`)
 // registryHost is the host of the image being scanned; creds are bound to it so
 // they are never sent to an attacker-named token realm on a different host.
 func (s Scanner) get(ctx context.Context, endpoint, repo, registryHost string) (body []byte, link string, err error) {
-	resp, err := s.do(ctx, endpoint, "")
+	resp, err := s.doMethod(ctx, http.MethodGet, endpoint, "", registryHost)
 	if err != nil {
 		return nil, "", err
 	}
@@ -127,7 +150,7 @@ func (s Scanner) get(ctx context.Context, endpoint, repo, registryHost string) (
 		if terr != nil {
 			return nil, "", terr
 		}
-		resp, err = s.do(ctx, endpoint, token)
+		resp, err = s.doMethod(ctx, http.MethodGet, endpoint, token, registryHost)
 		if err != nil {
 			return nil, "", err
 		}
@@ -146,11 +169,7 @@ type regResp struct {
 	body         []byte
 }
 
-func (s Scanner) do(ctx context.Context, url, bearer string) (regResp, error) {
-	return s.doMethod(ctx, http.MethodGet, url, bearer)
-}
-
-func (s Scanner) doMethod(ctx context.Context, method, url, bearer string) (regResp, error) {
+func (s Scanner) doMethod(ctx context.Context, method, url, bearer, registryHost string) (regResp, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return regResp{}, err
@@ -166,7 +185,7 @@ func (s Scanner) doMethod(ctx context.Context, method, url, bearer string) (regR
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	resp, err := s.client().Do(req)
+	resp, err := s.client(registryHost).Do(req)
 	if err != nil {
 		return regResp{}, fmt.Errorf("imageupdate: registry request: %w", err)
 	}
@@ -204,7 +223,7 @@ func (s Scanner) Digest(ctx context.Context, image string) (string, error) {
 		base = "https://registry-1.docker.io"
 	}
 	endpoint := fmt.Sprintf("%s/v2/%s/manifests/%s", base, repo, tag)
-	resp, err := s.doMethod(ctx, http.MethodHead, endpoint, "")
+	resp, err := s.doMethod(ctx, http.MethodHead, endpoint, "", host)
 	if err != nil {
 		return "", err
 	}
@@ -213,7 +232,7 @@ func (s Scanner) Digest(ctx context.Context, image string) (string, error) {
 		if terr != nil {
 			return "", terr
 		}
-		if resp, err = s.doMethod(ctx, http.MethodHead, endpoint, token); err != nil {
+		if resp, err = s.doMethod(ctx, http.MethodHead, endpoint, token, host); err != nil {
 			return "", err
 		}
 	}
@@ -247,6 +266,9 @@ func (s Scanner) token(ctx context.Context, challenge, repo, registryHost string
 		params[m[1]] = m[2]
 	}
 	realm := params["realm"]
+	if s.ConstrainEndpoints && !realmTrusted(realm, registryHost) {
+		return "", fmt.Errorf("imageupdate: token realm outside the registry scope")
+	}
 	if realm == "" {
 		return "", fmt.Errorf("imageupdate: no token realm in challenge %q", challenge)
 	}
@@ -259,10 +281,11 @@ func (s Scanner) token(ctx context.Context, challenge, repo, registryHost string
 	if err != nil {
 		return "", err
 	}
-	if (s.Username != "" || s.Password != "") && realmTrusted(realm, registryHost) {
+	if (s.Username != "" || s.Password != "") && realmTrusted(realm, registryHost) &&
+		(!s.ConstrainEndpoints || s.CredentialHost == registryHost) {
 		req.SetBasicAuth(s.Username, s.Password)
 	}
-	resp, err := s.client().Do(req)
+	resp, err := s.client(registryHost).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("imageupdate: token request: %w", err)
 	}
@@ -287,7 +310,7 @@ func (s Scanner) token(ctx context.Context, challenge, repo, registryHost string
 // auth host (auth.docker.io) — so its own hosts are treated as one trust domain.
 func realmTrusted(realm, registryHost string) bool {
 	u, err := url.Parse(realm)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return false
 	}
 	if u.Host == registryHost {

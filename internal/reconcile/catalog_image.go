@@ -1,0 +1,119 @@
+package reconcile
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+
+	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/digest"
+	"go.klarlabs.de/rollops/internal/imageupdate"
+)
+
+var repositoryPath = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
+
+func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired config.DesiredRelease,
+	authorizeStatus, authorizeMutation func(config.Target) error) (ImageOutcome, error) {
+	authorize := func(t config.Target) error {
+		if err := authorizeStatus(t); err != nil {
+			return err
+		}
+		return authorizeMutation(t)
+	}
+	policy := *desired.ImagePolicy
+	id, changed, err := w.catalog.deploy.ResolveDesiredImageRelease(ctx, r.spec.CatalogEnvironment, desired, authorize,
+		func(repo, version string, current digest.Digest) (deploy.ImageCandidate, error) {
+			return w.imageAuto.catalogImageCandidate(ctx, policy, repo, version, current)
+		})
+	if err != nil {
+		return ImageOutcomeError, err
+	}
+	if !changed {
+		return ImageOutcomeCurrent, nil
+	}
+	if id == "" {
+		return ImageOutcomeAwaitingRelease, nil
+	}
+	previous := desired.ReleaseID
+	desired.ReleaseID = id
+	content, err := json.MarshalIndent(desired, "", "  ")
+	if err != nil {
+		return ImageOutcomeError, err
+	}
+	content = append(content, '\n')
+	if len(content) > desiredReleaseMaxBytes {
+		return ImageOutcomeError, errors.New("image automation would exceed the desired release file size limit")
+	}
+	path := r.spec.Ref.Path
+	if err := r.src.RequireTrackedFile(ctx, path); err != nil {
+		return ImageOutcomeError, err
+	}
+	msg := "chore(rollops): advance desired release to " + string(id)
+	if policy.Writeback != config.WritebackPush {
+		head := "rollops/release/" + digest.Of([]byte(r.src.Branch() + "\x00" + path)).String()[7:31]
+		body := "Advance the v1 GitOps declaration from `" + string(previous) + "` to `" + string(id) + "`. Rollops will reconcile the release after the tracked branch includes this change."
+		outcome, err := proposeGitUpdate(ctx, r.src, path, head, content, msg, body)
+		if err != nil {
+			return ImageOutcomeError, errors.New("image automation could not publish the desired release proposal")
+		}
+		return outcome, nil
+	}
+	if _, _, err := r.src.CommitFile(ctx, path, content, msg); err != nil {
+		return ImageOutcomeError, errors.New("image automation could not commit desired release")
+	}
+	if err := r.src.Push(ctx); err != nil {
+		return ImageOutcomeError, errors.New("image automation could not push desired release")
+	}
+	return ImageOutcomeBumped, nil
+}
+
+func (ia ImageAuto) catalogImageCandidate(ctx context.Context, policy config.DesiredReleaseImagePolicy, repo, version string, current digest.Digest) (deploy.ImageCandidate, error) {
+	host, path, _ := strings.Cut(repo, "/")
+	if !repositoryPath.MatchString(path) || !slices.Contains(ia.CatalogRegistries, host) || registryAllowed(repo, policy.AllowedRegistries) != nil {
+		return deploy.ImageCandidate{}, errors.New("image automation registry is outside the configured scope")
+	}
+	scanner := ia.CatalogScanner
+	if scanner == nil {
+		scanner = ia.Scanner
+	}
+	if scanner == nil {
+		return deploy.ImageCandidate{}, errors.New("image automation scanner is unavailable")
+	}
+	tag := policy.Tag
+	if policy.Mode != "digest" {
+		if !config.IsStableImageVersion(version) {
+			return deploy.ImageCandidate{}, errors.New("semantic image automation requires a stable release version")
+		}
+		tags, err := scanner.Tags(ctx, repo)
+		if err != nil {
+			return deploy.ImageCandidate{}, errors.New("image automation could not list registry tags")
+		}
+		tags = slices.DeleteFunc(slices.Clone(tags), func(tag string) bool { return !config.IsStableImageVersion(tag) })
+		slices.Sort(tags)
+		var ok bool
+		tag, ok = imageupdate.SelectTag(version, tags, policy.Mode, policy.Pattern)
+		if !ok {
+			return deploy.ImageCandidate{}, nil
+		}
+	}
+	raw, err := scanner.Digest(ctx, repo+":"+tag)
+	if err != nil {
+		return deploy.ImageCandidate{}, errors.New("image automation could not resolve the registry tag")
+	}
+	resolved, err := digest.Parse(raw)
+	if err != nil {
+		return deploy.ImageCandidate{}, errors.New("image automation received an invalid registry digest")
+	}
+	if resolved == current {
+		return deploy.ImageCandidate{}, nil
+	}
+	candidate := deploy.ImageCandidate{Digest: resolved}
+	if policy.Mode != "digest" {
+		candidate.Version = tag
+	}
+	return candidate, nil
+}

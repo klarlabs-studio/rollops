@@ -147,6 +147,22 @@ func requireSignedCommits() bool {
 	return false
 }
 
+// RequireTrackedFile checks that writeback would update a tracked regular file.
+func (s *Source) RequireTrackedFile(ctx context.Context, path string) error {
+	clean := filepath.Clean(path)
+	if !filepath.IsLocal(clean) || clean == "." {
+		return fmt.Errorf("git: writeback requires a regular tracked file")
+	}
+	entries, err := s.git(ctx, s.dir, "ls-files", "--stage", "-z", "--", ":(literal)"+clean)
+	entry, rest, ok := strings.Cut(entries, "\x00")
+	meta, name, _ := strings.Cut(entry, "\t")
+	mode, _, _ := strings.Cut(meta, " ")
+	if err != nil || !ok || rest != "" || name != clean || (mode != "100644" && mode != "100755") {
+		return fmt.Errorf("git: writeback requires a regular tracked file")
+	}
+	return nil
+}
+
 // CommitFile writes one file inside the working tree and commits it when it
 // changes. It does not push; callers decide when and where writeback is allowed.
 func (s *Source) CommitFile(ctx context.Context, relPath string, content []byte, message string) (bool, string, error) {
@@ -182,6 +198,11 @@ func (s *Source) CommitFile(ctx context.Context, relPath string, content []byte,
 // Push publishes the current branch to origin (used by image-automation
 // writeback). Auth is threaded through git() as for fetch/clone.
 func (s *Source) Push(ctx context.Context) error {
+	if requireSignedCommits() {
+		if err := s.VerifyHeadSignature(ctx); err != nil {
+			return err
+		}
+	}
 	_, err := s.git(ctx, s.dir, "push", "origin", s.branch)
 	return err
 }

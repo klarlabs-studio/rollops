@@ -238,3 +238,53 @@ reconcile result for the same config. For example,
 registry selection and the reconcile failed. A batch preflight refusal is
 reported as `reconcile=blocked`. If a rollout is in progress, the summary
 shows its recorded phase.
+
+## v1 DesiredRelease watches
+
+A catalog watch can advance `releaseId` in Git when the registry offers a
+matching OCI image. Register the new artifact with an immutable OCI digest
+and create the release in the same project before Rollops can propose it. The
+artifact must occupy the `app` role and use the same OCI repository as the
+current release. A newer tag without a matching catalog release reports
+`awaiting-release`.
+
+```json
+{
+  "apiVersion": "rollops.klarlabs.de/v1",
+  "kind": "DesiredRelease",
+  "releaseId": "rel_01jxyz00000000000000000003",
+  "strategy": "rolling",
+  "imagePolicy": {
+    "mode": "patch",
+    "pattern": "^v",
+    "allowedRegistries": ["ghcr.io"],
+    "writeback": "pull-request"
+  }
+}
+```
+
+- Run the watch in `reconcile` mode with `ROLLOPS_IMAGE_AUTOMATION` enabled.
+  Set `ROLLOPS_CATALOG_IMAGE_REGISTRIES` to a comma-separated list of trusted
+  registry hosts. The optional `allowedRegistries` in Git can narrow that list.
+- Private registry credentials from `ROLLOPS_REGISTRY_USER` and
+  `ROLLOPS_REGISTRY_TOKEN` require a matching
+  `ROLLOPS_REGISTRY_CREDENTIAL_HOST`. v1 registry reads use HTTPS and stay
+  within the configured registry's authentication domain.
+- `patch`, `minor`, `major`, and `any` select a higher stable semantic version
+  relative to the current catalog release version. A leading `v` is optional.
+  `digest` follows an explicit `tag` and matches the digest to an unambiguous
+  registered release.
+- `pull-request` is the default. Set `writeback` to `push` for a branch Rollops
+  can push directly. When commit signatures are required, direct writeback
+  must produce a signature the watcher trusts. Rollops reconciles the new
+  release only after a fresh pull of the tracked branch.
+- The watch identity needs scoped status, plan, apply, and promote permissions,
+  plus rollback permission if the declaration requests automatic rollback.
+  Rollops scans once the current desired release matches the target and its
+  dependencies are promoted. A declaration using `activateAfterDeployment`
+  needs a separate activation step before image automation can begin.
+
+Migration preview carries equivalent pinned OCI policies for full or shallow
+GitOps watches. It reports review when the existing tag is mutable, the
+semantic version anchor is ambiguous, or the watch also has an activation
+schedule.

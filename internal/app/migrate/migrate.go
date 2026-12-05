@@ -64,6 +64,7 @@ type Bundle struct {
 	GitOpsMarkerOnly  bool
 	FlagProvider      *FlagProviderRequirement
 	GitOpsDependsOn   []string
+	GitOpsImagePolicy *config.DesiredReleaseImagePolicy
 	Losses            []Loss
 }
 
@@ -190,6 +191,12 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		add("spec.dependsOn", "provide valid dependency target references different from the watch target")
 	} else {
 		out.GitOpsDependsOn = slices.Clone(remaining.DependsOn)
+	}
+	if driftRepair && strategy != "" && strings.TrimSpace(cfg.Spec.Schedule) == "" {
+		out.GitOpsImagePolicy = translateImagePolicy(remaining.ImagePolicy, releaseArtifact, version)
+		if out.GitOpsImagePolicy != nil {
+			remaining.ImagePolicy = nil
+		}
 	}
 	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil, watchRepairs)...)
 
