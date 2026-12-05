@@ -1,0 +1,173 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+
+	"go.klarlabs.de/rollops/internal/audit"
+	"go.klarlabs.de/rollops/internal/domain/event"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/rollout"
+)
+
+// ErrDeploymentState reports a typed command the current rollout cannot take.
+var ErrDeploymentState = errors.New("deployment is not in the required state")
+
+// ControlStoredDeployment serializes a typed deployment command with other
+// writes to the same target, then re-reads the rollout under that lease.
+func (e *Engine) ControlStoredDeployment(ctx context.Context, id identity.PlanID,
+	op func(rollout.Rollout) (rollout.Rollout, error)) (rollout.Rollout, error) {
+	r, release, err := e.holdTarget(ctx, string(id))
+	if err != nil {
+		return r, err
+	}
+	defer release()
+	current, err := e.Status(ctx, string(id))
+	if err != nil {
+		return current, err
+	}
+	if current.TargetRef != r.TargetRef {
+		return current, ErrDeploymentState
+	}
+	return op(current)
+}
+
+// ControlCurrentStoredDeployment only runs the command for the latest deployment
+// on the target. A historical deployment cannot describe the live workload.
+func (e *Engine) ControlCurrentStoredDeployment(ctx context.Context, id identity.PlanID,
+	op func(rollout.Rollout) (rollout.Rollout, error)) (rollout.Rollout, error) {
+	return e.ControlStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
+		history, err := e.targetHistory(ctx, r.TargetRef)
+		if err != nil {
+			return r, err
+		}
+		if len(history) == 0 || history[0].ID != r.ID {
+			return r, ErrDeploymentState
+		}
+		return op(r)
+	})
+}
+
+// CancelAdmitted stops future rollout work without undoing completed changes.
+func (e *Engine) CancelAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	ctx = withCommandReason(ctx, reason)
+	return e.ControlStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
+		switch r.Phase {
+		case rollout.PhaseCancelled:
+			return r, nil
+		case rollout.PhaseDeploying, rollout.PhasePaused, rollout.PhaseVerifying:
+		default:
+			return r, ErrDeploymentState
+		}
+		if err := e.checkRolloutGovernance(ctx, "cancel", r, actor); err != nil {
+			return r, err
+		}
+		r.Phase = rollout.PhaseCancelled
+		r.StepperSnap = nil
+		r.UpdatedAt = e.now()
+		if err := e.saveTransition(ctx, r, actor, event.DeploymentCancelled); err != nil {
+			return r, err
+		}
+		e.record(audit.Entry{Action: audit.ActionApply, Actor: actor, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase)})
+		return r, nil
+	})
+}
+
+// PromoteAdmitted applies the existing verification and promotion gates under
+// the target lease for the named deployment.
+func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	ctx = withCommandReason(ctx, reason)
+	return e.ControlCurrentStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
+		if r.Phase == rollout.PhasePromoted {
+			return r, nil
+		}
+		if r.Phase != rollout.PhaseVerifying {
+			return r, ErrDeploymentState
+		}
+		return e.Promote(ctx, r.ID, actor, false)
+	})
+}
+
+// RollbackAdmitted restores the previous distinct, promoted deployment on the
+// target. The caller validates its domain identity while the lease is held.
+func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
+	validate func(identity.PlanID) error) (rollout.Rollout, error) {
+	ctx = withCommandReason(ctx, reason)
+	return e.ControlStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
+		if r.Phase == rollout.PhaseRolledBack {
+			return r, nil
+		}
+		if r.Phase != rollout.PhasePromoted && r.Phase != rollout.PhaseVerifying || r.RollbackBlocked != "" {
+			return r, ErrDeploymentState
+		}
+		history, err := e.targetHistory(ctx, r.TargetRef)
+		if err != nil {
+			return r, err
+		}
+		if len(history) == 0 || history[0].ID != r.ID {
+			return r, ErrDeploymentState
+		}
+		for _, prior := range history[1:] {
+			if prior.Desired.Checksum == "" || prior.Desired.Checksum == r.Desired.Checksum {
+				continue
+			}
+			previous, err := identity.ParsePlanID(prior.ID)
+			if err != nil || prior.Phase != rollout.PhasePromoted {
+				return r, ErrDeploymentState
+			}
+			if err := validate(previous); err != nil {
+				return r, err
+			}
+			return e.applyRollback(ctx, &r, prior.Desired, "", nil, false, actor)
+		}
+		return r, ErrDeploymentState
+	})
+}
+
+func (e *Engine) targetHistory(ctx context.Context, ref string) ([]rollout.Rollout, error) {
+	rs, err := e.store.ListRollouts(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	rs = slices.DeleteFunc(rs, func(r rollout.Rollout) bool { return r.TargetRef != ref })
+	slices.SortFunc(rs, func(a, b rollout.Rollout) int {
+		if order := b.CreatedAt.Compare(a.CreatedAt); order != 0 {
+			return order
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
+	return rs, nil
+}
+
+// RecoverStoredDeployments closes interrupted rolling deployments after the
+// target lease expires. A crash can leave unknown target state, so recovery
+// reports failure and never replays the write or advances to promotion.
+func (e *Engine) RecoverStoredDeployments(ctx context.Context) error {
+	rs, err := e.store.ListRollouts(ctx, 0)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range rs {
+		id, err := identity.ParsePlanID(r.ID)
+		if err != nil || r.Phase != rollout.PhaseDeploying {
+			continue
+		}
+		_, err = e.ControlStoredDeployment(ctx, id, func(current rollout.Rollout) (rollout.Rollout, error) {
+			if current.Phase != rollout.PhaseDeploying {
+				return current, nil
+			}
+			current.Phase = rollout.PhaseFailed
+			current.StepperSnap = nil
+			current.UpdatedAt = e.now()
+			current.Note = "deployment execution was interrupted; target state is unknown"
+			return current, e.saveTransition(ctx, current, current.Initiator, event.DeploymentFailed)
+		})
+		if err != nil && !errors.Is(err, ErrTargetBusy) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}

@@ -43,7 +43,7 @@ type policyFile struct {
 }
 
 var knownPerms = map[Permission]bool{
-	PermStatus: true, PermPlan: true, PermApply: true, PermApprove: true,
+	PermManageCatalog: true, PermStatus: true, PermPlan: true, PermApply: true, PermApprove: true,
 	PermPromote: true, PermRollback: true, PermSchedule: true, PermFreeze: true,
 }
 

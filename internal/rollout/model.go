@@ -30,6 +30,8 @@ const (
 	PhaseVerifying        Phase = "verifying"
 	PhasePromoted         Phase = "promoted"
 	PhaseRolledBack       Phase = "rolled-back"
+	PhaseCancelled        Phase = "cancelled"
+	PhaseFailed           Phase = "failed"
 )
 
 // Settled reports whether the phase asserts its Desired as the live baseline —
@@ -50,10 +52,9 @@ func (p Phase) Active() bool {
 	}
 }
 
-// Degraded reports whether a rollout ended in a bad state. Rolled-back is the
-// only such terminal phase today (a rejected approval also lands here).
+// Degraded reports whether a rollout failed or was rolled back.
 func (p Phase) Degraded() bool {
-	return p == PhaseRolledBack
+	return p == PhaseRolledBack || p == PhaseFailed
 }
 
 // Strategy is the progressive-delivery shape of a rollout.

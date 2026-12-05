@@ -470,7 +470,7 @@ func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
 	}
 	obs, err := tgt.Inspect(ctx, targetv2.InspectRequest{FingerprintOnly: true})
 	if err != nil {
-		return nil, fmt.Errorf("engine: plan: observe: %w", err)
+		return nil, fmt.Errorf("engine: plan: observe: %w: %w", ErrTargetUnavailable, err)
 	}
 	cur := pt.Fingerprint{Value: obs.Fingerprint, Meta: obs.Meta}
 	// Persist the observed fingerprint so drift status is queryable without
@@ -802,6 +802,12 @@ func (e *Engine) riskWeights(ctx context.Context, c *config.Config) (risk.Weight
 	return w, recentFailures, nil
 }
 
+// ErrTargetUnavailable reports that a target could not be inspected.
+var ErrTargetUnavailable = errors.New("engine: target unavailable")
+
+// ErrExecutionFailed reports an unsuccessful target mutation.
+var ErrExecutionFailed = errors.New("engine: execution failed")
+
 // ErrPlanChanged reports that the desired or observed state changed after planning.
 var ErrPlanChanged = errors.New("engine: rollout plan is stale")
 
@@ -825,6 +831,9 @@ type ApplyRequest struct {
 	ExpectedPlan *Plan
 	// StoredPlanID correlates a persisted plan with one legacy rollout record.
 	StoredPlanID identity.PlanID
+	// OnAdmitted runs after the deployment and its first event are committed.
+	// An asynchronous caller can supply a daemon-owned execution context.
+	OnAdmitted func(rollout.Rollout) context.Context
 	// CheckPlanRevision checks the stored plan under the target lease.
 	CheckPlanRevision func(context.Context) error
 	// CheckPlanPolicy discharges stored and current requirements against the exact plan.
@@ -1015,7 +1024,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	// Decide now, while the prior state is still observable, whether a failure
 	// may be auto-rolled back. Once the new manifest is applied, what was live
 	// before can no longer be compared.
-	if cfg.Spec.Rollback.Auto {
+	if cfg.Spec.Rollback.Auto || req.StoredPlanID != "" {
 		r.RollbackBlocked = e.rollbackBaseline(ctx, ref, m)
 	}
 	checkAdmission := req.CheckPlanRevision
@@ -1038,6 +1047,10 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	if r.Phase == rollout.PhaseAwaitingApproval {
 		e.notifyEvent(ctx, notify.Event{Kind: notify.ApprovalNeeded, TargetRef: ref, RolloutID: r.ID})
 		return &r, nil // halt: gate requires human approval, target untouched
+	}
+
+	if req.OnAdmitted != nil {
+		ctx = req.OnAdmitted(r)
 	}
 
 	// 6. Progressive deploy: apply the desired state once, then drive the
@@ -1266,13 +1279,14 @@ func (e *Engine) Observe(ctx context.Context, t config.Target) (pt.Fingerprint, 
 // with its status, and whether the rollout would pass. The rollout's phase is
 // never changed by producing it.
 type VerifyReport struct {
-	RolloutID string          `json:"rolloutId"`
-	TargetRef string          `json:"targetRef"`
-	Phase     string          `json:"phase"`
-	OK        bool            `json:"ok"`
-	Reason    string          `json:"reason,omitempty"` // first blocking gate's detail
-	Gates     []GateResult    `json:"gates"`
-	Rollout   rollout.Rollout `json:"-"`
+	RolloutID string           `json:"rolloutId"`
+	TargetRef string           `json:"targetRef"`
+	Phase     string           `json:"phase"`
+	OK        bool             `json:"ok"`
+	Reason    string           `json:"reason,omitempty"` // first blocking gate's detail
+	Verdict   verifyv1.Verdict `json:"-"`
+	Gates     []GateResult     `json:"gates"`
+	Rollout   rollout.Rollout  `json:"-"`
 }
 
 // Verify is a DRY RUN of the post-deploy gate: it runs the same health, smoke,
@@ -1306,6 +1320,7 @@ func (e *Engine) Verify(ctx context.Context, rolloutID string) (VerifyReport, er
 		OK:        result.verdict == verifyv1.VerdictPass,
 		Reason:    result.reason,
 		Gates:     result.gates,
+		Verdict:   result.verdict,
 		Rollout:   r,
 	}, nil
 }
@@ -1342,7 +1357,7 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 			return r, err
 		}
 		if result.verdict != verifyv1.VerdictPass {
-			return r, fmt.Errorf("engine: promote: %s; force the promote to override", result.reason)
+			return r, fmt.Errorf("engine: promote: %w: %s; force the promote to override", ErrVerificationFailed, result.reason)
 		}
 	}
 	promoted, err := e.promoteWithNote(ctx, rolloutID, note, by)
@@ -1503,7 +1518,7 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 	}
 	defer closeTarget(tgt)
 	if _, err := tgt.Apply(WithRoot(ctx, prior.Root), applyOf(r.ID, prior)); err != nil {
-		return *r, fmt.Errorf("engine: rollback: re-apply: %w", err)
+		return *r, fmt.Errorf("engine: rollback: re-apply: %w: %w", ErrExecutionFailed, err)
 	}
 	r.Phase = lc.Phase()
 	r.Desired = prior

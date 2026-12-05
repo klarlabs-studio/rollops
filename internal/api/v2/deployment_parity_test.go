@@ -1,0 +1,398 @@
+package v2_test
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	"go.klarlabs.de/rollops/internal/api"
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/digest"
+	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/grpcapi"
+	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
+	itarget "go.klarlabs.de/rollops/internal/target"
+	pt "go.klarlabs.de/rollops/pkg/target"
+)
+
+type blockedTarget struct {
+	calls    atomic.Int32
+	release  chan struct{}
+	checksum atomic.Value
+}
+
+func (f *blockedTarget) Apply(ctx context.Context, manifest pt.Manifest) (pt.Result, error) {
+	f.calls.Add(1)
+	select {
+	case <-f.release:
+		f.checksum.Store(manifest.Checksum)
+		return pt.Result{Changed: true}, nil
+	case <-ctx.Done():
+		return pt.Result{}, ctx.Err()
+	}
+}
+func (f *blockedTarget) Observe(context.Context) (pt.Fingerprint, error) {
+	checksum, _ := f.checksum.Load().(string)
+	return pt.Fingerprint{Value: checksum}, nil
+}
+func (*blockedTarget) Health(context.Context) (pt.HealthStatus, error) {
+	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+}
+
+func TestDeploymentParity(t *testing.T) {
+	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
+	must(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	target := &blockedTarget{release: make(chan struct{})}
+	reg := itarget.NewRegistry()
+	reg.Register("kubernetes", itarget.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return target, nil }))
+	const ref = "checkout/dev/app"
+	eng := engine.New(db, reg, engine.WithGuardrails(&security.Guardrails{
+		Floor: security.PolicyFloor{CriticalTargets: map[string]struct{}{ref: {}}},
+	}))
+	auth := api.TokenAuth{
+		"admin":    {Kind: "human", Name: "admin"},
+		"reviewer": {Kind: "human", Name: "reviewer"},
+		"outsider": {Kind: "human", Name: "outsider"},
+	}
+	policy := security.DefaultRBACPolicy()
+	for caller, target := range map[string]string{"reviewer": ref, "outsider": "other/dev/app"} {
+		policy.DefineRole(security.Role{Name: caller, Grants: []security.Grant{
+			{Perm: security.PermApprove, Scope: security.Scope{TargetRef: target, Env: "dev"}},
+		}})
+		policy.Bind("human:"+caller, caller)
+	}
+	ctx, shutdown := context.WithCancel(t.Context())
+	service := apiv2.New(ctx, eng, db, policy)
+	t.Cleanup(func() { shutdown(); service.Wait() })
+	handler := api.New(eng, auth, policy).WithV2(service).Handler()
+	srv := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithV2(service))
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	conn, err := grpc.NewClient("passthrough:///test", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }))
+	must(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	rpc := pb.NewRollOpsClient(conn)
+	as := func(token string) context.Context {
+		return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	}
+	admin := as("admin")
+
+	httpCall := func(method, path, token, key string, payload, answer proto.Message, status int, code string) string {
+		t.Helper()
+		var body []byte
+		if payload != nil {
+			body, err = protojson.Marshal(payload)
+			must(t, err)
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		r := httptest.NewRequestWithContext(reqCtx, method, path, bytes.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		if key != "" {
+			r.Header.Set("Idempotency-Key", key)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status || code != "" && !strings.Contains(w.Body.String(), `"code":"`+code+`"`) {
+			t.Fatalf("%s %s => %d %s, expected %d %s", method, path, w.Code, w.Body, status, code)
+		}
+		if answer != nil {
+			must(t, protojson.Unmarshal(w.Body.Bytes(), answer))
+		}
+		return w.Body.String()
+	}
+
+	project, err := rpc.CreateProject(admin, &pb.CreateProjectRequest{Name: "checkout"})
+	must(t, err)
+	config := map[string]*pb.Value{
+		"ref": literal(ref), "namespace": literal("checkout"), "resource": literal("deployment/app"), "manifest": literal(testManifest),
+	}
+	env := new(pb.Environment)
+	wire := httpCall("POST", "/v2/projects/"+project.GetId()+"/environments", "admin", "env", &pb.CreateEnvironmentRequest{
+		Name: "dev", Kind: pb.EnvironmentKind_ENVIRONMENT_KIND_DEVELOPMENT,
+		Targets:   []*pb.TargetSpec{{Name: "app", Driver: "kubernetes", Config: config}},
+		Variables: map[string]*pb.Value{"DB": {Value: &pb.Value_Secret{Secret: "hidden-database-reference"}}},
+	}, env, http.StatusOK, "")
+	if strings.Contains(wire, "hidden-database-reference") || strings.Contains(wire, "reviewed-image") {
+		t.Fatalf("environment values surfaced: %s", wire)
+	}
+	image := digest.Of([]byte("test image")).String()
+	art, err := rpc.RegisterArtifact(admin, &pb.RegisterArtifactRequest{ProjectId: project.GetId(),
+		Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: image, Locator: "oci://example.com/checkout@" + image})
+	must(t, err)
+	rel, err := rpc.CreateRelease(admin, &pb.CreateReleaseRequest{ProjectId: project.GetId(), Version: "1.0.0",
+		Artifacts: []*pb.ReleaseArtifact{{Role: "app", ArtifactId: art.GetId()}},
+		Source:    &pb.Source{Provider: "git", Repository: "checkout", Revision: strings.Repeat("a", 40)},
+	})
+	must(t, err)
+
+	// Both routes and gRPC use the same stored catalog and views.
+	projectPath := "/v2/projects/" + project.GetId()
+	for _, tc := range []struct {
+		path    string
+		id      string
+		message proto.Message
+	}{
+		{projectPath, project.GetId(), new(pb.Project)},
+		{"/v2/environments/" + env.GetId(), env.GetId(), new(pb.Environment)},
+		{"/v2/artifacts/" + art.GetId(), art.GetId(), new(pb.Artifact)},
+		{"/v2/releases/" + rel.GetId(), rel.GetId(), new(pb.Release)},
+		{projectPath + "/environments", env.GetId(), new(pb.ListEnvironmentsResponse)},
+		{projectPath + "/artifacts", art.GetId(), new(pb.ListArtifactsResponse)},
+		{projectPath + "/releases", rel.GetId(), new(pb.ListReleasesResponse)},
+	} {
+		body := httpCall("GET", tc.path, "admin", "", nil, tc.message, http.StatusOK, "")
+		if !strings.Contains(body, tc.id) {
+			t.Errorf("%s is missing %q in %s", tc.path, tc.id, body)
+		}
+	}
+	releaseReplay := &pb.CreateReleaseRequest{Version: "1.1.1", Artifacts: []*pb.ReleaseArtifact{{Role: "app", ArtifactId: art.GetId()}},
+		Source: &pb.Source{Provider: "git", Repository: "checkout", Revision: strings.Repeat("a", 40)}}
+	anotherRelease := new(pb.Release)
+	httpCall("POST", projectPath+"/releases", "admin", "release", releaseReplay, anotherRelease, http.StatusOK, "")
+	releaseReplay.ProjectId, releaseReplay.IdempotencyKey = project.GetId(), "release"
+	releaseReplay.Annotations = map[string]string{"note": "description edit"}
+	repeated, err := rpc.CreateRelease(admin, releaseReplay)
+	must(t, err)
+	if !proto.Equal(repeated, anotherRelease) {
+		t.Fatalf("release replay returned %v, want %v", repeated, anotherRelease)
+	}
+
+	p := new(pb.Plan)
+	planInput := &pb.CreatePlanRequest{ReleaseId: rel.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING}
+	httpCall("POST", "/v2/environments/"+env.GetId()+"/deployments:plan", "admin", "plan", planInput, p, http.StatusOK, "")
+	if p.GetCreatedBy().GetId() != "admin" || len(p.GetPolicy().GetRequirements()) != 1 || target.calls.Load() != 0 {
+		t.Fatalf("plan = %v, target calls = %d", p, target.calls.Load())
+	}
+	planInput.EnvironmentId, planInput.IdempotencyKey = env.GetId(), "plan"
+	replayed, err := rpc.CreatePlan(admin, planInput)
+	must(t, err)
+	if replayed.GetId() != p.GetId() {
+		t.Fatal("cross-transport plan replay changed ID")
+	}
+
+	httpCall("GET", "/v2/deployment-plans/"+p.GetId(), "admin", "", nil, new(pb.Plan), http.StatusOK, "")
+	_, err = rpc.CreatePlan(admin, &pb.CreatePlanRequest{
+		EnvironmentId: env.GetId(), ReleaseId: rel.GetId(), Strategy: pb.Strategy_STRATEGY_CANARY,
+	})
+	if reason(err) != "CAPABILITY_UNSUPPORTED" {
+		t.Fatalf("unsupported strategy: %v", err)
+	}
+
+	applyPath := "/v2/deployment-plans/" + p.GetId() + ":apply"
+	req := &pb.ApplyPlanRequest{PlanId: p.GetId(), PlanHash: p.GetHash(), IdempotencyKey: "apply"}
+	_, err = rpc.ApplyPlan(admin, req)
+	if reason(err) != "APPROVAL_REQUIRED" {
+		t.Fatalf("unapproved gRPC apply: %v", err)
+	}
+	httpCall("POST", applyPath, "admin", "apply", req, nil, http.StatusPreconditionFailed, "APPROVAL_REQUIRED")
+	granted := true
+	review := &pb.ReviewPlanRequest{PlanId: p.GetId(), PlanHash: p.GetHash(), Granted: &granted, IdempotencyKey: "review"}
+	_, err = rpc.ReviewPlan(as("outsider"), review)
+	if reason(err) != "FORBIDDEN" {
+		t.Fatalf("out-of-scope review: %v", err)
+	}
+	httpCall("POST", "/v2/deployment-plans/"+p.GetId()+":review", "outsider", "review", review, nil, http.StatusForbidden, "FORBIDDEN")
+	a, err := rpc.ReviewPlan(as("reviewer"), review)
+	must(t, err)
+	if a.GetPrincipal().GetId() != "reviewer" {
+		t.Fatalf("review attribution = %v", a)
+	}
+
+	d := new(pb.Deployment)
+	httpCall("POST", applyPath, "admin", "apply", req, d, http.StatusAccepted, "")
+	if d.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_APPLYING {
+		t.Fatalf("admission returned %s while target is blocked", d.GetStatus())
+	}
+	g, err := rpc.ApplyPlan(admin, req)
+	must(t, err)
+	if g.GetId() != d.GetId() {
+		t.Fatal("cross-transport apply replay changed ID")
+	}
+	close(target.release)
+	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
+		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: d.GetId()})
+	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
+	if target.calls.Load() != 1 {
+		t.Fatalf("target writes = %d", target.calls.Load())
+	}
+
+	all := new(pb.ListDeploymentsResponse)
+	httpCall("GET", "/v2/environments/"+env.GetId()+"/deployments", "admin", "", nil, all, http.StatusOK, "")
+	if len(all.GetDeployments()) != 1 || all.GetDeployments()[0].GetId() != d.GetId() {
+		t.Fatalf("deployment list = %v", all)
+	}
+
+	report := new(pb.VerifyDeploymentResponse)
+	path := "/v2/deployments/" + d.GetId()
+	httpCall("POST", path+":verify", "admin", "verify", nil, report, http.StatusOK, "")
+	if report.GetRun().GetVerdict() != pb.Verdict_VERDICT_PASS {
+		t.Fatalf("verification: %v", report)
+	}
+	v, err := rpc.VerifyDeployment(admin, &pb.VerifyDeploymentRequest{DeploymentId: d.GetId(), IdempotencyKey: "verify"})
+	must(t, err)
+	if v.GetRun().GetId() != report.GetRun().GetId() {
+		t.Fatal("cross-transport verification replay changed ID")
+	}
+	stored, err := rpc.GetVerificationRun(admin, &pb.GetVerificationRunRequest{Id: v.GetRun().GetId()})
+	must(t, err)
+	if !proto.Equal(stored, v.GetRun()) {
+		t.Fatalf("stored evidence: %v", stored)
+	}
+
+	httpCall("GET", "/v2/verification-runs/"+v.GetRun().GetId(), "admin", "", nil, new(pb.VerificationRun), http.StatusOK, "")
+	httpCall("GET", path+"/events?page_token=invalid", "admin", "", nil, nil, http.StatusBadRequest, "INVALID_ARGUMENT")
+
+	events := new(pb.ListDeploymentEventsResponse)
+	httpCall("GET", path+"/events?page_size=1", "admin", "", nil, events, http.StatusOK, "")
+	page2, err := rpc.ListDeploymentEvents(admin, &pb.ListDeploymentEventsRequest{
+		DeploymentId: d.GetId(), Page: &pb.PageRequest{PageSize: 10, PageToken: events.GetNextPageToken()},
+	})
+	must(t, err)
+	if len(events.GetEvents()) != 1 || len(page2.GetEvents()) != 4 ||
+		page2.GetEvents()[3].GetAggregateId() != stored.GetId() {
+		t.Fatalf("timeline pagination: %v, %v", events, page2)
+	}
+
+	promoted, err := rpc.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: d.GetId(), IdempotencyKey: "promote", Reason: "tests passed"})
+	must(t, err)
+	if promoted.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_SUCCEEDED {
+		t.Fatalf("promotion: %v", promoted)
+	}
+	httpCall("POST", path+":promote", "admin", "promote", &pb.PromoteDeploymentRequest{Reason: "different"}, nil, http.StatusConflict, "CONFLICT")
+	_, err = rpc.CancelDeployment(admin, &pb.CancelDeploymentRequest{DeploymentId: d.GetId()})
+	if reason(err) != "CONFLICT" {
+		t.Fatalf("cancelling complete deployment: %v", err)
+	}
+
+	promotedEvents, err := rpc.ListDeploymentEvents(admin, &pb.ListDeploymentEventsRequest{DeploymentId: d.GetId()})
+	must(t, err)
+	tail := promotedEvents.GetEvents()[len(promotedEvents.GetEvents())-1]
+	if tail.GetMetadata()["reason"] != "tests passed" {
+		t.Fatalf("promotion reason missing from timeline: %v", tail)
+	}
+
+	different := proto.CloneOf(req)
+	different.PlanHash = digest.Of([]byte("altered")).String()
+	httpCall("POST", applyPath, "admin", "apply", different, nil, http.StatusConflict, "PLAN_STALE")
+
+	newImage := digest.Of([]byte("next test image")).String()
+	nextArtifact, err := rpc.RegisterArtifact(admin, &pb.RegisterArtifactRequest{ProjectId: project.GetId(),
+		Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: newImage, Locator: "oci://example.com/checkout@" + newImage})
+	must(t, err)
+	nextRelease, err := rpc.CreateRelease(admin, &pb.CreateReleaseRequest{ProjectId: project.GetId(), Version: "1.1.0",
+		Artifacts: []*pb.ReleaseArtifact{{Role: "app", ArtifactId: nextArtifact.GetId()}},
+		Source:    &pb.Source{Provider: "git", Repository: "checkout", Revision: strings.Repeat("b", 40)}})
+	must(t, err)
+	next, err := rpc.CreatePlan(admin, &pb.CreatePlanRequest{
+		EnvironmentId: env.GetId(), ReleaseId: nextRelease.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING,
+	})
+	must(t, err)
+	_, err = rpc.ReviewPlan(as("reviewer"), &pb.ReviewPlanRequest{PlanId: next.GetId(), PlanHash: next.GetHash(), Granted: &granted})
+	must(t, err)
+	originalChecksum := target.checksum.Load()
+	replacement, err := rpc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: next.GetId(), PlanHash: next.GetHash()})
+	must(t, err)
+	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
+		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: replacement.GetId()})
+	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
+	if target.checksum.Load() == originalChecksum {
+		t.Fatal("new release did not change desired state")
+	}
+	httpCall("POST", path+":verify", "admin", "", nil, nil, http.StatusConflict, "CONFLICT")
+	rolledBack := new(pb.Deployment)
+	httpCall("POST", "/v2/deployments/"+replacement.GetId()+":rollback", "admin", "rollback",
+		&pb.RollbackDeploymentRequest{Reason: "restore verified release"}, rolledBack, http.StatusOK, "")
+	if rolledBack.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLED_BACK ||
+		target.checksum.Load() != originalChecksum || target.calls.Load() != 3 {
+		t.Fatalf("rollback = %v, target writes = %d", rolledBack, target.calls.Load())
+	}
+
+	cancelPlan, err := rpc.CreatePlan(admin, &pb.CreatePlanRequest{
+		EnvironmentId: env.GetId(), ReleaseId: nextRelease.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING,
+	})
+	must(t, err)
+	cancelReview := &pb.ReviewPlanRequest{PlanId: cancelPlan.GetId(), PlanHash: cancelPlan.GetHash(), Granted: &granted, IdempotencyKey: "cancel-review"}
+	savedReview, err := rpc.ReviewPlan(as("reviewer"), cancelReview)
+	must(t, err)
+	replayedReview := new(pb.Approval)
+	httpCall("POST", "/v2/deployment-plans/"+cancelPlan.GetId()+":review", "reviewer", "cancel-review", cancelReview, replayedReview, http.StatusOK, "")
+	if !proto.Equal(replayedReview, savedReview) {
+		t.Fatalf("review replay = %v, want %v", replayedReview, savedReview)
+	}
+	forCancel, err := rpc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: cancelPlan.GetId(), PlanHash: cancelPlan.GetHash()})
+	must(t, err)
+	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
+		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: forCancel.GetId()})
+	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
+	cancelled, err := rpc.CancelDeployment(admin, &pb.CancelDeploymentRequest{
+		DeploymentId: forCancel.GetId(), Reason: "stop before promotion", IdempotencyKey: "cancel",
+	})
+	must(t, err)
+	if cancelled.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_CANCELLED || target.calls.Load() != 4 {
+		t.Fatalf("cancel = %v, target writes = %d", cancelled, target.calls.Load())
+	}
+}
+
+func waitForStatus(t *testing.T, eng *engine.Engine, ref string, lookup func() (*pb.Deployment, error), want pb.DeploymentStatus) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	var got pb.DeploymentStatus
+	for time.Now().Before(deadline) {
+		d, err := lookup()
+		must(t, err)
+		got = d.GetStatus()
+		if got == want && eng.WithTargetLease(t.Context(), ref, func() error { return nil }) == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("last deployment phase: %s, want %s", got, want)
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func literal(value string) *pb.Value {
+	return &pb.Value{Value: &pb.Value_Literal{Literal: value}}
+}
+
+const testManifest = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  namespace: checkout
+spec:
+  selector:
+    matchLabels: {app: checkout}
+  template:
+    metadata:
+      labels: {app: checkout}
+    spec:
+      containers:
+        - name: app
+          image: example.com/checkout:reviewed-image
+`

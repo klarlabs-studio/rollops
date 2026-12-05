@@ -1,0 +1,137 @@
+package v2_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+
+	"go.klarlabs.de/rollops/internal/api"
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/grpcapi"
+	v1 "go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
+	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
+	"go.klarlabs.de/rollops/internal/target"
+)
+
+func TestVersionsAndReplay(t *testing.T) {
+	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	eng := engine.New(db, target.Builtin())
+	auth := api.TokenAuth{
+		"admin": {Kind: "human", Name: "admin"},
+		"agent": {Kind: "agent", Name: "reader"},
+	}
+	policy := security.DefaultRBACPolicy()
+	service := apiv2.New(t.Context(), eng, db, policy)
+	handler := api.New(eng, auth, policy).WithV2(service).Handler()
+	srv := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithV2(service))
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	conn, err := grpc.NewClient("passthrough:///test", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	client := pb.NewRollOpsClient(conn)
+	ctx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer admin")
+
+	request := func(method, path, token, key, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		r.Header.Set("Idempotency-Key", key)
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	for _, tc := range []struct {
+		method, path, token, body, code string
+		status                          int
+	}{
+		{"GET", "/v2/unknown", "", "", "UNAUTHORIZED", http.StatusUnauthorized},
+		{"GET", "/v2/unknown", "admin", "", "NOT_FOUND", http.StatusNotFound},
+		{"GET", "/v2/projects/invalid", "admin", "", "INVALID_ARGUMENT", http.StatusBadRequest},
+		{"GET", "/v2/projects?page_size=-1", "admin", "", "INVALID_ARGUMENT", http.StatusBadRequest},
+		{"GET", "/v2/projects?page_token=a&page_token=b", "admin", "", "INVALID_ARGUMENT", http.StatusBadRequest},
+		{"POST", "/v2/projects", "admin", `{"name":"example","idempotency_key":"other"}`, "INVALID_ARGUMENT", http.StatusBadRequest},
+		{"PUT", "/v2/projects", "admin", "", "NOT_FOUND", http.StatusNotFound},
+		{"POST", "/v2/projects", "agent", `{"name":"example"}`, "FORBIDDEN", http.StatusForbidden},
+		{"POST", "/v2/projects", "admin", `{"name":"example","actor":"spoof"}`, "INVALID_ARGUMENT", http.StatusBadRequest},
+	} {
+		w := request(tc.method, tc.path, tc.token, "test", tc.body)
+		var failure struct{ Code string }
+		if err := json.Unmarshal(w.Body.Bytes(), &failure); err != nil || w.Code != tc.status || failure.Code != tc.code {
+			t.Errorf("%s %s => %d %s, want %d %s", tc.method, tc.path, w.Code, w.Body, tc.status, tc.code)
+		}
+	}
+	w := request("POST", "/v2/projects", "admin", "project-key", `{"name":"example","description":"original"}`)
+	var created struct{ ID string }
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || w.Code != http.StatusOK || created.ID == "" {
+		t.Fatalf("create project: %d %s", w.Code, w.Body)
+	}
+	p, err := client.CreateProject(ctx, &pb.CreateProjectRequest{Name: "example", Description: "replay", IdempotencyKey: "project-key"})
+	if err != nil || p.GetId() != created.ID || p.GetDescription() != "original" {
+		t.Fatalf("replay project: %v %v", p, err)
+	}
+	_, err = client.CreateProject(ctx, &pb.CreateProjectRequest{Name: "different", IdempotencyKey: "project-key"})
+	if got := reason(err); got != "CONFLICT" {
+		t.Fatalf("reused key: %s (%v)", got, err)
+	}
+	_, err = client.ListProjects(t.Context(), &pb.ListProjectsRequest{})
+	if got := reason(err); got != "UNAUTHORIZED" {
+		t.Fatalf("unauthenticated: %s (%v)", got, err)
+	}
+
+	_, err = client.CreateProject(ctx, &pb.CreateProjectRequest{Name: "other"})
+	must(t, err)
+	projects, err := client.ListProjects(ctx, &pb.ListProjectsRequest{Page: &pb.PageRequest{PageSize: 1}})
+	must(t, err)
+	if len(projects.GetProjects()) != 1 || projects.GetNextPageToken() == "" {
+		t.Fatalf("project page = %v", projects)
+	}
+	w = request("GET", "/v2/projects?page_size=1&page_token="+projects.GetNextPageToken(), "admin", "", "")
+	if w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte(`"name":"other"`)) {
+		t.Fatalf("project continuation = %d %s", w.Code, w.Body)
+	}
+	_, err = client.ListProjects(ctx, &pb.ListProjectsRequest{Page: &pb.PageRequest{PageSize: -1}})
+	if reason(err) != "INVALID_ARGUMENT" {
+		t.Fatalf("negative page size: %v", err)
+	}
+
+	if w := request("GET", "/v1/fleet?prefix=app", "admin", "", ""); w.Code != http.StatusOK {
+		t.Fatalf("v1 HTTP: %d %s", w.Code, w.Body)
+	}
+	if _, err := v1.NewRolloutServiceClient(conn).FleetStatus(ctx, &v1.FleetStatusRequest{Filter: "app"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reason(err error) string {
+	for _, detail := range status.Convert(err).Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok {
+			return info.Reason
+		}
+	}
+	return ""
+}

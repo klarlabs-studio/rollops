@@ -135,6 +135,15 @@ func DeploymentIDForPlan(id PlanID) (DeploymentID, error) {
 	return DeploymentID(prefixDeployment + strings.TrimPrefix(string(parsed), prefixPlan)), nil
 }
 
+// PlanIDForDeployment reverses DeploymentIDForPlan for the existing-engine adapter.
+func PlanIDForDeployment(id DeploymentID) (PlanID, error) {
+	parsed, err := ParseDeploymentID(string(id))
+	if err != nil {
+		return "", err
+	}
+	return PlanID(prefixPlan + strings.TrimPrefix(string(parsed), prefixDeployment)), nil
+}
+
 func NewPlanID(g Generator) (PlanID, error) {
 	s, err := newID(g, prefixPlan)
 	return PlanID(s), err

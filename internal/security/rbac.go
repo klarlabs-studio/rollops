@@ -18,14 +18,16 @@ import (
 type Permission string
 
 const (
-	PermStatus   Permission = "rollouts.status"
-	PermPlan     Permission = "rollouts.plan"
-	PermApply    Permission = "rollouts.apply"
-	PermApprove  Permission = "rollouts.approve" // gates approve + reject (approval authority)
-	PermPromote  Permission = "rollouts.promote"
-	PermRollback Permission = "rollouts.rollback"
-	PermSchedule Permission = "rollouts.schedule"
-	PermFreeze   Permission = "rollouts.freeze"
+	// PermManageCatalog manages project, environment, artifact and release records.
+	PermManageCatalog Permission = "catalog.manage"
+	PermStatus        Permission = "rollouts.status"
+	PermPlan          Permission = "rollouts.plan"
+	PermApply         Permission = "rollouts.apply"
+	PermApprove       Permission = "rollouts.approve" // gates approve + reject (approval authority)
+	PermPromote       Permission = "rollouts.promote"
+	PermRollback      Permission = "rollouts.rollback"
+	PermSchedule      Permission = "rollouts.schedule"
+	PermFreeze        Permission = "rollouts.freeze"
 )
 
 // Scope constrains a grant. An empty field is a wildcard.

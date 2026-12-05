@@ -30,6 +30,8 @@ MCP, UI — is a thin client over it. One-shot CLI runs the engine in-process
 (no daemon); the daemon wraps the same engine behind authenticated HTTP/JSON
 and gRPC surfaces, with the MCP server embedded. See `rollops-tdd.md`.
 
+The [v2 daemon API guide](docs/api-v2.md) describes the typed HTTP and gRPC workflow.
+
 ## Layout
 
 ```

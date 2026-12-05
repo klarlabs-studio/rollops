@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.klarlabs.de/rollops/internal/audit"
@@ -12,6 +13,9 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 )
+
+// ErrGovernanceDenied reports a refusal from the external governance gate.
+var ErrGovernanceDenied = errors.New("blocked by governance")
 
 // PlanPolicy previews the admission conditions for a stored plan. Runtime
 // controls that change or consume state are evaluated only on apply.
@@ -115,7 +119,7 @@ func (e *Engine) checkGovernance(ctx context.Context, req governance.Request, au
 	}
 	auditEntry.Detail = "blocked by governance: " + reason
 	e.record(auditEntry)
-	return fmt.Errorf("engine: %s: blocked by governance: %s", req.Action, reason)
+	return fmt.Errorf("engine: %s: %w: %s", req.Action, ErrGovernanceDenied, reason)
 }
 
 func (e *Engine) checkRolloutGovernance(ctx context.Context, action audit.Action, r rollout.Rollout, actor rollout.Identity) error {

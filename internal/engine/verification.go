@@ -16,6 +16,9 @@ import (
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
+// ErrVerificationFailed reports evidence that did not satisfy promotion.
+var ErrVerificationFailed = errors.New("verification failed")
+
 // Post-deploy gate names in VerifyReport.
 const (
 	GateHealth   = "health"
