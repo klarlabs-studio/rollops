@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/boot"
 	"go.klarlabs.de/rollops/internal/cli"
@@ -127,11 +128,12 @@ func probeDaemon(ctx context.Context, addr, token string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = client.Close() }()
-	_, err = client.Status(ctx, "__rollops_doctor_probe__")
+	// This ID is outside the UUID range generated for deployment plans.
+	_, err = client.Catalog().GetPlan(ctx, &pb.GetPlanRequest{Id: "pln_00000000-0000-0000-0000-000000000000"})
 	daemon, _ := client.DaemonVersion()
 	switch status.Code(err) {
 	case codes.NotFound:
-		return daemon, nil // authenticated and reached the daemon.
+		return daemon, nil
 	case codes.Unauthenticated:
 		return daemon, fmt.Errorf("unauthorized token")
 	default:

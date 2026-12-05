@@ -36,6 +36,7 @@ func TestMigrationPreview(t *testing.T) {
 	t.Setenv(config.SmokeCommandsEnv, `{"checkout-smoke":["/usr/bin/true","private-argument"]}`)
 	cfg += `
   rollback:
+    auto: true
     smokeTest:
       command: [/usr/bin/true, private-argument]
       expectExit: 3
@@ -61,6 +62,13 @@ func TestMigrationPreview(t *testing.T) {
 	args := []string{"migrate", "config", path, "--version", "1.0", "--source-repository",
 		"https://github.com/example/pause", "--source-revision", strings.Repeat("b", 40)}
 	if err := app.Run(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"field": "spec.rollback"`) || strings.Contains(out.String(), `"plan":`) {
+		t.Fatalf("preview silently changed automatic rollback: %s", &out)
+	}
+	out.Reset()
+	if err := app.Run(t.Context(), append(args, "--automatic-rollback", "true")); err != nil {
 		t.Fatal(err)
 	}
 	raw := out.String()
@@ -112,8 +120,8 @@ func TestMigrationPreview(t *testing.T) {
 		len(release.GetArtifacts()) != 1 || release.GetArtifacts()[0].GetRole() != "app" {
 		t.Fatalf("unexpected templates: %s", raw)
 	}
-	if !plan.GetScheduledFor().AsTime().Equal(at) {
-		t.Fatalf("schedule did not arrive in the v1 create-plan request: %v", plan.GetScheduledFor())
+	if !plan.GetScheduledFor().AsTime().Equal(at) || !plan.GetAutomaticRollback() {
+		t.Fatalf("schedule and automatic rollback did not arrive in the v1 create-plan request: %v", plan)
 	}
 	checkoutSmoke := env.GetTargets()[0].GetCommandCheck()
 	if checkoutSmoke.GetCommand() != "checkout-smoke" || checkoutSmoke.GetExpectExit() != 3 {

@@ -25,6 +25,7 @@ import (
 // Options supplies release facts the legacy config may lack. A revision must
 // identify the source that built the image, which can differ from config Git.
 type Options struct {
+	AutomaticRollback    bool
 	Version              string
 	SourceRepository     string
 	SourceRevision       string
@@ -48,14 +49,15 @@ type Loss struct {
 // Bundle is a set of catalog definitions. A release refers to the bundled
 // artifact by role until catalog registration assigns it an ID.
 type Bundle struct {
-	Project      project.Project
-	Environments []environment.Environment
-	Artifact     *artifact.Artifact
-	Release      *release.Release
-	Strategy     deployment.Strategy
-	ScheduledFor time.Time
-	GitOpsMode   config.CatalogMode
-	Losses       []Loss
+	Project           project.Project
+	Environments      []environment.Environment
+	Artifact          *artifact.Artifact
+	Release           *release.Release
+	Strategy          deployment.Strategy
+	AutomaticRollback bool
+	ScheduledFor      time.Time
+	GitOpsMode        config.CatalogMode
+	Losses            []Loss
 }
 
 var versionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
@@ -151,6 +153,10 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if driftRepair {
 		remaining.Verification = ""
 	}
+	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && cfg.Spec.Verification != "full"
+	if automaticRollback {
+		remaining.Rollback.Auto = false
+	}
 	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil)...)
 
 	if raw := strings.TrimSpace(cfg.Spec.Schedule); raw != "" {
@@ -176,6 +182,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		out.Environments[0].Targets = []environment.TargetBinding{binding}
 		out.Artifact = &releaseArtifact
 		out.Strategy = strategy
+		out.AutomaticRollback = automaticRollback
 		if driftRepair {
 			out.GitOpsMode = config.CatalogReconcile
 		}

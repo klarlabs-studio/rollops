@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -208,6 +210,21 @@ func TestDeploymentParity(t *testing.T) {
 	}
 
 	httpCall("GET", "/v1/deployment-plans/"+p.GetId(), "admin", "", nil, new(pb.Plan), http.StatusOK, "")
+	planTimelinePath := "/v1/deployment-plans/" + p.GetId() + "/events"
+	planEvents := new(pb.ListDeploymentEventsResponse)
+	httpCall("GET", planTimelinePath, "admin", "", nil, planEvents, http.StatusOK, "")
+	if events := planEvents.GetEvents(); len(events) != 1 || events[0].GetType() != "deployment.plan.created" {
+		t.Fatalf("unadmitted plan timeline = %v", events)
+	}
+	httpCall("GET", planTimelinePath, "outsider", "", nil, nil, http.StatusForbidden, "FORBIDDEN")
+	rpcPlanEvents, err := rpc.ListDeploymentEvents(admin, &pb.ListDeploymentEventsRequest{PlanId: p.GetId()})
+	must(t, err)
+	if !proto.Equal(planEvents, rpcPlanEvents) {
+		t.Fatalf("plan timeline differs across HTTP and gRPC: %v, %v", planEvents, rpcPlanEvents)
+	}
+	if _, err := rpc.ListDeploymentEvents(admin, &pb.ListDeploymentEventsRequest{PlanId: p.GetId(), DeploymentId: "another"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("ambiguous timeline target: %v", err)
+	}
 	_, err = rpc.CreatePlan(admin, &pb.CreatePlanRequest{
 		EnvironmentId: env.GetId(), ReleaseId: rel.GetId(), Strategy: pb.Strategy_STRATEGY_CANARY,
 	})

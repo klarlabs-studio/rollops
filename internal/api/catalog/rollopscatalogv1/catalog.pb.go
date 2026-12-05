@@ -5776,15 +5776,13 @@ func (x *Event) GetMetadata() map[string]string {
 	return nil
 }
 
-// ListDeploymentEventsRequest names the deployment whose log to read.
-//
-// An id nobody deployed is a not-found rather than an empty page: the log
-// cannot tell the two apart, and a client polling a mistyped id would wait
-// forever for a deployment that was never going to report anything.
+// ListDeploymentEventsRequest names a deployment or a plan. Set exactly one
+// ID. Use a plan ID to follow its timeline before deployment admission.
 type ListDeploymentEventsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	DeploymentId  string                 `protobuf:"bytes,1,opt,name=deployment_id,json=deploymentId,proto3" json:"deployment_id,omitempty"`
 	Page          *PageRequest           `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	PlanId        string                 `protobuf:"bytes,3,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5831,6 +5829,13 @@ func (x *ListDeploymentEventsRequest) GetPage() *PageRequest {
 		return x.Page
 	}
 	return nil
+}
+
+func (x *ListDeploymentEventsRequest) GetPlanId() string {
+	if x != nil {
+		return x.PlanId
+	}
+	return ""
 }
 
 type ListDeploymentEventsResponse struct {
@@ -6378,10 +6383,11 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\bmetadata\x18\f \x03(\v2\x1f.rollops.v1.Event.MetadataEntryR\bmetadata\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"o\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x88\x01\n" +
 	"\x1bListDeploymentEventsRequest\x12#\n" +
 	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12+\n" +
-	"\x04page\x18\x02 \x01(\v2\x17.rollops.v1.PageRequestR\x04page\"q\n" +
+	"\x04page\x18\x02 \x01(\v2\x17.rollops.v1.PageRequestR\x04page\x12\x17\n" +
+	"\aplan_id\x18\x03 \x01(\tR\x06planId\"q\n" +
 	"\x1cListDeploymentEventsResponse\x12)\n" +
 	"\x06events\x18\x01 \x03(\v2\x11.rollops.v1.EventR\x06events\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\xc2\x03\n" +

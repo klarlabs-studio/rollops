@@ -86,6 +86,10 @@ func (s *Service) HTTP(fallback http.Handler, identify func(*http.Request) (roll
 		p.Id = r.PathValue("id")
 		return nil
 	}))
+	routes.add("GET", "/v1/deployment-plans/{id}/events", "", endpoint(http.StatusOK, s.ListDeploymentEvents, func(r *http.Request, p *pb.ListDeploymentEventsRequest) error {
+		p.PlanId = r.PathValue("id")
+		return queryPage(r, &p.Page)
+	}))
 	routes.add("POST", "/v1/deployment-plans/{command}", "apply", endpoint(http.StatusAccepted, s.ApplyPlan, func(r *http.Request, p *pb.ApplyPlanRequest) error {
 		if err := bind(&p.PlanId, r.PathValue("id")); err != nil {
 			return err

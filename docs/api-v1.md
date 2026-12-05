@@ -508,8 +508,13 @@ plan, admission, approval, and verification checks as an interactive
 deployment. A repair waits while another deployment owns the target or
 is awaiting verification. The incident timeline includes
 `reconcile.started` and the repair's outcome. A repeat poll or daemon restart
-uses the existing plan. If that plan expires or becomes stale while drift
-persists, review a fresh v1 plan to repair the release.
+uses the existing plan. If it expires before admission, the daemon records one
+`reconcile.failed` event with reason `plan_expired` and leaves the drift
+incident open. Use `rollops timeline <plan-id>` or
+`GET /v1/deployment-plans/{id}/events` to inspect the failed plan. Pass the
+plan ID in `plan_id` when using `ListDeploymentEvents` over gRPC or
+`rollops.get_timeline` over MCP. If drift persists after expiry or a stale plan,
+review a fresh v1 plan to repair the release.
 
 ## Preview a legacy config migration
 
@@ -584,6 +589,13 @@ Use `--version` when `metadata.labels.rollops.version` is absent.
 For canary bakes, the preview preserves the configured weights and pauses
 and makes the terminal 100% step explicit.
 
+For `spec.rollback.auto: true`, pass `--automatic-rollback true` to opt in to
+the v1 restore behavior. The generated plan request authorizes an automatic
+restore after a definitive failure. Establish a promoted v1 baseline before
+creating that plan and review the pinned rollback operations. Custom rollback
+triggers, database hooks, and automatic rollback during GitOps repair still
+require a migration decision.
+
 For an unscheduled rolling deployment with `spec.verification: full`, the
 preview also emits `items[].gitops`. Once you register the release, put its
 ID in the `desiredRelease.releaseId` field and commit that desired release
@@ -624,7 +636,8 @@ the SQLite database before you first open it with the v1 binary.
 
 Register the current artifact and release using the preview templates.
 Plan the release against the migrated environment and review the plan
-against the live workload. Deploy and promote that release through v1 to
+against the live workload. Leave automatic rollback disabled for this first
+plan. Deploy and promote that release through v1 to
 record a verified rollback baseline. This step may update target metadata.
 
 Then register the next artifact and release and use the same environment

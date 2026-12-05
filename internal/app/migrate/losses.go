@@ -30,8 +30,11 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	remaining := s.Rollback
 	remaining.HealthCheck = nil
 	remaining.SmokeTest = nil
-	add(remaining != (config.Rollback{}), "spec.rollback",
-		"review automatic rollback and database hooks separately from the target's health check")
+	rollbackReason := "review custom rollback triggers and database hooks separately from the target's health check"
+	if remaining.Auto {
+		rollbackReason = "for a rollout without full GitOps verification, --automatic-rollback true opts in to a reviewed restore after a definitive failure"
+	}
+	add(remaining != (config.Rollback{}), "spec.rollback", rollbackReason)
 	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
 		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
 	add(s.FeatureFlags != nil, "spec.featureFlags", unrepresented)
