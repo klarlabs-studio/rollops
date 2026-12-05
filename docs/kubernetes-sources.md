@@ -128,6 +128,11 @@ lets desired state live in an OCI registry instead of a Git checkout:
 Requires `oras` and `kubectl` on the daemon host. The artifact is pulled to a
 temp directory and removed after rendering.
 
+For a v1 release, render the selected OCI artifact to a manifest file beside
+its RolloutConfig. Run `rollops migrate config rollops.yaml --manifest-artifact deployment.yaml`
+to get a manifest bundle registration with the file's digest and size. The
+v1 deployment uses those reviewed bytes from the artifact store.
+
 ## bucket
 
 Sync desired state from an object-storage bucket (the Flux `Bucket` source),
@@ -146,6 +151,10 @@ ambient resolution.
 Requires `aws` (for `s3://`) or `gsutil` (for `gs://`) plus `kubectl` on the
 daemon host. The bucket is synced to a temp directory and removed after
 rendering.
+
+Use the same `--manifest-artifact` workflow for a bucket source. Render the
+selected object-storage revision first and register the resulting file as an
+immutable v1 manifest bundle.
 
 ## manifest
 

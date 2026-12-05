@@ -25,7 +25,7 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 		"register a unique matching command in ROLLOPS_SMOKE_COMMANDS or review a replacement check")
 	rollbackReason := "pass --automatic-rollback true to opt in to a reviewed restore after a definitive failure"
 	if watchRepairs {
-		rollbackReason = "a v1 GitOps watch can explicitly restore a distinct reviewed baseline; automatic rollback during same-release repair requires review"
+		rollbackReason = "pass --automatic-rollback true to opt in to restoring a distinct reviewed baseline during v1 GitOps reconciliation"
 	}
 	add(s.Rollback.Auto, "spec.rollback.auto", rollbackReason)
 	add(s.Rollback.Trigger != "", "spec.rollback.trigger",

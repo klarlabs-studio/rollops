@@ -75,12 +75,7 @@ type ApplyOutput struct {
 	RiskScore float64 `json:"risk_score,omitempty"`
 }
 
-// StatusInput is the input to rollouts.status.
-type StatusInput struct {
-	RolloutID string `json:"rollout_id" jsonschema:"the rollout id to look up"`
-}
-
-// StatusOutput is the result of rollouts.status.
+// StatusOutput is one rollout in a list response.
 type StatusOutput struct {
 	RolloutID string  `json:"rollout_id"`
 	Phase     string  `json:"phase"`
@@ -194,25 +189,6 @@ func (t *Tools) Apply(ctx context.Context, in ApplyInput) (ApplyOutput, error) {
 	return ApplyOutput{RolloutID: r.ID, Phase: string(r.Phase), Target: r.TargetRef, RiskScore: r.RiskScore}, nil
 }
 
-// Status implements rollouts.status.
-func (t *Tools) Status(ctx context.Context, in StatusInput) (StatusOutput, error) {
-	id, err := t.caller(ctx)
-	if err != nil {
-		return StatusOutput{}, err
-	}
-	if err := t.policy.Authorize(id, security.PermStatus, security.Scope{}); err != nil {
-		return StatusOutput{}, err
-	}
-	r, err := t.eng.Status(ctx, in.RolloutID)
-	if err != nil {
-		return StatusOutput{}, err
-	}
-	return StatusOutput{
-		RolloutID: r.ID, Phase: string(r.Phase), Target: r.TargetRef, Note: r.Note,
-		RiskScore: r.RiskScore, ActorKind: r.Initiator.Kind, ActorName: r.Initiator.Name,
-	}, nil
-}
-
 // ListInput is the input to rollouts.list.
 type ListInput struct {
 	Limit int `json:"limit,omitempty" jsonschema:"max rollouts to return, newest first; 0 means all"`
@@ -244,55 +220,6 @@ func (t *Tools) List(ctx context.Context, in ListInput) (ListOutput, error) {
 		})
 	}
 	return ListOutput{Rollouts: out}, nil
-}
-
-// HistoryInput is the input to rollouts.history.
-type HistoryInput struct {
-	TargetRef string `json:"target_ref" jsonschema:"the target whose rollout history to read"`
-}
-
-// HistoryRecord is one history row.
-type HistoryRecord struct {
-	RolloutID string `json:"rollout_id"`
-	Target    string `json:"target"`
-	Phase     string `json:"phase"`
-	Note      string `json:"note,omitempty"`
-	ActorKind string `json:"actor_kind,omitempty"`
-	ActorName string `json:"actor_name,omitempty"`
-	At        string `json:"at,omitempty"`
-}
-
-// HistoryOutput is the result of rollouts.history.
-type HistoryOutput struct {
-	Records []HistoryRecord `json:"records"`
-}
-
-// History implements rollouts.history. Authorized as status, scoped to the target.
-func (t *Tools) History(ctx context.Context, in HistoryInput) (HistoryOutput, error) {
-	id, err := t.caller(ctx)
-	if err != nil {
-		return HistoryOutput{}, err
-	}
-	if err := t.policy.Authorize(id, security.PermStatus, security.Scope{TargetRef: in.TargetRef}); err != nil {
-		return HistoryOutput{}, err
-	}
-	recs, err := t.eng.History(ctx, in.TargetRef)
-	if err != nil {
-		return HistoryOutput{}, err
-	}
-	out := make([]HistoryRecord, 0, len(recs))
-	for _, rec := range recs {
-		out = append(out, HistoryRecord{
-			RolloutID: rec.RolloutID,
-			Target:    rec.TargetRef,
-			Phase:     string(rec.Phase),
-			Note:      rec.Note,
-			ActorKind: rec.Initiator.Kind,
-			ActorName: rec.Initiator.Name,
-			At:        rec.At.UTC().Format("2006-01-02T15:04:05Z"),
-		})
-	}
-	return HistoryOutput{Records: out}, nil
 }
 
 // DriftInput is the input to rollouts.drift (no fields; fleet-wide read).
@@ -517,9 +444,7 @@ func Register(srv *mcpserver.Server, t *Tools) {
 	srv.Tool("rollouts.resume").Description("Continue an operator-paused canary. Authorized as rollouts.apply").Handler(t.Resume)
 	srv.Tool("rollouts.abort").Description("Stop an in-flight canary and roll it back. Authorized as rollouts.apply").Handler(t.Abort)
 	srv.Tool("rollouts.verify").Description("Dry-run a rollout's post-deploy gate (health, smoke, metric analysis) and report each one. Changes nothing — use before rollouts.promote").Handler(t.Verify)
-	srv.Tool("rollouts.status").Description("Get the current state of a rollout by id").Handler(t.Status)
 	srv.Tool("rollouts.list").Description("List recent rollouts, newest first").Handler(t.List)
-	srv.Tool("rollouts.history").Description("Read rollout history for a target").Handler(t.History)
 	srv.Tool("rollouts.drift").Description("Report desired-vs-observed drift for every target").Handler(t.Drift)
 	if t.catalog != nil {
 		registerCatalog(srv, t.catalog)

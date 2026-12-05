@@ -158,7 +158,8 @@ using the returned deployment ID. Tool failures expose `error.code` and
 `error.message`. Approval and stale-plan failures also include
 `next_actions`. List tools use the same pagination fields as HTTP and gRPC.
 Pass `idempotency_key` to retry a mutation with the same authenticated
-principal. Legacy tools remain available under `rollouts.*`.
+principal. Use `rollops.list_target_history` for both retained rollout
+transitions and typed deployment transitions.
 
 ## Release CLI
 
@@ -657,6 +658,12 @@ receipts atomically. Rollops reuses the saved request when the provider's
 response is lost. An external edit invalidates the plan before apply or
 blocks further changes after admission.
 
+The published Flagsmith plugin exposes the RolloutConfig `apply_flag` tool.
+For a v1 deployment, choose a provider that advertises both `inspect_flag`
+and `apply_reviewed_flag`. A provider needs an atomic revision check and
+durable replay receipt in its backing service before it can advertise these
+tools. See the [Flagsmith plugin](https://github.com/klarlabs-studio/rollops-plugin-flagsmith).
+
 When converting a configuration, pass `--feature-flag-provider checkout-prod`
 to `rollops migrate config`. The preview keeps the flag coordinates, stage
 and SHA-256 pin. Complete its `flagProviderRegistration` with the local
@@ -725,7 +732,12 @@ Set `"automaticRollback": true` in the desired release to request a reviewed
 restore if the candidate definitively fails verification. The plan must pin a
 distinct, promoted v1 release that matches live state. The watch also needs
 `rollouts.rollback`, and the associated strategy principal needs its own
-scoped rollback grant.
+scoped rollback grant. When migrating a RolloutConfig with `spec.rollback.auto`
+and `spec.verification` set to `full` or `shallow`, pass `--automatic-rollback true`
+to include this option in the plan and the generated `DesiredRelease`. Establish
+and promote a v1 baseline before applying a candidate with automatic rollback.
+Review a fresh repair plan if the declared release is already the promoted
+baseline and no distinct restore is available.
 Any approval required by policy still applies to the complete plan. After
 rollback, the watcher keeps the failed plan attached to that desired release
 even if the observed fingerprint changes. Commit a new release to change the
@@ -851,6 +863,12 @@ workload. The inline path supports a single-container Deployment. Its container 
 or the effective `spec.target.spec.image` override, must name a repository and
 carry a full SHA-256 digest.
 
+For inline manifests with sidecars or supporting objects, pin the effective
+images in the manifest, remove any `spec.target.spec.image` override, and copy
+the exact inline YAML bytes to a local file. Use `--manifest-artifact` to seal
+those bytes as a manifest bundle. The preview checks the bound workload and
+namespace and requires the file to match the inline manifest byte for byte.
+
 A rollout using `spec.target.spec.manifestFrom.path` can also migrate as a
 manifest bundle. The path must be relative to the rollout file's directory
 and stay inside it. The YAML must match the target namespace and workload
@@ -864,6 +882,12 @@ works with `manifestFrom.kustomize` and `kustomize.path`. The preview uses
 the rendered bytes and the same scope, image pin, and staging requirements
 as a local manifest bundle. Publish a new artifact and release whenever
 the overlay changes. The preview does not fetch the overlay or run Kustomize.
+
+For `spec.target.spec.oci` or `spec.target.spec.bucket`, obtain the effective manifest
+from an approved source in your build and pass the resulting file through the
+same `--manifest-artifact` flag. The preview accepts only the local file and
+stores its digest, size, and `file:` locator. Stage those exact bytes before
+planning. When the source changes, publish a new artifact and release.
 
 For a single Helm rollout, set the Helm namespace explicitly to the target
 namespace. A local `.tgz` referenced by `manifestFrom.helm` can migrate

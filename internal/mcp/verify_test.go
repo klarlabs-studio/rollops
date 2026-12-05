@@ -32,7 +32,7 @@ func TestTools_VerifyReportsGatesWithoutPromoting(t *testing.T) {
 	}
 
 	// Still promotable afterwards: the dry run consumed nothing.
-	st, err := tl.Status(ctx, StatusInput{RolloutID: "ro-mcp-1"})
+	st, err := tl.eng.Status(ctx, "ro-mcp-1")
 	if err != nil {
 		t.Fatal(err)
 	}
