@@ -223,7 +223,9 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 	if repair {
 		want.Diff.Changes = append(want.Diff.Changes, releaseRepairChange())
 	}
-	if op.ID != want.ID || op.Target != want.Target || op.Kind != want.Kind ||
+	// Keep persisted image plans executable with their original reviewed hash.
+	priorImageOperation := a.Kind == artifact.KindOCIImage && op.ID == "legacy-image"
+	if (op.ID != want.ID && !priorImageOperation) || op.Target != want.Target || op.Kind != want.Kind ||
 		len(changes) != len(want.Diff.Changes) || changes[0].Path != want.Diff.Changes[0].Path || changes[0].Sensitive ||
 		!slices.Equal(changes[1:], want.Diff.Changes[1:]) {
 		return nil, ErrUnsupportedPlan
@@ -279,7 +281,7 @@ func releaseRepairChange() plan.Change {
 
 // Image operation IDs and paths are part of the persisted v1 plan shape.
 func deploymentOperation(target string, a artifact.Artifact, strategy config.Strategy) plan.PlannedOperation {
-	id, summary, digestPath := plan.OperationID("legacy-image"), "Deploy the pinned release image", "image.digest"
+	id, summary, digestPath := plan.OperationID("release-image"), "Deploy the pinned release image", "image.digest"
 	switch a.Kind {
 	case artifact.KindFile:
 		id, summary, digestPath = "release-file", "Deploy the verified release file", "artifact.digest"

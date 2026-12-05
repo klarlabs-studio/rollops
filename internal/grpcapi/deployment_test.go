@@ -157,6 +157,37 @@ func TestStoredDeploymentPlanThroughCLI(t *testing.T) {
 	}
 }
 
+func TestStoredImageDeploymentUsesReleaseOperation(t *testing.T) {
+	ctx := t.Context()
+	db, target, eng := deploymentEngine(t)
+	svc := deploy.New(eng, db)
+	principal := identity.Principal{ID: "felix", Type: identity.PrincipalHuman}
+	env, rel, _ := seedDeployment(t, db, principal)
+	p, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
+		EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyRolling,
+		Actor: principal, Lifetime: time.Hour,
+	}, nil)
+	mustDeploy(t, err)
+	if operation := p.Operations[0].ID; operation != "release-image" {
+		t.Fatalf("operation = %q, want release-image", operation)
+	}
+
+	// Simulate a reviewed plan saved by a prior build with the earlier image operation ID.
+	p.Operations[0].ID = "legacy-image"
+	ids, clock := identity.NewGenerator(), identity.NewSystemClock()
+	saved, err := plan.New(ids, clock, principal, time.Hour, p)
+	mustDeploy(t, err)
+	mustDeploy(t, db.Plans().Create(ctx, saved))
+	_, err = svc.ApplyStoredPlan(ctx, saved.ID, rollout.Identity{Kind: "human", Name: principal.ID},
+		func(config.Target) error { return nil })
+	mustDeploy(t, err)
+	loaded, err := db.Plans().Get(ctx, saved.ID)
+	mustDeploy(t, err)
+	if len(target.applied) != 1 || loaded.Hash != saved.Hash || loaded.Operations[0].ID != saved.Operations[0].ID {
+		t.Fatalf("saved plan changed or was not applied: writes = %d, plan = %+v", len(target.applied), loaded)
+	}
+}
+
 // A release can drift while continuing to advertise the reviewed fingerprint.
 type driftDeploymentTarget struct {
 	*recordingDeploymentTarget
