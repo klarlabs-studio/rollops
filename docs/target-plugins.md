@@ -1,113 +1,59 @@
 # Target Plugins
 
-Target plugins let Rollops support infrastructure that should not live in core.
-A plugin-backed target must behave exactly like a first-party target: idempotent
-apply, stable observe fingerprint, concrete health, and no secret leakage.
-
-## Contract
-
-The public Go contract is `pkg/target.Target`:
-
-```go
-type Target interface {
-	Apply(context.Context, Manifest) (Result, error)
-	Observe(context.Context) (Fingerprint, error)
-	Health(context.Context) (HealthStatus, error)
-}
-```
-
-Every implementation must pass `pkg/conformance.Run`.
+Target plugins extend Rollops to infrastructure outside core. Implement
+[`pkg/target/v1.Target`](../pkg/target/v1) and run the
+[`pkg/conformance/v1`](../pkg/conformance/v1) suite against a disposable fixture.
 
 ## Protocol
 
-Rollops plugins speak one generic gRPC service (`rollops.plugin.v1.Plugin`),
-modeled on nox-hq's architecture. A plugin declares a **manifest** —
-capabilities grouping named **tools**, plus the **safety scopes** it needs —
-and the host invokes tools generically. New plugin kinds are new capabilities,
-not new services.
-
-Lifecycle:
-
-1. The host launches the plugin binary (sha256-pinned).
-2. The plugin prints one handshake line on stdout and serves gRPC on a private
-   unix socket. A protocol-version or cookie mismatch is rejected.
-3. The host calls `GetManifest` and validates the declared safety requirements
-   against its policy — a plugin that demands more than the policy allows is
-   refused before any tool runs.
-4. The host calls `InvokeTool(capability, tool, json)` per operation.
-
-A **target plugin** declares the `target` capability with three tools:
-
-- `apply(kind, spec, checksum) -> changed, detail`
-- `observe() -> value, meta`
-- `health() -> state, reason`
-
-`state` must map to a concrete health state (`HealthHealthy`, `HealthDegraded`,
-`HealthUnhealthy`); `HealthUnknown` and unknown values are rejected.
+1. Rollops verifies the binary's sha256 pin before launch.
+2. The plugin prints one handshake line and serves gRPC on a private Unix socket.
+3. Rollops reads the manifest from `rollops.plugin.v1.Plugin` and validates its
+   safety requirements. The manifest declares the `target` capability and the
+   `target/1` contract with its capability ceiling.
+4. Rollops calls `rollops.target.v1.Target`. Optional operations are available
+   when both the manifest and the bound target declare the capability.
 
 ## Required Semantics
 
-- `Apply` must be idempotent. Reapplying the same manifest must return
-  `Changed=false`.
-- `Observe` must return a stable fingerprint for identical live state.
-- If a manifest checksum is supplied, `Observe` after `Apply` should report that
-  checksum unless the target has a stronger normalized fingerprint contract.
-- `Health` must return a concrete state and a useful reason when degraded or
-  unhealthy.
-- Plugin metadata, detail strings, health reasons, and errors must not contain
-  secret material.
-- Rollback is driven by Rollops applying a prior manifest; plugins do not need a
-  separate rollback method.
-
-## Conformance Test
-
-Plugin authors should include a test like:
-
-```go
-func TestTargetConformance(t *testing.T) {
-	conformance.Run(t, func() (target.Target, error) {
-		return NewTargetForTest(), nil
-	}, target.Manifest{
-		Kind:     "example",
-		Spec:     []byte(`{"version":1}`),
-		Checksum: "example-v1",
-	})
-}
-```
-
-Run it before publishing the plugin and again whenever Rollops bumps the plugin
-protocol version.
+- `Plan` and `Inspect` are read-only.
+- `Apply` replays the same result for the same idempotency key and request.
+  Return an idempotency conflict when the request changes or safe replay
+  cannot be established.
+- `Observe` reports a stable fingerprint for identical live state. Declare
+  health observation only when the target can report meaningful health.
+- Return typed errors and keep secrets out of errors, health reasons, and
+  result metadata.
+- Declare native rollback only when implemented. Rollops can otherwise
+  reapply the previous desired state.
 
 ## Authoring a Plugin
 
-A target plugin is a standalone Go binary: implement `pkg/target.Target` and
-hand it to `pkg/plugin.ServeTarget`, which builds the `target`-capability
-manifest and wires the three tools for you:
+Pass the target and its maximum capabilities to `pkg/plugin.ServeTargetV1`:
 
 ```go
 package main
 
 import (
 	"go.klarlabs.de/rollops/pkg/plugin"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func main() {
-	var t pt.Target = newMyTarget() // your implementation
 	safety := plugin.Safety{
-		NetworkHosts: []string{"api.acme.com:443"}, // declare what you reach
+		NetworkHosts: []string{"api.acme.com:443"},
 		RiskClass:    plugin.RiskActive,
 	}
-	if err := plugin.ServeTarget("acme/exotic", "1.0.0", t, safety); err != nil {
+	capabilities := targetv1.Capabilities{HealthObservation: true}
+	if err := plugin.ServeTargetV1("acme/exotic", "1.0.0", newMyTarget(), capabilities, safety); err != nil {
 		panic(err)
 	}
 }
 ```
 
-`ServeTarget` listens on a private unix socket, prints one handshake line on
-stdout (`ROLLOPS_PLUGIN|<version>|<cookie>|<socket>`), and serves the generic
-Plugin service until stdin closes — the host's shutdown signal. Log to stderr;
-stdout belongs to the handshake.
+Stdin closure signals shutdown. Use stderr for logging and reserve stdout for
+the handshake. To update a plugin built against the pre-v1 target API,
+implement Target v1, rebuild the binary, and update the pin in its binding.
 
 Declare the **safety** scopes your plugin actually needs (network hosts, file
 paths, env vars, risk class). The host validates them against its policy before
@@ -235,12 +181,12 @@ target:
     binary: /usr/local/lib/rollops/plugins/exotic
     sha256: 4f5a…              # shasum -a 256 <binary>
     # everything else is your plugin's own configuration; it arrives
-    # verbatim in the Apply manifest spec
+    # in the desired state spec
     region: eu-central
 ```
 
 Per engine operation the host verifies the pin, launches the binary, completes
-the handshake, drives Apply/Observe/Health over gRPC on the unix socket, and
+the handshake, calls Target v1 over gRPC on the Unix socket, and
 tears the process down afterwards. A version or cookie mismatch, a missing
 handshake, or a hash mismatch fails the operation before anything runs.
 

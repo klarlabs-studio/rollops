@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/config"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -46,7 +45,7 @@ func testPluginBinary(t *testing.T) string {
 	return bin
 }
 
-func testPluginV2Binary(t *testing.T) string {
+func testTypedPluginBinary(t *testing.T) string {
 	t.Helper()
 	bin, err := buildTestTypedPlugin()
 	if err != nil {
@@ -70,46 +69,15 @@ func sha256Of(t *testing.T, path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func TestBuild_TargetCapabilityEndToEnd(t *testing.T) {
-	bin := testPluginBinary(t)
-	ctx := context.Background()
-
-	tgt, err := Build(config.Target{Kind: "plugin", Ref: "x/prod/exotic", Spec: map[string]any{
-		"binary": bin,
-		"sha256": sha256Of(t, bin),
-	}})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	defer func() { _ = tgt.(interface{ Close() error }).Close() }()
-
-	res, err := tgt.Apply(ctx, pt.Manifest{Kind: "plugin", Spec: []byte(`{"x":1}`), Checksum: "sha:abc"})
-	if err != nil || !res.Changed || !strings.Contains(res.Detail, "sha:abc") {
-		t.Fatalf("apply = %+v err=%v", res, err)
-	}
-	res2, err := tgt.Apply(ctx, pt.Manifest{Kind: "plugin", Spec: []byte(`{"x":1}`), Checksum: "sha:abc"})
-	if err != nil || res2.Changed {
-		t.Errorf("reapply must be idempotent: %+v err=%v", res2, err)
-	}
-	fp, err := tgt.Observe(ctx)
-	if err != nil || fp.Value != "sha:abc" || fp.Meta["backend"] != "mem" {
-		t.Errorf("observe = %+v err=%v", fp, err)
-	}
-	hs, err := tgt.Health(ctx)
-	if err != nil || hs.State != pt.HealthHealthy {
-		t.Errorf("health = %+v err=%v", hs, err)
-	}
-}
-
 func TestBuild_RejectsBadPinAndMissingBinary(t *testing.T) {
-	bin := testPluginBinary(t)
-	if _, err := Build(config.Target{Kind: "plugin", Ref: "x", Spec: map[string]any{"binary": bin, "sha256": strings.Repeat("0", 64)}}); err == nil {
+	bin := testTypedPluginBinary(t)
+	if _, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x", Spec: map[string]any{"binary": bin, "sha256": strings.Repeat("0", 64)}}); err == nil {
 		t.Error("wrong pin must be rejected")
 	}
-	if _, err := Build(config.Target{Kind: "plugin", Ref: "x", Spec: map[string]any{"binary": bin}}); err == nil {
+	if _, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x", Spec: map[string]any{"binary": bin}}); err == nil {
 		t.Error("missing pin must be rejected")
 	}
-	if _, err := Build(config.Target{Kind: "plugin", Ref: "x", Spec: map[string]any{}}); err == nil {
+	if _, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x", Spec: map[string]any{}}); err == nil {
 		t.Error("missing binary must be rejected")
 	}
 }
@@ -119,7 +87,7 @@ func TestBuild_RejectsBadPinAndMissingBinary(t *testing.T) {
 // what is exercised is the wire rather than an in-process stand-in.
 func TestBuildTyped_TypedContractEndToEnd(t *testing.T) {
 	ctx := context.Background()
-	tgt, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x/prod/exotic", Spec: spec(t, testPluginV2Binary(t))})
+	tgt, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x/prod/exotic", Spec: spec(t, testTypedPluginBinary(t))})
 	if err != nil {
 		t.Fatalf("BuildTyped: %v", err)
 	}
@@ -167,7 +135,7 @@ func TestBuildTyped_TypedContractEndToEnd(t *testing.T) {
 // declares only health observation and drift — the operator never authorized
 // pruning, so claiming it louder must not reach the plugin.
 func TestBuildTyped_TheCeilingRefusesAnOverclaimedCapability(t *testing.T) {
-	tgt, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x", Spec: spec(t, testPluginV2Binary(t))})
+	tgt, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x", Spec: spec(t, testTypedPluginBinary(t))})
 	if err != nil {
 		t.Fatalf("BuildTyped: %v", err)
 	}
@@ -186,47 +154,26 @@ func TestBuildTyped_TheCeilingRefusesAnOverclaimedCapability(t *testing.T) {
 	}
 }
 
-// TestBuildTyped_APluginFromBeforeV2StillWorks is the compatibility promise
-// (ADR-0006, §9.6). testplugin declares no contract and serves the generic
-// tool wire, and its author did nothing to make this work.
-func TestBuildTyped_APluginFromBeforeV2StillWorks(t *testing.T) {
-	ctx := context.Background()
-	tgt, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x/legacy", Spec: spec(t, testPluginBinary(t))})
-	if err != nil {
-		t.Fatalf("BuildTyped: %v", err)
+func TestBuildTyped_RequiresTargetV1Contract(t *testing.T) {
+	tgt, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x", Spec: spec(t, testPluginBinary(t))})
+	if tgt != nil {
+		_ = tgt.Close()
+		t.Fatal("loaded a target plugin that did not declare the typed contract")
 	}
-	defer func() { _ = tgt.Close() }()
-
-	desired := targetv1.DesiredState{Kind: "plugin", Spec: []byte(`{"x":1}`), Checksum: "sha:abc"}
-	res, err := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: desired, IdempotencyKey: "d1/op1"})
-	if err != nil || !res.Changed {
-		t.Fatalf("apply = %+v err=%v", res, err)
-	}
-	obs, err := tgt.Observe(ctx, targetv1.ObserveRequest{Handle: res.Handle})
-	if err != nil || obs.Health.State != targetv1.HealthHealthy {
-		t.Errorf("observe = %+v err=%v", obs, err)
-	}
-
-	// There was nowhere for a v1 author to declare a ceiling, so the adapter's
-	// claim stands unnarrowed — nothing was authorized separately, so nothing
-	// is refused separately.
-	if len(tgt.Overclaimed()) != 0 {
-		t.Errorf("a v1 plugin overclaimed %v", tgt.Overclaimed())
-	}
-	if !tgt.Can(targetv1.CapabilityHealthObservation) {
-		t.Error("the adapter's own claim was dropped")
+	if err == nil || !strings.Contains(err.Error(), "must declare target contract v1") {
+		t.Fatalf("expected upgrade guidance, got %v", err)
 	}
 }
 
 func TestBuild_ResolvesSymlink(t *testing.T) {
-	bin := testPluginBinary(t)
+	bin := testTypedPluginBinary(t)
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(bin, link); err != nil {
 		t.Fatal(err)
 	}
-	tgt, err := Build(config.Target{Kind: "plugin", Ref: "x", Spec: map[string]any{"binary": link, "sha256": sha256Of(t, bin)}})
+	tgt, err := BuildTyped(config.Target{Kind: "plugin", Ref: "x", Spec: map[string]any{"binary": link, "sha256": sha256Of(t, bin)}})
 	if err != nil {
 		t.Fatalf("Build via symlink: %v", err)
 	}
-	_ = tgt.(interface{ Close() error }).Close()
+	_ = tgt.Close()
 }
