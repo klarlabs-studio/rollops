@@ -10,9 +10,6 @@ import (
 // Only a field that is set is reported: an absent analysis block is not
 // something the translation lost.
 func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
-	unrepresented := "the release model has no counterpart for this yet, so it must be " +
-		"re-expressed as policy, verification or pipeline configuration"
-
 	var losses []Loss
 	add := func(set bool, field, reason string) {
 		if set {
