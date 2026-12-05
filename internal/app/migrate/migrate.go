@@ -189,7 +189,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if driftRepair {
 		remaining.Verification = ""
 	}
-	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && !watchRepairs && strategy != deployment.StrategyBlueGreen
+	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && !watchRepairs
 	if automaticRollback {
 		remaining.Rollback.Auto = false
 	}

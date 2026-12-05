@@ -283,14 +283,15 @@ the reason on the deployment timeline. Use `rollops resume "$deployment_id"`
 after restoring health observation. Resume starts a fresh bake for the
 current step.
 
-To opt in to automatic rollback, create a canary or rolling plan with
+To opt in to automatic rollback, create a canary, rolling, direct, or blue-green plan with
 `--automatic-rollback true` (HTTP `automaticRollback`, gRPC and MCP
 `automatic_rollback`). The caller needs `rollouts.plan` and
 `rollouts.rollback`. The plan must include a distinct, previously promoted
 release. Its hash binds the automatic rollback setting and the exact restore
 operation. Grant its strategy worker `rollouts.rollback` for the intended
 target in `ROLLOPS_POLICY_FILE`. Bind `system:rolling-rollback` for rolling
-plans or `system:canary-rollback` for canary plans. For example:
+and direct plans, `system:canary-rollback` for canary plans, or
+`system:blue-green-rollback` for blue-green plans. For example:
 
 ```yaml
 roles:
@@ -305,8 +306,11 @@ bindings:
 ```
 
 A definitive failure in target health, a named HTTP, TCP, or smoke command check, or
-Prometheus analysis can start the restore. Rolling plans run these checks
-after apply. The daemon retries an inconclusive observation. A passing result
+Prometheus analysis can start the restore. Rolling, direct, and blue-green
+plans run these checks after apply. Blue-green automatic rollback restores
+the unexposed candidate and requires the original reviewed Gateway route
+and workload topology. If promotion has started, retry promotion or initiate
+a reviewed rollback. The daemon retries an inconclusive observation. A passing result
 awaits explicit promotion, which checks the release again. Use the deployment
 status and timeline to check the outcome after apply.
 
@@ -705,8 +709,8 @@ Promotion uses the same scoped gates after the final bake.
 Set `"automaticRollback": true` in the desired release to request a reviewed
 restore if the candidate definitively fails verification. The plan must pin a
 distinct, promoted v1 release that matches live state. The watch also needs
-`rollouts.rollback`, and the matching `system:rolling-rollback` or
-`system:canary-rollback` principal needs its own scoped rollback grant.
+`rollouts.rollback`, and the associated strategy principal needs its own
+scoped rollback grant.
 Any approval required by policy still applies to the complete plan. After
 rollback, the watcher keeps the failed plan attached to that desired release
 even if the observed fingerprint changes. Commit a new release to change the

@@ -14,7 +14,7 @@ import (
 )
 
 // RecoverAutomaticRollbacks evaluates restores that may have been interrupted
-// during rolling verification or after a definitive failure.
+// during candidate verification or after a definitive failure.
 func (s *Service) RecoverAutomaticRollbacks(ctx context.Context) {
 	rs, err := s.engine.List(ctx, 0)
 	if err != nil && ctx.Err() == nil {
@@ -37,6 +37,8 @@ func automaticRollbackActor(r rollout.Rollout) string {
 	switch {
 	case (r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect) && (r.Phase == rollout.PhaseVerifying || r.Phase == rollout.PhaseFailed):
 		return "rolling-rollback"
+	case r.Strategy == rollout.StrategyBlueGreen && (r.Phase == rollout.PhaseVerifying || r.Phase == rollout.PhaseFailed):
+		return "blue-green-rollback"
 	case r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseFailed:
 		return "canary-rollback"
 	default:

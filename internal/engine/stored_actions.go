@@ -177,8 +177,8 @@ func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, d
 			if database.promotionStarted() {
 				return r, nil
 			}
-			if r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect {
-				return e.observeAndRestoreRolling(ctx, id, r, prior, deployedChecksum, actor, authorize)
+			if r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect || r.Strategy == rollout.StrategyBlueGreen {
+				return e.observeAndRestoreCandidate(ctx, id, r, prior, deployedChecksum, actor, authorize)
 			}
 			if r.Phase != rollout.PhaseFailed || r.Strategy != rollout.StrategyCanary {
 				return r, nil

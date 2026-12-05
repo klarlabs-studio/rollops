@@ -573,8 +573,11 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 			case errors.Is(runErr, errCanaryCommand):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryCommand)
 			}
-		} else if (r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect) && errors.Is(runErr, errTargetUnhealthy) {
-			ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseRollingVerification)
+		} else if errors.Is(runErr, errTargetUnhealthy) {
+			switch r.Strategy {
+			case rollout.StrategyRolling, rollout.StrategyDirect, rollout.StrategyBlueGreen:
+				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, candidateFailureCause(r.Strategy))
+			}
 		}
 	}
 	r.UpdatedAt = e.now()

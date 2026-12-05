@@ -11,13 +11,16 @@ import (
 func TestTranslateRoutedBlueGreen(t *testing.T) {
 	cfg := minimal()
 	cfg.Spec.Strategy.Type = "blue-green"
+	cfg.Spec.Rollback.Auto = true
 	cfg.Spec.TrafficRouting = &config.TrafficRouting{Provider: "gateway", Route: "pay",
 		Namespace: "payments", StableService: "pay-stable", CanaryService: "pay-green"}
-	bundle, err := migrate.TranslateRolloutConfig(cfg, options())
+	opts := options()
+	opts.AutomaticRollback = true
+	bundle, err := migrate.TranslateRolloutConfig(cfg, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bundle.Losses) != 0 || bundle.Artifact == nil || bundle.Strategy != deployment.StrategyBlueGreen {
+	if len(bundle.Losses) != 0 || bundle.Artifact == nil || bundle.Strategy != deployment.StrategyBlueGreen || !bundle.AutomaticRollback {
 		t.Fatalf("blue-green migration did not preserve the reviewed cutover: %+v", bundle)
 	}
 }
