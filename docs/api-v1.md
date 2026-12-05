@@ -412,6 +412,9 @@ A grant scoped to a deployment's environment can read transitions for its
 reviewed binding. Rows preserve the phase, actor, and timestamp and identify
 either the v1 deployment or the original rollout. Free-form provider notes
 stay in storage. Use `rollops timeline` for detailed events for one deployment.
+The dashboard summary applies the same status permission to deployments and
+the corresponding drift rows before calculating counts. Readers with a grant
+scoped to an environment see activity for its reviewed bindings.
 
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and
