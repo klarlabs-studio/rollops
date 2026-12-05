@@ -58,5 +58,9 @@ func (e execDBRollback) Run(ctx context.Context, command []string) error {
 	}
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Env = e.confinement.CommandEnv(os.Environ()) // untrusted config-sourced command
+	if key, ok := ctx.Value(databaseOperationKey{}).(string); ok {
+		forward, _ := ctx.Value(databaseForwardOperationKey{}).(string)
+		cmd.Env = append(cmd.Env, databaseOperationEnv+"="+key, databaseForwardOperationEnv+"="+forward)
+	}
 	return cmd.Run()
 }

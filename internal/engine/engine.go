@@ -31,6 +31,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/policy"
+	releasedomain "go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/featureflags"
 	"go.klarlabs.de/rollops/internal/governance"
 	"go.klarlabs.de/rollops/internal/metricplugin"
@@ -876,6 +877,8 @@ type ApplyRequest struct {
 	ReviewedFlag *featureflags.Review
 	// ReviewedGateway pins the Gateway API exposure observed during planning.
 	ReviewedGateway *GatewayReview
+	// ReviewedDatabase pins the target-scoped migration registrations and timing.
+	ReviewedDatabase *DatabaseReview
 	// CheckRollbackBaseline validates the rollback instructions against the live
 	// baseline under the target lease before admitting the deployment.
 	CheckRollbackBaseline func(context.Context, Plan) error
@@ -1026,6 +1029,17 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 			return nil, ErrPlanChanged
 		}
 	}
+	var database *reviewedDatabaseProgress
+	if expected := req.ReviewedDatabase; expected != nil {
+		if req.StoredPlanID == "" {
+			return nil, ErrPlanChanged
+		}
+		current, err := ReviewDatabase(ref, expected.Hooks)
+		if err != nil || current == nil || *current != *expected {
+			return nil, errors.Join(ErrPlanChanged, err)
+		}
+		database = &reviewedDatabaseProgress{Review: *expected}
+	}
 
 	// 3. Resolve secret references in the target spec, then build the target.
 	tcfg, err := e.resolveSecrets(ctx, cfg.Spec.Target)
@@ -1128,6 +1142,12 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		}
 		r.DeliveryTraffic = state
 	}
+	if database != nil {
+		r.ReviewedDatabase, err = json.Marshal(database)
+		if err != nil {
+			return nil, err
+		}
+	}
 	captureVerificationChecks(&r, cfg)
 	// Decide now, while the prior state is still observable, whether a failure
 	// may be auto-rolled back. Once the new manifest is applied, what was live
@@ -1159,6 +1179,11 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 
 	if req.OnAdmitted != nil {
 		ctx = req.OnAdmitted(r)
+	}
+	if database != nil && database.Review.Hooks.When == releasedomain.DatabasePreDeploy {
+		if err := e.runReviewedDatabase(ctx, &r, database, false); err != nil {
+			return e.failProgressive(ctx, lc, &r, cfg, m, err, req.Initiator)
+		}
 	}
 
 	// 6. Progressive deploy: apply the desired state once, then drive the
@@ -1596,11 +1621,26 @@ func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string, ac
 	if err := e.checkRolloutGovernance(ctx, audit.ActionPromote, r, actor); err != nil {
 		return r, err
 	}
+	database, err := loadReviewedDatabase(r)
+	if err != nil {
+		return r, err
+	}
+	postPromote := database != nil && database.Review.Hooks.When == releasedomain.DatabasePostPromote
+	if postPromote && database.Forward != databaseCompleted {
+		if _, err := resolveReviewedDatabase(r.TargetRef, database.Review.Hooks.Forward, database.Review.ForwardDigest); err != nil {
+			return r, err
+		}
+	}
 	if err := e.promoteReviewedFlag(ctx, &r, actor); err != nil {
 		return r, err
 	}
 	if err := e.promoteReviewedGateway(ctx, &r, actor); err != nil {
 		return r, err
+	}
+	if postPromote {
+		if err := e.runReviewedDatabase(ctx, &r, database, false); err != nil {
+			return r, err
+		}
 	}
 	r.Phase = lc.Phase()
 	// Post-promote forward migration (contract / data backfill) runs once the

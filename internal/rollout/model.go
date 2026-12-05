@@ -100,6 +100,8 @@ type Rollout struct {
 	// the config package, mirroring the DB-hook capture above.
 	DeliveryTraffic []byte
 	DeliveryFlag    []byte
+	// ReviewedDatabase holds the v1 hook names, exact digests and execution state.
+	ReviewedDatabase []byte
 	// Analysis holds the captured metric-analysis descriptor (config.Analysis)
 	// as JSON for the post-deploy verification check.
 	Analysis []byte

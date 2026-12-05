@@ -150,6 +150,14 @@ func (s *Service) CreateRelease(ctx context.Context, req *pb.CreateReleaseReques
 	}
 	slices.Sort(parts)
 	source := sourceInput(req.GetSource())
+	database, err := databaseHooksInput(req.GetDatabase())
+	if err != nil {
+		return nil, err
+	}
+	if database != (release.DatabaseHooks{}) {
+		parts = append(parts, "database-hooks/1", database.Forward.Command, database.Forward.Timeout.String(),
+			database.Reverse.Command, database.Reverse.Timeout.String(), string(database.When), strconv.FormatBool(database.BackwardCompatible))
+	}
 	fp := fingerprint(append([]string{string(p), req.GetVersion(), source.Provider, source.Repository, source.Revision, source.Ref, source.TreeDigest, source.URL}, parts...)...)
 	return replay(ctx, s, "CreateRelease", req.GetIdempotencyKey(), fp, true,
 		func(ctx context.Context) (keyedResult[*pb.Release], error) {
@@ -158,7 +166,7 @@ func (s *Service) CreateRelease(ctx context.Context, req *pb.CreateReleaseReques
 				return keyedResult[*pb.Release]{}, errInvalid
 			}
 			r, err := s.catalog.CreateRelease(ctx, principal(caller(ctx)), release.Release{
-				ProjectID: p, Version: req.GetVersion(), Artifacts: bindings, Source: source, Provenance: doc,
+				ProjectID: p, Version: req.GetVersion(), Artifacts: bindings, Source: source, Provenance: doc, Database: database,
 				Labels: identity.RedactSecrets(req.GetLabels()), Annotations: identity.RedactSecrets(req.GetAnnotations()),
 			})
 			return keyedResult[*pb.Release]{string(r.ID), releaseView(r)}, err

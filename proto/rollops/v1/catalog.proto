@@ -570,6 +570,21 @@ message ListArtifactsResponse {
   string next_page_token = 2;
 }
 
+// DatabaseCommand names a target-scoped command registered by the operator.
+message DatabaseCommand {
+  string command = 1;
+  google.protobuf.Duration timeout = 2;
+}
+
+// DatabaseHooks bind migration intent to the immutable release.
+message DatabaseHooks {
+  DatabaseCommand forward = 1;
+  DatabaseCommand reverse = 2;
+  // The forward hook runs pre-deploy or post-promote.
+  string when = 3;
+  bool backward_compatible = 4;
+}
+
 // Release is a fixed set of artifacts, deployable as one thing.
 message Release {
   string id = 1;
@@ -582,6 +597,7 @@ message Release {
   google.protobuf.Timestamp created_at = 8;
   map<string, string> labels = 9;
   map<string, string> annotations = 10;
+  DatabaseHooks database = 11;
 }
 
 message CreateReleaseRequest {
@@ -601,6 +617,7 @@ message CreateReleaseRequest {
   // within the project, so without one a retry is indistinguishable from a
   // second attempt to use the name and comes back a conflict.
   string idempotency_key = 8;
+  DatabaseHooks database = 9;
 }
 
 message GetReleaseRequest {

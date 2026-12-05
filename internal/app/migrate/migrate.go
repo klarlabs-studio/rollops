@@ -40,7 +40,8 @@ type Options struct {
 	HTTPProbeEndpoints   map[string]string   // operator-configured, validated HTTP probe URLs
 	TCPProbeEndpoints    map[string]string   // operator-configured TCP service addresses
 	SmokeCommands        map[string][]string // operator-configured, validated smoke commands
-	RiskConditions       map[string]string   // operator-configured, validated CEL approval rules
+	DatabaseCommands     config.DatabaseCommands
+	RiskConditions       map[string]string // operator-configured, validated CEL approval rules
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -143,6 +144,11 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	binding.TCPProbe = translateTCPProbe(cfg.Spec.Rollback.HealthCheck, opts.TCPProbeEndpoints)
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
+	database, databaseTranslated := translateDatabase(cfg.Spec, opts.DatabaseCommands)
+	if databaseTranslated {
+		remaining.Database = nil
+		remaining.Rollback.Database = nil
+	}
 	if route := remaining.TrafficRouting; route != nil && binding.Driver == "kubernetes" &&
 		releaseArtifact.Kind == artifact.KindOCIImage && (strategy == deployment.StrategyCanary || strategy == deployment.StrategyBlueGreen) {
 		namespace, _ := binding.Config["namespace"].Resolve(nil)
@@ -233,7 +239,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 			out.GitOpsMode = config.CatalogAlert
 		}
 		out.Release = &release.Release{
-			Version: version, Source: source, Artifacts: []release.Artifact{{Role: "app"}},
+			Version: version, Source: source, Artifacts: []release.Artifact{{Role: "app"}}, Database: database,
 		}
 	}
 	return out, nil

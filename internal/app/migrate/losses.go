@@ -34,7 +34,7 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 	add(s.Rollback.Trigger != "", "spec.rollback.trigger",
 		"replace the custom trigger with a supported v1 verification check that captures the intended rollback condition")
 	add(s.Rollback.Database != nil, "spec.rollback.database",
-		"review the database rollback hook separately; v1 automatic restore only restores the reviewed deployment target")
+		"register the exact rollback command once for this target in ROLLOPS_DATABASE_HOOKS and review its replay contract")
 	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
 		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
 	add(s.FeatureFlags != nil, "spec.featureFlags",
@@ -43,7 +43,8 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 		"use the built-in Gateway API with an inline Kubernetes image canary or blue-green deployment and a route in the workload namespace and context")
 	add(s.ImagePolicy != nil && s.ImagePolicy.Mode != "none", "spec.imagePolicy",
 		"review a v1 DesiredRelease image policy with a pinned OCI release and a reconcile watch; keep any activation schedule separate")
-	add(s.Database != nil, "spec.database", unrepresented)
+	add(s.Database != nil, "spec.database",
+		"register each exact migration command once for this target in ROLLOPS_DATABASE_HOOKS and review its replay contract and timeouts")
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
 		"use a rolling, direct, canary, or blue-green GitOps watch")
 

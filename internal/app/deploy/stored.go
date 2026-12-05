@@ -116,6 +116,14 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
+	database, databaseChanges, err := bindDatabaseHooks(cfg, rel.Database)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	checks = append(checks, databaseChanges...)
+	if cmd.AutomaticRollback && rel.Database.Forward.Command != "" && !rel.Database.BackwardCompatible && rel.Database.Reverse.Command == "" {
+		return plan.DeploymentPlan{}, ErrUnsupportedPlan
+	}
 	staged, err := s.loadStagedArtifact(ctx, a)
 	if err != nil {
 		return plan.DeploymentPlan{}, err
@@ -161,9 +169,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		return plan.DeploymentPlan{}, ErrUnsupportedPlan
 	}
 	rollback.Automatic = cmd.AutomaticRollback
-	input := engine.RiskFromConfig(cfg)
-	input.ChangeType = "code"
-	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: input})
+	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: catalogRisk(cfg, database)})
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -283,6 +289,11 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", plan.ErrPlanStale, err)
 	}
+	database, databaseChanges, err := bindDatabaseHooks(cfg, rel.Database)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", plan.ErrPlanStale, err)
+	}
+	checks = append(checks, databaseChanges...)
 	if !planChecksMatch(changes, checks) {
 		return nil, plan.ErrPlanStale
 	}
@@ -333,6 +344,7 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	return s.ApplyConfig(ctx, engine.ApplyRequest{
 		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
 		CheckRollbackBaseline: checkRollback, RequireSettledTarget: checkCurrent != nil, ReviewedFlag: reviewedFlag, ReviewedGateway: reviewedGateway,
+		ReviewedDatabase: database,
 		ExpectedPlan: &engine.Plan{
 			TargetRef:  cfg.Spec.Target.Ref,
 			Desired:    rollout.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},

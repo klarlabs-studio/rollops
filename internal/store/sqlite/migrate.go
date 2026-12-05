@@ -68,6 +68,9 @@ var migration0027 string
 //go:embed migrations/0028_gateway_traffic.sql
 var migration0028 string
 
+//go:embed migrations/0029_release_database_hooks.sql
+var migration0029 string
+
 // domainMigrations holds the schema for the domain model, starting above the
 // legacy baseline.
 var domainMigrations = []migration{
@@ -87,6 +90,7 @@ var domainMigrations = []migration{
 	{version: 26, name: "approval_risk_condition", sql: migration0026},
 	{version: 27, name: "feature_flag_control", sql: migration0027},
 	{version: 28, name: "gateway_traffic", sql: migration0028},
+	{version: 29, name: "release_database_hooks", sql: migration0029},
 }
 
 // applyVersioned brings db up to the last migration in ms. Each migration runs

@@ -787,6 +787,27 @@ func runReleases(t *testing.T, newRepos Factory) {
 		}
 	})
 
+	t.Run("named database hooks retain release identity", func(t *testing.T) {
+		f, r, p, as := seed(t)
+		rel := f.release(t, p.ID, "1.0.0", as)
+		original := rel.Fingerprint()
+		rel.Database = release.DatabaseHooks{
+			Forward: release.DatabaseCommand{Command: "expand", Timeout: time.Minute},
+			Reverse: release.DatabaseCommand{Command: "reverse"},
+			When:    release.DatabasePreDeploy, BackwardCompatible: true,
+		}
+		if original == rel.Fingerprint() {
+			t.Fatal("database hooks did not change release identity")
+		}
+		if err := r.Releases.Create(ctx, rel); err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.Releases.Get(ctx, rel.ID)
+		if err != nil || got.Database != rel.Database || got.Fingerprint() != rel.Fingerprint() {
+			t.Fatalf("release database hooks = %+v, error = %v", got.Database, err)
+		}
+	})
+
 	t.Run("a version belongs to one release within a project", func(t *testing.T) {
 		f, r, p, as := seed(t)
 		if err := r.Releases.Create(ctx, f.release(t, p.ID, "1.0.0", as)); err != nil {

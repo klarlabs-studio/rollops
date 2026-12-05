@@ -41,7 +41,7 @@ type DesiredRelease struct {
 // ValidateDependencies checks stable target references before resolving a watch.
 func ValidateDependencies(target string, refs []string) error {
 	for _, ref := range refs {
-		if ref == "" || strings.ContainsFunc(ref, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		if !validTargetReference(ref) {
 			return errors.New("dependency must be a non-empty target reference without whitespace")
 		}
 		if ref == target {
@@ -90,4 +90,8 @@ func (p DesiredReleaseImagePolicy) Validate() error {
 	default:
 		return errors.New("unsupported desired release image policy writeback")
 	}
+}
+
+func validTargetReference(ref string) bool {
+	return ref != "" && !strings.ContainsFunc(ref, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 }
