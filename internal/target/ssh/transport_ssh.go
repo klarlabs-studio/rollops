@@ -40,11 +40,13 @@ func dialSSH(s spec) (Transport, error) {
 	if err != nil {
 		return nil, err
 	}
+	callback, algorithms := hostKeySettings(s)
 	cfg := &ssh.ClientConfig{
-		User:            user,
-		Auth:            auth,
-		HostKeyCallback: hostKeyCallback(s),
-		Timeout:         15 * time.Second,
+		User:              user,
+		Auth:              auth,
+		HostKeyCallback:   callback,
+		HostKeyAlgorithms: algorithms,
+		Timeout:           15 * time.Second,
 	}
 	addr := net.JoinHostPort(host, port)
 	client, err := ssh.Dial("tcp", addr, cfg)
@@ -70,13 +72,22 @@ func authMethods(s spec) ([]ssh.AuthMethod, error) {
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 }
 
-func hostKeyCallback(s spec) ssh.HostKeyCallback {
+func hostKeySettings(s spec) (ssh.HostKeyCallback, []string) {
 	// A pinned host key in the spec is the secure path; an explicit
 	// insecureSkipHostKeyCheck opt-in exists for throwaway/dev hosts only.
 	if fp := s.str("hostKey"); fp != "" {
 		pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(fp))
 		if err == nil {
-			return ssh.FixedHostKey(pk)
+			// Negotiate a host key of the pinned type before checking its bytes.
+			// RSA public key formats also support SHA-2 signature algorithms.
+			switch pk.Type() {
+			case ssh.KeyAlgoRSA:
+				return ssh.FixedHostKey(pk), []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSA}
+			case ssh.CertAlgoRSAv01:
+				return ssh.FixedHostKey(pk), []string{ssh.CertAlgoRSASHA256v01, ssh.CertAlgoRSASHA512v01, ssh.CertAlgoRSAv01}
+			default:
+				return ssh.FixedHostKey(pk), []string{pk.Type()}
+			}
 		}
 		// A pin that does not parse is a configuration error, and it must not fall through
 		// to the insecure branch below. An operator who set hostKey has asked for
@@ -86,15 +97,15 @@ func hostKeyCallback(s spec) ssh.HostKeyCallback {
 		return func(string, net.Addr, ssh.PublicKey) error {
 			return fmt.Errorf("ssh: spec.hostKey is set but unparseable, refusing rather than "+
 				"connecting unverified: %w", err)
-		}
+		}, nil
 	}
 	if b, _ := s["insecureSkipHostKeyCheck"].(bool); b {
-		return ssh.InsecureIgnoreHostKey()
+		return ssh.InsecureIgnoreHostKey(), nil
 	}
 	// Default: refuse unknown hosts rather than trust on first use.
 	return func(string, net.Addr, ssh.PublicKey) error {
 		return fmt.Errorf("ssh: no pinned host key (set spec.hostKey, or spec.insecureSkipHostKeyCheck for dev)")
-	}
+	}, nil
 }
 
 func (t *sshTransport) Close() error { return t.client.Close() }
