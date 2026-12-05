@@ -21,6 +21,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/target/kubernetes"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
@@ -56,7 +57,7 @@ func TestMigrationPlanParity(t *testing.T) {
 			probe := &planProbe{}
 			reg := target.NewRegistry()
 			var planned []config.Target
-			reg.Register("kubernetes", target.FromV1("kubernetes", func(t config.Target) (pt.Target, error) {
+			reg.Register("kubernetes", testtarget.Factory("kubernetes", func(t config.Target) (testtarget.Double, error) {
 				planned = append(planned, t)
 				return probe, nil
 			}))

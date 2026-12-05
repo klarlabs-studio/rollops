@@ -15,6 +15,7 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -68,7 +69,7 @@ func wiredEngine(t *testing.T, opts ...Option) (*Engine, *captureTarget, *bytes.
 	t.Cleanup(func() { _ = db.Close() })
 	cap := &captureTarget{}
 	reg := itarget.NewRegistry()
-	reg.Register("fake", itarget.FromV1("fake", func(c config.Target) (pt.Target, error) { cap.spec = c.Spec; return cap, nil }))
+	reg.Register("fake", testtarget.Factory("fake", func(c config.Target) (testtarget.Double, error) { cap.spec = c.Spec; return cap, nil }))
 	var buf bytes.Buffer
 	base := []Option{
 		WithClock(func() time.Time { return time.Unix(0, 0) }),

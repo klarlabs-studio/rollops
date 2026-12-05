@@ -24,7 +24,7 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 )
 
 func TestTypedTools(t *testing.T) {
@@ -32,7 +32,7 @@ func TestTypedTools(t *testing.T) {
 	mcpRequire(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("kubernetes", itarget.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return &fakeTarget{}, nil }))
+	reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return &fakeTarget{}, nil }))
 	const ref = "catalog/dev/api"
 	policy := security.DefaultRBACPolicy()
 	policy.DefineRole(security.Role{Name: "scoped-operator", Grants: []security.Grant{

@@ -12,6 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -57,7 +58,7 @@ func TestWatcher_BatchPreflight(t *testing.T) {
 			ingress := &fakeTarget{fp: pt.Fingerprint{Value: "existing-ingress"}}
 			rejected := &refusingPreflightTarget{refuses: true}
 			reg := itarget.NewRegistry()
-			reg.Register("fake", itarget.FromV1("fake", func(c config.Target) (pt.Target, error) {
+			reg.Register("fake", testtarget.Factory("fake", func(c config.Target) (testtarget.Double, error) {
 				if c.Ref == "demo/prod/middleware" {
 					return rejected, nil
 				}

@@ -1,4 +1,4 @@
-// Package conformancev1 is the shared contract test every pkg/target/legacy target
+// Package conformancev1 is the shared contract test every Target v1 implementation
 // must pass — first-party and community plugins alike (§9.5). It is what keeps
 // "infrastructure-agnostic" from meaning "inconsistent": the engine's
 // behaviour is only as predictable as the least predictable target under it.
@@ -8,8 +8,6 @@
 //	func TestConformance(t *testing.T) {
 //	    conformancev1.Suite{New: newTarget, Desired: sample}.Run(t)
 //	}
-//
-// SuiteForV1 runs these checks against legacy targets through the adapter.
 //
 // Every axis returns an error rather than calling t.Fatal, so the same checks
 // can run outside the testing harness — a `rollops target verify` against a
@@ -27,9 +25,7 @@ import (
 	"testing"
 	"time"
 
-	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
-	"go.klarlabs.de/rollops/pkg/target/v1adapter"
 )
 
 // callBudget bounds a check that is waiting to find out whether the target
@@ -164,22 +160,6 @@ func (s Suite) Check(ctx context.Context) []error {
 		}
 	}
 	return errs
-}
-
-// SuiteForV1 puts a legacy target through the typed suite by way of the adapter. What
-// it measures is the pair, not the legacy target alone — which is the honest thing
-// to measure, because the pair is what the engine will call.
-func SuiteForV1(newV1 func() (v1.Target, error), meta targetv1.Metadata, desired targetv1.DesiredState) Suite {
-	return Suite{
-		New: func() (targetv1.Target, error) {
-			inner, err := newV1()
-			if err != nil {
-				return nil, err
-			}
-			return v1adapter.New(inner, meta), nil
-		},
-		Desired: desired,
-	}
 }
 
 // CheckCapabilitiesAreTruthful verifies the declaration in both directions: a

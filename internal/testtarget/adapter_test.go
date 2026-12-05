@@ -1,4 +1,4 @@
-package v1adapter_test
+package testtarget_test
 
 import (
 	"context"
@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"go.klarlabs.de/rollops/internal/testtarget"
 	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
-	"go.klarlabs.de/rollops/pkg/target/v1adapter"
 )
 
 // bare implements only the v1 mandatory contract.
@@ -78,7 +78,7 @@ func TestCapabilitiesComeFromWhatTheV1TargetImplements(t *testing.T) {
 	// across a plugin boundary.
 	ctx := context.Background()
 
-	thin, err := v1adapter.New(&bare{}, meta()).Capabilities(ctx)
+	thin, err := testtarget.New(&bare{}, meta()).Capabilities(ctx)
 	if err != nil {
 		t.Fatalf("Capabilities: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestCapabilitiesComeFromWhatTheV1TargetImplements(t *testing.T) {
 		t.Errorf("a bare v1 target reports %+v, want health observation only", thin)
 	}
 
-	full, err := v1adapter.New(&rich{}, meta()).Capabilities(ctx)
+	full, err := testtarget.New(&rich{}, meta()).Capabilities(ctx)
 	if err != nil {
 		t.Fatalf("Capabilities: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestCapabilitiesComeFromWhatTheV1TargetImplements(t *testing.T) {
 func TestNoV1TargetRollsBackNatively(t *testing.T) {
 	// v1 has no rollback at all; the engine rolls back by applying the
 	// previous state. Saying so is what lets the engine keep doing that.
-	a := v1adapter.New(&rich{}, meta())
+	a := testtarget.New(&rich{}, meta())
 
 	_, err := a.Rollback(context.Background(), targetv1.RollbackRequest{})
 
@@ -109,7 +109,7 @@ func TestNoV1TargetRollsBackNatively(t *testing.T) {
 }
 
 func TestAnAbsentCapabilityIsUnsupportedRatherThanBroken(t *testing.T) {
-	a := v1adapter.New(&bare{}, meta())
+	a := testtarget.New(&bare{}, meta())
 
 	_, err := a.DetectDrift(context.Background(), targetv1.DriftRequest{Desired: desired("abc")})
 
@@ -134,7 +134,7 @@ func TestTheAdapterClosesThroughToTheV1TargetExactlyOnce(t *testing.T) {
 	// twice is the opposite failure and just as real: the second close of a
 	// plugin subprocess kills a pid the kernel may have handed to somebody else.
 	inner := &closingBare{}
-	a := v1adapter.New(inner, meta())
+	a := testtarget.New(inner, meta())
 
 	if err := a.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -145,7 +145,7 @@ func TestTheAdapterClosesThroughToTheV1TargetExactlyOnce(t *testing.T) {
 
 	// A legacy target with nothing to release is the common case and must not be an
 	// error: the caller closes unconditionally and cannot tell the two apart.
-	if err := v1adapter.New(&bare{}, meta()).Close(); err != nil {
+	if err := testtarget.New(&bare{}, meta()).Close(); err != nil {
 		t.Errorf("closing a target that holds nothing failed: %v", err)
 	}
 }
@@ -156,7 +156,7 @@ func TestResolvedBytesReachTheV1Target(t *testing.T) {
 	// resolving it again from a checkout it may not have. An adapter that drops
 	// them turns a rollback into a fresh render of whatever the source says now.
 	tgt := &bare{}
-	a := v1adapter.New(tgt, meta())
+	a := testtarget.New(tgt, meta())
 	d := desired("abc")
 	d.Rendered = []byte("kind: Deployment\n")
 
@@ -174,7 +174,7 @@ func TestTheSameKeyReplaysRatherThanApplyingTwice(t *testing.T) {
 	// response: the retry carries the same key, and applying again would be a
 	// second apply the caller never asked for.
 	tgt := &bare{}
-	a := v1adapter.New(tgt, meta())
+	a := testtarget.New(tgt, meta())
 	req := targetv1.ApplyRequest{Desired: desired("abc"), IdempotencyKey: "dep-1/op-1"}
 
 	first, err := a.Apply(context.Background(), req)
@@ -199,7 +199,7 @@ func TestTheSameKeyWithADifferentRequestIsAConflict(t *testing.T) {
 	// caller's bookkeeping is wrong, and guessing which one it meant is worse
 	// than refusing.
 	tgt := &bare{}
-	a := v1adapter.New(tgt, meta())
+	a := testtarget.New(tgt, meta())
 
 	if _, err := a.Apply(context.Background(), targetv1.ApplyRequest{
 		Desired: desired("abc"), IdempotencyKey: "dep-1/op-1",
@@ -227,7 +227,7 @@ func TestPlanLooksWithoutTouching(t *testing.T) {
 	// §9.5: a plan with side effects has already half-applied the batch it
 	// was meant to guard.
 	tgt := &rich{diff: "- replicas: 3\n+ replicas: 5"}
-	a := v1adapter.New(tgt, meta())
+	a := testtarget.New(tgt, meta())
 
 	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
@@ -257,7 +257,7 @@ func TestPlanLooksWithoutTouching(t *testing.T) {
 // that checksum untouched — so the plan carries a second one, taken over the
 // bytes the pointer actually resolved to.
 func TestAPointerSpecGetsAChecksumOverWhatItRenderedTo(t *testing.T) {
-	a := v1adapter.New(&rich{}, meta())
+	a := testtarget.New(&rich{}, meta())
 	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
@@ -272,7 +272,7 @@ func TestAPointerSpecGetsAChecksumOverWhatItRenderedTo(t *testing.T) {
 // manifest, so its checksum already identifies what gets applied and a second
 // one would be the engine re-keying a manifest that never moved.
 func TestAnInlineSpecKeepsItsOwnChecksum(t *testing.T) {
-	a := v1adapter.New(&rich{inline: true}, meta())
+	a := testtarget.New(&rich{inline: true}, meta())
 	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
@@ -284,7 +284,7 @@ func TestAnInlineSpecKeepsItsOwnChecksum(t *testing.T) {
 
 func TestAFailedPreflightBecomesABlocker(t *testing.T) {
 	tgt := &rich{preflightErr: errors.New("rbac: cannot create middlewares")}
-	a := v1adapter.New(tgt, meta())
+	a := testtarget.New(tgt, meta())
 
 	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
@@ -298,7 +298,7 @@ func TestAFailedPreflightBecomesABlocker(t *testing.T) {
 func TestAPlanThatCannotTellAssumesAChange(t *testing.T) {
 	// A bare legacy target has no way to know. Reporting "no change" would skip
 	// an apply that was needed; reporting a change costs an idempotent apply.
-	a := v1adapter.New(&bare{}, meta())
+	a := testtarget.New(&bare{}, meta())
 
 	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
@@ -313,7 +313,7 @@ func TestObserveCarriesFingerprintAndHealthTogether(t *testing.T) {
 	// The legacy interface answers them in two calls; the typed contract asks once, which is why Health is not
 	// a method of its own (ADR-0006).
 	tgt := &bare{live: "abc"}
-	a := v1adapter.New(tgt, meta())
+	a := testtarget.New(tgt, meta())
 
 	obs, err := a.Observe(context.Background(), targetv1.ObserveRequest{})
 	if err != nil {
@@ -328,7 +328,7 @@ func TestObserveCarriesFingerprintAndHealthTogether(t *testing.T) {
 }
 
 func TestInspectReportsTheLiveInventory(t *testing.T) {
-	a := v1adapter.New(&rich{bare: bare{live: "abc"}}, meta())
+	a := testtarget.New(&rich{bare: bare{live: "abc"}}, meta())
 
 	state, err := a.Inspect(context.Background(), targetv1.InspectRequest{})
 	if err != nil {
@@ -346,7 +346,7 @@ func TestInspectStillWorksWithoutAnInspector(t *testing.T) {
 	// Inspect is mandatory in the typed contract. A legacy target that cannot list resources
 	// still has a fingerprint, and an empty inventory is the truthful answer
 	// rather than a failure.
-	a := v1adapter.New(&bare{live: "abc"}, meta())
+	a := testtarget.New(&bare{live: "abc"}, meta())
 
 	state, err := a.Inspect(context.Background(), targetv1.InspectRequest{})
 	if err != nil {
@@ -358,7 +358,7 @@ func TestInspectStillWorksWithoutAnInspector(t *testing.T) {
 }
 
 func TestDriftIsADiffThatIsNotEmpty(t *testing.T) {
-	a := v1adapter.New(&rich{diff: "- replicas: 3"}, meta())
+	a := testtarget.New(&rich{diff: "- replicas: 3"}, meta())
 
 	res, err := a.DetectDrift(context.Background(), targetv1.DriftRequest{Desired: desired("abc")})
 	if err != nil {
@@ -368,7 +368,7 @@ func TestDriftIsADiffThatIsNotEmpty(t *testing.T) {
 		t.Errorf("drift is %+v, want drifted with detail", res)
 	}
 
-	clean := v1adapter.New(&rich{diff: ""}, meta())
+	clean := testtarget.New(&rich{diff: ""}, meta())
 	res, err = clean.DetectDrift(context.Background(), targetv1.DriftRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("DetectDrift: %v", err)
@@ -380,7 +380,7 @@ func TestDriftIsADiffThatIsNotEmpty(t *testing.T) {
 
 func TestPruneReachesTheV1Reaper(t *testing.T) {
 	tgt := &rich{}
-	a := v1adapter.New(tgt, meta())
+	a := testtarget.New(tgt, meta())
 
 	res, err := a.Prune(context.Background(), targetv1.PruneRequest{})
 	if err != nil {
@@ -402,7 +402,7 @@ func TestADeadContextStopsAtTheAdapter(t *testing.T) {
 	}
 
 	tgt := &rich{}
-	a := v1adapter.New(tgt, meta())
+	a := testtarget.New(tgt, meta())
 
 	calls := map[string]func(context.Context) error{
 		"Inspect": func(ctx context.Context) error {
@@ -449,8 +449,8 @@ func TestADeadContextStopsAtTheAdapter(t *testing.T) {
 }
 
 func TestTheAdapterSatisfiesTheV2Contract(t *testing.T) {
-	var _ targetv1.Target = v1adapter.New(&bare{}, meta())
-	var _ targetv1.Drifter = v1adapter.New(&bare{}, meta())
-	var _ targetv1.Pruner = v1adapter.New(&bare{}, meta())
-	var _ targetv1.Promoter = v1adapter.New(&bare{}, meta())
+	var _ targetv1.Target = testtarget.New(&bare{}, meta())
+	var _ targetv1.Drifter = testtarget.New(&bare{}, meta())
+	var _ targetv1.Pruner = testtarget.New(&bare{}, meta())
+	var _ targetv1.Promoter = testtarget.New(&bare{}, meta())
 }
