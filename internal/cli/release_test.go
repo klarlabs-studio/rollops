@@ -104,6 +104,14 @@ func TestReleaseCLI(t *testing.T) {
 			if err := db.SaveRollout(ctx, original); err != nil {
 				t.Fatal(err)
 			}
+			if err := command("target-drift", "--page-size", "1"); err != nil {
+				t.Fatal(err)
+			}
+			drift := new(pb.ListTargetDriftResponse)
+			if err := protojson.Unmarshal(out.Bytes(), drift); err != nil || len(drift.GetTargets()) != 1 ||
+				drift.GetTargets()[0].GetRolloutId() != original.ID || drift.GetTargets()[0].GetTargetRef() != ref {
+				t.Fatalf("target drift output = %q, err = %v", out.String(), err)
+			}
 			if err := command("target-history", ref); err != nil {
 				t.Fatal(err)
 			}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -64,14 +65,14 @@ func TestTypedTools(t *testing.T) {
 	service := catalogapi.New(lifetime, eng, db, policy)
 	t.Cleanup(func() { cancel(); service.Wait() })
 	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
-	for _, name := range []string{"rollouts.history", "rollouts.status"} {
+	for _, name := range []string{"rollouts.history", "rollouts.status", "rollouts.drift"} {
 		if _, ok := srv.GetTool(name); ok {
 			t.Errorf("%s is still registered alongside the v1 lookup tools", name)
 		}
 	}
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status",
+		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -81,6 +82,7 @@ func TestTypedTools(t *testing.T) {
 	for name, arguments := range map[string]json.RawMessage{
 		"rollops.inspect_environment": json.RawMessage(`{"environment_id":"untrusted"}`),
 		"rollops.list_target_history": json.RawMessage(`{"target_ref":"untrusted"}`),
+		"rollops.list_target_drift":   json.RawMessage(`{}`),
 		"rollops.get_deployment":      json.RawMessage(`{"deployment_id":"untrusted"}`),
 	} {
 		tool, ok := srv.GetTool(name)
@@ -126,7 +128,7 @@ func TestTypedTools(t *testing.T) {
 
 	responder := rollout.Identity{Kind: "agent", Name: "responder"}
 	auth := api.TokenAuth{"deployer": deployer, "reader": readOnly, "responder": responder,
-		"historian": {Kind: "agent", Name: "historian"}}
+		"historian": {Kind: "agent", Name: "historian"}, "admin": admin}
 	addr := freeAddr(t)
 	go func() { _ = mcpserver.ServeHTTP(lifetime, srv, addr, AuthServeOptions(auth)...) }()
 	waitReady(t, addr)
@@ -187,6 +189,24 @@ func TestTypedTools(t *testing.T) {
 	}
 	testCall("historian", "list_target_history", map[string]any{"rollout_id": original.ID, "target_ref": "another/prefix"}, http.StatusOK, "NOT_FOUND")
 	testCall("historian", "list_target_history", map[string]any{"rollout_id": "missing"}, http.StatusOK, "NOT_FOUND")
+
+	mcpRequire(t, db.SaveObservedState(t.Context(), rollout.TargetState{
+		TargetRef: ref, Observed: rollout.Fingerprint{Value: "private-observed-marker"}, ObservedAt: time.Now(),
+	}))
+	testCall("historian", "list_target_drift", map[string]any{}, http.StatusOK, "FORBIDDEN")
+	drift := testCall("admin", "list_target_drift", map[string]any{"page_size": 1}, http.StatusOK, "")
+	rows, _ := drift["targets"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("target drift report = %v", drift)
+	}
+	row, _ := rows[0].(map[string]any)
+	if row["target_ref"] != ref || row["rollout_id"] != original.ID || row["drifted"] != true ||
+		row["observed_fingerprint_digest"] != digest.Of([]byte("private-observed-marker")).String() {
+		t.Fatalf("target drift row = %v", row)
+	}
+	if strings.Contains(fmt.Sprint(row), "private-observed-marker") {
+		t.Fatalf("target drift exposed the raw observation: %v", row)
+	}
 
 	testCall("historian", "get_fleet_status", map[string]any{"filter": "another/prefix"}, http.StatusOK, "FORBIDDEN")
 	fleetReport := testCall("historian", "get_fleet_status", map[string]any{"filter": ref}, http.StatusOK, "")

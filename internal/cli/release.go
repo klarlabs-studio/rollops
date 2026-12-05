@@ -49,7 +49,7 @@ func invoke[Q, R proto.Message](ctx context.Context, ops *TypedOperations, reque
 func IsTypedCommand(name string) bool {
 	switch name {
 	case "project", "environment", "artifact", "release", "plan", "diff", "deploy", "status",
-		"verify", "promote", "rollback", "cancel", "pause", "resume", "history", "target-history", "fleet", "timeline", "review", "freeze", "unfreeze":
+		"verify", "promote", "rollback", "cancel", "pause", "resume", "history", "target-history", "target-drift", "fleet", "timeline", "review", "freeze", "unfreeze":
 		return true
 	default:
 		return false
@@ -184,7 +184,7 @@ func (ops *TypedOperations) run(ctx context.Context, command string, a commandAr
 		active := command == "freeze"
 		return invoke(ctx, ops, &pb.SetFreezeRequest{Active: &active, Reason: strings.Join(a.position, " ")},
 			pb.RollOpsServer.SetFreeze, pb.RollOpsClient.SetFreeze)
-	case "history", "target-history", "timeline", "fleet":
+	case "history", "target-history", "target-drift", "timeline", "fleet":
 		return ops.history(ctx, command, a)
 	default:
 		return ops.deployment(ctx, command, a)

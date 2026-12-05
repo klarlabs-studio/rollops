@@ -67,6 +67,17 @@ over MCP for the same report. The member list is paginated. An entry carries
 either a v1 deployment ID or the retained rollout ID. Totals respect the
 caller's status permissions.
 
+## Read recorded fleet drift
+
+Use `rollops target-drift --output json`, `GET /v1/target-drift`,
+`rollops.v1.RollOps/ListTargetDrift`, or the MCP tool
+`rollops.list_target_drift`. The report requires unscoped `rollouts.status`
+and is paginated by target reference. It compares each target's recorded
+observation with the desired fingerprint of its latest rollout. Only promoted
+or rolled-back rollouts assert drift. Fingerprint digests allow comparison
+without exposing raw provider observations. The query reads stored state and
+makes no live target calls.
+
 ## Engage or lift an emergency freeze
 
 Use `rollops freeze [reason...]` and `rollops unfreeze` to set the global

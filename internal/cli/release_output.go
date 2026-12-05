@@ -68,6 +68,14 @@ func writeResult(out *strings.Builder, msg proto.Message) {
 		if v.GetNextPageToken() != "" {
 			fmt.Fprintln(out, "Next page:", v.GetNextPageToken())
 		}
+	case *pb.TargetDrift:
+		id := v.GetDeploymentId()
+		if id == "" {
+			id = v.GetRolloutId()
+		}
+		fmt.Fprintf(out, "%s\t%s\t%s\tdrifted=%t\n", v.GetTargetRef(), v.GetPhase(), id, v.GetDrifted())
+	case *pb.ListTargetDriftResponse:
+		writePage(out, v.GetTargets(), v.GetNextPageToken())
 	case *pb.TargetHistoryRecord:
 		id := v.GetDeploymentId()
 		if id == "" {
