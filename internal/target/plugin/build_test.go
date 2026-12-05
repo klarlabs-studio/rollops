@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,12 +16,8 @@ import (
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
-func compileOnce(pkg string) func() (string, error) {
+func compileOnce(dir, pkg string) func() (string, error) {
 	return sync.OnceValues(func() (string, error) {
-		dir, err := os.MkdirTemp("", "rollops-testplugin-")
-		if err != nil {
-			return "", err
-		}
 		bin := filepath.Join(dir, filepath.Base(pkg))
 		cmd := exec.Command("go", "build", "-o", bin, pkg)
 		out, err := cmd.CombinedOutput()
@@ -31,10 +28,23 @@ func compileOnce(pkg string) func() (string, error) {
 	})
 }
 
-var (
-	buildTestPlugin      = compileOnce("./testdata/testplugin")
-	buildTestTypedPlugin = compileOnce("./testdata/testplugintyped")
-)
+var buildTestPlugin, buildTestTypedPlugin func() (string, error)
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "rollops-testplugin-")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Fatal(err)
+		}
+	}()
+
+	buildTestPlugin = compileOnce(dir, "./testdata/testplugin")
+	buildTestTypedPlugin = compileOnce(dir, "./testdata/testplugintyped")
+	m.Run()
+}
 
 func testPluginBinary(t *testing.T) string {
 	t.Helper()

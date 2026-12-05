@@ -213,7 +213,14 @@ Verification and promotion are explicit steps. Waiting requires deployment
 read permission in addition to apply permission. A daemon continues an
 admitted deployment if the CLI disconnects. Use `diff` with the same arguments
 as `plan` to preview and record a proposal. Environment rollback uses the
-latest visible deployment and applies the service's rollback checks.
+latest visible deployment and applies the service's rollback checks. A
+reviewed restore can proceed when the live fingerprint matches the deployment
+being rolled back or its reviewed baseline. A different live fingerprint
+returns a conflict.
+If target health is inconclusive during a canary, Rollops pauses and records
+the reason on the deployment timeline. Use `rollops resume "$deployment_id"`
+after restoring health observation. Resume starts a fresh bake for the
+current step.
 
 Use `get <id>` or `list <project-id>` with `environment`, `artifact`, and
 `release`. `project list` needs no project ID. List commands and timeline

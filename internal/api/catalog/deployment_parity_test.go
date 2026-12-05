@@ -341,6 +341,14 @@ func TestDeploymentParity(t *testing.T) {
 	consoleCall("rollback", "outsider", `{"target":"`+ref+`"}`, http.StatusForbidden, 2)
 	rollbackPath := "/v1/deployments/" + replacement.GetId() + ":rollback"
 	rollbackRequest := &pb.RollbackDeploymentRequest{Reason: "restore verified release"}
+	replacementChecksum := target.checksum.Load()
+	unexpectedChecksum := digest.Of([]byte("unrelated out-of-band release")).String()
+	target.checksum.Store(unexpectedChecksum)
+	httpCall("POST", rollbackPath, "admin", "rollback", rollbackRequest, nil, http.StatusConflict, "CONFLICT")
+	if target.calls.Load() != 2 || target.checksum.Load() != unexpectedChecksum {
+		t.Fatal("rollback wrote over an unrelated release")
+	}
+	target.checksum.Store(replacementChecksum)
 	target.unhealthy.Store(true)
 	httpCall("POST", rollbackPath, "admin", "rollback", rollbackRequest, nil, http.StatusPreconditionFailed, "VERIFICATION_FAILED")
 	pendingRestore, err := rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: replacement.GetId()})
@@ -350,6 +358,12 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatalf("unverified restore = %v, target writes = %d", pendingRestore, target.calls.Load())
 	}
 	target.unhealthy.Store(false)
+	target.checksum.Store(unexpectedChecksum)
+	httpCall("POST", rollbackPath, "admin", "rollback", rollbackRequest, nil, http.StatusConflict, "CONFLICT")
+	if target.calls.Load() != 3 || target.checksum.Load() != unexpectedChecksum {
+		t.Fatal("resumed rollback wrote over an unrelated release")
+	}
+	target.checksum.Store(originalChecksum)
 	rolledBack := new(pb.Deployment)
 	httpCall("POST", rollbackPath, "admin", "rollback", rollbackRequest, rolledBack, http.StatusOK, "")
 	if rolledBack.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLED_BACK ||

@@ -15,7 +15,7 @@ import (
 
 // restoreReviewed checkpoints the restore before changing the target. A retry
 // inspects the same reviewed snapshot and can finish without repeating Apply.
-func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior pt.Manifest, actor rollout.Identity) (rollout.Rollout, error) {
+func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deployedChecksum string, prior pt.Manifest, actor rollout.Identity) (rollout.Rollout, error) {
 	if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, r, actor); err != nil {
 		return r, err
 	}
@@ -32,19 +32,21 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior p
 		return r, err
 	}
 	starting := r.Phase != rollout.PhaseRollingBack
-	alreadyRestored := false
-	if r.Phase == rollout.PhaseFailed {
-		fingerprint, err := e.inspectFailedDeployment(ctx, r)
-		if err != nil {
-			return r, err
-		}
-		switch fingerprint {
-		case prior.Checksum:
-			alreadyRestored = true
-		case r.Desired.Checksum:
-		default:
-			return r, ErrDeploymentState
-		}
+	if !starting && r.Desired.Checksum != prior.Checksum {
+		return r, ErrDeploymentState
+	}
+	ctx = WithRoot(ctx, prior.Root)
+	tgt, err := e.buildTarget(ctx, r.TargetRef, prior)
+	if err != nil {
+		return r, errors.Join(ErrTargetUnavailable, err)
+	}
+	defer closeTarget(tgt)
+	observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
+	if err != nil {
+		return r, errors.Join(ErrTargetUnavailable, err)
+	}
+	if observed.Fingerprint != prior.Checksum && observed.Fingerprint != deployedChecksum {
+		return r, ErrDeploymentState
 	}
 	if starting {
 		if _, err := lc.Send(rollout.EventBeginRollback); err != nil {
@@ -56,11 +58,8 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, prior p
 		if err := e.saveTransition(ctx, r, actor, event.RollbackStarted); err != nil {
 			return r, err
 		}
-	} else if r.Desired.Checksum != prior.Checksum {
-		return r, ErrDeploymentState
 	}
-	ctx = WithRoot(ctx, prior.Root)
-	if err := e.restoreAndVerify(ctx, r, prior, starting, alreadyRestored); err != nil {
+	if err := e.restoreAndVerify(ctx, tgt, r.ID, prior, observed.Fingerprint != prior.Checksum); err != nil {
 		r.UpdatedAt = e.now()
 		r.Note = "restore requires verification; retry rollback after inspecting the target"
 		return r, errors.Join(err, e.saveTransition(ctx, r, actor, event.RollbackFailed))
@@ -93,41 +92,13 @@ func validateStoredRollback(current, prior pt.Manifest) error {
 	return nil
 }
 
-func (e *Engine) inspectFailedDeployment(ctx context.Context, r rollout.Rollout) (string, error) {
-	ctx = WithRoot(ctx, r.Desired.Root)
-	tgt, err := e.buildTarget(ctx, r.TargetRef, r.Desired)
-	if err != nil {
-		return "", errors.Join(ErrTargetUnavailable, err)
-	}
-	defer closeTarget(tgt)
-	observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
-	if err != nil {
-		return "", errors.Join(ErrTargetUnavailable, err)
-	}
-	return observed.Fingerprint, nil
-}
-
-func (e *Engine) restoreAndVerify(ctx context.Context, r rollout.Rollout, snapshot pt.Manifest, starting, alreadyRestored bool) error {
-	tgt, err := e.buildTarget(ctx, r.TargetRef, snapshot)
-	if err != nil {
-		return errors.Join(ErrTargetUnavailable, err)
-	}
-	defer closeTarget(tgt)
-	inspect := targetv1.InspectRequest{FingerprintOnly: true}
-	needsApply := starting && !alreadyRestored
-	if !starting {
-		observed, err := tgt.Inspect(ctx, inspect)
-		if err != nil {
-			return errors.Join(ErrTargetUnavailable, err)
-		}
-		needsApply = observed.Fingerprint != snapshot.Checksum
-	}
+func (e *Engine) restoreAndVerify(ctx context.Context, tgt *targetv1.Bound, id string, snapshot pt.Manifest, needsApply bool) error {
 	if needsApply {
-		if err := applyRollbackTarget(ctx, tgt, r.ID, snapshot); err != nil {
+		if err := applyRollbackTarget(ctx, tgt, id, snapshot); err != nil {
 			return err
 		}
 	}
-	observed, err := tgt.Inspect(ctx, inspect)
+	observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
 	if err != nil {
 		return errors.Join(ErrTargetUnavailable, err)
 	}

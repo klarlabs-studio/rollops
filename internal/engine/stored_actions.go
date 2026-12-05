@@ -153,7 +153,7 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 		if err := validate(identity.PlanID(prior.ID), prior.Desired.Checksum); err != nil {
 			return r, err
 		}
-		return e.restoreReviewed(ctx, r, prior.Desired, actor)
+		return e.restoreReviewed(ctx, r, deployedChecksum, prior.Desired, actor)
 	})
 }
 

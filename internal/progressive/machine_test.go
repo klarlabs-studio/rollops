@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 	"go.klarlabs.de/statekit"
 )
 
@@ -88,7 +89,7 @@ func TestStepper_ZeroPauseAdvancesOnNext(t *testing.T) {
 }
 
 func TestStepper_HealthAbort(t *testing.T) {
-	s := newStepper(t, twoStep(), func(int, int) bool { return false }, nil)
+	s := newStepper(t, twoStep(), func(int, int) verifyv1.Verdict { return verifyv1.VerdictFail }, nil)
 	if !s.Aborted() {
 		t.Fatalf("unhealthy entry = %s, want aborted", s.State())
 	}

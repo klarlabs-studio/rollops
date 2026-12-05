@@ -3,6 +3,7 @@ package progressive
 import (
 	"fmt"
 
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 	"go.klarlabs.de/statekit"
 )
 
@@ -40,14 +41,15 @@ const (
 // StepContext is the canary machine's context: the live cursor the engine reads
 // to persist progress and that snapshots/restores for crash recovery.
 type StepContext struct {
-	Index  int  // current step index (0-based)
-	Weight int  // traffic weight at the current step
-	Failed bool // health gate failed at the current step
+	Index        int  // current step index (0-based)
+	Weight       int  // traffic weight at the current step
+	Failed       bool // health gate failed at the current step
+	Inconclusive bool `json:"inconclusive,omitempty"`
 }
 
-// StepHealth reports whether the workload is healthy at the given step weight.
-// It runs synchronously on step entry; false routes the rollout to aborted.
-type StepHealth func(stepIndex, weight int) bool
+// StepHealth evaluates the workload synchronously on entry to a step. An
+// inconclusive verdict blocks advancement so the engine can persist a hold.
+type StepHealth func(stepIndex, weight int) verifyv1.Verdict
 
 func stepID(i int) string   { return fmt.Sprintf("step%d", i) }
 func pausedID(i int) string { return fmt.Sprintf("paused%d", i) }
@@ -56,7 +58,7 @@ func pausedID(i int) string { return fmt.Sprintf("paused%d", i) }
 // invoked on entry to each step; a nil gate is treated as always-healthy.
 func BuildStepMachine(plan Plan, health StepHealth) (*statekit.MachineConfig[StepContext], error) {
 	if health == nil {
-		health = func(int, int) bool { return true }
+		health = func(int, int) verifyv1.Verdict { return verifyv1.VerdictPass }
 	}
 	n := len(plan.Steps)
 	if n == 0 {
@@ -66,7 +68,7 @@ func BuildStepMachine(plan Plan, health StepHealth) (*statekit.MachineConfig[Ste
 	mb := statekit.NewMachine[StepContext]("canary").
 		WithInitial(statekit.StateID(stepID(0))).
 		WithGuard("failed", func(c StepContext, _ statekit.Event) bool { return c.Failed }).
-		WithGuard("ok", func(c StepContext, _ statekit.Event) bool { return !c.Failed })
+		WithGuard("ok", func(c StepContext, _ statekit.Event) bool { return !c.Failed && !c.Inconclusive })
 
 	// Per-step entry action: set cursor + run the health gate.
 	for i := range plan.Steps {
@@ -74,7 +76,9 @@ func BuildStepMachine(plan Plan, health StepHealth) (*statekit.MachineConfig[Ste
 		mb = mb.WithAction(statekit.ActionType(fmt.Sprintf("enter%d", i)), func(ctx *StepContext, _ statekit.Event) {
 			ctx.Index = i
 			ctx.Weight = weight
-			ctx.Failed = !health(i, weight)
+			verdict := health(i, weight)
+			ctx.Failed = verdict == verifyv1.VerdictFail
+			ctx.Inconclusive = verdict != verifyv1.VerdictPass && !ctx.Failed
 		})
 	}
 

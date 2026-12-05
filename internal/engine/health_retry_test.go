@@ -61,8 +61,22 @@ func TestStepHealth_RetriesATransientError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeTarget(target)
-	if !e.stepHealth(context.Background(), target, &healthErr)(0, 50) {
+	if verdict := e.stepHealth(context.Background(), target, true, &healthErr)(0, 50); verdict != verifyv1.VerdictPass {
 		t.Fatalf("step health failed on one transient error: %v", healthErr)
+	}
+}
+
+func TestStepHealth_AdmittedObservationErrorIsInconclusive(t *testing.T) {
+	fake := &fakeTarget{healthErrs: errs(50)}
+	e, _ := newEngine(t, fake, WithHealthRetryDelay(0), WithPolicy(fastRetry()))
+	target, err := e.rawTarget(t.Context(), "demo/prod/app", pt.Manifest{Kind: "fake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeTarget(target)
+	var healthErr error
+	if verdict := e.stepHealth(t.Context(), target, true, &healthErr)(0, 50); verdict != verifyv1.VerdictInconclusive || healthErr != nil {
+		t.Fatalf("unavailable observation returned verdict %s and failure %v", verdict, healthErr)
 	}
 }
 
