@@ -1,6 +1,5 @@
-// Package targetv1 is the deployment-oriented Target contract (spec §9). It
-// supersedes go.klarlabs.de/rollops/pkg/target, which stays until a major
-// version boundary; see ADR-0006 and pkg/target/v1adapter.
+// Package targetv1 defines the deployment target contract shared by built-in
+// targets and plugins (spec §9, ADR-0008).
 //
 // The one rule that is easy to get wrong: what a target can do is what
 // Capabilities says, never what a type assertion says. Every Target value

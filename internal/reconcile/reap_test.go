@@ -12,7 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 )
 
 // A target present every tick is never a candidate.
@@ -235,7 +235,7 @@ func TestReapReport_ZeroRemovedIsNotReportedAsCleanup(t *testing.T) {
 	}
 }
 
-// #154: when reapOnDelete is set, reportOrphan must invoke pt.Reaper — not just
+// #154: when reapOnDelete is set, reportOrphan must invoke Target v1 prune — not just
 // log. Before Target.ReapTarget was wired, this path logged
 // "target kind cannot reap" and left the orphan running.
 func TestReportOrphan_ReapsWhenOptedIn(t *testing.T) {
@@ -246,7 +246,7 @@ func TestReportOrphan_ReapsWhenOptedIn(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return reaper, nil }))
+	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return reaper, nil }))
 	eng := engine.New(db, reg)
 	var logs []string
 	w := &Watcher{
@@ -284,7 +284,7 @@ func TestReportOrphan_DoesNotReapWithoutOptIn(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return reaper, nil }))
+	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return reaper, nil }))
 	eng := engine.New(db, reg)
 	w := &Watcher{
 		rec:      New(eng, audit.New(io.Discard)),

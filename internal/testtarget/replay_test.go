@@ -1,4 +1,4 @@
-package v1adapter_test
+package testtarget_test
 
 import (
 	"context"
@@ -7,9 +7,9 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"go.klarlabs.de/rollops/internal/testtarget"
 	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
-	"go.klarlabs.de/rollops/pkg/target/v1adapter"
 )
 
 type replayTarget struct {
@@ -37,7 +37,7 @@ func (r *replayTarget) Apply(ctx context.Context, _ v1.Manifest) (v1.Result, err
 func TestConcurrentApplyReplaysOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		inner := &replayTarget{started: make(chan struct{}, 1), release: make(chan struct{}), calls: make(chan struct{}, 2)}
-		a := v1adapter.New(inner, meta())
+		a := testtarget.New(inner, meta())
 		req := targetv1.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
 
 		results := make(chan error, 2)
@@ -66,7 +66,7 @@ func TestConcurrentApplyReplaysOnce(t *testing.T) {
 
 func TestSameChecksumWithDifferentRenderedBytesConflicts(t *testing.T) {
 	inner := &bare{}
-	a := v1adapter.New(inner, meta())
+	a := testtarget.New(inner, meta())
 	req := targetv1.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
 	req.Desired.Rendered = []byte("first manifest")
 	if _, err := a.Apply(t.Context(), req); err != nil {
@@ -87,7 +87,7 @@ func TestFailedApplyQuarantinesReplayAndKeepsCause(t *testing.T) {
 	cause := errors.New("provider response includes private-value")
 	inner := &replayTarget{release: make(chan struct{}), calls: make(chan struct{}, 2), err: cause}
 	close(inner.release)
-	a := v1adapter.New(inner, meta())
+	a := testtarget.New(inner, meta())
 	req := targetv1.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
 	_, err := a.Apply(t.Context(), req)
 	if !errors.Is(err, cause) || strings.Contains(err.Error(), "private-value") {

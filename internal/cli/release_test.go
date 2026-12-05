@@ -24,7 +24,7 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 )
 
 func TestReleaseCLI(t *testing.T) {
@@ -39,7 +39,7 @@ func TestReleaseCLI(t *testing.T) {
 			const ref = "checkout/dev/app"
 			child := &fakeTarget{}
 			reg := target.NewRegistry()
-			reg.Register("kubernetes", target.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return child, nil }))
+			reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return child, nil }))
 			eng := engine.New(db, reg, engine.WithGuardrails(&security.Guardrails{
 				Floor: security.PolicyFloor{CriticalTargets: map[string]struct{}{ref: {}}},
 			}))

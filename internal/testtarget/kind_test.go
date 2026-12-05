@@ -1,13 +1,13 @@
-package v1adapter_test
+package testtarget_test
 
 import (
 	"context"
 	"errors"
 	"testing"
 
+	"go.klarlabs.de/rollops/internal/testtarget"
 	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
-	"go.klarlabs.de/rollops/pkg/target/v1adapter"
 )
 
 // denied is the failure a legacy target returns when it already speaks the typed contract's
@@ -85,32 +85,32 @@ func (f *failing) ReapTarget(ctx context.Context) (int, error) {
 // once per underlying failure.
 type call struct {
 	op   string
-	call func(context.Context, *v1adapter.Adapter) error
+	call func(context.Context, *testtarget.Adapter) error
 }
 
 func v2Calls() []call {
 	return []call{
-		{"Inspect", func(ctx context.Context, a *v1adapter.Adapter) error {
+		{"Inspect", func(ctx context.Context, a *testtarget.Adapter) error {
 			_, err := a.Inspect(ctx, targetv1.InspectRequest{})
 			return err
 		}},
-		{"Plan", func(ctx context.Context, a *v1adapter.Adapter) error {
+		{"Plan", func(ctx context.Context, a *testtarget.Adapter) error {
 			_, err := a.Plan(ctx, targetv1.PlanRequest{Desired: desired("sha256:one")})
 			return err
 		}},
-		{"Apply", func(ctx context.Context, a *v1adapter.Adapter) error {
+		{"Apply", func(ctx context.Context, a *testtarget.Adapter) error {
 			_, err := a.Apply(ctx, targetv1.ApplyRequest{Desired: desired("sha256:one"), IdempotencyKey: "k"})
 			return err
 		}},
-		{"Observe", func(ctx context.Context, a *v1adapter.Adapter) error {
+		{"Observe", func(ctx context.Context, a *testtarget.Adapter) error {
 			_, err := a.Observe(ctx, targetv1.ObserveRequest{})
 			return err
 		}},
-		{"DetectDrift", func(ctx context.Context, a *v1adapter.Adapter) error {
+		{"DetectDrift", func(ctx context.Context, a *testtarget.Adapter) error {
 			_, err := a.DetectDrift(ctx, targetv1.DriftRequest{Desired: desired("sha256:one")})
 			return err
 		}},
-		{"Prune", func(ctx context.Context, a *v1adapter.Adapter) error {
+		{"Prune", func(ctx context.Context, a *testtarget.Adapter) error {
 			_, err := a.Prune(ctx, targetv1.PruneRequest{})
 			return err
 		}},
@@ -126,7 +126,7 @@ func TestAFailureKeepsTheKindItsCauseCarried(t *testing.T) {
 		t.Run("v1 "+at+" is denied", func(t *testing.T) {
 			var reached int
 			for _, c := range v2Calls() {
-				a := v1adapter.New(&failing{at: at, err: denied}, meta())
+				a := testtarget.New(&failing{at: at, err: denied}, meta())
 				err := c.call(context.Background(), a)
 				if err == nil {
 					continue
@@ -152,7 +152,7 @@ func TestAFailureKeepsTheKindItsCauseCarried(t *testing.T) {
 // behind a heuristic over message text.
 func TestAnUntypedV1FailureIsInternal(t *testing.T) {
 	bare := errors.New("something went wrong")
-	a := v1adapter.New(&failing{at: "Observe", err: bare}, meta())
+	a := testtarget.New(&failing{at: "Observe", err: bare}, meta())
 
 	_, err := a.Observe(context.Background(), targetv1.ObserveRequest{})
 	if got := targetv1.KindOf(err); got != targetv1.KindInternal {

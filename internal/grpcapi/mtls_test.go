@@ -26,7 +26,7 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
 )
 
 // mtlsCA is a tiny in-memory CA that issues server and client leaf certs, used
@@ -109,7 +109,7 @@ func newTestServer(t *testing.T) *Server {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reg := itarget.NewRegistry()
-	reg.Register("fake", itarget.FromV1("fake", func(config.Target) (pt.Target, error) { return fakeTarget{}, nil }))
+	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return fakeTarget{}, nil }))
 	eng := engine.New(db, reg)
 	pol := security.NewPolicy()
 	pol.DefineRole(security.Role{Name: "op", Grants: []security.Grant{{Perm: security.PermStatus}}})

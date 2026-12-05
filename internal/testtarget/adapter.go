@@ -1,19 +1,6 @@
-// Package v1adapter presents a pkg/target (v1) implementation as a
-// pkg/target/v1 one, so that the typed contract can be introduced without every target
-// migrating in the same release (§9.6, ADR-0006).
-//
-// It derives capabilities by asserting the legacy optional subinterfaces. That is
-// the one place a type assertion on a target is still correct, and it is
-// correct because both sides are in this process, on a value this code holds
-// — which is exactly what stops being true once the target is a subprocess.
-//
-// Failures keep the kind their cause carried. A legacy target that returns a plain
-// error still reads as KindInternal, which is what KindOf says of anything it
-// does not recognise; one that already speaks the typed contract's vocabulary, or that returns
-// a context error, is not flattened on the way through. The adapter cannot
-// classify a legacy error itself, and a kind that callers branch on is not
-// something to put behind a heuristic.
-package v1adapter
+// Package testtarget provides Target v1 fixtures for tests that share
+// pre-cutover in-memory target doubles.
+package testtarget
 
 import (
 	"context"
@@ -24,13 +11,58 @@ import (
 	"io"
 	"sync"
 
+	"go.klarlabs.de/rollops/internal/config"
 	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
+// Double is the common shape of the in-memory target fixtures.
+type Double interface {
+	Apply(context.Context, v1.Manifest) (v1.Result, error)
+	Observe(context.Context) (v1.Fingerprint, error)
+	Health(context.Context) (v1.HealthStatus, error)
+}
+
+type differ interface {
+	Diff(context.Context, v1.Manifest) (string, error)
+}
+
+type renderer interface {
+	Render(context.Context, v1.Manifest) ([]byte, error)
+	Referenced(v1.Manifest) bool
+}
+
+type reaper interface {
+	ReapTarget(context.Context) (int, error)
+}
+
+type inspector interface {
+	Resources(context.Context) ([]v1.Resource, error)
+}
+
+type preflighter interface {
+	Preflight(context.Context, v1.Manifest) error
+}
+
+// Factory binds an existing in-memory test double to the Target v1 contract.
+func Factory(kind string, build func(config.Target) (Double, error)) func(config.Target) (*targetv1.Bound, error) {
+	return func(cfg config.Target) (*targetv1.Bound, error) {
+		inner, err := build(cfg)
+		if err != nil {
+			return nil, err
+		}
+		fixture := New(inner, targetv1.Metadata{Kind: kind, Name: cfg.Ref, Version: "1"})
+		caps, err := fixture.Capabilities(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		return targetv1.NewBound(fixture, caps), nil
+	}
+}
+
 // Adapter wraps one bound legacy target.
 type Adapter struct {
-	inner v1.Target
+	inner Double
 	meta  targetv1.Metadata
 
 	mu      sync.Mutex
@@ -48,7 +80,7 @@ type memo struct {
 // New adapts t. The metadata is supplied by the host because legacy targets carry
 // none: a legacy target knows how to act on its substrate and nothing about how it
 // was named in configuration.
-func New(t v1.Target, meta targetv1.Metadata) *Adapter {
+func New(t Double, meta targetv1.Metadata) *Adapter {
 	return &Adapter{inner: t, meta: meta, applied: map[string]*memo{}}
 }
 
@@ -79,10 +111,10 @@ func (a *Adapter) Capabilities(ctx context.Context) (targetv1.Capabilities, erro
 		return targetv1.Capabilities{}, err
 	}
 	caps := targetv1.Capabilities{HealthObservation: true}
-	if _, ok := a.inner.(v1.Differ); ok {
+	if _, ok := a.inner.(differ); ok {
 		caps.DriftDetection = true
 	}
-	if _, ok := a.inner.(v1.Reaper); ok {
+	if _, ok := a.inner.(reaper); ok {
 		caps.Prune = true
 	}
 	return caps, nil
@@ -100,7 +132,7 @@ func (a *Adapter) Inspect(ctx context.Context, req targetv1.InspectRequest) (tar
 		return targetv1.ObservedState{}, targetFailure("Inspect", "observe", err)
 	}
 	state := targetv1.ObservedState{Fingerprint: fp.Value, Meta: fp.Meta}
-	insp, ok := a.inner.(v1.Inspector)
+	insp, ok := a.inner.(inspector)
 	if !ok || req.FingerprintOnly {
 		return state, nil
 	}
@@ -140,7 +172,7 @@ func (a *Adapter) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.
 	// it would costs one idempotent apply.
 	res := targetv1.PlanResult{Changes: true}
 
-	if d, ok := a.inner.(v1.Differ); ok && req.Mode == targetv1.PlanFull {
+	if d, ok := a.inner.(differ); ok && req.Mode == targetv1.PlanFull {
 		diff, err := d.Diff(ctx, m)
 		if err != nil {
 			return targetv1.PlanResult{}, targetFailure("Plan", "diff", err)
@@ -148,7 +180,7 @@ func (a *Adapter) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.
 		res.Diff = diff
 		res.Changes = diff != ""
 	}
-	if r, ok := a.inner.(v1.Renderer); ok && (req.Mode != targetv1.PlanPreflight || r.Referenced(m)) {
+	if r, ok := a.inner.(renderer); ok && (req.Mode != targetv1.PlanPreflight || r.Referenced(m)) {
 		if err := targetv1.Abandoned(ctx, "Plan"); err != nil {
 			return targetv1.PlanResult{}, err
 		}
@@ -168,7 +200,7 @@ func (a *Adapter) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.
 	}
 	// A refused preflight is a blocker, not an error: the plan succeeded in
 	// establishing that the apply would not.
-	if p, ok := a.inner.(v1.Preflighter); ok && req.Mode != targetv1.PlanRenderOnly {
+	if p, ok := a.inner.(preflighter); ok && req.Mode != targetv1.PlanRenderOnly {
 		if err := targetv1.Abandoned(ctx, "Plan"); err != nil {
 			return targetv1.PlanResult{}, err
 		}
@@ -293,7 +325,7 @@ func (a *Adapter) Promote(context.Context, targetv1.PromoteRequest) (targetv1.Pr
 
 // DetectDrift asks the legacy Differ. Drift is a diff that is not empty.
 func (a *Adapter) DetectDrift(ctx context.Context, req targetv1.DriftRequest) (targetv1.DriftResult, error) {
-	d, ok := a.inner.(v1.Differ)
+	d, ok := a.inner.(differ)
 	if !ok {
 		return targetv1.DriftResult{}, targetv1.Unsupported("DetectDrift", targetv1.CapabilityDriftDetection)
 	}
@@ -309,7 +341,7 @@ func (a *Adapter) DetectDrift(ctx context.Context, req targetv1.DriftRequest) (t
 
 // Prune asks the legacy Reaper.
 func (a *Adapter) Prune(ctx context.Context, _ targetv1.PruneRequest) (targetv1.PruneResult, error) {
-	r, ok := a.inner.(v1.Reaper)
+	r, ok := a.inner.(reaper)
 	if !ok {
 		return targetv1.PruneResult{}, targetv1.Unsupported("Prune", targetv1.CapabilityPrune)
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
@@ -19,7 +20,7 @@ func (noopTarget) Health(context.Context) (pt.HealthStatus, error) { return pt.H
 
 func TestRegistry_BuildKnown(t *testing.T) {
 	r := NewRegistry()
-	r.Register("ssh", FromV1("ssh", func(config.Target) (pt.Target, error) { return noopTarget{}, nil }))
+	r.Register("ssh", testtarget.Factory("ssh", func(config.Target) (testtarget.Double, error) { return noopTarget{}, nil }))
 	got, err := r.Build(config.Target{Kind: "ssh", Ref: "x"})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -31,7 +32,7 @@ func TestRegistry_BuildKnown(t *testing.T) {
 
 func TestRegistry_BuildUnknown(t *testing.T) {
 	r := NewRegistry()
-	r.Register("ssh", FromV1("ssh", func(config.Target) (pt.Target, error) { return noopTarget{}, nil }))
+	r.Register("ssh", testtarget.Factory("ssh", func(config.Target) (testtarget.Double, error) { return noopTarget{}, nil }))
 	_, err := r.Build(config.Target{Kind: "ftp"})
 	if err == nil {
 		t.Fatal("expected unknown-kind error")
@@ -48,7 +49,7 @@ func TestRegistry_BuildResolvesCapabilitiesFromWhatTheV1TargetImplements(t *test
 	// interfaces on it, so a v1 target whose optional interface is never
 	// translated into a capability is a target the engine can no longer reach.
 	r := NewRegistry()
-	r.Register("ssh", FromV1("ssh", func(config.Target) (pt.Target, error) { return diffingTarget{}, nil }))
+	r.Register("ssh", testtarget.Factory("ssh", func(config.Target) (testtarget.Double, error) { return diffingTarget{}, nil }))
 
 	got, err := r.Build(config.Target{Kind: "ssh", Ref: "x/prod/one"})
 	if err != nil {
@@ -72,7 +73,7 @@ func TestRegistry_DuplicatePanics(t *testing.T) {
 		}
 	}()
 	r := NewRegistry()
-	f := FromV1("ssh", func(config.Target) (pt.Target, error) { return noopTarget{}, nil })
+	f := testtarget.Factory("ssh", func(config.Target) (testtarget.Double, error) { return noopTarget{}, nil })
 	r.Register("ssh", f)
 	r.Register("ssh", f) // must panic
 }

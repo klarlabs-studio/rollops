@@ -6,14 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/testtarget"
 	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
-	"go.klarlabs.de/rollops/pkg/target/v1adapter"
 )
 
-// flakyTarget fails the first failFor Apply calls, then succeeds. It is written
-// against v1 and lifted, which is how every first-party target reaches the
-// engine today.
+// flakyTarget fails the first failFor calls, then succeeds.
 type flakyTarget struct {
 	calls   int
 	failFor int
@@ -44,11 +42,10 @@ func fastPolicy(maxAttempts int, threshold uint32) Policy {
 	return Policy{MaxAttempts: maxAttempts, InitialDelay: time.Millisecond, MaxDelay: 2 * time.Millisecond, FailureThreshold: threshold}
 }
 
-// bind lifts a v1 target and binds it to the capabilities the adapter derives,
-// the way the registry does.
-func bind(t *testing.T, inner pt.Target) *targetv1.Bound {
+// bind creates a Target v1 binding for the test fixture.
+func bind(t *testing.T, inner testtarget.Double) *targetv1.Bound {
 	t.Helper()
-	a := v1adapter.New(inner, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
+	a := testtarget.New(inner, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
 	caps, err := a.Capabilities(context.Background())
 	if err != nil {
 		t.Fatalf("Capabilities: %v", err)
@@ -73,7 +70,7 @@ func (r *replayableTarget) Apply(context.Context, targetv1.ApplyRequest) (target
 	return targetv1.ApplyResult{Changed: true}, nil
 }
 
-func (r *replayableTarget) Metadata() targetv1.Metadata { return targetv1.Metadata{Version: "v2"} }
+func (r *replayableTarget) Metadata() targetv1.Metadata { return targetv1.Metadata{Version: "1"} }
 
 func TestApply_RetriesTransientThenSucceeds(t *testing.T) {
 	f := &replayableTarget{}
@@ -84,7 +81,7 @@ func TestApply_RetriesTransientThenSucceeds(t *testing.T) {
 	}
 }
 
-func TestApply_DoesNotRetryAmbiguousLegacyFailure(t *testing.T) {
+func TestApply_DoesNotRetryUnclassifiedFailure(t *testing.T) {
 	f := &flakyTarget{failFor: 1, err: errTransient}
 	g := Wrap(bind(t, f), fastPolicy(3, 5))
 	_, err := g.Apply(t.Context(), applyReq())
@@ -184,7 +181,7 @@ func TestWrap_KeepsOptionalCapabilitiesReachable(t *testing.T) {
 // hand back what the operator refused.
 func TestWrap_RefusesACapabilityTheBindingDidNotGrant(t *testing.T) {
 	d := &driftingTarget{}
-	a := v1adapter.New(d, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
+	a := testtarget.New(d, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
 	g := Wrap(targetv1.NewBound(a, targetv1.Capabilities{}), DefaultPolicy())
 
 	if _, err := g.DetectDrift(context.Background(), targetv1.DriftRequest{}); !targetv1.IsUnsupported(err) {
@@ -221,7 +218,7 @@ func TestClose_ForwardsToCloserInner(t *testing.T) {
 // because a leaked process still answers.
 func TestClose_ReleasesWhatTheBindingHeld(t *testing.T) {
 	released := 0
-	a := v1adapter.New(&flakyTarget{}, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
+	a := testtarget.New(&flakyTarget{}, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
 	b := targetv1.NewBound(a, targetv1.Capabilities{}, targetv1.OnClose(func() error { released++; return nil }))
 
 	if err := Wrap(b, DefaultPolicy()).Close(); err != nil {
