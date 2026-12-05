@@ -10,6 +10,7 @@ import (
 	"os"
 	"sync"
 
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/pkg/plugin"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
@@ -17,11 +18,12 @@ import (
 // ceiling is what this plugin could ever be asked to do. Prune is deliberately
 // left out while the target claims it at runtime, so a host test can see the
 // intersection refuse a capability the plugin was not installed with.
-var ceiling = targetv1.Capabilities{HealthObservation: true, DriftDetection: true}
+var ceiling = targetv1.Capabilities{HealthObservation: true, DriftDetection: true, FileArtifact: true}
 
 type memTarget struct {
 	mu       sync.Mutex
 	checksum string
+	file     string
 	applied  map[string]targetv1.ApplyResult
 }
 
@@ -30,7 +32,7 @@ func (m *memTarget) Metadata() targetv1.Metadata {
 }
 
 func (m *memTarget) Capabilities(context.Context) (targetv1.Capabilities, error) {
-	return targetv1.Capabilities{HealthObservation: true, DriftDetection: true, Prune: true}, nil
+	return targetv1.Capabilities{HealthObservation: true, DriftDetection: true, FileArtifact: true, Prune: true}, nil
 }
 
 func (m *memTarget) Inspect(context.Context, targetv1.InspectRequest) (targetv1.ObservedState, error) {
@@ -46,6 +48,9 @@ func (m *memTarget) Inspect(context.Context, targetv1.InspectRequest) (targetv1.
 func (m *memTarget) Plan(_ context.Context, req targetv1.PlanRequest) (targetv1.PlanResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.file != "" && !validArtifact(req.Desired) {
+		return targetv1.PlanResult{Blockers: []string{"release digest mismatch"}}, nil
+	}
 	if m.checksum == req.Desired.Checksum {
 		return targetv1.PlanResult{}, nil
 	}
@@ -66,6 +71,14 @@ func (m *memTarget) Apply(_ context.Context, req targetv1.ApplyRequest) (targetv
 		Changed: m.checksum != req.Desired.Checksum,
 		Detail:  "applied " + req.Desired.Checksum,
 		Handle:  req.IdempotencyKey,
+	}
+	if m.file != "" {
+		if !validArtifact(req.Desired) {
+			return targetv1.ApplyResult{}, targetv1.Failf(targetv1.KindInvalid, "Apply", nil, "release digest mismatch")
+		}
+		if err := os.WriteFile(m.file, req.Desired.Spec, 0600); err != nil {
+			return targetv1.ApplyResult{}, err
+		}
 	}
 	m.checksum = req.Desired.Checksum
 	m.applied[req.IdempotencyKey] = res
@@ -95,8 +108,17 @@ func (m *memTarget) Prune(context.Context, targetv1.PruneRequest) (targetv1.Prun
 	return targetv1.PruneResult{Removed: 1}, nil
 }
 
+func validArtifact(desired targetv1.DesiredState) bool {
+	return digest.Of(desired.Spec).String() == desired.Checksum
+}
+
 func main() {
-	t := &memTarget{applied: map[string]targetv1.ApplyResult{}}
+	t := &memTarget{applied: map[string]targetv1.ApplyResult{}, file: os.Getenv("ROLLOPS_TEST_PLUGIN_STATE")}
+	if t.file != "" {
+		if data, err := os.ReadFile(t.file); err == nil {
+			t.checksum = digest.Of(data).String()
+		}
+	}
 	err := plugin.ServeTargetV1("rollops/testplugintyped", "1.0.0", t, ceiling,
 		plugin.Safety{RiskClass: plugin.RiskActive})
 	if err != nil {

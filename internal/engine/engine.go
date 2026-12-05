@@ -473,6 +473,9 @@ func (e *Engine) PlanWithArtifact(ctx context.Context, c *config.Config, staged 
 	if err := checkCanaryHealthCapability(c, tgt); err != nil {
 		return nil, err
 	}
+	if err := preflightPluginArtifact(ctx, tgt, m, ErrUnsupported); err != nil {
+		return nil, err
+	}
 	// Referenced sources (manifestFrom) key drift off the rendered output, so an
 	// edit to a referenced file is detected even under shallow verification. The
 	// rendered bytes double as the plan preview, and the same plan answers the
@@ -966,6 +969,9 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	}
 	defer closeTarget(tgt)
 	if err := checkCanaryHealthCapability(cfg, tgt); err != nil {
+		return nil, err
+	}
+	if err := preflightPluginArtifact(ctx, tgt, m, ErrPlanChanged); err != nil {
 		return nil, err
 	}
 

@@ -154,6 +154,14 @@ For rolling file deployments, bind one `ssh` or `ftp` target with literal
 secret reference. Configure those entries as `{"secret": "secret-name"}`
 using the Rollops secret provider.
 
+A Target v1 plugin can also deploy a file. Set the target driver to
+`plugin` and supply literal `ref`, `binary`, and `sha256` values. Use the
+installed filename for `binary` and the installer’s lowercase hex pin for
+`sha256`. Rollops resolves the name in the operator-managed plugin directory
+(`ROLLOPS_PLUGIN_DIR`, default `~/.rollops/plugins`). Register the release
+artifact as `ARTIFACT_KIND_FILE`. Plugins must declare and report the
+`file-artifact` capability. Plugin release files can be up to 3 MiB.
+
 Set `ROLLOPS_ARTIFACT_ROOT` to an absolute, operator-managed staging
 directory in the process that runs the deployment. Stage a regular file
 under `$ROLLOPS_ARTIFACT_ROOT/<project-id>/`. Register it with the appropriate

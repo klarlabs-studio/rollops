@@ -92,6 +92,7 @@ func TestOverclaimsAreReportedInOneStableOrder(t *testing.T) {
 		Prune:               true,
 		TrafficSplitting:    true,
 		HealthObservation:   true,
+		FileArtifact:        true,
 	}
 	first, over := targetv1.Capabilities{}.Narrow(claimed)
 	if first != (targetv1.Capabilities{}) {
