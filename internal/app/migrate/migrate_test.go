@@ -275,7 +275,6 @@ func TestLossesPreventDeployment(t *testing.T) {
 		{"spec.environments", func(c *config.Config, _ *migrate.Options) {
 			c.Spec.Environments = []config.Environment{{Name: "dev"}, {Name: "prod", Promote: true}}
 		}},
-		{"spec.continueOnFailure", func(c *config.Config, _ *migrate.Options) { c.Spec.ContinueOnFailure = true }},
 		{"spec.rollback.auto", func(c *config.Config, _ *migrate.Options) { c.Spec.Rollback.Auto = true }},
 		{"spec.strategy.steps", func(c *config.Config, _ *migrate.Options) {
 			c.Spec.Strategy = config.Strategy{Type: "canary", Steps: []config.StrategyStep{{Weight: 25, Pause: "2minutes"}}}

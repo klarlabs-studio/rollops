@@ -30,6 +30,7 @@ type RepoSpec struct {
 	Initiator rollout.Identity
 	// CatalogEnvironment binds a DesiredRelease watch to an operator-selected environment.
 	CatalogEnvironment identity.EnvironmentID
+	CatalogBatch       []CatalogBatchEntry
 	CatalogMode        config.CatalogMode
 	CatalogMarkerOnly  bool
 }
@@ -156,7 +157,11 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 	}
 	environments := make(map[identity.EnvironmentID]string)
 	for _, s := range specs {
-		if s.CatalogEnvironment == "" {
+		entries, err := catalogWatchEntries(s)
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) == 0 {
 			if s.CatalogMode != "" {
 				return nil, fmt.Errorf("watch: repo %q needs a catalog environment for catalogMode", s.Name)
 			}
@@ -175,10 +180,12 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 		if w.catalog == nil || w.catalog.policy == nil {
 			return nil, fmt.Errorf("watch: repo %q needs a catalog service and policy", s.Name)
 		}
-		if prior, ok := environments[s.CatalogEnvironment]; ok {
-			return nil, fmt.Errorf("watch: repos %q and %q select the same catalog environment", prior, s.Name)
+		for _, entry := range entries {
+			if prior, ok := environments[entry.Environment]; ok {
+				return nil, fmt.Errorf("watch: repos %q and %q select the same catalog environment", prior, s.Name)
+			}
+			environments[entry.Environment] = s.Name
 		}
-		environments[s.CatalogEnvironment] = s.Name
 	}
 	cloned := 0
 	for _, s := range specs {
@@ -308,6 +315,9 @@ func (w *Watcher) tickOne(ctx context.Context, r *watched) (out []RepoOutcome) {
 	}
 	// A fresh checkout is new desired state, however HEAD compares.
 	changed = changed || cloned
+	if len(r.spec.CatalogBatch) > 0 {
+		return w.tickCatalogBatch(ctx, r, changed)
+	}
 	if r.spec.CatalogEnvironment != "" {
 		return []RepoOutcome{w.tickCatalog(ctx, r, changed)}
 	}

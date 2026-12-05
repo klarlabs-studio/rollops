@@ -266,6 +266,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 				DesiredRelease: config.DesiredRelease{
 					APIVersion: config.SchemaVersion, Kind: config.KindDesiredRelease, Strategy: bundle.Strategy,
 					DependsOn: bundle.GitOpsDependsOn, ImagePolicy: bundle.GitOpsImagePolicy,
+					ContinueOnFailure: bundle.GitOpsContinueOnFailure,
 				},
 			}
 		}

@@ -410,20 +410,36 @@ func (e *Engine) Preflight(ctx context.Context, cs []RootedConfig) []error {
 			out = append(out, fmt.Errorf("%s: render: %w", c.Spec.Target.Ref, err))
 			continue
 		}
-		tgt, err := e.BuildTarget(ctx, c.Spec.Target)
-		if err != nil {
-			out = append(out, fmt.Errorf("%s: build target: %w", c.Spec.Target.Ref, err))
-			continue
-		}
-		res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desiredOf(m), Mode: targetv1.PlanPreflight})
-		closeTarget(tgt)
-		if err != nil {
-			out = append(out, fmt.Errorf("%s: %w", c.Spec.Target.Ref, err))
-			continue
-		}
-		for _, blocker := range res.Blockers {
-			out = append(out, fmt.Errorf("%s: %s", c.Spec.Target.Ref, blocker))
-		}
+		out = append(out, e.preflightManifest(ctx, c.Spec.Target, m)...)
+	}
+	return out
+}
+
+// PreflightRelease checks admission using the same immutable manifest used for the v1 release.
+func (e *Engine) PreflightRelease(ctx context.Context, cfg *config.Config, staged *StagedArtifact) error {
+	m, err := e.releaseManifest(cfg, rootFromContext(ctx), staged)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(e.preflightManifest(ctx, cfg.Spec.Target, m)...); err != nil {
+		return targetv1.Failf(targetv1.KindOf(err), "Plan", err, "release preflight refused for %s (%s)", cfg.Spec.Target.Ref, targetv1.KindOf(err))
+	}
+	return nil
+}
+
+func (e *Engine) preflightManifest(ctx context.Context, target config.Target, m rollout.Manifest) []error {
+	tgt, err := e.BuildTarget(ctx, target)
+	if err != nil {
+		return []error{fmt.Errorf("%s: build target: %w", target.Ref, err)}
+	}
+	defer closeTarget(tgt)
+	res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desiredOf(m), Mode: targetv1.PlanPreflight})
+	if err != nil {
+		return []error{fmt.Errorf("%s: %w", target.Ref, err)}
+	}
+	var out []error
+	for _, blocker := range res.Blockers {
+		out = append(out, fmt.Errorf("%s: %s", target.Ref, blocker))
 	}
 	return out
 }

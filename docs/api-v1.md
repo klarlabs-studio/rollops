@@ -731,6 +731,34 @@ A newer unverified deployment pauses dependent watches until it is promoted.
 The watcher holds the prerequisite target leases during the dependent check
 and repair. Keep the dependency graph acyclic.
 
+Use `catalogBatch` to watch multiple desired release files in one repository
+revision and dry-run target admission before any of the batch applies.
+
+```json
+[
+  {
+    "name": "checkout",
+    "url": "https://github.com/example/checkout-deployments",
+    "branch": "main",
+    "catalogMode": "reconcile",
+    "catalogBatch": [
+      {"path": "web.json", "environmentId": "<web environment ID>"},
+      {"path": "assets.json", "environmentId": "<assets environment ID>"}
+    ]
+  }
+]
+```
+
+Each member has its own environment ID and repository-relative file path.
+Members can override `catalogMode` and `catalogMarkerOnly`. The existing
+`system:gitops:checkout` principal needs scoped permissions for each member.
+Every declaration must load successfully. A dry-run failure on a `reconcile`
+member holds the batch before apply. Set `"continueOnFailure": true` in a
+desired release to let the other members proceed when that target refuses
+admission. The member still goes through normal planning and apply checks.
+`alert` and `detect` members observe drift. Successful dry-runs allow each
+member to proceed through its own dependencies, scheduling, and approvals.
+
 Set `imagePolicy` on an active `DesiredRelease` to propose an update to an
 existing immutable OCI release for the same project and repository. The
 operator configures registry access and the watch writes the new `releaseId`
@@ -882,6 +910,9 @@ returned plan with its scheduled start, then put the resulting deployment ID
 in `desiredRelease.activateAfterDeployment` before enabling the watch. A RolloutConfig's
 `spec.dependsOn` is carried into `desiredRelease.dependsOn`. Move the
 prerequisite targets to v1 and promote them before enabling dependents.
+The preview also carries `spec.continueOnFailure` into
+`desiredRelease.continueOnFailure`. Put related files in one `catalogBatch`
+to retain their shared preflight.
 
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact
