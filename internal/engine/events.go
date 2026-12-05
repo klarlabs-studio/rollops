@@ -12,16 +12,26 @@ import (
 )
 
 type commandReasonKey struct{}
+type deploymentFailureCauseKey struct{}
 
 func withCommandReason(ctx context.Context, reason string) context.Context {
 	return context.WithValue(ctx, commandReasonKey{}, reason)
 }
 
 func commandMetadata(ctx context.Context) map[string]string {
-	if reason, _ := ctx.Value(commandReasonKey{}).(string); reason != "" {
-		return map[string]string{"reason": reason}
+	reason, _ := ctx.Value(commandReasonKey{}).(string)
+	cause, _ := ctx.Value(deploymentFailureCauseKey{}).(string)
+	if reason == "" && cause == "" {
+		return nil
 	}
-	return nil
+	metadata := make(map[string]string, 2)
+	if reason != "" {
+		metadata["reason"] = reason
+	}
+	if cause != "" {
+		metadata[event.FailureCauseKey] = cause
+	}
+	return metadata
 }
 
 func (e *Engine) saveTransition(ctx context.Context, r rollout.Rollout, actor rollout.Identity, kind event.Type) error {

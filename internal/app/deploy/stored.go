@@ -51,15 +51,17 @@ func New(eng *engine.Engine, repos Repositories) DeploymentService {
 
 // PlanCommand asks what would happen if a release were deployed.
 type PlanCommand struct {
-	EnvironmentID identity.EnvironmentID
-	ReleaseID     identity.ReleaseID
-	Strategy      deployment.Strategy
-	Actor         identity.Principal
-	Lifetime      time.Duration
+	AutomaticRollback bool
+	EnvironmentID     identity.EnvironmentID
+	ReleaseID         identity.ReleaseID
+	Strategy          deployment.Strategy
+	Actor             identity.Principal
+	Lifetime          time.Duration
 }
 
 // PolicyRequest describes the proposal for additional deployment constraints.
 type PolicyRequest struct {
+	Rollback    plan.RollbackPlan
 	Environment environment.Environment
 	Release     release.Release
 	Strategy    deployment.Strategy
@@ -79,6 +81,9 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	evaluate func(context.Context, PolicyRequest) (policy.Decision, error)) (plan.DeploymentPlan, error) {
 	if err := cmd.Actor.Validate(); err != nil {
 		return plan.DeploymentPlan{}, err
+	}
+	if cmd.AutomaticRollback && cmd.Strategy != deployment.StrategyCanary {
+		return plan.DeploymentPlan{}, ErrUnsupportedPlan
 	}
 	env, err := s.repos.Environments().Get(ctx, cmd.EnvironmentID)
 	if err != nil {
@@ -116,6 +121,10 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
+	if cmd.AutomaticRollback && rollback.ToRelease == "" {
+		return plan.DeploymentPlan{}, ErrUnsupportedPlan
+	}
+	rollback.Automatic = cmd.AutomaticRollback
 	input := engine.RiskFromConfig(cfg)
 	input.ChangeType = "code"
 	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: input})
@@ -124,7 +133,7 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	}
 	if evaluate != nil {
 		additional, err := evaluate(ctx, PolicyRequest{
-			Environment: env, Release: rel, Strategy: cmd.Strategy, Operations: operations, Actor: cmd.Actor,
+			Environment: env, Release: rel, Strategy: cmd.Strategy, Operations: operations, Actor: cmd.Actor, Rollback: rollback,
 		})
 		if err != nil {
 			return plan.DeploymentPlan{}, err
@@ -213,7 +222,8 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 		return nil, ErrPolicyRefused
 	}
 	// The engine adapter executes exactly this operation shape.
-	if p.ProjectID != env.ProjectID || len(p.Operations) != 1 || p.Rollback.Automatic {
+	if p.ProjectID != env.ProjectID || len(p.Operations) != 1 ||
+		p.Rollback.Automatic && (p.Strategy != deployment.StrategyCanary || p.Rollback.ToRelease == "") {
 		return nil, ErrUnsupportedPlan
 	}
 	op := p.Operations[0]
@@ -245,6 +255,7 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 			if err != nil {
 				return err
 			}
+			baseline.Automatic = p.Rollback.Automatic
 			if !sameRollbackPlan(p.Rollback, baseline) {
 				return engine.ErrPlanChanged
 			}

@@ -25,9 +25,12 @@ func (s DeploymentService) RecoverStoredRollbacks(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		_, err = s.executeReviewedRollback(ctx, id, func(checksum string, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
-			return s.Engine.ResumeInterruptedRollback(ctx, id, checksum, validate)
-		})
+		current, err := s.repos.Plans().Get(ctx, id)
+		if err == nil {
+			_, err = s.executeReviewedRollback(ctx, current, func(checksum string, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
+				return s.Engine.ResumeInterruptedRollback(ctx, id, checksum, validate)
+			})
+		}
 		if err != nil && !errors.Is(err, engine.ErrTargetBusy) {
 			failures = append(failures, err)
 		}

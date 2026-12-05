@@ -134,6 +134,33 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 		})
 }
 
+// AutoRollbackAdmitted restores a reviewed baseline only after a recorded
+// canary health failure. Authorization and evidence are checked under the lease.
+func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, deployedChecksum string, actor rollout.Identity,
+	authorize func(rollout.Rollout) error, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
+	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
+		func(r rollout.Rollout, prior rollout.Rollout) (rollout.Rollout, error) {
+			if r.Phase != rollout.PhaseFailed || r.Strategy != rollout.StrategyCanary {
+				return r, nil
+			}
+			failure, err := e.latestDeploymentEvent(ctx, id)
+			if err != nil {
+				return r, err
+			}
+			if failure.Type != event.DeploymentFailed || failure.Metadata[event.FailureCauseKey] != event.FailureCauseCanaryHealth {
+				return r, nil
+			}
+			if err := authorize(r); err != nil {
+				return r, err
+			}
+			if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, r, actor); err != nil {
+				return r, err
+			}
+			ctx := withCommandReason(ctx, "automatic rollback after canary health failure")
+			return e.restoreReviewed(ctx, r, deployedChecksum, prior.Desired, actor, true)
+		})
+}
+
 // ResumeInterruptedRollback continues a checkpointed restore with its original
 // principal and reason. Admission and recovery share the target lease.
 func (e *Engine) ResumeInterruptedRollback(ctx context.Context, id identity.PlanID, deployedChecksum string,

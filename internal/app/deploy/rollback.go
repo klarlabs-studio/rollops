@@ -19,17 +19,17 @@ func (s DeploymentService) RollbackDeployment(ctx context.Context, id identity.P
 	if actor.Kind == "" || actor.Name == "" {
 		return rollout.Rollout{}, identity.ErrInvalidPrincipal
 	}
-	return s.executeReviewedRollback(ctx, id, func(checksum string, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
-		return s.Engine.RollbackAdmitted(ctx, id, checksum, actor, reason, validate)
-	})
-}
-
-func (s DeploymentService) executeReviewedRollback(ctx context.Context, id identity.PlanID,
-	execute func(string, func(identity.PlanID, string) error) (rollout.Rollout, error)) (rollout.Rollout, error) {
 	current, err := s.repos.Plans().Get(ctx, id)
 	if err != nil {
 		return rollout.Rollout{}, err
 	}
+	return s.executeReviewedRollback(ctx, current, func(checksum string, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
+		return s.Engine.RollbackAdmitted(ctx, id, checksum, actor, reason, validate)
+	})
+}
+
+func (s DeploymentService) executeReviewedRollback(ctx context.Context, current plan.DeploymentPlan,
+	execute func(string, func(identity.PlanID, string) error) (rollout.Rollout, error)) (rollout.Rollout, error) {
 	if err := current.VerifyHash(); err != nil {
 		return rollout.Rollout{}, err
 	}
@@ -45,6 +45,7 @@ func (s DeploymentService) executeReviewedRollback(ctx context.Context, id ident
 			return err
 		}
 		expected := restorePlan(current.ReleaseID, baseline, op.Target, deployedChecksum, checksum)
+		expected.Automatic = current.Rollback.Automatic
 		if !sameRollbackPlan(current.Rollback, expected) {
 			return engine.ErrDeploymentState
 		}

@@ -173,6 +173,50 @@ func TestCatalogResumesPausedCanaryAfterRestart(t *testing.T) {
 	}
 }
 
+func TestStoredCanaryRecordsDefinitiveHealthFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		unhealthy bool
+		want      rollout.Phase
+	}{
+		{name: "explicit unhealthy observation", unhealthy: true, want: rollout.PhaseFailed},
+		{name: "unknown health", want: rollout.PhasePaused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db, target, eng := deploymentEngine(t)
+			actor := rollout.Identity{Kind: "human", Name: "release-operator"}
+			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
+			env, rel, _ := seedDeployment(t, db, principal)
+			env.Targets[0].CanarySteps = []deployment.CanaryStep{{Weight: 25, Pause: time.Minute}, {Weight: 100}}
+			_, err := db.Environments().Update(ctx, env)
+			mustDeploy(t, err)
+			svc := deploy.New(eng, db)
+			p, err := svc.PlanDeployment(ctx, deploy.PlanCommand{EnvironmentID: env.ID, ReleaseID: rel.ID,
+				Strategy: deployment.StrategyCanary, Actor: principal, Lifetime: time.Hour}, nil)
+			mustDeploy(t, err)
+			target.unhealthy, target.healthUnknown = tc.unhealthy, !tc.unhealthy
+			_, err = svc.ApplyStoredPlan(ctx, p.ID, actor, func(config.Target) error { return nil })
+			if (err != nil) != tc.unhealthy {
+				t.Fatalf("apply error = %v, unhealthy = %v", err, tc.unhealthy)
+			}
+			current, err := eng.Status(ctx, string(p.ID))
+			mustDeploy(t, err)
+			if current.Phase != tc.want {
+				t.Fatalf("phase = %s, want %s", current.Phase, tc.want)
+			}
+			deploymentID, err := identity.DeploymentIDForPlan(p.ID)
+			mustDeploy(t, err)
+			entry, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))
+			mustDeploy(t, err)
+			failed := entry.Type == event.DeploymentFailed && entry.Metadata[event.FailureCauseKey] == event.FailureCauseCanaryHealth
+			if failed != tc.unhealthy {
+				t.Fatalf("failure event = %s with metadata %v", entry.Type, entry.Metadata)
+			}
+		})
+	}
+}
+
 func TestStoredCanaryPausesForInconclusiveHealth(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
