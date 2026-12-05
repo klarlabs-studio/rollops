@@ -44,7 +44,7 @@ func classify(err error) failure {
 		return failure{"CANCELLED", "the request was cancelled", 499, codes.Canceled}
 	case errors.Is(err, context.DeadlineExceeded):
 		return failure{"DEADLINE_EXCEEDED", "the request deadline elapsed", http.StatusGatewayTimeout, codes.DeadlineExceeded}
-	case errors.Is(err, errInvalid), errors.Is(err, catalog.ErrInvalid):
+	case errors.Is(err, errInvalid), errors.Is(err, catalog.ErrInvalid), errors.Is(err, plan.ErrInvalidSchedule):
 		return failure{"INVALID_ARGUMENT", "invalid request fields", http.StatusBadRequest, codes.InvalidArgument}
 	case errors.Is(err, errRoute), errors.Is(err, port.ErrNotFound), errors.Is(err, store.ErrNotFound):
 		return failure{"NOT_FOUND", "the requested resource or route was not found", http.StatusNotFound, codes.NotFound}
@@ -53,6 +53,8 @@ func classify(err error) failure {
 	case errors.Is(err, plan.ErrPlanStale), errors.Is(err, plan.ErrPlanExpired),
 		errors.Is(err, plan.ErrPlanTampered), errors.Is(err, engine.ErrPlanChanged):
 		return failure{"PLAN_STALE", "the plan is stale or no longer matches", http.StatusConflict, codes.FailedPrecondition}
+	case errors.Is(err, plan.ErrPlanNotDue):
+		return failure{"PLAN_NOT_DUE", "the scheduled start has not arrived", http.StatusConflict, codes.FailedPrecondition}
 	case errors.Is(err, policy.ErrRequirementUnmet), errors.Is(err, engine.ErrStoredPlanApproval):
 		return failure{"APPROVAL_REQUIRED", "the plan requires approval", http.StatusPreconditionFailed, codes.FailedPrecondition}
 	case errors.Is(err, deploy.ErrPolicyRefused), errors.Is(err, security.ErrFrozen), errors.Is(err, engine.ErrGovernanceDenied):

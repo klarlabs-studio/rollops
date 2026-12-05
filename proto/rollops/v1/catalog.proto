@@ -644,6 +644,9 @@ message Plan {
   // which plan they approved, and the id alone does not prove the stored plan
   // is still the one they read.
   string hash = 13;
+
+  // When set, applying the plan queues its execution for this instant.
+  google.protobuf.Timestamp scheduled_for = 14;
 }
 
 message CreatePlanRequest {
@@ -662,6 +665,9 @@ message CreatePlanRequest {
   // automatic_rollback authorizes the reviewed restore after a definitive
   // canary health failure. It requires a distinct promoted baseline.
   bool automatic_rollback = 5;
+
+  // Review an exact future start time as part of this plan.
+  google.protobuf.Timestamp scheduled_for = 6;
 }
 
 message GetPlanRequest {

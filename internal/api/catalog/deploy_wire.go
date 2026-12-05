@@ -64,7 +64,8 @@ func planView(p plan.DeploymentPlan) *pb.Plan {
 		Operations: convert(p.Operations, operationView), Policy: policyView(p.Policy),
 		Rollback: &pb.RollbackPlan{FromRelease: string(p.Rollback.FromRelease), ToRelease: string(p.Rollback.ToRelease),
 			Operations: convert(p.Rollback.Operations, operationView), Automatic: p.Rollback.Automatic},
-		CreatedBy: principalView(p.CreatedBy), CreatedAt: stamp(p.CreatedAt), ExpiresAt: stamp(p.ExpiresAt), Hash: p.Hash.String()}
+		CreatedBy: principalView(p.CreatedBy), CreatedAt: stamp(p.CreatedAt), ExpiresAt: stamp(p.ExpiresAt), Hash: p.Hash.String(),
+		ScheduledFor: stamp(p.ScheduledFor)}
 }
 
 func operationView(o plan.PlannedOperation) *pb.PlannedOperation {
@@ -105,6 +106,9 @@ func deploymentView(p plan.DeploymentPlan, r rollout.Rollout) *pb.Deployment {
 		Status: phases[r.Phase], Actor: principalView(principal(r.Initiator)),
 		CreatedAt: stamp(r.CreatedAt), StartedAt: stamp(r.CreatedAt),
 		Trigger: &pb.Trigger{Type: pb.TriggerType_TRIGGER_TYPE_API},
+	}
+	if !p.ScheduledFor.IsZero() {
+		out.Trigger.Type = pb.TriggerType_TRIGGER_TYPE_SCHEDULE
 	}
 	switch r.Phase {
 	case rollout.PhasePromoted, rollout.PhaseRolledBack, rollout.PhaseCancelled, rollout.PhaseFailed:

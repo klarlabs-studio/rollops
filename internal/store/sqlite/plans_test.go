@@ -51,7 +51,7 @@ func TestPlansUpgradeFromDomainSchema0013(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	if got := appliedVersions(t, s.db); !slices.Equal(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}) {
+	if got := appliedVersions(t, s.db); !slices.Equal(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}) {
 		t.Fatalf("schema versions after upgrade: %v", got)
 	}
 	env, err := s.Environments().Get(ctx, "env_1")

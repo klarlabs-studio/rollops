@@ -35,6 +35,12 @@ var (
 	// ErrPlanExpired reports a plan that is too old to trust.
 	ErrPlanExpired = errors.New("plan: expired")
 
+	// ErrPlanNotDue reports a plan whose reviewed start time has not arrived.
+	ErrPlanNotDue = errors.New("plan: scheduled start has not arrived")
+
+	// ErrInvalidSchedule reports a scheduled time outside the plan window.
+	ErrInvalidSchedule = errors.New("plan: scheduled start must follow creation and precede expiry")
+
 	// ErrPlanStale reports a plan computed against a revision of the world that
 	// has since moved (spec 4.9).
 	ErrPlanStale = errors.New("plan: base revision has moved")
@@ -149,6 +155,8 @@ type DeploymentPlan struct {
 	CreatedBy identity.Principal
 	CreatedAt time.Time
 	ExpiresAt time.Time
+	// ScheduledFor is the earliest approved start, or zero for an immediate plan.
+	ScheduledFor time.Time
 
 	// Hash covers every field above. It is excluded from its own computation.
 	Hash digest.Digest
@@ -178,6 +186,10 @@ func New(
 	d.CreatedBy = by
 	d.CreatedAt = c.Now()
 	d.ExpiresAt = d.CreatedAt.Add(lifetime)
+	if !d.ScheduledFor.IsZero() {
+		d.ScheduledFor = d.ScheduledFor.UTC()
+		d.ExpiresAt = d.ScheduledFor.Add(lifetime)
+	}
 	d.Hash = digest.Digest{}
 	d = d.Redacted()
 	if err := d.Validate(); err != nil {
@@ -233,6 +245,9 @@ func (p DeploymentPlan) Validate() error {
 	}
 	if p.CreatedAt.IsZero() {
 		return errors.New("plan: no creation time")
+	}
+	if !p.ScheduledFor.IsZero() && (!p.ScheduledFor.After(p.CreatedAt) || !p.ExpiresAt.After(p.ScheduledFor) || p.ExpiresAt.Year() > 9999) {
+		return ErrInvalidSchedule
 	}
 	if !p.ExpiresAt.After(p.CreatedAt) {
 		return errors.New("plan: expiry is not after creation")
@@ -404,6 +419,9 @@ func (p DeploymentPlan) computeHash() (digest.Digest, error) {
 	})
 	w.Time(p.CreatedAt)
 	w.Time(p.ExpiresAt)
+	if !p.ScheduledFor.IsZero() {
+		w.Time(p.ScheduledFor)
+	}
 	encoded := w.Bytes()
 	if !utf8.Valid(encoded) {
 		return digest.Digest{}, errors.New("plan: invalid UTF-8 in plan content")

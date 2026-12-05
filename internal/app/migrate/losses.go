@@ -1,8 +1,6 @@
 package migrate
 
 import (
-	"strings"
-
 	"go.klarlabs.de/rollops/internal/config"
 )
 
@@ -41,7 +39,6 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	add(s.Database != nil, "spec.database", unrepresented)
 	add(len(s.DependsOn) > 0, "spec.dependsOn",
 		"ordering between rollouts is a pipeline concern, which is phase two")
-	add(strings.TrimSpace(s.Schedule) != "", "spec.schedule", unrepresented)
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
 		"verification depth is decided by the checks an environment declares, not by "+
 			"a word on the config")

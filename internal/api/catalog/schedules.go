@@ -1,0 +1,151 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
+	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store"
+)
+
+func (s *Service) applyScheduledPlan(ctx context.Context, p plan.DeploymentPlan, req *pb.ApplyPlanRequest) (*pb.Deployment, error) {
+	if _, err := s.authorizedPlan(ctx, p.ID, security.PermSchedule); err != nil {
+		return nil, err
+	}
+	actor := caller(ctx)
+	queued, err := replay(ctx, s, "ApplyPlan", req.GetIdempotencyKey(), fingerprint(string(p.ID), p.Hash.String(), req.GetDetail()), true,
+		func(ctx context.Context) (keyedResult[plan.Schedule], error) {
+			queued, err := s.deploy.QueueScheduledPlan(ctx, p, actor, principal(actor), s.scheduleAuthorization(ctx))
+			return keyedResult[plan.Schedule]{string(p.ID), queued}, err
+		}, func(ctx context.Context, _ string) (plan.Schedule, error) {
+			return s.repos.PlanSchedules().Get(ctx, p.ID)
+		})
+	if err != nil {
+		return nil, err
+	}
+	if r, err := s.engine.Status(ctx, string(p.ID)); !errors.Is(err, store.ErrNotFound) {
+		return deploymentView(p, r), err
+	}
+	if now := time.Now(); !p.ScheduledFor.After(now) && queued.FinishedAt.IsZero() {
+		if err := s.fireScheduledPlan(ctx, p, queued, now); err != nil {
+			return nil, err
+		}
+		if r, err := s.engine.Status(ctx, string(p.ID)); !errors.Is(err, store.ErrNotFound) {
+			return deploymentView(p, r), err
+		}
+		queued, err = s.repos.PlanSchedules().Get(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return queuedDeploymentView(p, queued), nil
+}
+
+// FireDueSchedules uses the original actor's current authorization and the
+// normal admission path. A worker restart can resume from the same plan ID.
+func (s *Service) FireDueSchedules(ctx context.Context, now time.Time) error {
+	schedules, err := s.repos.PlanSchedules().Due(ctx, now)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, queued := range schedules {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		p, err := s.repos.Plans().Get(ctx, queued.PlanID)
+		if err == nil {
+			err = s.fireScheduledPlan(ctx, p, queued, now)
+		}
+		if err != nil {
+			code, _ := ErrorDetails(err)
+			slog.Warn("scheduled plan is still pending", "plan_id", queued.PlanID, "code", code)
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) fireScheduledPlan(ctx context.Context, p plan.DeploymentPlan, queued plan.Schedule, now time.Time) error {
+	if err := p.VerifyHash(); err != nil {
+		return s.deploy.FinishScheduledPlan(ctx, p.ID, "the reviewed plan no longer matches")
+	}
+	if !now.Before(p.ExpiresAt) {
+		return s.deploy.FinishScheduledPlan(ctx, p.ID, "the reviewed plan expired before admission")
+	}
+	actor := rollout.Identity{Kind: queued.ActorKind, Name: queued.ActorID}
+	ctx = WithCaller(ctx, actor)
+	_, err := s.startApplyAuthorized(ctx, p.ID, s.scheduleAuthorization(ctx))
+	if errors.Is(err, plan.ErrPlanStale) || errors.Is(err, engine.ErrPlanChanged) {
+		return s.deploy.FinishScheduledPlan(ctx, p.ID, "the reviewed plan no longer matches")
+	}
+	return err
+}
+
+func (s *Service) scheduleAuthorization(ctx context.Context) func(config.Target) error {
+	return func(t config.Target) error {
+		scope := security.Scope{Env: t.Env, TargetRef: t.Ref}
+		if err := s.permit(ctx, security.PermSchedule, scope); err != nil {
+			return err
+		}
+		return s.permit(ctx, security.PermApply, scope)
+	}
+}
+
+func (s *Service) cancelScheduledDeployment(ctx context.Context, req *pb.CancelDeploymentRequest, reason string) (*pb.Deployment, error) {
+	id, err := identity.PlanIDForDeployment(identity.DeploymentID(req.GetDeploymentId()))
+	if err != nil {
+		return nil, errInvalid
+	}
+	p, err := s.repos.Plans().Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.queuedDeployment(ctx, p, security.PermApply); err != nil {
+		return nil, err
+	}
+	return replay(ctx, s, "CancelDeployment", req.GetIdempotencyKey(), fingerprint(req.GetDeploymentId(), reason), true,
+		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
+			cancelled, err := s.deploy.CancelScheduledPlan(ctx, id, principal(caller(ctx)), reason)
+			return keyedResult[*pb.Deployment]{req.GetDeploymentId(), queuedDeploymentView(p, cancelled)}, err
+		}, func(ctx context.Context, _ string) (*pb.Deployment, error) {
+			return s.queuedDeployment(ctx, p, security.PermApply)
+		})
+}
+
+func (s *Service) queuedDeployment(ctx context.Context, p plan.DeploymentPlan, perm security.Permission) (*pb.Deployment, error) {
+	queued, err := s.repos.PlanSchedules().Get(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := s.planScope(ctx, p, queued.TargetRef)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.permit(ctx, perm, scope); err != nil {
+		return nil, err
+	}
+	return queuedDeploymentView(p, queued), nil
+}
+
+func queuedDeploymentView(p plan.DeploymentPlan, queued plan.Schedule) *pb.Deployment {
+	view := deploymentView(p, rollout.Rollout{Initiator: rollout.Identity{Kind: queued.ActorKind, Name: queued.ActorID}, CreatedAt: queued.QueuedAt})
+	view.StartedAt = nil
+	view.Status = pb.DeploymentStatus_DEPLOYMENT_STATUS_QUEUED
+	if !queued.FinishedAt.IsZero() {
+		view.Status = pb.DeploymentStatus_DEPLOYMENT_STATUS_FAILED
+		view.FinishedAt = stamp(queued.FinishedAt)
+	}
+	if queued.Cancelled {
+		view.Status = pb.DeploymentStatus_DEPLOYMENT_STATUS_CANCELLED
+	}
+	return view
+}

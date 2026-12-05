@@ -38,6 +38,7 @@ type Repositories interface {
 	port.Transactor
 	Events() port.EventLog
 	Plans() port.PlanRepository
+	PlanSchedules() port.PlanScheduleRepository
 	Approvals() port.ApprovalRepository
 	Environments() port.EnvironmentRepository
 	Releases() port.ReleaseRepository
@@ -57,6 +58,7 @@ type PlanCommand struct {
 	Strategy          deployment.Strategy
 	Actor             identity.Principal
 	Lifetime          time.Duration
+	ScheduledFor      time.Time
 }
 
 // PolicyRequest describes the proposal for additional deployment constraints.
@@ -87,6 +89,9 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	record func(context.Context, plan.DeploymentPlan) error) (plan.DeploymentPlan, error) {
 	if err := cmd.Actor.Validate(); err != nil {
 		return plan.DeploymentPlan{}, err
+	}
+	if !cmd.ScheduledFor.IsZero() && !cmd.ScheduledFor.After(s.clock.Now()) {
+		return plan.DeploymentPlan{}, plan.ErrInvalidSchedule
 	}
 	if cmd.AutomaticRollback && cmd.Strategy != deployment.StrategyCanary {
 		return plan.DeploymentPlan{}, ErrUnsupportedPlan
@@ -154,7 +159,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	}
 	p, err := plan.New(s.ids, s.clock, cmd.Actor, cmd.Lifetime, plan.DeploymentPlan{
 		ProjectID: env.ProjectID, EnvironmentID: env.ID, ReleaseID: rel.ID,
-		BaseRevision: env.Revision, Strategy: cmd.Strategy, Operations: operations, Policy: decision, Rollback: rollback,
+		BaseRevision: env.Revision, Strategy: cmd.Strategy, Operations: operations, Policy: decision, Rollback: rollback, ScheduledFor: cmd.ScheduledFor,
 	})
 	if err != nil {
 		return plan.DeploymentPlan{}, err
@@ -236,7 +241,11 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	if err := p.CheckApplicable(s.clock.Now(), env.Revision); err != nil {
+	now := s.clock.Now()
+	if err := p.CheckApplicable(now, env.Revision); err != nil {
+		return nil, err
+	}
+	if err := s.checkSchedule(ctx, p, actor, now); err != nil {
 		return nil, err
 	}
 	if !p.Policy.Allowed {
@@ -313,7 +322,13 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 			if checkCurrent != nil {
 				return checkCurrent(ctx, cfg.Spec.Target)
 			}
-			return nil
+			if p.ScheduledFor.IsZero() {
+				return nil
+			}
+			if err := authorize(cfg.Spec.Target); err != nil {
+				return err
+			}
+			return s.checkSchedule(ctx, p, actor, s.clock.Now())
 		},
 	})
 }
