@@ -7,8 +7,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -20,7 +20,7 @@ type replayTarget struct {
 	err     error
 }
 
-func (r *replayTarget) Apply(ctx context.Context, _ v1.Manifest) (v1.Result, error) {
+func (r *replayTarget) Apply(ctx context.Context, _ rollout.Manifest) (targetv1.ApplyResult, error) {
 	r.calls <- struct{}{}
 	select {
 	case r.started <- struct{}{}:
@@ -28,9 +28,9 @@ func (r *replayTarget) Apply(ctx context.Context, _ v1.Manifest) (v1.Result, err
 	}
 	select {
 	case <-ctx.Done():
-		return v1.Result{}, ctx.Err()
+		return targetv1.ApplyResult{}, ctx.Err()
 	case <-r.release:
-		return v1.Result{Changed: true}, r.err
+		return targetv1.ApplyResult{Changed: true}, r.err
 	}
 }
 

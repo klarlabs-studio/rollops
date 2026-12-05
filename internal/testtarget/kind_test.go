@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -32,42 +32,42 @@ func (f *failing) at_(name string) error {
 	return f.err
 }
 
-func (f *failing) Apply(ctx context.Context, m v1.Manifest) (v1.Result, error) {
+func (f *failing) Apply(ctx context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	if err := f.at_("Apply"); err != nil {
-		return v1.Result{}, err
+		return targetv1.ApplyResult{}, err
 	}
 	return f.rich.Apply(ctx, m)
 }
 
-func (f *failing) Observe(ctx context.Context) (v1.Fingerprint, error) {
+func (f *failing) Observe(ctx context.Context) (rollout.Fingerprint, error) {
 	if err := f.at_("Observe"); err != nil {
-		return v1.Fingerprint{}, err
+		return rollout.Fingerprint{}, err
 	}
 	return f.rich.Observe(ctx)
 }
 
-func (f *failing) Health(ctx context.Context) (v1.HealthStatus, error) {
+func (f *failing) Health(ctx context.Context) (targetv1.HealthStatus, error) {
 	if err := f.at_("Health"); err != nil {
-		return v1.HealthStatus{}, err
+		return targetv1.HealthStatus{}, err
 	}
 	return f.rich.Health(ctx)
 }
 
-func (f *failing) Diff(ctx context.Context, m v1.Manifest) (string, error) {
+func (f *failing) Diff(ctx context.Context, m rollout.Manifest) (string, error) {
 	if err := f.at_("Diff"); err != nil {
 		return "", err
 	}
 	return f.rich.Diff(ctx, m)
 }
 
-func (f *failing) Render(ctx context.Context, m v1.Manifest) ([]byte, error) {
+func (f *failing) Render(ctx context.Context, m rollout.Manifest) ([]byte, error) {
 	if err := f.at_("Render"); err != nil {
 		return nil, err
 	}
 	return f.rich.Render(ctx, m)
 }
 
-func (f *failing) Resources(ctx context.Context) ([]v1.Resource, error) {
+func (f *failing) Resources(ctx context.Context) ([]targetv1.Resource, error) {
 	if err := f.at_("Resources"); err != nil {
 		return nil, err
 	}

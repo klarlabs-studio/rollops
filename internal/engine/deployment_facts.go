@@ -5,7 +5,6 @@ import (
 
 	"go.klarlabs.de/rollops/internal/notify"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 // A consumer recording deployment evidence — an external governance tool, an audit
@@ -34,7 +33,7 @@ func deploymentFacts(r rollout.Rollout) (version, environment string) {
 	return labelOf(r.Desired, LabelVersion), labelOf(r.Desired, LabelEnvironment)
 }
 
-func labelOf(m pt.Manifest, key string) string {
+func labelOf(m rollout.Manifest, key string) string {
 	if m.Labels == nil {
 		return ""
 	}

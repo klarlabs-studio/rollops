@@ -14,7 +14,6 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/verification"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
@@ -219,7 +218,7 @@ func verificationResult(verdict verifyv1.Verdict, reason string) verifyv1.Verifi
 	return verifyv1.VerificationResult{Verdict: verdict, Reason: reason}
 }
 
-func (e *Engine) verifyHealth(ctx context.Context, ref string, desired pt.Manifest) (verifyv1.VerificationResult, error) {
+func (e *Engine) verifyHealth(ctx context.Context, ref string, desired rollout.Manifest) (verifyv1.VerificationResult, error) {
 	tgt, err := e.buildTarget(ctx, ref, desired)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -237,7 +236,7 @@ func (e *Engine) verifyHealth(ctx context.Context, ref string, desired pt.Manife
 	return e.verifyTargetHealth(ctx, tgt)
 }
 
-func verifyReleaseState(ctx context.Context, tgt *targetv1.Bound, desired pt.Manifest) (verifyv1.VerificationResult, error) {
+func verifyReleaseState(ctx context.Context, tgt *targetv1.Bound, desired rollout.Manifest) (verifyv1.VerificationResult, error) {
 	observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
 	if err != nil {
 		return verifyv1.VerificationResult{}, releaseObservationError(ctx, "inspect target")

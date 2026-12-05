@@ -490,7 +490,10 @@ check immutable release files even when their deployment markers match. A poll c
 `drift.resolved` against the environment and log the transition. These events
 identify the release and contain hashed fingerprints. An identical
 observation produces no new event. Unavailable observations and busy targets
-leave the current incident open.
+leave the current incident open. Set `"catalogMarkerOnly": true` on a watch
+to compare only the deployment marker during polling. Edits that preserve the
+marker are invisible to that watch. Reviewed plans and apply still use the
+full comparison when the driver supports it.
 
 To repair drift, create a v1 plan for the declared release and apply the reviewed
 plan. If the deployment marker already matches, a repair appears in the plan as
@@ -610,15 +613,17 @@ creating that plan and review the pinned rollback operations. Custom rollback
 triggers, database hooks, and automatic rollback during GitOps repair still
 require a migration decision.
 
-For an unscheduled rolling deployment with `spec.verification: full`, the
-preview also emits `items[].gitops`. Once you register the release, put its
+For an unscheduled rolling deployment with `spec.verification: full` or
+`shallow`, the preview also emits `items[].gitops`. A shallow watch adds
+`catalogMarkerOnly: true`. Once you register the release, put its
 ID in the `desiredRelease.releaseId` field and commit that desired release
 object to the watched Git repository. Point the watch's `path` at that file,
 set `catalogEnvironmentId` to the registered environment ID, and copy
-`gitops.catalogMode` to the watch entry. The watcher then plans and admits
-repairs through the v1 GitOps service, using its scoped system identity and
-the usual approval policy. A scheduled or canary rollout using full
-verification still requires a manual migration decision.
+`gitops.catalogMode` and `gitops.catalogMarkerOnly` (when present) to the
+watch entry. The watcher plans and admits repairs through the v1 GitOps
+service using its scoped system identity and the usual approval policy.
+A scheduled or canary rollout using either repair mode still requires a
+manual migration decision.
 
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact

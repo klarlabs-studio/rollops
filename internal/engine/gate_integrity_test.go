@@ -10,7 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
@@ -19,7 +19,7 @@ import (
 func TestVerifyRollout_BuildErrorFailsClosed(t *testing.T) {
 	e, _ := newEngine(t, &fakeTarget{})
 	// A manifest whose Kind is not registered makes buildTarget fail.
-	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: pt.Manifest{Kind: "not-a-registered-kind"}}
+	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: rollout.Manifest{Kind: "not-a-registered-kind"}}
 
 	got, err := e.verifyRollout(t.Context(), r)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestPlan_FullVerification_DiffErrorIsDrift(t *testing.T) {
 	}
 	// Make the shallow stamp match, so the deep diff runs.
 	m, _ := manifestFromConfig(c, "")
-	fake.fp = pt.Fingerprint{Value: m.Checksum}
+	fake.fp = rollout.Fingerprint{Value: m.Checksum}
 
 	p, err := e.Plan(context.Background(), c)
 	if err != nil {
@@ -80,7 +80,7 @@ func TestPlan_DetectVerification_DiffErrorNotDrift(t *testing.T) {
 	e, _ := newEngine(t, fake)
 	c := loadConfig(t) // no verification set → defaults to detect
 	m, _ := manifestFromConfig(c, "")
-	fake.fp = pt.Fingerprint{Value: m.Checksum}
+	fake.fp = rollout.Fingerprint{Value: m.Checksum}
 
 	p, err := e.Plan(context.Background(), c)
 	if err != nil {
@@ -95,14 +95,14 @@ func TestPlan_DetectVerification_DiffErrorNotDrift(t *testing.T) {
 // the queue is not a freeze bypass.
 func TestFireDueSchedules_FreezeBlocks(t *testing.T) {
 	g := &security.Guardrails{Freeze: security.NewFreeze(), Floor: security.DefaultPolicyFloor()}
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithGuardrails(g))
 	ctx := context.Background()
 	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 
 	if err := e.Schedule(ctx, rollout.ScheduledRollout{
 		ID: "s-past", TargetRef: "demo/prod/app", DueAt: now.Add(-time.Hour),
-		Desired: pt.Manifest{Kind: "fake", Checksum: "due"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
+		Desired: rollout.Manifest{Kind: "fake", Checksum: "due"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +127,14 @@ func TestFireDueSchedules_PolicyFloorBlocks(t *testing.T) {
 		Freeze: security.NewFreeze(),
 		Floor:  security.PolicyFloor{CriticalTargets: map[string]struct{}{"demo/prod/app": {}}},
 	}
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithGuardrails(g))
 	ctx := context.Background()
 	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 
 	if err := e.Schedule(ctx, rollout.ScheduledRollout{
 		ID: "s-crit", TargetRef: "demo/prod/app", DueAt: now.Add(-time.Hour),
-		Desired: pt.Manifest{Kind: "fake", Checksum: "due"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
+		Desired: rollout.Manifest{Kind: "fake", Checksum: "due"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestFireDueSchedules_PolicyFloorBlocks(t *testing.T) {
 // deploy too — approval is not a freeze bypass.
 func TestApprove_FreezeBlocks(t *testing.T) {
 	g := &security.Guardrails{Freeze: security.NewFreeze(), Floor: security.DefaultPolicyFloor()}
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithGuardrails(g))
 	ctx := context.Background()
 
@@ -172,7 +172,7 @@ func TestApprove_FreezeBlocks(t *testing.T) {
 // Fix H: the approver must differ from the initiator (four-eyes), enforced by
 // default.
 func TestApprove_SelfApproveBlocked(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake)
 	ctx := context.Background()
 	felix := rollout.Identity{Kind: "human", Name: "felix"}
@@ -200,7 +200,7 @@ func TestApprove_SelfApproveOptOut(t *testing.T) {
 	allowSelfApprove = func() bool { return true }
 	defer func() { allowSelfApprove = orig }()
 
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake)
 	ctx := context.Background()
 	felix := rollout.Identity{Kind: "human", Name: "felix"}
@@ -221,7 +221,7 @@ func TestApprove_SelfApproveOptOut(t *testing.T) {
 // Fix H: system/reconcile initiators are exempt from four-eyes — they are not a
 // human approver to collude with.
 func TestApprove_SystemInitiatorExemptFromFourEyes(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake)
 	ctx := context.Background()
 

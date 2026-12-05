@@ -8,7 +8,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // countingSmoke records how many times the smoke gate ran, so a test can prove
@@ -40,7 +40,7 @@ func (c *countingMetrics) Query(context.Context, string) (float64, error) {
 // the rollout at deploy time, so a later manual Verify/Promote can run the same
 // gate as the auto path without the config in hand.
 func TestApply_CapturesSmokeTest(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -66,7 +66,7 @@ func TestApply_CapturesSmokeTest(t *testing.T) {
 // TestApply_NoSmokeTestLeavesEmpty proves a config without a smoke test leaves
 // the descriptor empty, so the len==0 guard in the manual gate holds.
 func TestApply_NoSmokeTestLeavesEmpty(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
@@ -86,7 +86,7 @@ func TestApply_NoSmokeTestLeavesEmpty(t *testing.T) {
 // as the auto path: a healthy target still fails Verify when the smoke command
 // exits non-zero.
 func TestVerify_RunsSmokeTestFails(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	smoke := &countingSmoke{code: 1}
 	e, _ := newEngine(t, fake, WithSmokeRunner(smoke))
 	ctx := context.Background()
@@ -116,7 +116,7 @@ func TestVerify_RunsSmokeTestFails(t *testing.T) {
 // TestVerify_RunsSmokeTestPasses proves a healthy target plus a passing smoke
 // test clears Verify.
 func TestVerify_RunsSmokeTestPasses(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -136,7 +136,7 @@ func TestVerify_RunsSmokeTestPasses(t *testing.T) {
 // verifies on health alone — the len(r.SmokeTest)==0 guard holds, so the
 // health-only behaviour of configs without a smoke test is unchanged.
 func TestVerify_SmokeNoopWhenAbsent(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	smoke := &countingSmoke{code: 1} // would fail if it ran
 	e, _ := newEngine(t, fake, WithSmokeRunner(smoke))
 	ctx := context.Background()
@@ -164,7 +164,7 @@ func TestVerify_SmokeNoopWhenAbsent(t *testing.T) {
 // path's ordering (health → smoke → analysis): a failing smoke test short-
 // circuits before the metrics provider is ever consulted.
 func TestVerify_SmokeRunsBeforeAnalysis(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	metrics := &countingMetrics{value: 0.01} // would pass if consulted
 	e, _ := newEngine(t, fake,
 		WithSmokeRunner(&countingSmoke{code: 1}),
@@ -201,7 +201,7 @@ func TestVerify_SmokeRunsBeforeAnalysis(t *testing.T) {
 // TestPromote_RunsSmokeTestFails proves a direct manual Promote — issuable on a
 // freshly-deployed rollout without a prior Verify — cannot skip the smoke gate.
 func TestPromote_RunsSmokeTestFails(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 1}))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -225,7 +225,7 @@ func TestPromote_RunsSmokeTestFails(t *testing.T) {
 // TestPromote_RunsSmokeTestPasses proves the promote gate lets a passing smoke
 // test through to promoted.
 func TestPromote_RunsSmokeTestPasses(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -245,7 +245,7 @@ func TestPromote_RunsSmokeTestPasses(t *testing.T) {
 // the smoke gate exactly once (through runPostDeployChecks), not twice via the
 // manual gate that promoteWithNote sits behind.
 func TestVerifyOrRollback_SmokeRunsOnce(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	smoke := &countingSmoke{code: 0}
 	e, _ := newEngine(t, fake, WithSmokeRunner(smoke))
 	ctx := context.Background()
@@ -255,7 +255,7 @@ func TestVerifyOrRollback_SmokeRunsOnce(t *testing.T) {
 		t.Fatalf("apply: %v", err)
 	}
 	smoke.calls = 0
-	out, err := e.VerifyOrRollback(ctx, r.ID, pt.Manifest{Kind: "fake"}, c)
+	out, err := e.VerifyOrRollback(ctx, r.ID, rollout.Manifest{Kind: "fake"}, c)
 	if err != nil {
 		t.Fatalf("VerifyOrRollback: %v", err)
 	}

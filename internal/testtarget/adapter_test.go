@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -17,23 +17,23 @@ import (
 type bare struct {
 	applies int
 	live    string
-	last    v1.Manifest
+	last    rollout.Manifest
 }
 
-func (b *bare) Apply(_ context.Context, m v1.Manifest) (v1.Result, error) {
+func (b *bare) Apply(_ context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	b.applies++
 	b.last = m
 	changed := b.live != m.Checksum
 	b.live = m.Checksum
-	return v1.Result{Changed: changed, Detail: "applied " + m.Checksum}, nil
+	return targetv1.ApplyResult{Changed: changed, Detail: "applied " + m.Checksum}, nil
 }
 
-func (b *bare) Observe(context.Context) (v1.Fingerprint, error) {
-	return v1.Fingerprint{Value: b.live}, nil
+func (b *bare) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{Value: b.live}, nil
 }
 
-func (b *bare) Health(context.Context) (v1.HealthStatus, error) {
-	return v1.HealthStatus{State: v1.HealthHealthy, Reason: "all ready"}, nil
+func (b *bare) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy, Reason: "all ready"}, nil
 }
 
 // rich adds every optional v1 capability.
@@ -45,18 +45,18 @@ type rich struct {
 	inline       bool // the spec is the manifest, so its checksum already identifies it
 }
 
-func (r *rich) Diff(context.Context, v1.Manifest) (string, error) { return r.diff, nil }
+func (r *rich) Diff(context.Context, rollout.Manifest) (string, error) { return r.diff, nil }
 
-func (r *rich) Preflight(context.Context, v1.Manifest) error { return r.preflightErr }
+func (r *rich) Preflight(context.Context, rollout.Manifest) error { return r.preflightErr }
 
-func (r *rich) Render(_ context.Context, m v1.Manifest) ([]byte, error) {
+func (r *rich) Render(_ context.Context, m rollout.Manifest) ([]byte, error) {
 	return append([]byte("rendered:"), m.Spec...), nil
 }
 
-func (r *rich) Referenced(v1.Manifest) bool { return !r.inline }
+func (r *rich) Referenced(rollout.Manifest) bool { return !r.inline }
 
-func (r *rich) Resources(context.Context) ([]v1.Resource, error) {
-	return []v1.Resource{{Kind: "Deployment", Name: "api", Status: "ready"}}, nil
+func (r *rich) Resources(context.Context) ([]targetv1.Resource, error) {
+	return []targetv1.Resource{{Kind: "Deployment", Name: "api", Status: "ready"}}, nil
 }
 
 func (r *rich) ReapTarget(context.Context) (int, error) {

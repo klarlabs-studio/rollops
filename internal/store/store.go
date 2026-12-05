@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/rollout"
-	"go.klarlabs.de/rollops/pkg/target"
 )
 
 // ErrNotFound is returned by lookups when the requested record does not exist.
@@ -40,7 +39,7 @@ type Store interface {
 	// ObservedState returns the last observed fingerprint for a target,
 	// against which the reconciler diffs desired state to detect drift.
 	// Returns ErrNotFound if the target has never been observed.
-	ObservedState(ctx context.Context, targetRef string) (target.Fingerprint, error)
+	ObservedState(ctx context.Context, targetRef string) (rollout.Fingerprint, error)
 
 	// ObservedFingerprints returns the last observed fingerprint value for
 	// every target in one query, keyed by target ref. Targets never observed

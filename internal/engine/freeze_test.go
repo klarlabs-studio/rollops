@@ -6,12 +6,12 @@ import (
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func TestFreeze_BlocksApplyUntilLifted(t *testing.T) {
 	g := &security.Guardrails{Freeze: security.NewFreeze(), Floor: security.DefaultPolicyFloor()}
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithGuardrails(g))
 	ctx := context.Background()
 	by := rollout.Identity{Kind: "human", Name: "felix"}
@@ -38,7 +38,7 @@ func TestFreeze_BlocksApplyUntilLifted(t *testing.T) {
 
 func TestFreeze_SurvivesStoreReopen(t *testing.T) {
 	g := &security.Guardrails{Freeze: security.NewFreeze(), Floor: security.DefaultPolicyFloor()}
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake, WithGuardrails(g))
 	ctx := context.Background()
 	by := rollout.Identity{Kind: "human", Name: "felix"}

@@ -140,8 +140,9 @@ type catalogRequest struct{ proto.Message }
 func (r catalogRequest) MarshalJSON() ([]byte, error) { return protojson.Marshal(r.Message) }
 
 type migrationGitOps struct {
-	CatalogMode    config.CatalogMode    `json:"catalogMode"`
-	DesiredRelease config.DesiredRelease `json:"desiredRelease"`
+	CatalogMode       config.CatalogMode    `json:"catalogMode"`
+	CatalogMarkerOnly bool                  `json:"catalogMarkerOnly,omitempty"`
+	DesiredRelease    config.DesiredRelease `json:"desiredRelease"`
 }
 
 type migrationItem struct {
@@ -235,7 +236,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 		}
 		item.Plan = &catalogRequest{proposal}
 		if bundle.GitOpsMode != "" {
-			item.GitOps = &migrationGitOps{CatalogMode: bundle.GitOpsMode, DesiredRelease: config.DesiredRelease{
+			item.GitOps = &migrationGitOps{CatalogMode: bundle.GitOpsMode, CatalogMarkerOnly: bundle.GitOpsMarkerOnly, DesiredRelease: config.DesiredRelease{
 				APIVersion: config.SchemaVersion, Kind: config.KindDesiredRelease,
 			}}
 		}

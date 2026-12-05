@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const waitCanaryYAML = `apiVersion: rollops.klarlabs.de/v1
@@ -38,7 +38,7 @@ func TestCLI_ApplyWaitDrivesACanaryToPromotion(t *testing.T) {
 	waitPoll = time.Millisecond
 	t.Cleanup(func() { waitPoll = old })
 
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	app, buf, _ := newAppWithTarget(t, fake, func() string { return "ro-wait" })
 	cfg := filepath.Join(t.TempDir(), "canary.yaml")
 	if err := os.WriteFile(cfg, []byte(waitCanaryYAML), 0o644); err != nil {
@@ -59,7 +59,7 @@ func TestCLI_ApplyWaitFailsWhenTheRolloutRollsBack(t *testing.T) {
 	waitPoll = time.Millisecond
 	t.Cleanup(func() { waitPoll = old })
 
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	// A frozen clock: apply stops at the first step's bake, and the next tick's
 	// bake-window health check is where it breaks.
 	frozen := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
@@ -85,7 +85,7 @@ func TestCLI_ApplyWaitFinishesARolloutAlreadyInFlight(t *testing.T) {
 	waitPoll = time.Millisecond
 	t.Cleanup(func() { waitPoll = old })
 
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	n := 0
 	// Frozen while the first apply runs, so it stops in the first step's bake;
 	// moving afterwards, as a later command would see it.

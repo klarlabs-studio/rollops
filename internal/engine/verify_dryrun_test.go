@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/audit"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 // gateByName returns the named gate from a report, failing the test if the
@@ -28,7 +28,7 @@ func gateByName(t *testing.T, rep VerifyReport, name string) GateResult {
 // TestVerify_ReportsEveryGate proves a dry run accounts for all three gates —
 // no gate is silently missing from the report.
 func TestVerify_ReportsEveryGate(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -71,7 +71,7 @@ func TestVerify_ChangesNothing(t *testing.T) {
 		{"failing gates", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+			fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 			e, db := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: tc.smoke}))
 			ctx := context.Background()
 			r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -119,7 +119,7 @@ func TestVerify_ChangesNothing(t *testing.T) {
 // settled rollout and stays read-only there too — it answers "do the gates pass
 // right now?", independent of phase.
 func TestVerify_RepeatableOnAPromotedRollout(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -151,7 +151,7 @@ func TestVerify_RepeatableOnAPromotedRollout(t *testing.T) {
 // TestVerify_UnreadableDescriptorFailsClosed proves a captured descriptor that
 // cannot be decoded is an operational error, not a silent pass.
 func TestVerify_UnreadableDescriptorFailsClosed(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -178,7 +178,7 @@ func TestVerify_UnreadableDescriptorFailsClosed(t *testing.T) {
 // TestVerify_DegradedTargetStillPasses keeps the existing policy that
 // degraded health is sufficient evidence and appears in the report.
 func TestVerify_DegradedTargetStillPasses(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthDegraded, Reason: "1/2 replicas"}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthDegraded, Reason: "1/2 replicas"}}
 	e, _ := newEngine(t, fake)
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
@@ -202,14 +202,14 @@ func TestVerify_DegradedTargetStillPasses(t *testing.T) {
 func TestPromote_GatesOnHealth(t *testing.T) {
 	// Deploy healthy (the deploy path has its own health gate), then degrade the
 	// target so only the post-deploy gates see it unhealthy.
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	fake.health = pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "503"}
+	fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "503"}
 
 	// Verify reports the unhealthy target...
 	rep, err := e.Verify(ctx, r.ID)
@@ -237,7 +237,7 @@ func TestPromote_GatesOnHealth(t *testing.T) {
 // note and in the audit trail — so it is never silent.
 func TestPromote_ForceOverridesFailingGate(t *testing.T) {
 	var auditLog bytes.Buffer
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 1}), WithAudit(audit.New(&auditLog)))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -279,7 +279,7 @@ func TestPromote_ForceOverridesFailingGate(t *testing.T) {
 // too — the trail records who completed a rollout, not only who overrode a gate.
 func TestPromote_AuditsUnforcedPromotion(t *testing.T) {
 	var auditLog bytes.Buffer
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}), WithAudit(audit.New(&auditLog)))
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -312,7 +312,7 @@ func TestVerifyThenPromote_Agree(t *testing.T) {
 		{"health fails", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+			fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 			e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: tc.smokeCode}))
 			ctx := context.Background()
 			r, err := e.Apply(ctx, ApplyRequest{Config: loadAutoRollback(t)})
@@ -320,7 +320,7 @@ func TestVerifyThenPromote_Agree(t *testing.T) {
 				t.Fatalf("apply: %v", err)
 			}
 			if tc.unhealthy {
-				fake.health = pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "503"}
+				fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "503"}
 			}
 			rep, err := e.Verify(ctx, r.ID)
 			if err != nil {
@@ -351,7 +351,7 @@ func TestVerify_MatchesAutoPathVerdict(t *testing.T) {
 			c := loadAutoRollback(t)
 
 			// Dry run.
-			fake1 := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+			fake1 := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 			e1, _ := newEngine(t, fake1, WithSmokeRunner(fakeSmoke{code: tc.smokeCode}))
 			r1, err := e1.Apply(ctx, ApplyRequest{Config: c})
 			if err != nil {
@@ -363,13 +363,13 @@ func TestVerify_MatchesAutoPathVerdict(t *testing.T) {
 			}
 
 			// Auto path, same inputs.
-			fake2 := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+			fake2 := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 			e2, _ := newEngine(t, fake2, WithSmokeRunner(fakeSmoke{code: tc.smokeCode}))
 			r2, err := e2.Apply(ctx, ApplyRequest{Config: c})
 			if err != nil {
 				t.Fatalf("apply: %v", err)
 			}
-			out, err := e2.VerifyOrRollback(ctx, r2.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+			out, err := e2.VerifyOrRollback(ctx, r2.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 			if err != nil {
 				t.Fatalf("VerifyOrRollback: %v", err)
 			}

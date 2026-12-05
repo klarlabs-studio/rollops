@@ -13,7 +13,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const fakeYAML = `
@@ -35,9 +35,9 @@ spec:
 // fakeTarget is an in-memory Target the registry hands back, so tests can
 // inspect what the engine applied and steer Observe/Health.
 type fakeTarget struct {
-	applied []pt.Manifest
-	fp      pt.Fingerprint
-	health  pt.HealthStatus
+	applied []rollout.Manifest
+	fp      rollout.Fingerprint
+	health  targetv1.HealthStatus
 	// healthErrs are returned by successive Health calls before health.
 	healthErrs []error
 	applyErr   error
@@ -59,23 +59,23 @@ type fakeTarget struct {
 	diffs   int
 }
 
-func (f *fakeTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
+func (f *fakeTarget) Apply(_ context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	if f.applyErr != nil {
-		return pt.Result{}, f.applyErr
+		return targetv1.ApplyResult{}, f.applyErr
 	}
 	f.applied = append(f.applied, m)
-	return pt.Result{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (f *fakeTarget) Observe(context.Context) (pt.Fingerprint, error) { return f.fp, nil }
-func (f *fakeTarget) Health(context.Context) (pt.HealthStatus, error) {
+func (f *fakeTarget) Observe(context.Context) (rollout.Fingerprint, error) { return f.fp, nil }
+func (f *fakeTarget) Health(context.Context) (targetv1.HealthStatus, error) {
 	if len(f.healthErrs) > 0 {
 		err := f.healthErrs[0]
 		f.healthErrs = f.healthErrs[1:]
-		return pt.HealthStatus{}, err
+		return targetv1.HealthStatus{}, err
 	}
 	return f.health, nil
 }
-func (f *fakeTarget) Diff(_ context.Context, m pt.Manifest) (string, error) {
+func (f *fakeTarget) Diff(_ context.Context, m rollout.Manifest) (string, error) {
 	f.diffs++
 	if f.diffErr != nil {
 		return "", f.diffErr
@@ -85,11 +85,11 @@ func (f *fakeTarget) Diff(_ context.Context, m pt.Manifest) (string, error) {
 	}
 	return "diff for " + m.Checksum, nil
 }
-func (f *fakeTarget) Resources(context.Context) ([]pt.Resource, error) {
-	return []pt.Resource{{Kind: "Deployment", Name: "app", Status: "ready 1/1"}}, nil
+func (f *fakeTarget) Resources(context.Context) ([]targetv1.Resource, error) {
+	return []targetv1.Resource{{Kind: "Deployment", Name: "app", Status: "ready 1/1"}}, nil
 }
-func (f *fakeTarget) Referenced(pt.Manifest) bool { return f.referenced }
-func (f *fakeTarget) Render(context.Context, pt.Manifest) ([]byte, error) {
+func (f *fakeTarget) Referenced(rollout.Manifest) bool { return f.referenced }
+func (f *fakeTarget) Render(context.Context, rollout.Manifest) ([]byte, error) {
 	f.renders++
 	return f.rendered, nil
 }
@@ -252,7 +252,7 @@ func TestApply_GatedHaltsAtApproval(t *testing.T) {
 }
 
 func TestObserve_PersistsFingerprint(t *testing.T) {
-	fake := &fakeTarget{fp: pt.Fingerprint{Value: "fp-xyz"}}
+	fake := &fakeTarget{fp: rollout.Fingerprint{Value: "fp-xyz"}}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 
@@ -287,7 +287,7 @@ func TestPlan_DetectsChangeByChecksum(t *testing.T) {
 		t.Error("expected Changed=true when observed differs from desired")
 	}
 	// Make the observed fingerprint match the desired checksum -> no change.
-	fake.fp = pt.Fingerprint{Value: p1.Desired.Checksum}
+	fake.fp = rollout.Fingerprint{Value: p1.Desired.Checksum}
 	p2, err := e.Plan(ctx, c)
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestPlan_DetectsChangeByChecksum(t *testing.T) {
 // spec.analysis descriptor on the rollout as opaque JSON, so a later manual
 // Verify/Promote can run the same metric-analysis gate as the auto path.
 func TestApply_CapturesAnalysisConfig(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 	c, err := config.Load([]byte(analysisYAML))
@@ -331,7 +331,7 @@ func TestApply_CapturesAnalysisConfig(t *testing.T) {
 // TestApply_NoAnalysisLeavesEmpty proves a config without spec.analysis leaves
 // the captured descriptor empty, so the len==0 guard in the manual gate holds.
 func TestApply_NoAnalysisLeavesEmpty(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 	r, err := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
@@ -348,7 +348,7 @@ func TestApply_NoAnalysisLeavesEmpty(t *testing.T) {
 }
 
 func TestVerify_HealthGate(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake)
 	ctx := context.Background()
 	r, _ := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
@@ -360,7 +360,7 @@ func TestVerify_HealthGate(t *testing.T) {
 	if !rep.OK {
 		t.Fatalf("healthy verify should pass: %+v", rep.Gates)
 	}
-	fake.health = pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "503"}
+	fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "503"}
 	// A failing gate is a RESULT, not an error: the report says not-OK.
 	rep, err = e.Verify(ctx, r.ID)
 	if err != nil {
@@ -382,7 +382,7 @@ func TestVerify_HealthGate(t *testing.T) {
 // metric-analysis gate as the auto path: a healthy target still fails Verify
 // when the injected metrics provider breaches the analysis condition.
 func TestVerify_RunsMetricAnalysisFails(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	// fixedMetrics(0.2) breaches "errorRate < 0.05".
 	e, _ := newEngine(t, fake, WithMetricAnalysis(), WithMetricsProvider(fixedMetrics(0.2)))
 	ctx := context.Background()
@@ -409,7 +409,7 @@ func TestVerify_RunsMetricAnalysisFails(t *testing.T) {
 // TestVerify_RunsMetricAnalysisPasses proves a healthy target plus a passing
 // analysis clears Verify.
 func TestVerify_RunsMetricAnalysisPasses(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithMetricAnalysis(), WithMetricsProvider(fixedMetrics(0.01)))
 	ctx := context.Background()
 	c, _ := config.Load([]byte(analysisYAML))
@@ -430,7 +430,7 @@ func TestVerify_RunsMetricAnalysisPasses(t *testing.T) {
 // opt-in: with analysis disabled (no WithMetricAnalysis) a breaching provider
 // is ignored and Verify remains health-only.
 func TestVerify_AnalysisNoopWhenDisabled(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake) // analysis off by default
 	ctx := context.Background()
 	c, _ := config.Load([]byte(analysisYAML))
@@ -454,7 +454,7 @@ func TestVerify_AnalysisNoopWhenDisabled(t *testing.T) {
 // breaching provider, a rollout with no captured analysis config verifies on
 // health alone — the len(r.Analysis)==0 guard holds.
 func TestVerify_AnalysisNoopWhenAbsent(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithMetricAnalysis(), WithMetricsProvider(fixedMetrics(0.2)))
 	ctx := context.Background()
 	// fakeYAML carries no spec.analysis, so r.Analysis stays empty.
@@ -479,7 +479,7 @@ func TestVerify_AnalysisNoopWhenAbsent(t *testing.T) {
 // is already `verifying` after Apply) — cannot skip the metric-analysis gate: a
 // breaching provider fails the promote and the rollout stays in verifying.
 func TestPromote_RunsMetricAnalysisFails(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake, WithMetricAnalysis(), WithMetricsProvider(fixedMetrics(0.2)))
 	ctx := context.Background()
 	c, err := config.Load([]byte(analysisYAML))
@@ -509,7 +509,7 @@ func TestPromote_RunsMetricAnalysisFails(t *testing.T) {
 // TestPromote_RunsMetricAnalysisPasses proves the promote gate lets a passing
 // analysis through to promoted.
 func TestPromote_RunsMetricAnalysisPasses(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithMetricAnalysis(), WithMetricsProvider(fixedMetrics(0.01)))
 	ctx := context.Background()
 	c, _ := config.Load([]byte(analysisYAML))
@@ -527,7 +527,7 @@ func TestPromote_RunsMetricAnalysisPasses(t *testing.T) {
 }
 
 func TestPromote(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 	r, _ := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
@@ -551,7 +551,7 @@ func TestRollback_ReappliesPrior(t *testing.T) {
 	ctx := context.Background()
 	r, _ := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
 
-	prior := pt.Manifest{Kind: "fake", Spec: []byte(`{"x":0}`), Checksum: "prior"}
+	prior := rollout.Manifest{Kind: "fake", Spec: []byte(`{"x":0}`), Checksum: "prior"}
 	rb, err := e.Rollback(ctx, r.ID, prior, false)
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)
@@ -575,13 +575,13 @@ func TestDriftReport_AssertsRolledBackBaseline(t *testing.T) {
 	ctx := context.Background()
 	r, _ := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
 
-	prior := pt.Manifest{Kind: "fake", Spec: []byte(`{"x":0}`), Checksum: "prior"}
+	prior := rollout.Manifest{Kind: "fake", Spec: []byte(`{"x":0}`), Checksum: "prior"}
 	if _, err := e.Rollback(ctx, r.ID, prior, false); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
 
 	// Live state matches the restored manifest → no drift.
-	fake.fp = pt.Fingerprint{Value: "prior"}
+	fake.fp = rollout.Fingerprint{Value: "prior"}
 	c := loadConfig(t)
 	if _, err := e.Observe(ctx, c.Spec.Target); err != nil {
 		t.Fatal(err)
@@ -596,7 +596,7 @@ func TestDriftReport_AssertsRolledBackBaseline(t *testing.T) {
 
 	// Out-of-band change after a rollback → the rolled-back-to manifest is
 	// the baseline, so this must be flagged.
-	fake.fp = pt.Fingerprint{Value: "tampered"}
+	fake.fp = rollout.Fingerprint{Value: "tampered"}
 	if _, err := e.Observe(ctx, c.Spec.Target); err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +615,7 @@ func TestSchedule_AssignsIDAndFires(t *testing.T) {
 	ctx := context.Background()
 	due := time.Date(2026, 6, 8, 11, 0, 0, 0, time.UTC) // already past relative to query
 
-	if err := e.Schedule(ctx, rollout.ScheduledRollout{TargetRef: "demo/prod/app", DueAt: due, Desired: pt.Manifest{Kind: "fake"}}); err != nil {
+	if err := e.Schedule(ctx, rollout.ScheduledRollout{TargetRef: "demo/prod/app", DueAt: due, Desired: rollout.Manifest{Kind: "fake"}}); err != nil {
 		t.Fatalf("Schedule: %v", err)
 	}
 	got, err := db.DueSchedules(ctx, time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC))

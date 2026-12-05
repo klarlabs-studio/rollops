@@ -15,7 +15,6 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 func setupWithStore(t *testing.T, fake *fakeTarget) (*Reconciler, *sqlite.Store, *config.Config) {
@@ -48,7 +47,7 @@ func TestReconcile_StuckVerifyingIsVerifiedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake.fp = pt.Fingerprint{Value: plan.Desired.Checksum} // live matches Git
+	fake.fp = rollout.Fingerprint{Value: plan.Desired.Checksum} // live matches Git
 	if err := db.SaveRollout(ctx, rollout.Rollout{
 		ID: "ro-stuck", TargetRef: c.Spec.Target.Ref, Phase: rollout.PhaseVerifying,
 		Strategy: rollout.StrategyRolling, Desired: plan.Desired,
@@ -96,7 +95,7 @@ func TestReconcile_LeavesAdmittedDeploymentToStoredWorkflow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fake.fp = pt.Fingerprint{Value: p.Desired.Checksum}
+			fake.fp = rollout.Fingerprint{Value: p.Desired.Checksum}
 			if phase == rollout.PhasePromoted || phase == rollout.PhaseFailed || phase == rollout.PhaseRolledBack {
 				fake.fp.Value = "catalog-managed-live-state"
 			}

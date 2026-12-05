@@ -20,7 +20,7 @@ import (
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
 	"go.klarlabs.de/rollops/internal/version"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const cfgYAML = `
@@ -40,39 +40,39 @@ spec:
 `
 
 type fakeTarget struct {
-	observe   func() pt.Fingerprint
+	observe   func() rollout.Fingerprint
 	applied   int
-	manifests []pt.Manifest
+	manifests []rollout.Manifest
 	// health is what Health reports; the zero value reads as healthy so tests
 	// that never set it keep their behaviour.
 	mu     sync.Mutex
-	health pt.HealthStatus
+	health targetv1.HealthStatus
 	// failAfter > 0 makes every Health call after the first failAfter report
 	// unhealthy — a deterministic "breaks mid-canary".
 	failAfter   int
 	healthCalls int
 }
 
-func (f *fakeTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
+func (f *fakeTarget) Apply(_ context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	f.applied++
 	f.manifests = append(f.manifests, m)
-	return pt.Result{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (f *fakeTarget) Observe(context.Context) (pt.Fingerprint, error) {
+func (f *fakeTarget) Observe(context.Context) (rollout.Fingerprint, error) {
 	if f.observe != nil {
 		return f.observe(), nil
 	}
-	return pt.Fingerprint{}, nil
+	return rollout.Fingerprint{}, nil
 }
-func (f *fakeTarget) Health(context.Context) (pt.HealthStatus, error) {
+func (f *fakeTarget) Health(context.Context) (targetv1.HealthStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.healthCalls++
 	if f.failAfter > 0 && f.healthCalls > f.failAfter {
-		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "CrashLoopBackOff"}, nil
+		return targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "CrashLoopBackOff"}, nil
 	}
-	if f.health.State == pt.HealthUnknown {
-		return pt.HealthStatus{State: pt.HealthHealthy}, nil
+	if f.health.State == targetv1.HealthUnknown {
+		return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 	}
 	return f.health, nil
 }
@@ -620,12 +620,12 @@ func TestCLI_DoctorReportsDaemonVersionSkew(t *testing.T) {
 
 func TestCLIApplyRefusesChangedPlan(t *testing.T) {
 	var observations int
-	target := &fakeTarget{observe: func() pt.Fingerprint {
+	target := &fakeTarget{observe: func() rollout.Fingerprint {
 		observations++
 		if observations > 1 {
-			return pt.Fingerprint{Value: "another-deployment"}
+			return rollout.Fingerprint{Value: "another-deployment"}
 		}
-		return pt.Fingerprint{}
+		return rollout.Fingerprint{}
 	}}
 	app, _, path := newAppWithTarget(t, target, func() string { return "ro-stale" })
 	err := app.Run(context.Background(), []string{"apply", path})

@@ -16,6 +16,7 @@ import (
 // DriftObservation describes the result of a catalog drift check.
 type DriftObservation struct {
 	Drifted    bool
+	MarkerOnly bool
 	Transition event.Type
 	Incident   identity.EventID
 	Target     config.Target
@@ -25,7 +26,7 @@ type DriftObservation struct {
 // records drift transitions. It coordinates with deployment and rollback on
 // the same target lease. A busy target can be observed on a later tick.
 func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID identity.EnvironmentID, releaseID identity.ReleaseID,
-	actor identity.Principal, authorize func(config.Target) error) (DriftObservation, error) {
+	actor identity.Principal, authorize func(config.Target) error, markerOnly bool) (DriftObservation, error) {
 	if err := actor.Validate(); err != nil {
 		return DriftObservation{}, err
 	}
@@ -47,7 +48,7 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 	if err := authorize(cfg.Spec.Target); err != nil {
 		return DriftObservation{}, err
 	}
-	var observation DriftObservation
+	observation := DriftObservation{MarkerOnly: markerOnly}
 	err = s.Engine.WithTargetLease(ctx, cfg.Spec.Target.Ref, func() error {
 		if _, active, err := s.Engine.InFlight(ctx, cfg.Spec.Target.Ref); err != nil || active {
 			return err
@@ -56,13 +57,13 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 		if err != nil {
 			return err
 		}
-		result, err := s.Engine.ObserveReleaseDrift(ctx, cfg, staged)
+		result, err := s.Engine.ObserveReleaseDrift(ctx, cfg, staged, markerOnly)
 		if err != nil {
 			return err
 		}
 		observation.Drifted = result.Drifted
 		observation.Target = config.Target{Ref: cfg.Spec.Target.Ref, Env: cfg.Spec.Target.Env}
-		payload := releaseDriftPayload{ReleaseID: rel.ID, Target: cfg.Spec.Target.Ref, Expected: result.Expected, Observed: result.Observed}
+		payload := releaseDriftPayload{ReleaseID: rel.ID, Target: cfg.Spec.Target.Ref, Expected: result.Expected, Observed: result.Observed, MarkerOnly: markerOnly}
 		observation.Transition, observation.Incident, err = s.recordDriftTransition(ctx, env.ID, actor, payload, result.Drifted)
 		return err
 	})
@@ -70,10 +71,11 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 }
 
 type releaseDriftPayload struct {
-	ReleaseID identity.ReleaseID `json:"releaseId"`
-	Target    string             `json:"target"`
-	Expected  string             `json:"expected"`
-	Observed  string             `json:"observed"`
+	ReleaseID  identity.ReleaseID `json:"releaseId"`
+	Target     string             `json:"target"`
+	Expected   string             `json:"expected"`
+	Observed   string             `json:"observed"`
+	MarkerOnly bool               `json:"markerOnly,omitempty"`
 }
 
 func (s DeploymentService) recordDriftTransition(ctx context.Context, envID identity.EnvironmentID, by identity.Principal,

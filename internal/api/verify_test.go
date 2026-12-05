@@ -11,11 +11,12 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // degradingTarget reports healthy until it is flipped, so a deploy can succeed
@@ -23,17 +24,17 @@ import (
 // see an unhealthy target.
 type degradingTarget struct{ unhealthy atomic.Bool }
 
-func (d *degradingTarget) Apply(context.Context, pt.Manifest) (pt.Result, error) {
-	return pt.Result{Changed: true}, nil
+func (d *degradingTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (d *degradingTarget) Observe(context.Context) (pt.Fingerprint, error) {
-	return pt.Fingerprint{}, nil
+func (d *degradingTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{}, nil
 }
-func (d *degradingTarget) Health(context.Context) (pt.HealthStatus, error) {
+func (d *degradingTarget) Health(context.Context) (targetv1.HealthStatus, error) {
 	if d.unhealthy.Load() {
-		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "503"}, nil
+		return targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "503"}, nil
 	}
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 // newServerUnhealthyAfterDeploy builds a server whose target goes unhealthy the

@@ -14,7 +14,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const cfgYAML = `
@@ -34,24 +34,24 @@ spec:
 `
 
 type fakeTarget struct {
-	applied    []pt.Manifest
-	fp         pt.Fingerprint
+	applied    []rollout.Manifest
+	fp         rollout.Fingerprint
 	observeErr error
 }
 
-func (f *fakeTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
+func (f *fakeTarget) Apply(_ context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	f.applied = append(f.applied, m)
-	f.fp = pt.Fingerprint{Value: m.Checksum} // deploy stamps the checksum
-	return pt.Result{Changed: true}, nil
+	f.fp = rollout.Fingerprint{Value: m.Checksum} // deploy stamps the checksum
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (f *fakeTarget) Observe(context.Context) (pt.Fingerprint, error) {
+func (f *fakeTarget) Observe(context.Context) (rollout.Fingerprint, error) {
 	if f.observeErr != nil {
-		return pt.Fingerprint{}, f.observeErr
+		return rollout.Fingerprint{}, f.observeErr
 	}
 	return f.fp, nil
 }
-func (f *fakeTarget) Health(context.Context) (pt.HealthStatus, error) {
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+func (f *fakeTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 func setup(t *testing.T, fake *fakeTarget) (*Reconciler, *bytes.Buffer, *config.Config) {
@@ -77,7 +77,7 @@ func setup(t *testing.T, fake *fakeTarget) (*Reconciler, *bytes.Buffer, *config.
 var actor = rollout.Identity{Kind: "ci", Name: "reconciler"}
 
 func TestReconcile_DriftDetectedAndReconciled(t *testing.T) {
-	fake := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}} // observed != desired
+	fake := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}} // observed != desired
 	r, buf, c := setup(t, fake)
 
 	out, err := r.Reconcile(context.Background(), c, actor)
@@ -335,7 +335,7 @@ spec:
 	}
 	// The observation stops matching desired — the daemon restarted and has no
 	// recorded state for this target, so every later plan reports a change.
-	fake.fp = pt.Fingerprint{}
+	fake.fp = rollout.Fingerprint{}
 
 	// Five intervals is far more than this two-step canary needs. The rollout
 	// must reach a terminal phase; what it must never do is spin.

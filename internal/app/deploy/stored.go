@@ -21,7 +21,6 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 var (
@@ -304,8 +303,8 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 		CheckRollbackBaseline: checkRollback, RequireSettledTarget: checkCurrent != nil,
 		ExpectedPlan: &engine.Plan{
 			TargetRef:  cfg.Spec.Target.Ref,
-			Desired:    pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
-			Current:    pt.Fingerprint{Value: changes[0].From},
+			Desired:    rollout.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
+			Current:    rollout.Fingerprint{Value: changes[0].From},
 			DriftAlert: repair,
 		},
 		CheckPlanPolicy: func(ctx context.Context, current policy.Decision) error {

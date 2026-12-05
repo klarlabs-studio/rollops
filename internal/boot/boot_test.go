@@ -14,7 +14,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const fakeYAML = `
@@ -36,19 +36,19 @@ spec:
 type fakeTarget struct {
 	applied int
 	spec    map[string]any
-	health  pt.HealthStatus
+	health  targetv1.HealthStatus
 }
 
-func (f *fakeTarget) Apply(context.Context, pt.Manifest) (pt.Result, error) {
+func (f *fakeTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
 	f.applied++
-	return pt.Result{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (f *fakeTarget) Observe(context.Context) (pt.Fingerprint, error) {
-	return pt.Fingerprint{Value: "fp"}, nil
+func (f *fakeTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{Value: "fp"}, nil
 }
-func (f *fakeTarget) Health(context.Context) (pt.HealthStatus, error) {
+func (f *fakeTarget) Health(context.Context) (targetv1.HealthStatus, error) {
 	if f.health.State == 0 {
-		return pt.HealthStatus{State: pt.HealthHealthy}, nil
+		return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 	}
 	return f.health, nil
 }

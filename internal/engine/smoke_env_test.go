@@ -8,8 +8,9 @@ import (
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // writeEnvDumper writes a shell script that dumps its own environment to a file,
@@ -140,7 +141,7 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	// WithConfinement installs the real exec-backed runners.
 	e, _ := newEngine(t, fake, WithConfinement(security.ConfinementFromEnv(func(string) string { return "" })))
 	ctx := context.Background()
@@ -148,7 +149,7 @@ spec:
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	out, err := e.VerifyOrRollback(ctx, r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	out, err := e.VerifyOrRollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}

@@ -9,7 +9,6 @@ import (
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store"
-	"go.klarlabs.de/rollops/pkg/target"
 )
 
 func openTemp(t *testing.T) *Store {
@@ -29,7 +28,7 @@ func sampleRollout(id string, phase rollout.Phase) rollout.Rollout {
 		TargetRef:  "petmed/prod/api",
 		Phase:      phase,
 		Strategy:   rollout.StrategyCanary,
-		Desired:    target.Manifest{Kind: "ssh", Spec: []byte(`{"host":"x"}`), Checksum: "sha:abc"},
+		Desired:    rollout.Manifest{Kind: "ssh", Spec: []byte(`{"host":"x"}`), Checksum: "sha:abc"},
 		RiskScore:  0.42,
 		Initiator:  rollout.Identity{Kind: "agent", Name: "nomi"},
 		StepIndex:  2,
@@ -47,7 +46,7 @@ func TestSaveLoadRollout_RenderedRoundTrip(t *testing.T) {
 	db := openTemp(t)
 	ctx := context.Background()
 	in := sampleRollout("r-rendered", rollout.PhaseDeploying)
-	in.Desired = target.Manifest{
+	in.Desired = rollout.Manifest{
 		Kind:     "kubernetes",
 		Spec:     []byte(`{"manifestFrom":{"kustomize":"overlays/prod"}}`),
 		Checksum: "sha:rendered",
@@ -325,7 +324,7 @@ func TestObservedState_RoundTrip(t *testing.T) {
 	}
 	ts := rollout.TargetState{
 		TargetRef:  "petmed/prod/api",
-		Observed:   target.Fingerprint{Value: "fp1", Meta: map[string]string{"rev": "9"}},
+		Observed:   rollout.Fingerprint{Value: "fp1", Meta: map[string]string{"rev": "9"}},
 		ObservedAt: time.Now().UTC(),
 	}
 	if err := db.SaveObservedState(ctx, ts); err != nil {
@@ -354,7 +353,7 @@ func TestObservedFingerprints_BulkRead(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	for ref, val := range map[string]string{"a/prod/x": "fpa", "b/prod/y": "fpb"} {
-		if err := db.SaveObservedState(ctx, rollout.TargetState{TargetRef: ref, Observed: target.Fingerprint{Value: val}, ObservedAt: now}); err != nil {
+		if err := db.SaveObservedState(ctx, rollout.TargetState{TargetRef: ref, Observed: rollout.Fingerprint{Value: val}, ObservedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -375,8 +374,8 @@ func TestSchedules_DueFiltering(t *testing.T) {
 	db := openTemp(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
-	past := rollout.ScheduledRollout{ID: "s-past", TargetRef: "a", DueAt: now.Add(-time.Hour), Desired: target.Manifest{Kind: "ssh"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"}}
-	future := rollout.ScheduledRollout{ID: "s-future", TargetRef: "b", DueAt: now.Add(time.Hour), Desired: target.Manifest{Kind: "ftp"}}
+	past := rollout.ScheduledRollout{ID: "s-past", TargetRef: "a", DueAt: now.Add(-time.Hour), Desired: rollout.Manifest{Kind: "ssh"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"}}
+	future := rollout.ScheduledRollout{ID: "s-future", TargetRef: "b", DueAt: now.Add(time.Hour), Desired: rollout.Manifest{Kind: "ftp"}}
 	if err := db.Schedule(ctx, past); err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ Concretely, the following are all out of bounds:
 - a test that cannot run without one
 
 Anything requiring both sides' internals belongs in its own repository, which is
-already how targets extend Rollops: `pkg/target` is public so third-party plugins
+already how targets extend Rollops: `pkg/target/v1` is public so third-party plugins
 implement it, and those plugins live outside the core.
 
 ## Both flows are Rollops-initiated

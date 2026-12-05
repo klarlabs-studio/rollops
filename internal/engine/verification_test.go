@@ -7,7 +7,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func TestApplyCompletionWithoutHealthEvidenceBlocksPromotion(t *testing.T) {
@@ -50,7 +50,7 @@ func TestMissingMetricBlocksPromotionWithoutRollback(t *testing.T) {
 		{name: "legacy rollout uses supplied config", legacyRollout: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+			fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 			e, db := newEngine(t, fake, WithMetricAnalysis(), WithMetricsProvider(fixedMetrics(math.NaN())))
 			ctx := t.Context()
 			cfg, err := config.Load([]byte(analysisYAML))
@@ -81,7 +81,7 @@ func TestMissingMetricBlocksPromotionWithoutRollback(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			prior := pt.Manifest{Kind: "fake", Checksum: "prior"}
+			prior := rollout.Manifest{Kind: "fake", Checksum: "prior"}
 			out, err := e.VerifyOrRollback(ctx, r.ID, prior, cfg)
 			if err == nil || !strings.Contains(err.Error(), "inconclusive") || out.RolledBack {
 				t.Fatalf("automatic verification = %+v, %v; want blocked without rollback", out, err)

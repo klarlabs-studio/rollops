@@ -12,11 +12,12 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/git"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // daemonTopMux mirrors cmd/rollopsd: the GitHub hook sits on the top mux so HMAC
@@ -41,12 +42,14 @@ func daemonTopMux(t *testing.T, secret string, tick func(context.Context, string
 
 type stubTarget struct{}
 
-func (stubTarget) Apply(context.Context, pt.Manifest) (pt.Result, error) {
-	return pt.Result{}, nil
+func (stubTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
+	return targetv1.ApplyResult{}, nil
 }
-func (stubTarget) Observe(context.Context) (pt.Fingerprint, error) { return pt.Fingerprint{}, nil }
-func (stubTarget) Health(context.Context) (pt.HealthStatus, error) {
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+func (stubTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{}, nil
+}
+func (stubTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 func TestGitHubWebhook_ValidPOSTCallsTick(t *testing.T) {

@@ -44,7 +44,7 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 	authorize := func(target config.Target) error {
 		return w.catalog.policy.Authorize(who, security.PermStatus, security.Scope{Env: target.Env, TargetRef: target.Ref})
 	}
-	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, rel, actor, authorize)
+	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, rel, actor, authorize, r.spec.CatalogMarkerOnly)
 	if !errors.Is(err, engine.ErrTargetBusy) {
 		out.Err = err
 		out.Outcome.Drift = observation.Drifted

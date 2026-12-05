@@ -9,8 +9,6 @@ package rollout
 
 import (
 	"time"
-
-	"go.klarlabs.de/rollops/pkg/target"
 )
 
 // Phase is the statekit lifecycle state of a rollout.
@@ -70,13 +68,13 @@ const (
 // Rollout is a single in-flight or completed deployment of one target.
 type Rollout struct {
 	ID        string
-	TargetRef string          // stable identity of the target being deployed
-	Phase     Phase           // current statekit state
-	Strategy  Strategy        // progressive-delivery strategy
-	Desired   target.Manifest // desired state pulled from Git
-	RiskScore float64         // decision-kit blast-radius score
-	Initiator Identity        // who/what started this (full attribution)
-	Note      string          // latest transition note, persisted on the row + to history
+	TargetRef string   // stable identity of the target being deployed
+	Phase     Phase    // current statekit state
+	Strategy  Strategy // progressive-delivery strategy
+	Desired   Manifest // desired state pulled from Git
+	RiskScore float64  // decision-kit blast-radius score
+	Initiator Identity // who/what started this (full attribution)
+	Note      string   // latest transition note, persisted on the row + to history
 	// Progressive step progress, persisted per health-gated step so operator
 	// surfaces can show "canary 2/3 (50%)" while a rollout bakes. Zero values
 	// mean the strategy has not started stepping (or predates this field).
@@ -133,7 +131,7 @@ type Identity struct {
 // TargetState is the last observed fingerprint for a target, used for drift.
 type TargetState struct {
 	TargetRef  string
-	Observed   target.Fingerprint
+	Observed   Fingerprint
 	ObservedAt time.Time
 }
 
@@ -142,7 +140,7 @@ type ScheduledRollout struct {
 	ID        string
 	TargetRef string
 	DueAt     time.Time
-	Desired   target.Manifest
+	Desired   Manifest
 	Initiator Identity
 }
 

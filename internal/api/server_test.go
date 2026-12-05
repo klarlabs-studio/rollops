@@ -10,11 +10,12 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const cfgYAML = `
@@ -35,12 +36,14 @@ spec:
 
 type fakeTarget struct{}
 
-func (fakeTarget) Apply(context.Context, pt.Manifest) (pt.Result, error) {
-	return pt.Result{Changed: true}, nil
+func (fakeTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (fakeTarget) Observe(context.Context) (pt.Fingerprint, error) { return pt.Fingerprint{}, nil }
-func (fakeTarget) Health(context.Context) (pt.HealthStatus, error) {
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+func (fakeTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{}, nil
+}
+func (fakeTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 func newServer(t *testing.T) http.Handler {

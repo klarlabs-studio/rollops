@@ -8,7 +8,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const autoRollbackYAML = `
@@ -60,12 +60,12 @@ func loadAutoRollback(t *testing.T) *config.Config {
 }
 
 func TestVerifyOrRollback_HealthyPromotes(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	c := loadAutoRollback(t)
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	out, err := e.VerifyOrRollback(context.Background(), r.ID, pt.Manifest{Kind: "fake"}, c)
+	out, err := e.VerifyOrRollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake"}, c)
 	if err != nil {
 		t.Fatalf("VerifyOrRollback: %v", err)
 	}
@@ -80,13 +80,13 @@ func TestVerifyOrRollback_HealthyPromotes(t *testing.T) {
 func TestVerifyOrRollback_UnhealthyRollsBack(t *testing.T) {
 	// Deploy succeeds healthy; the target degrades afterwards, so the
 	// post-deploy gate (not the deploy-time gate) is what rolls it back.
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}))
 	c := loadAutoRollback(t)
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
-	fake.health = pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "503"} // degrade post-deploy
+	fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "503"} // degrade post-deploy
 
-	prior := pt.Manifest{Kind: "fake", Checksum: "prior"}
+	prior := rollout.Manifest{Kind: "fake", Checksum: "prior"}
 	out, err := e.VerifyOrRollback(context.Background(), r.ID, prior, c)
 	if err != nil {
 		t.Fatalf("VerifyOrRollback: %v", err)
@@ -100,12 +100,12 @@ func TestVerifyOrRollback_UnhealthyRollsBack(t *testing.T) {
 }
 
 func TestVerifyOrRollback_SmokeFailureRollsBack(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 1})) // smoke fails
 	c := loadAutoRollback(t)
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	out, err := e.VerifyOrRollback(context.Background(), r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	out, err := e.VerifyOrRollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err != nil {
 		t.Fatalf("VerifyOrRollback: %v", err)
 	}
@@ -115,14 +115,14 @@ func TestVerifyOrRollback_SmokeFailureRollsBack(t *testing.T) {
 }
 
 func TestVerifyOrRollback_DatabaseRollbackHookRunsAfterAutoRollback(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 1}), WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
 	c.Spec.Rollback.Database = &config.DatabaseRollback{Command: []string{"goose", "down"}}
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	out, err := e.VerifyOrRollback(context.Background(), r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	out, err := e.VerifyOrRollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err != nil {
 		t.Fatalf("VerifyOrRollback: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestVerifyOrRollback_DatabaseRollbackHookRunsAfterAutoRollback(t *testing.T
 }
 
 func TestApply_ForwardMigrationRunsBeforeDeploy(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 0}), WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
@@ -160,7 +160,7 @@ func TestApply_ForwardMigrationRunsBeforeDeploy(t *testing.T) {
 }
 
 func TestPromote_PostPromoteMigrationRunsAtPromoteNotDeploy(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	// autoRollbackYAML configures a smoke test, and a manual Promote now runs it
 	// (the same gate as the auto path) — stub it so this test stays about the
@@ -211,7 +211,7 @@ func TestPlan_SurfacesPendingMigration(t *testing.T) {
 }
 
 func TestApply_ForwardMigrationFailureAbortsDeploy(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{err: errors.New("migration failed")}
 	e, _ := newEngine(t, fake, WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
@@ -232,7 +232,7 @@ func TestApply_ForwardMigrationFailureAbortsDeploy(t *testing.T) {
 func TestRollback_BlockedWhenMigrationNotBackwardCompatible(t *testing.T) {
 	// A release that ran a non-backwardCompatible migration with no reverse
 	// command is unsafe to roll back: the old app would hit the new schema.
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	e, _ := newEngine(t, fake, WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
@@ -242,7 +242,7 @@ func TestRollback_BlockedWhenMigrationNotBackwardCompatible(t *testing.T) {
 	}
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	prior := pt.Manifest{Kind: "fake", Checksum: "prior"}
+	prior := rollout.Manifest{Kind: "fake", Checksum: "prior"}
 	_, err := e.Rollback(context.Background(), r.ID, prior, false)
 	if err == nil || !strings.Contains(err.Error(), "blocked") {
 		t.Fatalf("err = %v, want rollback blocked", err)
@@ -258,7 +258,7 @@ func TestRollback_BlockedWhenMigrationNotBackwardCompatible(t *testing.T) {
 }
 
 func TestRollback_AllowedWhenBackwardCompatible(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	e, _ := newEngine(t, fake, WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
@@ -268,7 +268,7 @@ func TestRollback_AllowedWhenBackwardCompatible(t *testing.T) {
 	}
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	out, err := e.Rollback(context.Background(), r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, false)
+	out, err := e.Rollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, false)
 	if err != nil {
 		t.Fatalf("backward-compatible rollback must be allowed: %v", err)
 	}
@@ -280,7 +280,7 @@ func TestRollback_AllowedWhenBackwardCompatible(t *testing.T) {
 func TestRollback_AllowedWhenReverseCommandPresent(t *testing.T) {
 	// Not backward-compatible, but a reverse command exists → rollback allowed and
 	// the down migration runs.
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	e, _ := newEngine(t, fake, WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
@@ -291,7 +291,7 @@ func TestRollback_AllowedWhenReverseCommandPresent(t *testing.T) {
 	}
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	out, err := e.Rollback(context.Background(), r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, false)
+	out, err := e.Rollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, false)
 	if err != nil {
 		t.Fatalf("rollback with reverse command must be allowed: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestRollback_AllowedWhenReverseCommandPresent(t *testing.T) {
 func TestVerifyOrRollback_AutoBypassesBackwardCompatGate(t *testing.T) {
 	// Auto-rollback must recover even when the migration is non-backwardCompatible
 	// with no reverse command: the deploy already failed.
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 1}), WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
@@ -316,7 +316,7 @@ func TestVerifyOrRollback_AutoBypassesBackwardCompatGate(t *testing.T) {
 	}
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	out, err := e.VerifyOrRollback(context.Background(), r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	out, err := e.VerifyOrRollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err != nil {
 		t.Fatalf("VerifyOrRollback: %v", err)
 	}
@@ -329,7 +329,7 @@ func TestRollback_ManualRunsPersistedDatabaseHook(t *testing.T) {
 	// A manual rollback has no config in hand, but the database command captured
 	// on the rollout at deploy time must still run — closing the gap where only
 	// auto-rollback reversed the database.
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	e, _ := newEngine(t, fake, WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
@@ -340,7 +340,7 @@ func TestRollback_ManualRunsPersistedDatabaseHook(t *testing.T) {
 	}
 
 	// Manual rollback: caller passes only the prior manifest, no DB config.
-	out, err := e.Rollback(context.Background(), r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, false)
+	out, err := e.Rollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, false)
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
@@ -357,13 +357,13 @@ func TestRollback_ManualRunsPersistedDatabaseHook(t *testing.T) {
 
 func TestRollback_ManualNoDatabaseHookNoop(t *testing.T) {
 	// No database command configured → manual rollback must not invoke the runner.
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{}
 	e, _ := newEngine(t, fake, WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t) // no rollback.database block
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	if _, err := e.Rollback(context.Background(), r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, false); err != nil {
+	if _, err := e.Rollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, false); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
 	if db.command != nil {
@@ -372,14 +372,14 @@ func TestRollback_ManualNoDatabaseHookNoop(t *testing.T) {
 }
 
 func TestVerifyOrRollback_DatabaseRollbackHookFailureIsLoud(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	db := &fakeDBRollback{err: errors.New("migration refused")}
 	e, _ := newEngine(t, fake, WithSmokeRunner(fakeSmoke{code: 1}), WithDatabaseRollbackRunner(db))
 	c := loadAutoRollback(t)
 	c.Spec.Rollback.Database = &config.DatabaseRollback{Command: []string{"goose", "down"}}
 	r, _ := e.Apply(context.Background(), ApplyRequest{Config: c})
 
-	_, err := e.VerifyOrRollback(context.Background(), r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	_, err := e.VerifyOrRollback(context.Background(), r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err == nil || !strings.Contains(err.Error(), "database rollback") {
 		t.Fatalf("err = %v, want database rollback failure", err)
 	}

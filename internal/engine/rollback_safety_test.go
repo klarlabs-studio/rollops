@@ -10,14 +10,14 @@ import (
 	"go.klarlabs.de/rollops/internal/featureflags"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/trafficrouting"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // TestApply_CrashloopAutoRollsBackToPrior proves Fix A + C: when the deploy's
 // health gate fails and rollback.auto is set, Apply reverts to the prior good
 // manifest AND resets delivery, instead of leaving the broken version live.
 func TestApply_CrashloopAutoRollsBackToPrior(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, liveAwareDiff: true}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}, liveAwareDiff: true}
 	rec := &recordingRouter{}
 	flag := &recordingFlagProvider{}
 	e, db := newEngine(t, fake,
@@ -34,7 +34,7 @@ func TestApply_CrashloopAutoRollsBackToPrior(t *testing.T) {
 	}
 
 	// Second deploy of a NEW manifest crashes its health gate mid-step.
-	fake.health = pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "CrashLoopBackOff"}
+	fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "CrashLoopBackOff"}
 	bad, err := e.Apply(ctx, ApplyRequest{Config: loadCrashDelivery(t, "2"), Initiator: rollout.Identity{Kind: "human", Name: "felix"}})
 	if err == nil {
 		t.Fatal("crashing deploy must return an error")
@@ -66,7 +66,7 @@ func TestApply_CrashloopAutoRollsBackToPrior(t *testing.T) {
 // TestApply_CrashloopNoPriorFallsBackToMark proves the fall-through: with no
 // prior good manifest, Apply is never worse than before — it marks rolled-back.
 func TestApply_CrashloopNoPriorFallsBackToMark(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "boom"}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "boom"}}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 
@@ -87,7 +87,7 @@ func TestApply_CrashloopNoPriorFallsBackToMark(t *testing.T) {
 // MANUAL path: a rollback with no config in hand still resets traffic to stable
 // and disables the flag, driven from the descriptors persisted at deploy time.
 func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	rec := &recordingRouter{}
 	flag := &recordingFlagProvider{}
 	e, _ := newEngine(t, fake,
@@ -105,7 +105,7 @@ func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
 		t.Fatalf("Apply: %v", err)
 	}
 	// Manual rollback: only the prior manifest, no delivery config passed.
-	out, err := e.Rollback(ctx, r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, false)
+	out, err := e.Rollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, false)
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
 // TestPriorManifest_SkipsCurrentReturnsPrior proves the shared prior-good
 // selection RollbackLast and the auto path both rely on.
 func TestPriorManifest_SkipsCurrentReturnsPrior(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithIDGen(incIDs()))
 	ctx := context.Background()
 
@@ -280,7 +280,7 @@ func flagDisabled(r *recordingFlagProvider) bool {
 // working service with a month-old one. The recorded manifest is now compared
 // with live before deploying; when they differ, a failure is left for a human.
 func TestApply_AutoRollbackRefusesABaselineThatWasNotLive(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, liveAwareDiff: true}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}, liveAwareDiff: true}
 	e, db := newEngine(t, fake, WithIDGen(incIDs()))
 	ctx := context.Background()
 	felix := rollout.Identity{Kind: "human", Name: "felix"}
@@ -290,9 +290,9 @@ func TestApply_AutoRollbackRefusesABaselineThatWasNotLive(t *testing.T) {
 		t.Fatalf("first apply: %v", err)
 	}
 	// Out of band: something else is live now, and rollops has no record of it.
-	fake.applied = append(fake.applied, pt.Manifest{Checksum: "deployed-with-kubectl"})
+	fake.applied = append(fake.applied, rollout.Manifest{Checksum: "deployed-with-kubectl"})
 
-	fake.health = pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "Waiting for deployment rollout to finish"}
+	fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "Waiting for deployment rollout to finish"}
 	bad, err := e.Apply(ctx, ApplyRequest{Config: loadCrashConfig(t, `{v: 3}`), Initiator: felix})
 	if err == nil || !strings.Contains(err.Error(), "auto-rollback was not attempted") {
 		t.Fatalf("a failed deploy over a stale baseline must say rollback was not attempted, got %v", err)
@@ -311,7 +311,7 @@ func TestApply_AutoRollbackRefusesABaselineThatWasNotLive(t *testing.T) {
 // A comparison that cannot be made is not evidence the baseline is live, so it
 // blocks auto-rollback too.
 func TestApply_AutoRollbackFailsClosedWhenTheBaselineCannotBeCompared(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, liveAwareDiff: true}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}, liveAwareDiff: true}
 	e, db := newEngine(t, fake, WithIDGen(incIDs()))
 	ctx := context.Background()
 	felix := rollout.Identity{Kind: "human", Name: "felix"}
@@ -320,7 +320,7 @@ func TestApply_AutoRollbackFailsClosedWhenTheBaselineCannotBeCompared(t *testing
 		t.Fatalf("first apply: %v", err)
 	}
 	fake.diffErr = fmt.Errorf("kubectl: connection refused")
-	fake.health = pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "boom"}
+	fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "boom"}
 	bad, err := e.Apply(ctx, ApplyRequest{Config: loadCrashConfig(t, `{v: 2}`), Initiator: felix})
 	if err == nil || !strings.Contains(err.Error(), "auto-rollback was not attempted") {
 		t.Fatalf("got %v", err)

@@ -31,7 +31,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	remaining.SmokeTest = nil
 	rollbackReason := "review custom rollback triggers and database hooks separately from the target's health check"
 	if remaining.Auto {
-		rollbackReason = "for a rollout without full GitOps verification, --automatic-rollback true opts in to a reviewed restore after a definitive failure"
+		rollbackReason = "for a rollout without GitOps repair, --automatic-rollback true opts in to a reviewed restore after a definitive failure"
 	}
 	add(remaining != (config.Rollback{}), "spec.rollback", rollbackReason)
 	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
@@ -45,7 +45,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	add(len(s.DependsOn) > 0, "spec.dependsOn",
 		"ordering between rollouts is a pipeline concern, which is phase two")
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
-		"v1 GitOps drift repair uses rolling plans without a scheduled start, and always checks target drift when supported")
+		"v1 GitOps drift repair uses rolling plans without a scheduled start")
 
 	add(s.ContinueOnFailure, "spec.continueOnFailure", unrepresented)
 	return losses

@@ -80,7 +80,7 @@ func TestLoadWatchSpecsCatalogEnvironment(t *testing.T) {
 		{name: "invalid catalog scope", environment: "prod"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			file := writeFile(t, t.TempDir(), "watch.json", `[{"name":"app","url":"https://example.test/rollouts","catalogEnvironmentId":"`+tt.environment+`"}]`)
+			file := writeFile(t, t.TempDir(), "watch.json", `[{"name":"app","url":"https://example.test/rollouts","catalogEnvironmentId":"`+tt.environment+`","catalogMarkerOnly":true}]`)
 			specs, err := loadWatchSpecs(file)
 			if !tt.valid {
 				if err == nil {
@@ -88,7 +88,7 @@ func TestLoadWatchSpecsCatalogEnvironment(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(specs) != 1 || string(specs[0].CatalogEnvironment) != tt.environment {
+			if err != nil || len(specs) != 1 || string(specs[0].CatalogEnvironment) != tt.environment || !specs[0].CatalogMarkerOnly {
 				t.Fatalf("watch config = %+v, error = %v", specs, err)
 			}
 		})

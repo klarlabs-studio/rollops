@@ -23,7 +23,6 @@ import (
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store"
-	"go.klarlabs.de/rollops/pkg/target"
 )
 
 //go:embed migrations/0001_init.sql
@@ -402,23 +401,23 @@ func (s *Store) SaveObservedState(ctx context.Context, ts rollout.TargetState) e
 }
 
 // ObservedState returns the last observed fingerprint for a target.
-func (s *Store) ObservedState(ctx context.Context, targetRef string) (target.Fingerprint, error) {
+func (s *Store) ObservedState(ctx context.Context, targetRef string) (rollout.Fingerprint, error) {
 	var (
-		fp   target.Fingerprint
+		fp   rollout.Fingerprint
 		meta []byte
 	)
 	err := s.db.QueryRowContext(ctx,
 		`SELECT fingerprint, meta FROM target_state WHERE target_ref = ?`, targetRef).
 		Scan(&fp.Value, &meta)
 	if errors.Is(err, sql.ErrNoRows) {
-		return target.Fingerprint{}, store.ErrNotFound
+		return rollout.Fingerprint{}, store.ErrNotFound
 	}
 	if err != nil {
-		return target.Fingerprint{}, fmt.Errorf("sqlite: observed state: %w", err)
+		return rollout.Fingerprint{}, fmt.Errorf("sqlite: observed state: %w", err)
 	}
 	if len(meta) > 0 {
 		if err := json.Unmarshal(meta, &fp.Meta); err != nil {
-			return target.Fingerprint{}, fmt.Errorf("sqlite: unmarshal meta: %w", err)
+			return rollout.Fingerprint{}, fmt.Errorf("sqlite: unmarshal meta: %w", err)
 		}
 	}
 	return fp, nil

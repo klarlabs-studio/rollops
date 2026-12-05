@@ -44,7 +44,6 @@ import (
 	itarget "go.klarlabs.de/rollops/internal/target"
 	k8s "go.klarlabs.de/rollops/internal/target/kubernetes"
 	"go.klarlabs.de/rollops/internal/trafficrouting"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
@@ -305,7 +304,7 @@ func (e *Engine) buildResolved(t config.Target) (*targetv1.Bound, error) {
 // rollback path has no checkout at all. Rendered does survive — it is what the
 // pointer already resolved to, and it is the only way a rollback restores the
 // bytes that were deployed rather than whatever the source says today.
-func desiredOf(m pt.Manifest) targetv1.DesiredState {
+func desiredOf(m rollout.Manifest) targetv1.DesiredState {
 	if m.FileArtifact {
 		return targetv1.DesiredState{Kind: m.Kind, Spec: m.Rendered, Checksum: m.Checksum, Labels: m.Labels}
 	}
@@ -325,7 +324,7 @@ func desiredOf(m pt.Manifest) targetv1.DesiredState {
 // call. The checksum is what separates a deploy from the rollback that follows
 // it in the same rollout — two intents, and replaying one as the other would
 // put the wrong release back.
-func applyOf(rolloutID string, m pt.Manifest) targetv1.ApplyRequest {
+func applyOf(rolloutID string, m rollout.Manifest) targetv1.ApplyRequest {
 	return targetv1.ApplyRequest{
 		Desired:        desiredOf(m),
 		IdempotencyKey: targetv1.IdempotencyKeyFor(rolloutID, m.Checksum),
@@ -497,7 +496,7 @@ func (e *Engine) planWithArtifact(ctx context.Context, c *config.Config, staged 
 	if err != nil {
 		return nil, fmt.Errorf("engine: plan: observe: %w: %w", ErrTargetUnavailable, err)
 	}
-	cur := pt.Fingerprint{Value: obs.Fingerprint, Meta: obs.Meta}
+	cur := rollout.Fingerprint{Value: obs.Fingerprint, Meta: obs.Meta}
 	// Persist the observed fingerprint so drift status is queryable without
 	// re-observing every target on a dashboard render.
 	_ = e.store.SaveObservedState(ctx, rollout.TargetState{
@@ -621,8 +620,8 @@ const (
 // an agent-driven Apply requires a Plan to have been produced first.
 type Plan struct {
 	TargetRef  string
-	Desired    pt.Manifest
-	Current    pt.Fingerprint
+	Desired    rollout.Manifest
+	Current    rollout.Fingerprint
 	Changed    bool
 	Action     PlanAction
 	Summary    string
@@ -659,7 +658,7 @@ func observedDigest(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func newPlan(ref string, desired pt.Manifest, current pt.Fingerprint, deepDrift bool) *Plan {
+func newPlan(ref string, desired rollout.Manifest, current rollout.Fingerprint, deepDrift bool) *Plan {
 	changed := current.Value != desired.Checksum || deepDrift
 	action := PlanNoop
 	switch {
@@ -1128,7 +1127,7 @@ type VerifyOutcome struct {
 // VerifyOrRollback runs the captured post-deploy checks. Passing checks allow
 // promotion, and a failed check can trigger the configured auto-rollback.
 // Missing evidence, check errors and cancellation leave verification pending.
-func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior pt.Manifest, c *config.Config) (VerifyOutcome, error) {
+func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior rollout.Manifest, c *config.Config) (VerifyOutcome, error) {
 	r, err := e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
 		return VerifyOutcome{}, err
@@ -1320,27 +1319,27 @@ func (e *Engine) Reject(ctx context.Context, rolloutID string, by rollout.Identi
 
 // Observe queries the target's live fingerprint and records it for drift
 // detection. Returns the fingerprint observed.
-func (e *Engine) Observe(ctx context.Context, t config.Target) (pt.Fingerprint, error) {
+func (e *Engine) Observe(ctx context.Context, t config.Target) (rollout.Fingerprint, error) {
 	tgt, err := e.build(ctx, t)
 	if err != nil {
-		return pt.Fingerprint{}, err
+		return rollout.Fingerprint{}, err
 	}
 	defer closeTarget(tgt)
 	return e.observeTarget(ctx, t.Ref, tgt)
 }
 
-func (e *Engine) observeTarget(ctx context.Context, ref string, tgt *targetv1.Bound) (pt.Fingerprint, error) {
+func (e *Engine) observeTarget(ctx context.Context, ref string, tgt *targetv1.Bound) (rollout.Fingerprint, error) {
 	obs, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
-	fp := pt.Fingerprint{Value: obs.Fingerprint, Meta: obs.Meta}
+	fp := rollout.Fingerprint{Value: obs.Fingerprint, Meta: obs.Meta}
 	if err != nil {
-		return pt.Fingerprint{}, fmt.Errorf("engine: observe: %w", err)
+		return rollout.Fingerprint{}, fmt.Errorf("engine: observe: %w", err)
 	}
 	if err := e.store.SaveObservedState(ctx, rollout.TargetState{
 		TargetRef:  ref,
 		Observed:   fp,
 		ObservedAt: e.now(),
 	}); err != nil {
-		return pt.Fingerprint{}, err
+		return rollout.Fingerprint{}, err
 	}
 	return fp, nil
 }
@@ -1547,11 +1546,11 @@ func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string, ac
 // is false, a rollback is blocked if the release ran a database migration that
 // was not declared backward-compatible and carries no reverse command (see the
 // gate in rollbackWithDatabase); force overrides that guard.
-func (e *Engine) Rollback(ctx context.Context, rolloutID string, prior pt.Manifest, force bool) (rollout.Rollout, error) {
+func (e *Engine) Rollback(ctx context.Context, rolloutID string, prior rollout.Manifest, force bool) (rollout.Rollout, error) {
 	return e.rollbackWithDatabase(ctx, rolloutID, prior, "", nil, force, rollout.Identity{Kind: "system", Name: "rollops"})
 }
 
-func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, prior pt.Manifest, note string, db *config.DatabaseRollback, force bool, actor rollout.Identity) (rollout.Rollout, error) {
+func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, prior rollout.Manifest, note string, db *config.DatabaseRollback, force bool, actor rollout.Identity) (rollout.Rollout, error) {
 	r, err := e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
 		return rollout.Rollout{}, err
@@ -1583,7 +1582,7 @@ func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, pri
 // This helper never acquires the lock itself, so it can run from a path that
 // already holds it without re-entering acquireTarget and deadlocking on
 // ErrTargetBusy.
-func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt.Manifest, note string, db *config.DatabaseRollback, force bool, actor rollout.Identity) (rollout.Rollout, error) {
+func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior rollout.Manifest, note string, db *config.DatabaseRollback, force bool, actor rollout.Identity) (rollout.Rollout, error) {
 	// When no explicit hook was passed (manual or agent rollback), fall back to
 	// the command captured on the rollout at deploy time, so every rollback path —
 	// not only auto — reverses the database.
@@ -1645,7 +1644,7 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 	return *r, nil
 }
 
-func applyRollbackTarget(ctx context.Context, tgt *targetv1.Bound, rolloutID string, prior pt.Manifest) error {
+func applyRollbackTarget(ctx context.Context, tgt *targetv1.Bound, rolloutID string, prior rollout.Manifest) error {
 	if _, err := tgt.Apply(WithRoot(ctx, prior.Root), applyOf(rolloutID, prior)); err != nil {
 		return fmt.Errorf("engine: rollback: re-apply: %w: %w", ErrExecutionFailed, err)
 	}
@@ -1731,7 +1730,7 @@ var ErrUnsupported = errors.New("engine: target does not support this operation"
 
 // rawTarget builds a target without the resilience envelope, for the read-only
 // paths that have nothing to retry.
-func (e *Engine) rawTarget(ctx context.Context, ref string, m pt.Manifest) (*targetv1.Bound, error) {
+func (e *Engine) rawTarget(ctx context.Context, ref string, m rollout.Manifest) (*targetv1.Bound, error) {
 	var spec map[string]any
 	if len(m.Spec) > 0 {
 		if err := json.Unmarshal(m.Spec, &spec); err != nil {
@@ -1768,7 +1767,7 @@ func (e *Engine) Diff(ctx context.Context, rolloutID string) (string, error) {
 // empty one rather than refusing — "this target manages nothing it can name" is
 // a true answer, where the old ErrUnsupported forced every caller to hold a
 // branch for a question that no longer has two outcomes.
-func (e *Engine) Resources(ctx context.Context, rolloutID string) ([]pt.Resource, error) {
+func (e *Engine) Resources(ctx context.Context, rolloutID string) ([]targetv1.Resource, error) {
 	r, err := e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
 		return nil, err
@@ -1782,24 +1781,17 @@ func (e *Engine) Resources(ctx context.Context, rolloutID string) ([]pt.Resource
 	if err != nil {
 		return nil, err
 	}
-	out := make([]pt.Resource, 0, len(state.Resources))
-	for _, res := range state.Resources {
-		out = append(out, pt.Resource{
-			Kind:      res.Kind,
-			Name:      res.Name,
-			Namespace: res.Namespace,
-			Status:    res.Status,
-			Parent:    res.Parent,
-		})
+	if state.Resources == nil {
+		return []targetv1.Resource{}, nil
 	}
-	return out, nil
+	return state.Resources, nil
 }
 
 // priorManifest returns the most recent rollout's manifest for targetRef whose
 // desired checksum differs from excludeChecksum — the "last known good" state to
 // roll back to. Shared by RollbackLast (manual/UI) and Apply's auto-rollback so
 // the prior-good selection is defined and tested in exactly one place.
-func (e *Engine) priorManifest(ctx context.Context, targetRef, excludeChecksum string) (pt.Manifest, bool) {
+func (e *Engine) priorManifest(ctx context.Context, targetRef, excludeChecksum string) (rollout.Manifest, bool) {
 	m, ok, _ := e.priorManifestErr(ctx, targetRef, excludeChecksum)
 	return m, ok
 }
@@ -1807,10 +1799,10 @@ func (e *Engine) priorManifest(ctx context.Context, targetRef, excludeChecksum s
 // priorManifestErr is priorManifest that tells "no prior state" apart from
 // "the store could not be read". Callers deciding whether a rollback is safe
 // must use it: treating a store error as "no prior" skips the baseline check.
-func (e *Engine) priorManifestErr(ctx context.Context, targetRef, excludeChecksum string) (pt.Manifest, bool, error) {
+func (e *Engine) priorManifestErr(ctx context.Context, targetRef, excludeChecksum string) (rollout.Manifest, bool, error) {
 	rs, err := e.store.ListRollouts(ctx, 0) // newest first
 	if err != nil {
-		return pt.Manifest{}, false, fmt.Errorf("engine: read prior manifest: %w", err)
+		return rollout.Manifest{}, false, fmt.Errorf("engine: read prior manifest: %w", err)
 	}
 	for i := range rs {
 		if rs[i].TargetRef != targetRef {
@@ -1820,7 +1812,7 @@ func (e *Engine) priorManifestErr(ctx context.Context, targetRef, excludeChecksu
 			return rs[i].Desired, true, nil
 		}
 	}
-	return pt.Manifest{}, false, nil
+	return rollout.Manifest{}, false, nil
 }
 
 // rollbackBaseline reports why auto-rollback must not run for a rollout about
@@ -1835,7 +1827,7 @@ func (e *Engine) priorManifestErr(ctx context.Context, targetRef, excludeChecksu
 // deploying, and any difference, or a comparison that cannot be made, disables
 // auto-rollback for this rollout. A target that cannot diff is trusted as
 // before, since there is nothing to compare with.
-func (e *Engine) rollbackBaseline(ctx context.Context, ref string, desired pt.Manifest) string {
+func (e *Engine) rollbackBaseline(ctx context.Context, ref string, desired rollout.Manifest) string {
 	prior, ok, err := e.priorManifestErr(ctx, ref, desired.Checksum)
 	if err != nil {
 		return "the recorded rollback target could not be read: " + err.Error()
@@ -1848,7 +1840,7 @@ func (e *Engine) rollbackBaseline(ctx context.Context, ref string, desired pt.Ma
 
 // compareRollbackBaseline checks the saved snapshot against live state when
 // the target exposes a drift capability beyond its fingerprint.
-func (e *Engine) compareRollbackBaseline(ctx context.Context, ref string, desired, prior pt.Manifest) string {
+func (e *Engine) compareRollbackBaseline(ctx context.Context, ref string, desired, prior rollout.Manifest) string {
 	// Differ lives on the raw target, not the fortify wrapper Apply deploys
 	// through: asserting it on the wrapper never matches.
 	raw, err := e.rawTarget(ctx, ref, desired)
@@ -1859,7 +1851,7 @@ func (e *Engine) compareRollbackBaseline(ctx context.Context, ref string, desire
 	return compareBaseline(ctx, raw, prior)
 }
 
-func compareBaseline(ctx context.Context, tgt *targetv1.Bound, prior pt.Manifest) string {
+func compareBaseline(ctx context.Context, tgt *targetv1.Bound, prior rollout.Manifest) string {
 	if !tgt.Can(targetv1.CapabilityDriftDetection) {
 		return ""
 	}
@@ -1882,12 +1874,12 @@ func compareBaseline(ctx context.Context, tgt *targetv1.Bound, prior pt.Manifest
 // reconcile loop uses it to hand VerifyOrRollback the correct prior to revert
 // to on a failed post-deploy gate, rather than the just-applied (broken)
 // manifest. Returns false when the target has no distinct prior state.
-func (e *Engine) PriorManifest(ctx context.Context, targetRef, excludeChecksum string) (pt.Manifest, bool) {
+func (e *Engine) PriorManifest(ctx context.Context, targetRef, excludeChecksum string) (rollout.Manifest, bool) {
 	return e.priorManifest(ctx, targetRef, excludeChecksum)
 }
 
 // PriorManifestErr is PriorManifest that also reports a store read failure.
-func (e *Engine) PriorManifestErr(ctx context.Context, targetRef, excludeChecksum string) (pt.Manifest, bool, error) {
+func (e *Engine) PriorManifestErr(ctx context.Context, targetRef, excludeChecksum string) (rollout.Manifest, bool, error) {
 	return e.priorManifestErr(ctx, targetRef, excludeChecksum)
 }
 
@@ -2042,7 +2034,7 @@ func (e *Engine) applyScheduled(ctx context.Context, s rollout.ScheduledRollout)
 }
 
 // buildTarget reconstructs a bound Target from a persisted manifest.
-func (e *Engine) buildTarget(ctx context.Context, ref string, m pt.Manifest) (*targetv1.Bound, error) {
+func (e *Engine) buildTarget(ctx context.Context, ref string, m rollout.Manifest) (*targetv1.Bound, error) {
 	var spec map[string]any
 	if len(m.Spec) > 0 {
 		if err := json.Unmarshal(m.Spec, &spec); err != nil {
@@ -2092,10 +2084,10 @@ func (e *Engine) resolveSecrets(ctx context.Context, t config.Target) (config.Ta
 // execution context threaded through Plan/Apply, deliberately NOT folded into
 // the checksum (the checksum stays a pure function of the desired spec, so the
 // same config yields the same identity on every host and checkout dir).
-func manifestFromConfig(c *config.Config, root string) (pt.Manifest, error) {
+func manifestFromConfig(c *config.Config, root string) (rollout.Manifest, error) {
 	spec, err := json.Marshal(c.Spec.Target.Spec)
 	if err != nil {
-		return pt.Manifest{}, fmt.Errorf("engine: marshal target spec: %w", err)
+		return rollout.Manifest{}, fmt.Errorf("engine: marshal target spec: %w", err)
 	}
 	sum := sha256.Sum256(spec)
 
@@ -2115,7 +2107,7 @@ func manifestFromConfig(c *config.Config, root string) (pt.Manifest, error) {
 		labels = merged
 	}
 
-	return pt.Manifest{
+	return rollout.Manifest{
 		Kind:     c.Spec.Target.Kind,
 		Spec:     spec,
 		Labels:   labels,
@@ -2141,7 +2133,7 @@ func rootFromContext(ctx context.Context) string { return targetv1.LocalRoot(ctx
 // that carries its own bytes reports no second checksum and keeps the one it
 // has. A verified chart uses the digest of its rendered manifest as the desired
 // checksum and retains the archive digest as the release artifact identity.
-func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Bound, m *pt.Manifest, renderChart bool) error {
+func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Bound, m *rollout.Manifest, renderChart bool) error {
 	if m.FileArtifact {
 		return nil
 	}
@@ -2180,7 +2172,7 @@ func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Boun
 // stampVia does the same for a caller that has no target in hand. Charts need
 // the renderer before admission. Other manifests can defer a build error to
 // the caller that needs the target for apply.
-func (e *Engine) stampVia(ctx context.Context, ref string, m *pt.Manifest, renderChart bool) error {
+func (e *Engine) stampVia(ctx context.Context, ref string, m *rollout.Manifest, renderChart bool) error {
 	if m.FileArtifact {
 		return nil
 	}

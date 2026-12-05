@@ -31,6 +31,7 @@ type RepoSpec struct {
 	// CatalogEnvironment binds a DesiredRelease watch to an operator-selected environment.
 	CatalogEnvironment identity.EnvironmentID
 	CatalogMode        config.CatalogMode
+	CatalogMarkerOnly  bool
 }
 
 // Watcher watches N repos and reconciles each on every tick — the always-on
@@ -158,6 +159,9 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 		if s.CatalogEnvironment == "" {
 			if s.CatalogMode != "" {
 				return nil, fmt.Errorf("watch: repo %q needs a catalog environment for catalogMode", s.Name)
+			}
+			if s.CatalogMarkerOnly {
+				return nil, fmt.Errorf("watch: repo %q needs a catalog environment for catalogMarkerOnly", s.Name)
 			}
 			continue
 		}

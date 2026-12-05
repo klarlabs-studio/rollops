@@ -12,24 +12,24 @@ import (
 	"sync"
 
 	"go.klarlabs.de/rollops/internal/config"
-	v1 "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/rollout"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // Double is the common shape of the in-memory target fixtures.
 type Double interface {
-	Apply(context.Context, v1.Manifest) (v1.Result, error)
-	Observe(context.Context) (v1.Fingerprint, error)
-	Health(context.Context) (v1.HealthStatus, error)
+	Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error)
+	Observe(context.Context) (rollout.Fingerprint, error)
+	Health(context.Context) (targetv1.HealthStatus, error)
 }
 
 type differ interface {
-	Diff(context.Context, v1.Manifest) (string, error)
+	Diff(context.Context, rollout.Manifest) (string, error)
 }
 
 type renderer interface {
-	Render(context.Context, v1.Manifest) ([]byte, error)
-	Referenced(v1.Manifest) bool
+	Render(context.Context, rollout.Manifest) ([]byte, error)
+	Referenced(rollout.Manifest) bool
 }
 
 type reaper interface {
@@ -37,11 +37,11 @@ type reaper interface {
 }
 
 type inspector interface {
-	Resources(context.Context) ([]v1.Resource, error)
+	Resources(context.Context) ([]targetv1.Resource, error)
 }
 
 type preflighter interface {
-	Preflight(context.Context, v1.Manifest) error
+	Preflight(context.Context, rollout.Manifest) error
 }
 
 // Factory binds an existing in-memory test double to the Target v1 contract.
@@ -143,15 +143,7 @@ func (a *Adapter) Inspect(ctx context.Context, req targetv1.InspectRequest) (tar
 	if err != nil {
 		return targetv1.ObservedState{}, targetFailure("Inspect", "resources", err)
 	}
-	for _, r := range rs {
-		state.Resources = append(state.Resources, targetv1.Resource{
-			Kind:      r.Kind,
-			Name:      r.Name,
-			Namespace: r.Namespace,
-			Status:    r.Status,
-			Parent:    r.Parent,
-		})
-	}
+	state.Resources = append(state.Resources, rs...)
 	return state, nil
 }
 
@@ -289,7 +281,7 @@ func (a *Adapter) Observe(ctx context.Context, req targetv1.ObserveRequest) (tar
 	if err := targetv1.Abandoned(ctx, "Observe"); err != nil {
 		return targetv1.Observation{}, err
 	}
-	var fp v1.Fingerprint
+	var fp rollout.Fingerprint
 	if !req.HealthOnly {
 		var err error
 		fp, err = a.inner.Observe(ctx)
@@ -306,7 +298,7 @@ func (a *Adapter) Observe(ctx context.Context, req targetv1.ObserveRequest) (tar
 	}
 	return targetv1.Observation{
 		Fingerprint: fp.Value,
-		Health:      targetv1.HealthStatus{State: targetv1.HealthState(hs.State), Reason: hs.Reason},
+		Health:      hs,
 		Meta:        fp.Meta,
 	}, nil
 }
@@ -371,8 +363,8 @@ func (a *Adapter) Close() error {
 // ambient local context that the legacy interface excludes from the checksum and from
 // the wire, so a target reached through this adapter resolves from Spec the
 // same way a plugin-backed one always has.
-func manifest(ctx context.Context, d targetv1.DesiredState) v1.Manifest {
-	return v1.Manifest{
+func manifest(ctx context.Context, d targetv1.DesiredState) rollout.Manifest {
+	return rollout.Manifest{
 		Root:     targetv1.LocalRoot(ctx),
 		Kind:     d.Kind,
 		Spec:     d.Spec,

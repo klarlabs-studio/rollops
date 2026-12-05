@@ -1,6 +1,4 @@
-// Package target contains deployment engine values and persisted rollout data.
-// Deployment targets implement go.klarlabs.de/rollops/pkg/target/v1.
-package target
+package rollout
 
 // Manifest is the desired state for a single target, reconstructed from Git.
 // Kind selects the target implementation; Spec is the opaque, target-specific
@@ -40,42 +38,9 @@ type Manifest struct {
 // IsStagedArtifact reports whether Rendered holds a digest-verified artifact.
 func (m Manifest) IsStagedArtifact() bool { return m.FileArtifact || m.ManifestArtifact }
 
-// Result reports what an Apply did, for audit and plan/diff surfacing.
-type Result struct {
-	Changed bool   // false when Apply was a no-op (already at desired state)
-	Detail  string // human/agent-readable summary of what changed
-}
-
 // Fingerprint is an opaque, comparable snapshot of observed state.
 // Drift is defined as desired fingerprint != observed fingerprint.
 type Fingerprint struct {
 	Value string            // stable hash/marker of observed state
 	Meta  map[string]string // optional diagnostic detail (never secrets)
-}
-
-// HealthState is the coarse readiness verdict feeding verify + auto-rollback.
-type HealthState int
-
-const (
-	HealthUnknown HealthState = iota
-	HealthHealthy
-	HealthDegraded
-	HealthUnhealthy
-)
-
-// HealthStatus carries the verdict plus a reason for the audit trail.
-type HealthStatus struct {
-	State  HealthState
-	Reason string
-}
-
-// Resource is one live object a target manages. Parent (the name of the owning
-// resource, empty for a top-level object) lets the UI render an ownership tree
-// — Deployment → Pods, etc.
-type Resource struct {
-	Kind      string
-	Name      string
-	Namespace string
-	Status    string // ready/healthy summary, target-defined
-	Parent    string // owner resource name; empty = root
 }

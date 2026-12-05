@@ -29,12 +29,13 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/grpcapi"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
 	"go.klarlabs.de/rollops/internal/ui"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 type blockedTarget struct {
@@ -44,25 +45,25 @@ type blockedTarget struct {
 	unhealthy atomic.Bool
 }
 
-func (f *blockedTarget) Apply(ctx context.Context, manifest pt.Manifest) (pt.Result, error) {
+func (f *blockedTarget) Apply(ctx context.Context, manifest rollout.Manifest) (targetv1.ApplyResult, error) {
 	f.calls.Add(1)
 	select {
 	case <-f.release:
 		f.checksum.Store(manifest.Checksum)
-		return pt.Result{Changed: true}, nil
+		return targetv1.ApplyResult{Changed: true}, nil
 	case <-ctx.Done():
-		return pt.Result{}, ctx.Err()
+		return targetv1.ApplyResult{}, ctx.Err()
 	}
 }
-func (f *blockedTarget) Observe(context.Context) (pt.Fingerprint, error) {
+func (f *blockedTarget) Observe(context.Context) (rollout.Fingerprint, error) {
 	checksum, _ := f.checksum.Load().(string)
-	return pt.Fingerprint{Value: checksum}, nil
+	return rollout.Fingerprint{Value: checksum}, nil
 }
-func (f *blockedTarget) Health(context.Context) (pt.HealthStatus, error) {
+func (f *blockedTarget) Health(context.Context) (targetv1.HealthStatus, error) {
 	if f.unhealthy.Load() {
-		return pt.HealthStatus{State: pt.HealthUnhealthy}, nil
+		return targetv1.HealthStatus{State: targetv1.HealthUnhealthy}, nil
 	}
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 func TestDeploymentParity(t *testing.T) {

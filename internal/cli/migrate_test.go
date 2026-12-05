@@ -176,21 +176,26 @@ func TestMigrationPreviewReportsLossWithoutCopyingValues(t *testing.T) {
 func TestMigrationPreviewRegistersReferencedManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, artifact string
+		markerOnly             bool
 	}{
-		{name: "local", source: "manifestFrom: {path: deployment.yaml}"},
+		{name: "local", source: "manifestFrom: {path: deployment.yaml}", markerOnly: true},
 		{name: "referenced Kustomize", source: "manifestFrom: {kustomize: https://unreachable.invalid/overlay}", artifact: "./deployment.yaml"},
 		{name: "flat Kustomize", source: "kustomize: {path: private/overlay}", artifact: "deployment.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testMigrationPreviewManifest(t, tc.source, tc.artifact)
+			testMigrationPreviewManifest(t, tc.source, tc.artifact, tc.markerOnly)
 		})
 	}
 }
 
-func testMigrationPreviewManifest(t *testing.T, source, artifact string) {
+func testMigrationPreviewManifest(t *testing.T, source, artifact string, markerOnly bool) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rollops.yaml")
+	verification := "full"
+	if markerOnly {
+		verification = "shallow"
+	}
 	cfg := []byte(`apiVersion: rollops.klarlabs.de/v1
 kind: RolloutConfig
 metadata: {name: payments}
@@ -205,8 +210,7 @@ spec:
       resource: deployment/web
       ` + source + `
   strategy: {type: rolling}
-  verification: full
-`)
+  verification: ` + verification + "\n")
 	manifest := []byte(`# internal-manifest-comment
 apiVersion: apps/v1
 kind: Deployment
@@ -240,8 +244,9 @@ spec:
 			Plan     json.RawMessage
 			Losses   []json.RawMessage
 			GitOps   struct {
-				CatalogMode    string
-				DesiredRelease struct {
+				CatalogMode       string
+				CatalogMarkerOnly bool
+				DesiredRelease    struct {
 					APIVersion string
 					Kind       string
 					ReleaseID  string
@@ -257,7 +262,7 @@ spec:
 		t.Fatalf("unexpected migration preview: %s", &out)
 	}
 	gitops := document.Items[0].GitOps
-	if gitops.CatalogMode != "reconcile" || gitops.DesiredRelease.APIVersion != config.SchemaVersion ||
+	if gitops.CatalogMode != "reconcile" || gitops.CatalogMarkerOnly != markerOnly || gitops.DesiredRelease.APIVersion != config.SchemaVersion ||
 		gitops.DesiredRelease.Kind != "DesiredRelease" || gitops.DesiredRelease.ReleaseID != "" {
 		t.Fatalf("unexpected GitOps config templates: %+v", gitops)
 	}

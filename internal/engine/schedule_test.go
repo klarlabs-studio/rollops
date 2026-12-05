@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 func TestFireDueSchedules_FiresPastNotFuture(t *testing.T) {
@@ -17,11 +16,11 @@ func TestFireDueSchedules_FiresPastNotFuture(t *testing.T) {
 
 	_ = e.Schedule(ctx, rollout.ScheduledRollout{
 		ID: "s-past", TargetRef: "demo/prod/app", DueAt: now.Add(-time.Hour),
-		Desired: pt.Manifest{Kind: "fake", Checksum: "due"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
+		Desired: rollout.Manifest{Kind: "fake", Checksum: "due"}, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
 	})
 	_ = e.Schedule(ctx, rollout.ScheduledRollout{
 		ID: "s-future", TargetRef: "demo/prod/web", DueAt: now.Add(time.Hour),
-		Desired: pt.Manifest{Kind: "fake", Checksum: "later"},
+		Desired: rollout.Manifest{Kind: "fake", Checksum: "later"},
 	})
 
 	fired, err := e.FireDueSchedules(ctx, now)

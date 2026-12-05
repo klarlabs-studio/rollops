@@ -33,7 +33,6 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -98,7 +97,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	}}})
 	policy.Bind("system:gitops:catalog", "observe")
 
-	fake.fp = pt.Fingerprint{Value: "driver-private-marker"}
+	fake.fp = rollout.Fingerprint{Value: "driver-private-marker"}
 	for range 2 {
 		if o := tick(); o.Err != nil || !o.Outcome.Drift {
 			t.Fatalf("drift outcome = %+v", o)
@@ -108,7 +107,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 		svc := deploy.New(eng, db)
 		actor := identity.Principal{ID: "gitops:catalog", Type: identity.PrincipalSystem}
 		authorize := func(config.Target) error { return nil }
-		obs, err := svc.ObserveDesiredRelease(ctx, env.ID, rel.ID, actor, authorize)
+		obs, err := svc.ObserveDesiredRelease(ctx, env.ID, rel.ID, actor, authorize, false)
 		mustWatch(t, err)
 		draft, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
 			EnvironmentID: env.ID, ReleaseID: rel.ID, Actor: actor, Strategy: deployment.StrategyRolling, Lifetime: time.Hour,
@@ -158,7 +157,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 			t.Fatalf("expired incident = %+v, target writes = %d", chain, len(fake.applied))
 		}
 	})
-	fake.fp = pt.Fingerprint{Value: d.String()}
+	fake.fp = rollout.Fingerprint{Value: d.String()}
 	fake.observeErr = errors.New("provider temporarily unavailable")
 	if o := tick(); !errors.Is(o.Err, engine.ErrTargetUnavailable) {
 		t.Fatalf("unavailable observation = %+v", o)
@@ -167,7 +166,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	if o := tick(); o.Err != nil || o.Outcome.Drift {
 		t.Fatalf("restored outcome = %+v", o)
 	}
-	fake.fp = pt.Fingerprint{Value: "driver-private-marker"}
+	fake.fp = rollout.Fingerprint{Value: "driver-private-marker"}
 	if o := tick(); o.Err != nil || !o.Outcome.Drift {
 		t.Fatalf("reopened drift outcome = %+v", o)
 	}
@@ -246,6 +245,22 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 		}
 	}
 
+	spec.CatalogMarkerOnly = true
+	w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+	mustWatch(t, err)
+	fake.fp = rollout.Fingerprint{Value: "new marker outside the deployment"}
+	if o := tick(); o.Err != nil || !o.Outcome.Drift || len(fake.applied) != 2 || fake.fp.Value != d.String() {
+		t.Fatalf("marker-only watch did not repair the marker under the scoped plan: %+v, writes %d, fingerprint %s", o, len(fake.applied), fake.fp.Value)
+	}
+	latest, err := db.Events().LatestForAggregate(ctx, event.AggregateEnvironment, string(env.ID))
+	mustWatch(t, err)
+	if latest.Type != event.DriftDetected || !bytes.Contains(latest.Payload, []byte(`"markerOnly":true`)) {
+		t.Fatalf("drift incident did not record marker-only detection: %+v", latest)
+	}
+	if o := tick(); o.Err != nil || o.Outcome.Drift || len(fake.applied) != 2 {
+		t.Fatalf("marker-only watch repeated the repair: %+v, writes %d", o, len(fake.applied))
+	}
+
 	userPayload := []byte("a newer candidate from an operator")
 	userDigest := digest.Of(userPayload)
 	mustWatch(t, os.WriteFile(filepath.Join(staging, string(p.ID), "pending"), userPayload, 0600))
@@ -269,7 +284,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	if pending.Phase != rollout.PhaseVerifying {
 		t.Fatalf("operator deployment phase = %v", pending.Phase)
 	}
-	if o := tick(); o.Err != nil || len(fake.applied) != 2 || fake.fp.Value != userDigest.String() {
+	if o := tick(); o.Err != nil || len(fake.applied) != 3 || fake.fp.Value != userDigest.String() {
 		t.Fatalf("watch replaced a deployment awaiting verification: %+v, writes %d, fingerprint %s", o, len(fake.applied), fake.fp.Value)
 	}
 }
