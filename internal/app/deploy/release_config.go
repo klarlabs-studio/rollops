@@ -1,0 +1,129 @@
+package deploy
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"strings"
+
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/release"
+	"go.klarlabs.de/rollops/internal/engine"
+)
+
+func (s DeploymentService) releaseConfig(ctx context.Context, env environment.Environment, rel release.Release, strategy deployment.Strategy) (*config.Config, artifact.Artifact, error) {
+	if env.ProjectID != rel.ProjectID {
+		return nil, artifact.Artifact{}, ErrCrossProject
+	}
+	if len(env.Targets) != 1 || strategy != deployment.StrategyRolling || len(rel.Artifacts) != 1 {
+		return nil, artifact.Artifact{}, ErrUnsupportedPlan
+	}
+	binding := env.Targets[0]
+	ref, err := binding.Config["ref"].Resolve(nil)
+	if err != nil || strings.TrimSpace(ref) == "" || strings.HasPrefix(ref, "secret:") {
+		return nil, artifact.Artifact{}, ErrUnsupportedPlan
+	}
+	criticality := "medium"
+	if setting, ok := binding.Config["criticality"]; ok {
+		v, err := setting.Resolve(nil)
+		if err != nil {
+			return nil, artifact.Artifact{}, ErrUnsupportedPlan
+		}
+		switch v {
+		case "":
+		case "low", "medium", "high", "critical":
+			criticality = v
+		default:
+			return nil, artifact.Artifact{}, ErrUnsupportedPlan
+		}
+	}
+	appID, ok := rel.ArtifactFor("app")
+	if !ok {
+		return nil, artifact.Artifact{}, ErrUnsupportedPlan
+	}
+	a, err := s.repos.Artifacts().Get(ctx, appID)
+	if err != nil {
+		return nil, artifact.Artifact{}, err
+	}
+	if a.ProjectID != env.ProjectID || a.Validate() != nil {
+		return nil, artifact.Artifact{}, ErrUnsupportedPlan
+	}
+	cfg := &config.Config{
+		APIVersion: config.SchemaVersion, Kind: config.Kind,
+		Metadata: config.Metadata{Name: binding.Name, Labels: map[string]string{engine.LabelVersion: rel.Version}},
+		Spec: config.Spec{
+			Target:   config.Target{Kind: binding.Driver, Ref: ref, Env: EnvironmentStage(env), Criticality: criticality},
+			Strategy: config.Strategy{Type: string(strategy)},
+		},
+	}
+	switch binding.Driver {
+	case "kubernetes":
+		err = imageConfig(cfg, binding, a)
+	case "ssh", "ftp":
+		err = fileConfig(cfg, binding, a)
+	default:
+		err = ErrUnsupportedPlan
+	}
+	if err != nil {
+		return nil, artifact.Artifact{}, err
+	}
+	return cfg, a, nil
+}
+
+func fileConfig(cfg *config.Config, binding environment.TargetBinding, a artifact.Artifact) error {
+	if a.Kind != artifact.KindFile {
+		return ErrUnsupportedPlan
+	}
+	authKey := "password"
+	if binding.Driver == "ssh" {
+		authKey = "privateKeyPath"
+	}
+	spec := make(map[string]any, len(binding.Config))
+	for key, ref := range binding.Config {
+		switch {
+		case key == "ref" || key == "criticality":
+			continue
+		case key == authKey:
+			if !ref.IsSecret() || ref.Validate() != nil {
+				return fmt.Errorf("%w: %s requires a secret reference", ErrUnsupportedPlan, key)
+			}
+			spec[key] = "secret:" + ref.SecretName()
+			continue
+		case key == "host", key == "port", key == "user", key == "deployPath", key == "stampPath":
+		case binding.Driver == "ssh" && (key == "hostKey" || key == "healthCmd"):
+		default:
+			return ErrUnsupportedPlan
+		}
+		v, err := ref.Resolve(nil)
+		if err != nil || strings.HasPrefix(v, "secret:") {
+			return ErrUnsupportedPlan
+		}
+		spec[key] = v
+	}
+	if host, _ := spec["host"].(string); strings.TrimSpace(host) == "" {
+		return fmt.Errorf("%w: file target requires a host", ErrUnsupportedPlan)
+	}
+	if _, ok := spec[authKey]; !ok {
+		return fmt.Errorf("%w: file target requires a %s secret reference", ErrUnsupportedPlan, authKey)
+	}
+	payloadPath, _ := spec["deployPath"].(string)
+	if binding.Driver == "ssh" {
+		if key, _ := spec["hostKey"].(string); strings.TrimSpace(key) == "" {
+			return fmt.Errorf("%w: SSH file target requires a pinned host key", ErrUnsupportedPlan)
+		}
+		if payloadPath == "" {
+			payloadPath = "/srv/rollops/payload"
+		}
+	} else if payloadPath == "" {
+		payloadPath = "payload"
+	}
+	stampPath, _ := spec["stampPath"].(string)
+	if stampPath != "" && path.Clean(stampPath) == path.Clean(payloadPath) {
+		return fmt.Errorf("%w: deployPath and stampPath must differ", ErrUnsupportedPlan)
+	}
+	cfg.Spec.Target.Spec = spec
+	return nil
+}

@@ -1,0 +1,179 @@
+package grpcapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/digest"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
+	"go.klarlabs.de/rollops/internal/domain/release"
+	"go.klarlabs.de/rollops/internal/domain/value"
+	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
+	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/target/stamped"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
+)
+
+func TestStoredFileArtifactDeployment(t *testing.T) {
+	for _, driver := range []string{"ssh", "ftp"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			t.Setenv("ROLLOPS_ARTIFACT_ROOT", root)
+			actor := rollout.Identity{Kind: "human", Name: "release-operator"}
+			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
+			db, _, _ := deploymentEngine(t)
+			env, template, _ := seedDeployment(t, db, principal)
+			binding := &env.Targets[0]
+			binding.Driver = driver
+			binding.Config = map[string]value.Ref{
+				"ref": value.Literal("checkout/dev/app"), "host": value.Literal("deploy.example"),
+				"deployPath": value.Literal("payload"),
+			}
+			if driver == "ssh" {
+				binding.Config["privateKeyPath"] = value.Secret("key-path")
+				binding.Config["hostKey"] = value.Literal("pinned key")
+			} else {
+				binding.Config["password"] = value.Secret("ftp-password")
+			}
+			_, err := db.Environments().Update(ctx, env)
+			mustDeploy(t, err)
+			projectRoot := filepath.Join(root, string(env.ProjectID))
+			mustDeploy(t, os.Mkdir(projectRoot, 0700))
+
+			ids, clock := identity.NewGenerator(), identity.NewSystemClock()
+			stage := func(version string, contents []byte) (release.Release, string) {
+				t.Helper()
+				name := version + ".bin"
+				path := filepath.Join(projectRoot, name)
+				mustDeploy(t, os.WriteFile(path, contents, 0600))
+				a, err := artifact.New(ids, clock, artifact.Artifact{
+					ProjectID: env.ProjectID, Kind: artifact.KindFile, Digest: digest.Of(contents),
+					Locator: "file:" + name, Size: int64(len(contents)),
+				})
+				mustDeploy(t, err)
+				mustDeploy(t, db.Artifacts().Create(ctx, a))
+				rel, err := release.New(ids, clock, principal, release.Release{
+					ProjectID: env.ProjectID, Version: version, Source: template.Source,
+					Artifacts: []release.Artifact{{ArtifactID: a.ID, Role: "app"}},
+				})
+				mustDeploy(t, err)
+				mustDeploy(t, db.Releases().Create(ctx, rel))
+				return rel, path
+			}
+
+			files := map[string][]byte{}
+			payloadWrites := 0
+			notFound := errors.New("remote file missing")
+			reg := itarget.NewRegistry()
+			reg.Register(driver, func(cfg config.Target) (*targetv1.Bound, error) {
+				return stamped.New(targetv1.Metadata{Kind: driver, Name: cfg.Ref, Version: "v1"}, "payload", "stamp", stamped.Backend{
+					NotFound: notFound,
+					Read: func(_ context.Context, path string) ([]byte, error) {
+						data, ok := files[path]
+						if !ok {
+							return nil, notFound
+						}
+						return data, nil
+					},
+					Write: func(_ context.Context, path string, data []byte) error {
+						if path == "payload" {
+							payloadWrites++
+						}
+						files[path] = bytes.Clone(data)
+						return nil
+					},
+					Health: func(context.Context) (targetv1.HealthStatus, error) {
+						return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
+					},
+				}).Bind(), nil
+			})
+			eng := engine.New(db, reg)
+			svc := deploy.New(eng, db)
+			authorize := func(config.Target) error { return nil }
+			planFile := func(rel release.Release) (plan.DeploymentPlan, error) {
+				return svc.PlanDeploymentAuthorized(ctx, deploy.PlanCommand{
+					EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyRolling,
+					Actor: principal, Lifetime: time.Hour,
+				}, authorize, nil)
+			}
+			first := []byte("first binary payload\x00\xff")
+			rel, firstPath := stage("2.0.0", first)
+			p, err := planFile(rel)
+			mustDeploy(t, err)
+			if payloadWrites != 0 || p.Operations[0].Diff.Changes[1].To != digest.Of(first).String() {
+				t.Fatalf("plan wrote to the target or did not record the artifact digest: %+v", p.Operations)
+			}
+			wire, err := json.Marshal(p)
+			mustDeploy(t, err)
+			if bytes.Contains(wire, []byte(firstPath)) || bytes.Contains(wire, []byte("first binary payload")) {
+				t.Fatal("plan exposed the staged path or payload")
+			}
+
+			tampered := bytes.Clone(first)
+			tampered[0] ^= 0xff
+			mustDeploy(t, os.WriteFile(firstPath, tampered, 0600))
+			if _, err := planFile(rel); err == nil {
+				t.Fatal("planned a file whose content did not match the declared digest")
+			}
+			if _, err := svc.ApplyStoredPlan(ctx, p.ID, actor, authorize); !errors.Is(err, engine.ErrPlanChanged) {
+				t.Fatalf("applying a changed artifact returned %v, want stale plan", err)
+			}
+			if payloadWrites != 0 {
+				t.Fatal("apply wrote a tampered file")
+			}
+			mustDeploy(t, os.WriteFile(firstPath, first, 0600))
+			r, err := svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)
+			mustDeploy(t, err)
+			if !bytes.Equal(files["payload"], first) || r.Phase != rollout.PhaseVerifying {
+				t.Fatalf("first apply payload=%q phase=%s", files["payload"], r.Phase)
+			}
+			stamp := files["stamp"]
+			delete(files, "stamp")
+			if _, err := eng.Promote(ctx, r.ID, actor, false); !errors.Is(err, engine.ErrVerificationFailed) {
+				t.Fatalf("promotion without a matching artifact stamp returned %v", err)
+			}
+			files["stamp"] = stamp
+			_, err = eng.Promote(ctx, r.ID, actor, false)
+			mustDeploy(t, err)
+			mustDeploy(t, os.Remove(firstPath))
+			_, err = svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)
+			mustDeploy(t, err)
+			if payloadWrites != 1 {
+				t.Fatal("retry replayed an admitted file deployment")
+			}
+
+			other, _ := stage("2.1.0", nil)
+			p2, err := planFile(other)
+			mustDeploy(t, err)
+			_, err = svc.ApplyStoredPlan(ctx, p2.ID, actor, authorize)
+			mustDeploy(t, err)
+			if len(files["payload"]) != 0 || payloadWrites != 2 {
+				t.Fatalf("empty file deployment payload=%q writes=%d", files["payload"], payloadWrites)
+			}
+			eng = engine.New(db, reg)
+			restored, err := eng.RollbackAdmitted(ctx, p2.ID, actor, "restore first file", func(id identity.PlanID) error {
+				if id != p.ID {
+					return errors.New("unexpected rollback plan")
+				}
+				return nil
+			})
+			mustDeploy(t, err)
+			if !bytes.Equal(files["payload"], first) || restored.Phase != rollout.PhaseRolledBack {
+				t.Fatalf("rollback payload=%q phase=%s", files["payload"], restored.Phase)
+			}
+		})
+	}
+}

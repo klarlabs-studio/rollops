@@ -64,7 +64,7 @@ func (s DeploymentService) RecordApproval(ctx context.Context, cmd ApprovalComma
 	if err != nil {
 		return policy.Approval{}, err
 	}
-	cfg, _, err := s.legacyConfig(ctx, env, rel, p.Strategy)
+	cfg, _, err := s.releaseConfig(ctx, env, rel, p.Strategy)
 	if err != nil {
 		return policy.Approval{}, err
 	}

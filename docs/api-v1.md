@@ -117,6 +117,29 @@ deployment, use a single target with driver `kubernetes`. Set `ref`,
 role `app` in the release. Save the environment and release IDs from the CLI
 output.
 
+For rolling file deployments, bind one `ssh` or `ftp` target with literal
+`ref`, `host`, and destination `deployPath`. Optional settings include
+`port`, `user`, and a separate `stampPath`. SSH requires a pinned
+`hostKey` and a `privateKeyPath` secret reference. FTP uses a `password`
+secret reference. Configure those entries as `{"secret": "secret-name"}`
+using the Rollops secret provider.
+
+Set `ROLLOPS_ARTIFACT_ROOT` to an absolute, operator-managed staging
+directory in the process that runs the deployment. Stage a regular file
+under `$ROLLOPS_ARTIFACT_ROOT/<project-id>/`. Register it with kind
+`ARTIFACT_KIND_FILE`, a locator such as `file:build/app.bin` relative to that
+project directory, and its SHA-256 or SHA-512 digest. Use the artifact ID
+with role `app` in the release. A staged file can be up to 16 MiB.
+
+Planning and apply each check the staged digest. A changed or missing file
+invalidates a pending apply. Plans and events show identifiers and digests.
+Rollops retains the verified bytes in its deployment store so rollback can
+restore a prior promoted file after the staged copy is removed. Stage only
+deployment artifacts suitable for retention in that store. Verification checks
+the target's digest stamp and health. Deployments run with the existing policy
+and approval gates. An enforcing OCI signature policy also blocks file
+deployments until a file signature verifier is available.
+
 ```sh
 rollops plan "$env_id" --release "$release_id" --strategy rolling --output json
 rollops plan show "$plan_id"

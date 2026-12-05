@@ -60,6 +60,10 @@ type Manifest struct {
 	// inline manifests and the legacy flat keys, which render deterministically
 	// from Spec; omitted from JSON when empty so those manifests are unchanged.
 	Rendered []byte `json:"rendered,omitempty"`
+
+	// FileArtifact marks Rendered as a verified file payload and Checksum as
+	// its artifact digest. Spec retains the binding needed to reopen the target.
+	FileArtifact bool `json:"fileArtifact,omitempty"`
 }
 
 // Result reports what an Apply did, for audit and plan/diff surfacing.
