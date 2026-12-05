@@ -14,7 +14,7 @@ import (
 )
 
 // RecoverAutomaticRollbacks evaluates restores that may have been interrupted
-// after a definitive canary failure and before rollback admission.
+// during rolling verification or after a definitive failure.
 func (s *Service) RecoverAutomaticRollbacks(ctx context.Context) {
 	rs, err := s.engine.List(ctx, 0)
 	if err != nil && ctx.Err() == nil {
@@ -24,11 +24,23 @@ func (s *Service) RecoverAutomaticRollbacks(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if r.Phase == rollout.PhaseFailed && r.Strategy == rollout.StrategyCanary {
+		if automaticRollbackActor(r) != "" {
 			if id, err := identity.ParsePlanID(r.ID); err == nil {
 				s.tryAutomaticRollback(ctx, id)
 			}
 		}
+	}
+}
+
+// automaticRollbackActor identifies runnable work by stage and strategy.
+func automaticRollbackActor(r rollout.Rollout) string {
+	switch {
+	case r.Strategy == rollout.StrategyRolling && (r.Phase == rollout.PhaseVerifying || r.Phase == rollout.PhaseFailed):
+		return "rolling-rollback"
+	case r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseFailed:
+		return "canary-rollback"
+	default:
+		return ""
 	}
 }
 
@@ -37,10 +49,14 @@ func (s *Service) tryAutomaticRollback(ctx context.Context, id identity.PlanID) 
 		return
 	}
 	r, err := s.engine.Status(ctx, string(id))
-	if err != nil || r.Phase != rollout.PhaseFailed || r.Strategy != rollout.StrategyCanary {
+	if err != nil {
 		return
 	}
-	actor := rollout.Identity{Kind: string(identity.PrincipalSystem), Name: "canary-rollback"}
+	name := automaticRollbackActor(r)
+	if name == "" {
+		return
+	}
+	actor := rollout.Identity{Kind: string(identity.PrincipalSystem), Name: name}
 	err = s.deploy.AutoRollbackDeployment(ctx, id, actor, s.targetAuthorization(WithCaller(ctx, actor), security.PermRollback))
 	var forbidden security.ErrForbidden
 	if err != nil && ctx.Err() == nil && !errors.As(err, &forbidden) &&

@@ -146,12 +146,15 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 		})
 }
 
-// AutoRollbackAdmitted restores a reviewed baseline only after a recorded
-// canary verification failure. Authorization and evidence are checked under the lease.
+// AutoRollbackAdmitted restores a reviewed baseline after a definitive
+// verification failure. Authorization and evidence are checked under the lease.
 func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, deployedChecksum string, actor rollout.Identity,
 	authorize func(rollout.Rollout) error, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
 		func(r rollout.Rollout, prior rollout.Rollout) (rollout.Rollout, error) {
+			if r.Strategy == rollout.StrategyRolling {
+				return e.observeAndRestoreRolling(ctx, id, r, prior, deployedChecksum, actor, authorize)
+			}
 			if r.Phase != rollout.PhaseFailed || r.Strategy != rollout.StrategyCanary {
 				return r, nil
 			}

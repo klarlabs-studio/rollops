@@ -160,8 +160,8 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r)}, err
 		}, func(ctx context.Context, _ string) (*pb.Deployment, error) {
 			r, err := s.engine.Status(ctx, string(id))
-			if err == nil && r.Strategy == rollout.StrategyCanary &&
-				(r.Phase == rollout.PhaseDeploying || r.Phase == rollout.PhaseFailed && p.Rollback.Automatic) {
+			if err == nil && (r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying ||
+				p.Rollback.Automatic && automaticRollbackActor(r) != "") {
 				r, err = s.startApply(ctx, id)
 			}
 			return deploymentView(p, r), err
@@ -214,7 +214,7 @@ func (s *Service) startApplyAuthorized(ctx context.Context, id identity.PlanID, 
 		if err != nil && s.lifetime.Err() == nil {
 			slog.Warn("deployment execution did not complete", "plan_id", id)
 		}
-		if err != nil || r != nil && r.Phase == rollout.PhaseFailed {
+		if err != nil || r != nil && automaticRollbackActor(*r) != "" {
 			s.tryAutomaticRollback(s.lifetime, id)
 		}
 	})

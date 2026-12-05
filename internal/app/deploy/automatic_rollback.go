@@ -10,7 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 )
 
-// AutoRollbackDeployment evaluates a failed canary's reviewed restore. It
+// AutoRollbackDeployment evaluates a deployment's reviewed automatic restore. It
 // checks the original environment binding and authorizes the system caller
 // before restoring the pinned baseline.
 func (s DeploymentService) AutoRollbackDeployment(ctx context.Context, id identity.PlanID,
@@ -28,7 +28,7 @@ func (s DeploymentService) AutoRollbackDeployment(ctx context.Context, id identi
 	if !current.Rollback.Automatic {
 		return nil
 	}
-	if current.Strategy != deployment.StrategyCanary {
+	if !supportsAutomaticRollback(current.Strategy) {
 		return ErrUnsupportedPlan
 	}
 	_, err = s.executeReviewedRollback(ctx, current, func(checksum string, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
@@ -44,4 +44,8 @@ func (s DeploymentService) AutoRollbackDeployment(ctx context.Context, id identi
 		}, validate)
 	})
 	return err
+}
+
+func supportsAutomaticRollback(strategy deployment.Strategy) bool {
+	return strategy == deployment.StrategyCanary || strategy == deployment.StrategyRolling
 }

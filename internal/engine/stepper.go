@@ -219,7 +219,7 @@ func checkCanaryHealthCapability(cfg *config.Config, tgt *targetv1.Bound) error 
 }
 
 var (
-	errCanaryUnhealthy = errors.New("target is unhealthy")
+	errTargetUnhealthy = errors.New("target is unhealthy")
 	errCanaryAnalysis  = errors.New("canary metrics exceeded the reviewed failure limit")
 	errCanaryHTTP      = errors.New("canary HTTP probe returned an unexpected status")
 	errCanaryCommand   = errors.New("canary smoke command returned an unexpected exit code")
@@ -239,7 +239,7 @@ func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted b
 		case targetv1.HealthHealthy, targetv1.HealthDegraded:
 			return verifyv1.VerdictPass
 		case targetv1.HealthUnhealthy:
-			*healthErr = errCanaryUnhealthy
+			*healthErr = errTargetUnhealthy
 			if !admitted {
 				*healthErr = fmt.Errorf("unhealthy: %s", hs.Reason)
 			}
@@ -492,7 +492,7 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 		r.Phase = rollout.PhaseFailed
 		if r.Strategy == rollout.StrategyCanary {
 			switch {
-			case errors.Is(runErr, errCanaryUnhealthy):
+			case errors.Is(runErr, errTargetUnhealthy):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHealth)
 			case errors.Is(runErr, errCanaryAnalysis):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryAnalysis)
@@ -501,6 +501,8 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 			case errors.Is(runErr, errCanaryCommand):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryCommand)
 			}
+		} else if r.Strategy == rollout.StrategyRolling && errors.Is(runErr, errTargetUnhealthy) {
+			ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseRollingVerification)
 		}
 	}
 	r.UpdatedAt = e.now()

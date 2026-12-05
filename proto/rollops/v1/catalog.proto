@@ -672,7 +672,7 @@ message CreatePlanRequest {
   string idempotency_key = 4;
 
   // automatic_rollback authorizes the reviewed restore after a definitive
-  // canary health failure. It requires a distinct promoted baseline.
+  // rolling or canary verification failure. It requires a distinct promoted baseline.
   bool automatic_rollback = 5;
 
   // Review an exact future start time as part of this plan.

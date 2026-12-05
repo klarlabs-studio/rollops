@@ -37,6 +37,7 @@ const (
 	EventReject        = "REJECT"         // awaiting-approval -> rolled-back
 	EventDeployed      = "DEPLOYED"       // deploying -> verifying
 	EventVerifyOK      = "VERIFY_OK"      // verifying -> promoted
+	EventVerifyFailed  = "VERIFY_FAILED"  // verifying -> failed
 	EventBeginRollback = "BEGIN_ROLLBACK" // promoted|verifying|failed -> rolling-back
 	EventRollback      = "ROLLBACK"       // deploying|verifying|awaiting-approval|paused -> rolled-back
 	EventError         = "ERROR"          // validating|deploying -> rolled-back
@@ -87,6 +88,7 @@ func buildMachine(initial Phase) (*statekit.Interpreter[LifeContext], error) {
 		On(EventRollback).Target(statekit.StateID(PhaseRolledBack)).Done().
 		State(statekit.StateID(PhaseVerifying)).
 		On(EventVerifyOK).Target(statekit.StateID(PhasePromoted)).
+		On(EventVerifyFailed).Target(statekit.StateID(PhaseFailed)).
 		On(EventBeginRollback).Target(statekit.StateID(PhaseRollingBack)).
 		On(EventRollback).Target(statekit.StateID(PhaseRolledBack)).Done().
 		// promoted is the steady state, but a completed deploy can still be
