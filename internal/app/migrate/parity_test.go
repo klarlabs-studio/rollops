@@ -18,11 +18,11 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/target/kubernetes"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -138,15 +138,15 @@ func requireOK(t *testing.T, err error) {
 
 type planProbe struct{ applies int }
 
-func (p *planProbe) Apply(context.Context, pt.Manifest) (pt.Result, error) {
+func (p *planProbe) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
 	p.applies++
-	return pt.Result{}, errors.New("planning must never apply")
+	return targetv1.ApplyResult{}, errors.New("planning must never apply")
 }
 
-func (*planProbe) Observe(context.Context) (pt.Fingerprint, error) {
-	return pt.Fingerprint{}, nil
+func (*planProbe) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{}, nil
 }
 
-func (*planProbe) Health(context.Context) (pt.HealthStatus, error) {
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+func (*planProbe) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }

@@ -20,7 +20,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const repoConfigV1 = `apiVersion: rollops.klarlabs.de/v1
@@ -107,7 +107,7 @@ func TestWatcher_LeaderElectionSkipsNonLeader(t *testing.T) {
 
 func TestWatcher_TickReconcilesFromGit(t *testing.T) {
 	upstream := makeRepo(t, repoConfigV1)
-	fake := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}} // drift vs desired
+	fake := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}} // drift vs desired
 	w := newWatcher(t, fake)
 
 	src, err := git.Clone(context.Background(), "file://"+upstream, "main", filepath.Join(t.TempDir(), "co"), git.Auth{})
@@ -151,8 +151,8 @@ template:
     strategy: { type: rolling }
 `
 	upstream := makeRepo(t, setYAML)
-	east := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
-	west := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+	east := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
+	west := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
 
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "set.db"))
 	if err != nil {
@@ -222,8 +222,8 @@ spec:
 	}
 	// app.yaml sorts before db.yaml — without topo-sort + wait, app would apply first.
 	upstream := makeRepoFiles(t, files)
-	appTgt := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
-	dbTgt := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+	appTgt := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
+	dbTgt := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
 
 	store, err := sqlite.Open(filepath.Join(t.TempDir(), "dep.db"))
 	if err != nil {
@@ -282,7 +282,7 @@ spec:
   dependsOn: [demo/prod/db]
 `
 	upstream := makeRepo(t, appYAML)
-	appTgt := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+	appTgt := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
 	var logs []string
 	w := newWatcher(t, appTgt)
 	w.logf = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
@@ -334,7 +334,7 @@ func TestWatcher_RejectsDependencyCycles(t *testing.T) {
 					"  dependsOn: [demo/prod/" + dependency + "]\n"
 			}
 			upstream := makeRepoFiles(t, files)
-			fake := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+			fake := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
 			w := newWatcher(t, fake)
 			src, err := git.Clone(t.Context(), "file://"+upstream, "main", filepath.Join(t.TempDir(), "co"), git.Auth{})
 			if err != nil {
@@ -358,8 +358,8 @@ func TestWatcher_TickHintMatchesRepoOrAll(t *testing.T) {
 	}
 	upA := makeRepo(t, cfg("east"))
 	upB := makeRepo(t, cfg("west"))
-	east := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
-	west := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+	east := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
+	west := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
 
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "hint.db"))
 	if err != nil {
@@ -477,7 +477,7 @@ type orderTarget struct {
 	log *orderLog
 }
 
-func (o *orderTarget) Apply(ctx context.Context, m pt.Manifest) (pt.Result, error) {
+func (o *orderTarget) Apply(ctx context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	o.log.add("apply")
 	return o.fakeTarget.Apply(ctx, m)
 }
@@ -726,7 +726,7 @@ func TestWatcher_ReportsVanishedConfig(t *testing.T) {
 		"a.yaml": repoConfigV1,
 		"b.yaml": strings.ReplaceAll(strings.ReplaceAll(repoConfigV1, "name: demo", "name: other"), "demo/prod/app", "other/prod/app"),
 	})
-	fake := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+	fake := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
 	w := newWatcher(t, fake)
 	// Fire on the second absent tick so the test does not run ten of them; the
 	// production threshold is stuckAfterCycles.
@@ -796,7 +796,7 @@ func TestWatcher_ReportsVanishedConfig(t *testing.T) {
 // because the node's /tmp outlives the container, a restart did not clear it.
 func TestNewWatcher_ReclonesOverStaleDirectory(t *testing.T) {
 	upstream := makeRepo(t, repoConfigV1)
-	w := newWatcher(t, &fakeTarget{fp: pt.Fingerprint{Value: "stale"}})
+	w := newWatcher(t, &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}})
 
 	base := t.TempDir()
 	stale := filepath.Join(base, "demo")
@@ -825,7 +825,7 @@ func TestNewWatcher_ReclonesOverStaleDirectory(t *testing.T) {
 
 // A clone that fails leaves nothing behind that could block the next attempt.
 func TestNewWatcher_FailedCloneLeavesNoDirectory(t *testing.T) {
-	w := newWatcher(t, &fakeTarget{fp: pt.Fingerprint{Value: "stale"}})
+	w := newWatcher(t, &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}})
 	base := t.TempDir()
 
 	spec := RepoSpec{Name: "gone", URL: "file://" + filepath.Join(base, "does-not-exist"), Ref: config.RepoRef{Branch: "main", Path: "rollops.yaml"}}
@@ -849,7 +849,7 @@ func TestWatcher_RetriesAFailedCloneOnEveryTick(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	fake := &fakeTarget{fp: pt.Fingerprint{Value: "stale"}}
+	fake := &fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}
 	w := newWatcher(t, fake)
 	var logs []string
 	logf := func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
@@ -915,7 +915,7 @@ type rootRecorder struct {
 	preflightRoots []string
 }
 
-func (r *rootRecorder) Preflight(_ context.Context, m pt.Manifest) error {
+func (r *rootRecorder) Preflight(_ context.Context, m rollout.Manifest) error {
 	r.preflightRoots = append(r.preflightRoots, m.Root)
 	return nil
 }
@@ -939,7 +939,7 @@ func TestWatcher_PreflightResolvesAgainstTheConfigsDirectory(t *testing.T) {
 	gitRun(t, upstream, "add", ".")
 	gitRun(t, upstream, "commit", "-m", "init")
 
-	rec := &rootRecorder{fakeTarget: fakeTarget{fp: pt.Fingerprint{Value: "stale"}}}
+	rec := &rootRecorder{fakeTarget: fakeTarget{fp: rollout.Fingerprint{Value: "stale"}}}
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "w.db"))
 	if err != nil {
 		t.Fatal(err)

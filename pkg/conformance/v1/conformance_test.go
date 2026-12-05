@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/testtarget"
 	conformancev1 "go.klarlabs.de/rollops/pkg/conformance/v1"
-	v1 "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -421,28 +421,28 @@ type v1mem struct{ live string }
 // of a legacy target that wants to keep working: the adapter cannot classify an
 // error it was handed no vocabulary for, so a kind the host branches on has to
 // come from here.
-func (v *v1mem) reject(op string, m v1.Manifest) error {
+func (v *v1mem) reject(op string, m rollout.Manifest) error {
 	if !bytes.HasPrefix(m.Spec, []byte("!!")) {
 		return nil
 	}
 	return targetv1.Failf(targetv1.KindInvalid, op, nil, "the spec does not parse")
 }
 
-func (v *v1mem) Apply(_ context.Context, m v1.Manifest) (v1.Result, error) {
+func (v *v1mem) Apply(_ context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	if err := v.reject("Apply", m); err != nil {
-		return v1.Result{}, err
+		return targetv1.ApplyResult{}, err
 	}
 	changed := v.live != m.Checksum
 	v.live = m.Checksum
-	return v1.Result{Changed: changed, Detail: "applied"}, nil
+	return targetv1.ApplyResult{Changed: changed, Detail: "applied"}, nil
 }
 
-func (v *v1mem) Observe(context.Context) (v1.Fingerprint, error) {
-	return v1.Fingerprint{Value: v.live}, nil
+func (v *v1mem) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{Value: v.live}, nil
 }
 
-func (v *v1mem) Health(context.Context) (v1.HealthStatus, error) {
-	return v1.HealthStatus{State: v1.HealthHealthy, Reason: "ready"}, nil
+func (v *v1mem) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy, Reason: "ready"}, nil
 }
 
 func TestSuiteChecksErrorsReturnedByTheFixture(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 // TestManifestFromConfig_RootThreadedNotChecksummed proves Root is carried on
@@ -111,7 +110,7 @@ func TestPlan_AsksTheTargetOnce(t *testing.T) {
 	// Make the shallow stamp match the rendered checksum, so the live diff runs
 	// — the most expensive path, and the one a reconcile tick takes.
 	sum := sha256.Sum256(rendered)
-	fake.fp = pt.Fingerprint{Value: hex.EncodeToString(sum[:])}
+	fake.fp = rollout.Fingerprint{Value: hex.EncodeToString(sum[:])}
 
 	if _, err := e.Plan(context.Background(), c); err != nil {
 		t.Fatalf("Plan: %v", err)

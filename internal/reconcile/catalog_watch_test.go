@@ -33,7 +33,6 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -98,7 +97,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	}}})
 	policy.Bind("system:gitops:catalog", "observe")
 
-	fake.fp = pt.Fingerprint{Value: "driver-private-marker"}
+	fake.fp = rollout.Fingerprint{Value: "driver-private-marker"}
 	for range 2 {
 		if o := tick(); o.Err != nil || !o.Outcome.Drift {
 			t.Fatalf("drift outcome = %+v", o)
@@ -158,7 +157,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 			t.Fatalf("expired incident = %+v, target writes = %d", chain, len(fake.applied))
 		}
 	})
-	fake.fp = pt.Fingerprint{Value: d.String()}
+	fake.fp = rollout.Fingerprint{Value: d.String()}
 	fake.observeErr = errors.New("provider temporarily unavailable")
 	if o := tick(); !errors.Is(o.Err, engine.ErrTargetUnavailable) {
 		t.Fatalf("unavailable observation = %+v", o)
@@ -167,7 +166,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	if o := tick(); o.Err != nil || o.Outcome.Drift {
 		t.Fatalf("restored outcome = %+v", o)
 	}
-	fake.fp = pt.Fingerprint{Value: "driver-private-marker"}
+	fake.fp = rollout.Fingerprint{Value: "driver-private-marker"}
 	if o := tick(); o.Err != nil || !o.Outcome.Drift {
 		t.Fatalf("reopened drift outcome = %+v", o)
 	}
@@ -249,7 +248,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	spec.CatalogMarkerOnly = true
 	w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 	mustWatch(t, err)
-	fake.fp = pt.Fingerprint{Value: "new marker outside the deployment"}
+	fake.fp = rollout.Fingerprint{Value: "new marker outside the deployment"}
 	if o := tick(); o.Err != nil || !o.Outcome.Drift || len(fake.applied) != 2 || fake.fp.Value != d.String() {
 		t.Fatalf("marker-only watch did not repair the marker under the scoped plan: %+v, writes %d, fingerprint %s", o, len(fake.applied), fake.fp.Value)
 	}

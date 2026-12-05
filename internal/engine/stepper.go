@@ -15,7 +15,6 @@ import (
 	"go.klarlabs.de/rollops/internal/notify"
 	"go.klarlabs.de/rollops/internal/progressive"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 	"go.klarlabs.de/statekit"
@@ -258,7 +257,7 @@ func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted b
 // rollout shares a key, because they are one intent converging rather than
 // several: a step that repeats after a lost response must not land as a second
 // deploy.
-func (e *Engine) deployOnce(ctx context.Context, cfg *config.Config, tgt *targetv1.Bound, rolloutID string, m pt.Manifest) error {
+func (e *Engine) deployOnce(ctx context.Context, cfg *config.Config, tgt *targetv1.Bound, rolloutID string, m rollout.Manifest) error {
 	if mig := cfg.Spec.DatabaseMigrate(); mig != nil && cfg.Spec.DatabaseMigrateWhen() == config.MigratePreDeploy {
 		if err := e.runDatabaseCommand(ctx, mig); err != nil {
 			return fmt.Errorf("database migrate: %w", err)
@@ -474,7 +473,7 @@ func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s 
 // failProgressive is the deploy-step failure path: auto-rollback to a prior
 // good manifest when configured, otherwise mark rolled-back. The caller MUST
 // already hold the target lock (Apply and Tick both do).
-func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *rollout.Rollout, cfg *config.Config, m pt.Manifest, runErr error, actor rollout.Identity) (*rollout.Rollout, error) {
+func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *rollout.Rollout, cfg *config.Config, m rollout.Manifest, runErr error, actor rollout.Identity) (*rollout.Rollout, error) {
 	if cfg.Spec.Rollback.Auto && r.RollbackBlocked != "" {
 		runErr = fmt.Errorf("%w; auto-rollback was not attempted: %s", runErr, r.RollbackBlocked)
 	} else if cfg.Spec.Rollback.Auto {

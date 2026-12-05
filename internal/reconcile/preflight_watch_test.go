@@ -13,7 +13,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 type refusingPreflightTarget struct {
@@ -24,7 +24,7 @@ type refusingPreflightTarget struct {
 
 var errMiddlewareForbidden = errors.New("(Forbidden): cannot create middlewares in API group traefik.io")
 
-func (tgt *refusingPreflightTarget) Preflight(context.Context, pt.Manifest) error {
+func (tgt *refusingPreflightTarget) Preflight(context.Context, rollout.Manifest) error {
 	tgt.checks++
 	if tgt.refuses {
 		return errMiddlewareForbidden
@@ -32,9 +32,9 @@ func (tgt *refusingPreflightTarget) Preflight(context.Context, pt.Manifest) erro
 	return nil
 }
 
-func (tgt *refusingPreflightTarget) Apply(ctx context.Context, manifest pt.Manifest) (pt.Result, error) {
+func (tgt *refusingPreflightTarget) Apply(ctx context.Context, manifest rollout.Manifest) (targetv1.ApplyResult, error) {
 	if tgt.refuses {
-		return pt.Result{}, errMiddlewareForbidden
+		return targetv1.ApplyResult{}, errMiddlewareForbidden
 	}
 	return tgt.fakeTarget.Apply(ctx, manifest)
 }
@@ -55,7 +55,7 @@ func TestWatcher_BatchPreflight(t *testing.T) {
 				"middleware.yaml": middleware,
 			})
 			db := openWatchTestStore(t)
-			ingress := &fakeTarget{fp: pt.Fingerprint{Value: "existing-ingress"}}
+			ingress := &fakeTarget{fp: rollout.Fingerprint{Value: "existing-ingress"}}
 			rejected := &refusingPreflightTarget{refuses: true}
 			reg := itarget.NewRegistry()
 			reg.Register("fake", testtarget.Factory("fake", func(c config.Target) (testtarget.Double, error) {

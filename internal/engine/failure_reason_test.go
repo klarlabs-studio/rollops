@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -45,7 +44,7 @@ func TestApplyScheduled_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
 	r, err := e.applyScheduled(ctx, rollout.ScheduledRollout{
 		ID:        "sc-1",
 		TargetRef: "petmed/prod/api",
-		Desired:   pt.Manifest{Kind: "fake", Checksum: "sha:new"},
+		Desired:   rollout.Manifest{Kind: "fake", Checksum: "sha:new"},
 		Initiator: rollout.Identity{Kind: "human", Name: "felix"},
 	})
 	if err == nil {

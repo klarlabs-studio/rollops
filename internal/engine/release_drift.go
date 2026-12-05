@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"go.klarlabs.de/rollops/internal/config"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/rollout"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -54,36 +54,36 @@ func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, st
 }
 
 // checkReviewedTarget runs under the target lease before admission.
-func (e *Engine) checkReviewedTarget(ctx context.Context, target config.Target, desired pt.Manifest, expected *Plan, catalog bool) (pt.Fingerprint, error) {
+func (e *Engine) checkReviewedTarget(ctx context.Context, target config.Target, desired rollout.Manifest, expected *Plan, catalog bool) (rollout.Fingerprint, error) {
 	tgt, err := e.build(ctx, target)
 	if err != nil {
-		return pt.Fingerprint{}, err
+		return rollout.Fingerprint{}, err
 	}
 	defer closeTarget(tgt)
 	current, err := e.observeTarget(ctx, target.Ref, tgt)
 	if err != nil {
-		return pt.Fingerprint{}, err
+		return rollout.Fingerprint{}, err
 	}
 	actual := current.Value
 	if catalog {
 		actual = observedDigest(actual)
 	}
 	if actual != expected.Current.Value {
-		return pt.Fingerprint{}, ErrPlanChanged
+		return rollout.Fingerprint{}, ErrPlanChanged
 	}
 	if catalog && current.Value == desired.Checksum {
 		drifted, err := compareReleasePayload(ctx, tgt, desired)
 		if err != nil {
-			return pt.Fingerprint{}, err
+			return rollout.Fingerprint{}, err
 		}
 		if drifted != expected.DriftAlert {
-			return pt.Fingerprint{}, ErrPlanChanged
+			return rollout.Fingerprint{}, ErrPlanChanged
 		}
 	}
 	return current, nil
 }
 
-func compareReleasePayload(ctx context.Context, tgt *targetv1.Bound, desired pt.Manifest) (bool, error) {
+func compareReleasePayload(ctx context.Context, tgt *targetv1.Bound, desired rollout.Manifest) (bool, error) {
 	if !tgt.Can(targetv1.CapabilityDriftDetection) {
 		return false, nil
 	}

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 func TestFleetStatus_AggregatesLatestPerTarget(t *testing.T) {
@@ -18,7 +17,7 @@ func TestFleetStatus_AggregatesLatestPerTarget(t *testing.T) {
 		t.Helper()
 		if err := db.SaveRollout(ctx, rollout.Rollout{
 			ID: id, TargetRef: ref, Phase: phase, Strategy: rollout.StrategyRolling,
-			Desired:   pt.Manifest{Kind: "fake", Checksum: "sha:" + id},
+			Desired:   rollout.Manifest{Kind: "fake", Checksum: "sha:" + id},
 			CreatedAt: updated, UpdatedAt: updated,
 		}); err != nil {
 			t.Fatalf("SaveRollout %s: %v", id, err)
@@ -57,13 +56,13 @@ func TestFleetStatus_PrefixAtAndExact(t *testing.T) {
 	ts := time.Now().UTC()
 	if err := db.SaveRollout(ctx, rollout.Rollout{
 		ID: "1", TargetRef: "web@east", Phase: rollout.PhasePromoted, Strategy: rollout.StrategyRolling,
-		Desired: pt.Manifest{Kind: "fake", Checksum: "sha:1"}, CreatedAt: ts, UpdatedAt: ts,
+		Desired: rollout.Manifest{Kind: "fake", Checksum: "sha:1"}, CreatedAt: ts, UpdatedAt: ts,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SaveRollout(ctx, rollout.Rollout{
 		ID: "2", TargetRef: "webextra@x", Phase: rollout.PhasePromoted, Strategy: rollout.StrategyRolling,
-		Desired: pt.Manifest{Kind: "fake", Checksum: "sha:2"}, CreatedAt: ts, UpdatedAt: ts,
+		Desired: rollout.Manifest{Kind: "fake", Checksum: "sha:2"}, CreatedAt: ts, UpdatedAt: ts,
 	}); err != nil {
 		t.Fatal(err)
 	}

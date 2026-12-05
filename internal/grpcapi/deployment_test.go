@@ -37,12 +37,12 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 type recordingDeploymentTarget struct {
 	fakeTarget
-	applied                 []pt.Manifest
+	applied                 []rollout.Manifest
 	fingerprint             string
 	trackAppliedFingerprint bool
 	unhealthy               bool
@@ -50,7 +50,7 @@ type recordingDeploymentTarget struct {
 	afterApply              func()
 }
 
-func (f *recordingDeploymentTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
+func (f *recordingDeploymentTarget) Apply(_ context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	f.applied = append(f.applied, m)
 	if f.trackAppliedFingerprint {
 		f.fingerprint = m.Checksum
@@ -58,19 +58,19 @@ func (f *recordingDeploymentTarget) Apply(_ context.Context, m pt.Manifest) (pt.
 	if f.afterApply != nil {
 		f.afterApply()
 	}
-	return pt.Result{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
 
-func (f *recordingDeploymentTarget) Observe(context.Context) (pt.Fingerprint, error) {
-	return pt.Fingerprint{Value: f.fingerprint}, nil
+func (f *recordingDeploymentTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{Value: f.fingerprint}, nil
 }
 
-func (f *recordingDeploymentTarget) Health(ctx context.Context) (pt.HealthStatus, error) {
+func (f *recordingDeploymentTarget) Health(ctx context.Context) (targetv1.HealthStatus, error) {
 	if f.healthUnknown {
-		return pt.HealthStatus{State: pt.HealthUnknown}, nil
+		return targetv1.HealthStatus{State: targetv1.HealthUnknown}, nil
 	}
 	if f.unhealthy {
-		return pt.HealthStatus{State: pt.HealthUnhealthy}, nil
+		return targetv1.HealthStatus{State: targetv1.HealthUnhealthy}, nil
 	}
 	return f.fakeTarget.Health(ctx)
 }
@@ -195,7 +195,7 @@ type driftDeploymentTarget struct {
 	failure error
 }
 
-func (f *driftDeploymentTarget) Diff(context.Context, pt.Manifest) (string, error) {
+func (f *driftDeploymentTarget) Diff(context.Context, rollout.Manifest) (string, error) {
 	if f.drifted {
 		return "private provider details", f.failure
 	}

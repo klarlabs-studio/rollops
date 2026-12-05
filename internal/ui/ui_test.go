@@ -18,7 +18,7 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 type fakeBackend struct {
@@ -26,7 +26,7 @@ type fakeBackend struct {
 	drift            []engine.DriftItem
 	records          []rollout.RolloutRecord
 	diff             string
-	resources        []pt.Resource
+	resources        []targetv1.Resource
 	approved         string
 	approvedBy       rollout.Identity
 	rejected         string
@@ -48,7 +48,7 @@ func (f *fakeBackend) History(context.Context, string) ([]rollout.RolloutRecord,
 	return f.records, nil
 }
 func (f *fakeBackend) Diff(context.Context, string) (string, error) { return f.diff, nil }
-func (f *fakeBackend) Resources(context.Context, string) ([]pt.Resource, error) {
+func (f *fakeBackend) Resources(context.Context, string) ([]targetv1.Resource, error) {
 	return f.resources, nil
 }
 func (f *fakeBackend) RollbackLastBy(_ context.Context, ref string, _ bool, _ rollout.Identity) (rollout.Rollout, error) {
@@ -222,7 +222,7 @@ func TestAPI_TargetDetail(t *testing.T) {
 		rollouts: []rollout.Rollout{{ID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Strategy: rollout.StrategyCanary}},
 		drift:    []engine.DriftItem{{TargetRef: "a/prod/api", Drifted: true}},
 		diff:     "- old\n+ new",
-		resources: []pt.Resource{
+		resources: []targetv1.Resource{
 			{Kind: "Deployment", Name: "api", Namespace: "prod", Status: "ready 2/2"},
 			{Kind: "Pod", Name: "api-x", Namespace: "prod", Status: "Running", Parent: "api"},
 		},

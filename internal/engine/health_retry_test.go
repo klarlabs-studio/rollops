@@ -8,7 +8,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/step"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
@@ -27,9 +27,9 @@ func errs(n int) []error {
 }
 
 func TestGateHealth_RetriesATransientError(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, healthErrs: errs(5)}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}, healthErrs: errs(5)}
 	e, _ := newEngine(t, fake, WithHealthRetryDelay(0), WithPolicy(fastRetry()))
-	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: pt.Manifest{Kind: "fake"}}
+	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: rollout.Manifest{Kind: "fake"}}
 	got, err := e.verifyRollout(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
@@ -40,9 +40,9 @@ func TestGateHealth_RetriesATransientError(t *testing.T) {
 }
 
 func TestGateHealth_FailsWhenTheErrorPersists(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, healthErrs: errs(50)}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}, healthErrs: errs(50)}
 	e, _ := newEngine(t, fake, WithHealthRetryDelay(0), WithPolicy(fastRetry()))
-	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: pt.Manifest{Kind: "fake"}}
+	r := rollout.Rollout{TargetRef: "demo/prod/app", Desired: rollout.Manifest{Kind: "fake"}}
 	got, err := e.verifyRollout(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
@@ -53,10 +53,10 @@ func TestGateHealth_FailsWhenTheErrorPersists(t *testing.T) {
 }
 
 func TestStepHealth_RetriesATransientError(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}, healthErrs: []error{errAPIDown}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}, healthErrs: []error{errAPIDown}}
 	e, _ := newEngine(t, fake, WithHealthRetryDelay(0))
 	var healthErr error
-	target, err := e.rawTarget(t.Context(), "demo/prod/app", pt.Manifest{Kind: "fake"})
+	target, err := e.rawTarget(t.Context(), "demo/prod/app", rollout.Manifest{Kind: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestStepHealth_RetriesATransientError(t *testing.T) {
 func TestStepHealth_AdmittedObservationErrorIsInconclusive(t *testing.T) {
 	fake := &fakeTarget{healthErrs: errs(50)}
 	e, _ := newEngine(t, fake, WithHealthRetryDelay(0), WithPolicy(fastRetry()))
-	target, err := e.rawTarget(t.Context(), "demo/prod/app", pt.Manifest{Kind: "fake"})
+	target, err := e.rawTarget(t.Context(), "demo/prod/app", rollout.Manifest{Kind: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}

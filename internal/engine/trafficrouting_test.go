@@ -10,7 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/trafficrouting"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const canaryTrafficYAML = `
@@ -107,7 +107,7 @@ func TestApply_TrafficFailureAbortsTheStep(t *testing.T) {
 }
 
 func TestApply_TrafficFailureAutoRollsBack(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	e, _ := newEngine(t, fake, WithIDGen(incIDs()), WithTrafficRouterBuilder(func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) {
 		return failingRouter{err: errors.New("gateway 409")}, nil
 	}))

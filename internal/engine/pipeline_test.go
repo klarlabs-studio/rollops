@@ -16,7 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const pipeYAML = `
@@ -43,15 +43,15 @@ type captureTarget struct {
 	applied int
 }
 
-func (c *captureTarget) Apply(context.Context, pt.Manifest) (pt.Result, error) {
+func (c *captureTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
 	c.applied++
-	return pt.Result{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (c *captureTarget) Observe(context.Context) (pt.Fingerprint, error) {
-	return pt.Fingerprint{}, nil
+func (c *captureTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{}, nil
 }
-func (c *captureTarget) Health(context.Context) (pt.HealthStatus, error) {
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+func (c *captureTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 type fakeVerifier struct{ ok bool }
@@ -235,7 +235,7 @@ func TestPipeline_MetricAnalysisRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	out, err := e.VerifyOrRollback(ctx, r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	out, err := e.VerifyOrRollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestPipeline_MetricAnalysisDisabledByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	out, err := e.VerifyOrRollback(ctx, r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	out, err := e.VerifyOrRollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestPipeline_MetricAnalysisPromotes(t *testing.T) {
 	e, _, _ := wiredEngine(t, WithMetricsProvider(fixedMetrics(0.01))) // healthy
 	ctx := context.Background()
 	r, _ := e.Apply(ctx, ApplyRequest{Config: c})
-	out, err := e.VerifyOrRollback(ctx, r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	out, err := e.VerifyOrRollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}

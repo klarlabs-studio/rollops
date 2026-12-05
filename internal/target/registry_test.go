@@ -5,18 +5,22 @@ import (
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 type noopTarget struct{}
 
-func (noopTarget) Apply(context.Context, pt.Manifest) (pt.Result, error) {
-	return pt.Result{}, nil
+func (noopTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
+	return targetv1.ApplyResult{}, nil
 }
-func (noopTarget) Observe(context.Context) (pt.Fingerprint, error) { return pt.Fingerprint{}, nil }
-func (noopTarget) Health(context.Context) (pt.HealthStatus, error) { return pt.HealthStatus{}, nil }
+func (noopTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{}, nil
+}
+func (noopTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{}, nil
+}
 
 func TestRegistry_BuildKnown(t *testing.T) {
 	r := NewRegistry()
@@ -42,7 +46,7 @@ func TestRegistry_BuildUnknown(t *testing.T) {
 // diffingTarget is a v1 target that implements one optional interface.
 type diffingTarget struct{ noopTarget }
 
-func (diffingTarget) Diff(context.Context, pt.Manifest) (string, error) { return "", nil }
+func (diffingTarget) Diff(context.Context, rollout.Manifest) (string, error) { return "", nil }
 
 func TestRegistry_BuildResolvesCapabilitiesFromWhatTheV1TargetImplements(t *testing.T) {
 	// The engine reads capabilities off the binding rather than asserting

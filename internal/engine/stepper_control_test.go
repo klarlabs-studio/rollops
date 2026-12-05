@@ -8,7 +8,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func TestPause_HoldsCanaryAcrossElapsedBake(t *testing.T) {
@@ -154,7 +154,7 @@ func TestAbort_WithPriorReappliesPrior(t *testing.T) {
 }
 
 func TestPauseResumeAbort_IllegalPhase(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
 	e, _ := newEngine(t, fake, WithClock(func() time.Time { return now }), WithIDGen(incIDs()))
 	ctx := context.Background()
@@ -217,7 +217,7 @@ func TestAbort_WithAStaleBaselineReappliesNothing(t *testing.T) {
 	if _, err := e.Apply(ctx, ApplyRequest{Config: rolling, Initiator: by}); err != nil {
 		t.Fatalf("first Apply: %v", err)
 	}
-	fake.applied = append(fake.applied, pt.Manifest{Checksum: "deployed-with-kubectl"})
+	fake.applied = append(fake.applied, rollout.Manifest{Checksum: "deployed-with-kubectl"})
 
 	canary, err := e.Apply(ctx, ApplyRequest{Config: canaryAutoConfig(t, "2"), Initiator: by})
 	if err != nil || canary.Phase != rollout.PhaseDeploying {
@@ -239,7 +239,7 @@ func TestAbort_WithAStaleBaselineReappliesNothing(t *testing.T) {
 
 // "Roll back to the previous version" must not quietly mean an older one.
 func TestRollbackLast_RefusesAStaleBaselineUnlessForced(t *testing.T) {
-	fake := &fakeTarget{liveAwareDiff: true, health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{liveAwareDiff: true, health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	// An advancing clock: RollbackLast picks the newest rollout, and two
 	// rollouts stamped the same instant are not ordered.
 	base, tick := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC), 0
@@ -254,7 +254,7 @@ func TestRollbackLast_RefusesAStaleBaselineUnlessForced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Apply: %v", err)
 	}
-	fake.applied = append(fake.applied, pt.Manifest{Checksum: "deployed-with-kubectl"})
+	fake.applied = append(fake.applied, rollout.Manifest{Checksum: "deployed-with-kubectl"})
 	if _, err := e.Apply(ctx, ApplyRequest{Config: loadCrashConfig(t, `{v: 2}`), Initiator: by}); err != nil {
 		t.Fatalf("second Apply: %v", err)
 	}

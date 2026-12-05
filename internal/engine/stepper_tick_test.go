@@ -11,7 +11,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const canaryPauseYAML = `
@@ -201,7 +201,7 @@ func TestTick_BeforePauseElapsesIsNoop(t *testing.T) {
 // "ok"-guarded timer never fired either. Every tick that arrived after the
 // pause had elapsed hit the same wall.
 func TestTick_UnhealthyAtAStepEnteredFromTheTimerFails(t *testing.T) {
-	fake := &fakeTarget{health: pt.HealthStatus{State: pt.HealthHealthy}}
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	now := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
 	e, _ := newEngine(t, fake, WithClock(func() time.Time { return now }), WithIDGen(incIDs()))
 	ctx := context.Background()
@@ -210,7 +210,7 @@ func TestTick_UnhealthyAtAStepEnteredFromTheTimerFails(t *testing.T) {
 	if err != nil || r.Phase != rollout.PhaseDeploying {
 		t.Fatalf("apply: %v %v", r, err)
 	}
-	fake.health = pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "CrashLoopBackOff"}
+	fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "CrashLoopBackOff"}
 	var last *rollout.Rollout
 	for i := 0; i < 5; i++ {
 		now = now.Add(3 * time.Second) // every tick lands after the step's pause

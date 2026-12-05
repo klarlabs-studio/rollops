@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 // A notification carried only a target ref and a rollout ID: the ref says where
@@ -13,7 +12,7 @@ import (
 // should not have to call back to understand what it was told.
 
 func TestDeploymentFactsFromLabels(t *testing.T) {
-	r := rollout.Rollout{Desired: pt.Manifest{Labels: map[string]string{
+	r := rollout.Rollout{Desired: rollout.Manifest{Labels: map[string]string{
 		LabelVersion:     "1.2.0",
 		LabelEnvironment: "prod",
 	}}}
@@ -38,7 +37,7 @@ func TestDeploymentFactsWithoutLabels(t *testing.T) {
 	}
 
 	// And a manifest with labels but no version label is the same case.
-	r := rollout.Rollout{Desired: pt.Manifest{Labels: map[string]string{"team": "platform"}}}
+	r := rollout.Rollout{Desired: rollout.Manifest{Labels: map[string]string{"team": "platform"}}}
 	if version, _ := deploymentFacts(r); version != "" {
 		t.Errorf("version = %q, want empty when unlabelled", version)
 	}

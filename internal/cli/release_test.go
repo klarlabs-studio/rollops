@@ -26,7 +26,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 type releaseTarget struct {
@@ -34,14 +34,14 @@ type releaseTarget struct {
 	checksum atomic.Value
 }
 
-func (t *releaseTarget) Apply(_ context.Context, manifest pt.Manifest) (pt.Result, error) {
+func (t *releaseTarget) Apply(_ context.Context, manifest rollout.Manifest) (targetv1.ApplyResult, error) {
 	t.checksum.Store(manifest.Checksum)
-	return pt.Result{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
 
-func (t *releaseTarget) Observe(context.Context) (pt.Fingerprint, error) {
+func (t *releaseTarget) Observe(context.Context) (rollout.Fingerprint, error) {
 	checksum, _ := t.checksum.Load().(string)
-	return pt.Fingerprint{Value: checksum}, nil
+	return rollout.Fingerprint{Value: checksum}, nil
 }
 
 func TestReleaseCLI(t *testing.T) {

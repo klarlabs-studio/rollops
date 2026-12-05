@@ -7,7 +7,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/analysis"
 	"go.klarlabs.de/rollops/internal/config"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/rollout"
 )
 
 const analysisPluginYAML = `
@@ -58,7 +58,7 @@ func TestPipeline_MetricPluginProviderRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	out, err := e.VerifyOrRollback(ctx, r.ID, pt.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	out, err := e.VerifyOrRollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}

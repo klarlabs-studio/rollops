@@ -8,7 +8,6 @@ import (
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 // listFailingStore fails ListRollouts and delegates everything else.
@@ -24,7 +23,7 @@ func (listFailingStore) ListRollouts(context.Context, int) ([]rollout.Rollout, e
 func TestRollbackBaseline_StoreErrorBlocksRollback(t *testing.T) {
 	e, db := newEngine(t, &fakeTarget{})
 	e.store = listFailingStore{db}
-	why := e.rollbackBaseline(context.Background(), "demo/prod/app", pt.Manifest{Checksum: "sha:new"})
+	why := e.rollbackBaseline(context.Background(), "demo/prod/app", rollout.Manifest{Checksum: "sha:new"})
 	if !strings.Contains(why, "malformed") {
 		t.Fatalf("rollbackBaseline = %q; want a reason naming the store error", why)
 	}

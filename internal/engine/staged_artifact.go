@@ -8,8 +8,8 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/digest"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -24,21 +24,21 @@ func (a *StagedArtifact) isChart() bool {
 	return a != nil && a.Kind == artifact.KindHelmChart
 }
 
-func (e *Engine) releaseManifest(cfg *config.Config, root string, staged *StagedArtifact) (pt.Manifest, error) {
+func (e *Engine) releaseManifest(cfg *config.Config, root string, staged *StagedArtifact) (rollout.Manifest, error) {
 	m, err := manifestFromConfig(cfg, root)
 	if err != nil || staged == nil {
 		return m, err
 	}
 	if policy := e.artifact; policy != nil && (policy.Mode == security.VerifyEnforce || policy.Mode == "" && policy.Verifier != nil) {
-		return pt.Manifest{}, fmt.Errorf("%w: enforcing artifact provenance requires a verifier for staged artifacts", ErrUnsupported)
+		return rollout.Manifest{}, fmt.Errorf("%w: enforcing artifact provenance requires a verifier for staged artifacts", ErrUnsupported)
 	}
 	// Leave room for the rest of the request under the Target v1 gRPC receive limit.
 	if m.Kind == "plugin" && len(staged.Content) > 3<<20 {
-		return pt.Manifest{}, fmt.Errorf("%w: plugin release file exceeds 3 MiB", ErrUnsupported)
+		return rollout.Manifest{}, fmt.Errorf("%w: plugin release file exceeds 3 MiB", ErrUnsupported)
 	}
 	content := bytes.Clone(staged.Content)
 	if !staged.Digest.Matches(content) {
-		return pt.Manifest{}, fmt.Errorf("%w: staged content does not match the release artifact digest", ErrPlanChanged)
+		return rollout.Manifest{}, fmt.Errorf("%w: staged content does not match the release artifact digest", ErrPlanChanged)
 	}
 	switch staged.Kind {
 	case artifact.KindFile:
@@ -46,14 +46,14 @@ func (e *Engine) releaseManifest(cfg *config.Config, root string, staged *Staged
 	case artifact.KindManifestBundle, artifact.KindHelmChart:
 		m.ManifestArtifact = true
 	default:
-		return pt.Manifest{}, ErrUnsupported
+		return rollout.Manifest{}, ErrUnsupported
 	}
 	m.Rendered = content
 	m.Checksum = staged.Digest.String()
 	return m, nil
 }
 
-func validateArtifactRollback(current, prior pt.Manifest) error {
+func validateArtifactRollback(current, prior rollout.Manifest) error {
 	if !current.IsStagedArtifact() && !prior.IsStagedArtifact() {
 		return nil
 	}
@@ -71,7 +71,7 @@ func validateArtifactRollback(current, prior pt.Manifest) error {
 
 // preflightPluginArtifact asks an installed plugin to admit the reviewed bytes.
 // Provider diagnostics can contain content and stay out of public plan errors.
-func preflightPluginArtifact(ctx context.Context, tgt *targetv1.Bound, m pt.Manifest, rejection error) error {
+func preflightPluginArtifact(ctx context.Context, tgt *targetv1.Bound, m rollout.Manifest, rejection error) error {
 	if m.Kind != "plugin" || !m.FileArtifact {
 		return nil
 	}

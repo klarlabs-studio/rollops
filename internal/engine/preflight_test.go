@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 // preflightFake is a Target that also implements Preflighter. Engine.Preflight
@@ -24,7 +24,7 @@ type preflightFake struct {
 	err error
 }
 
-func (f *preflightFake) Preflight(context.Context, pt.Manifest) error {
+func (f *preflightFake) Preflight(context.Context, rollout.Manifest) error {
 	f.n++
 	return f.err
 }

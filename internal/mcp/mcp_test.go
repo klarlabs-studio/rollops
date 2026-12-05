@@ -15,7 +15,7 @@ import (
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
 	"go.klarlabs.de/rollops/internal/version"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 const cfgYAML = `
@@ -34,15 +34,17 @@ spec:
     type: rolling
 `
 
-type fakeTarget struct{ applied []pt.Manifest }
+type fakeTarget struct{ applied []rollout.Manifest }
 
-func (f *fakeTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
+func (f *fakeTarget) Apply(_ context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
 	f.applied = append(f.applied, m)
-	return pt.Result{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (f *fakeTarget) Observe(context.Context) (pt.Fingerprint, error) { return pt.Fingerprint{}, nil }
-func (f *fakeTarget) Health(context.Context) (pt.HealthStatus, error) {
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+func (f *fakeTarget) Observe(context.Context) (rollout.Fingerprint, error) {
+	return rollout.Fingerprint{}, nil
+}
+func (f *fakeTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 // newTools builds a Tools bound to a fresh engine and a policy that grants the

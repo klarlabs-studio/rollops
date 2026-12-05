@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/testtarget"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -18,22 +18,22 @@ type flakyTarget struct {
 	err     error
 }
 
-func (f *flakyTarget) Apply(context.Context, pt.Manifest) (pt.Result, error) {
+func (f *flakyTarget) Apply(context.Context, rollout.Manifest) (targetv1.ApplyResult, error) {
 	f.calls++
 	if f.calls <= f.failFor {
-		return pt.Result{}, f.err
+		return targetv1.ApplyResult{}, f.err
 	}
-	return pt.Result{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
-func (f *flakyTarget) Observe(context.Context) (pt.Fingerprint, error) {
+func (f *flakyTarget) Observe(context.Context) (rollout.Fingerprint, error) {
 	f.calls++
 	if f.calls <= f.failFor {
-		return pt.Fingerprint{}, f.err
+		return rollout.Fingerprint{}, f.err
 	}
-	return pt.Fingerprint{Value: "ok"}, nil
+	return rollout.Fingerprint{Value: "ok"}, nil
 }
-func (f *flakyTarget) Health(context.Context) (pt.HealthStatus, error) {
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
+func (f *flakyTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 var errTransient = errors.New("transient")
@@ -142,7 +142,7 @@ type driftingTarget struct {
 	diffs int
 }
 
-func (d *driftingTarget) Diff(context.Context, pt.Manifest) (string, error) {
+func (d *driftingTarget) Diff(context.Context, rollout.Manifest) (string, error) {
 	d.diffs++
 	return "replicas 3 -> 5", nil
 }

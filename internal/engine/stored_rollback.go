@@ -9,14 +9,13 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
-	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 // restoreReviewed checkpoints the restore before changing the target. A retry
 // inspects the same reviewed snapshot and can finish without repeating Apply.
-func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deployedChecksum string, prior pt.Manifest, actor rollout.Identity, recordIntent bool) (rollout.Rollout, error) {
+func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deployedChecksum string, prior rollout.Manifest, actor rollout.Identity, recordIntent bool) (rollout.Rollout, error) {
 	if err := validateStoredRollback(r.Desired, prior); err != nil {
 		return r, err
 	}
@@ -73,7 +72,7 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 	return r, e.saveTransition(ctx, r, actor, event.RollbackCompleted)
 }
 
-func validateStoredRollback(current, prior pt.Manifest) error {
+func validateStoredRollback(current, prior rollout.Manifest) error {
 	if current.IsStagedArtifact() || prior.IsStagedArtifact() {
 		return validateArtifactRollback(current, prior)
 	}
@@ -92,7 +91,7 @@ func validateStoredRollback(current, prior pt.Manifest) error {
 	return nil
 }
 
-func (e *Engine) restoreAndVerify(ctx context.Context, tgt *targetv1.Bound, id string, snapshot pt.Manifest, needsApply bool) error {
+func (e *Engine) restoreAndVerify(ctx context.Context, tgt *targetv1.Bound, id string, snapshot rollout.Manifest, needsApply bool) error {
 	if needsApply {
 		if err := applyRollbackTarget(ctx, tgt, id, snapshot); err != nil {
 			return err

@@ -13,7 +13,7 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/servertls"
 	"go.klarlabs.de/rollops/internal/ui"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func TestIsLoopbackAddr(t *testing.T) {
@@ -68,8 +68,10 @@ func (b *stubBackend) DriftReport(context.Context) ([]engine.DriftItem, error) {
 func (b *stubBackend) History(context.Context, string) ([]rollout.RolloutRecord, error) {
 	return nil, nil
 }
-func (b *stubBackend) Diff(context.Context, string) (string, error)             { return "", nil }
-func (b *stubBackend) Resources(context.Context, string) ([]pt.Resource, error) { return nil, nil }
+func (b *stubBackend) Diff(context.Context, string) (string, error) { return "", nil }
+func (b *stubBackend) Resources(context.Context, string) ([]targetv1.Resource, error) {
+	return nil, nil
+}
 func (b *stubBackend) Approve(_ context.Context, id string, by rollout.Identity) (rollout.Rollout, error) {
 	b.approvedBy = by
 	return rollout.Rollout{ID: id, Phase: rollout.PhaseVerifying}, nil

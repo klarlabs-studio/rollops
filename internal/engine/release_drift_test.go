@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store"
-	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
 func TestObserveReleaseDrift(t *testing.T) {
@@ -45,7 +45,7 @@ func TestObserveReleaseDrift(t *testing.T) {
 				t.Fatal(err)
 			}
 			closeTarget(bound)
-			fake.applied = []pt.Manifest{m}
+			fake.applied = []rollout.Manifest{m}
 			fake.renders = 0
 			if tt.marker == "desired" {
 				fake.fp.Value = m.Checksum

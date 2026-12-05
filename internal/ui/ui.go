@@ -21,7 +21,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // maxBodyBytes bounds a UI request body, mirroring the REST API, so a malicious
@@ -37,7 +37,7 @@ type Backend interface {
 	DriftReport(ctx context.Context) ([]engine.DriftItem, error)
 	History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error)
 	Diff(ctx context.Context, rolloutID string) (string, error)
-	Resources(ctx context.Context, rolloutID string) ([]pt.Resource, error)
+	Resources(ctx context.Context, rolloutID string) ([]targetv1.Resource, error)
 	Approve(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
 	Reject(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
 	Promote(ctx context.Context, id string, by rollout.Identity, force bool) (rollout.Rollout, error)
