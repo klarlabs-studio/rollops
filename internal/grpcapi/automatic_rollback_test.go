@@ -1,6 +1,7 @@
 package grpcapi
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,12 @@ import (
 	"go.klarlabs.de/rollops/internal/security"
 )
 
+type smokeCommandFunc func(context.Context, []string) (int, error)
+
+func (f smokeCommandFunc) Run(ctx context.Context, args []string) (int, error) {
+	return f(ctx, args)
+}
+
 func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 	const probeUnavailable = -1
 	for _, tc := range []struct {
@@ -33,6 +40,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 		unknown    bool
 		metric     string
 		httpStatus int
+		command    bool
 		worker     bool
 		wantPhase  rollout.Phase
 	}{
@@ -48,12 +56,23 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 		{name: "failing HTTP probe restores the reviewed baseline", httpStatus: http.StatusServiceUnavailable, optIn: true, allowed: true, wantPhase: rollout.PhaseRolledBack},
 		{name: "passing HTTP probe allows verification", httpStatus: http.StatusNoContent, optIn: true, allowed: true, wantPhase: rollout.PhaseVerifying},
 		{name: "unavailable HTTP probe pauses the canary", httpStatus: probeUnavailable, optIn: true, allowed: true, wantPhase: rollout.PhasePaused},
+		{name: "unexpected smoke exit restores the reviewed baseline", command: true, optIn: true, allowed: true, wantPhase: rollout.PhaseRolledBack},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			now := time.Now()
-			db, target, eng := deploymentEngine(t, engine.WithClock(func() time.Time { return now }))
 			var observations atomic.Int32
+			options := []engine.Option{engine.WithClock(func() time.Time { return now })}
+			if tc.command {
+				t.Setenv(config.SmokeCommandsEnv, `{"readiness":["/usr/bin/true"]}`)
+				options = append(options, engine.WithSmokeRunner(smokeCommandFunc(func(_ context.Context, _ []string) (int, error) {
+					if observations.Add(1) == 2 {
+						return 7, nil
+					}
+					return 0, nil
+				})))
+			}
+			db, target, eng := deploymentEngine(t, options...)
 			if tc.metric != "" {
 				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					if sample := observations.Add(1); sample == 1 || sample > 2 {
@@ -84,7 +103,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 				t.Cleanup(provider.Close)
 				t.Setenv(config.HTTPProbeEnv, `{"readiness":"`+provider.URL+`"}`)
 			}
-			checkConfigured := tc.metric != "" || tc.httpStatus != 0
+			checkConfigured := tc.metric != "" || tc.httpStatus != 0 || tc.command
 			target.trackAppliedFingerprint = true
 			actor := rollout.Identity{Kind: "human", Name: "admin"}
 			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
@@ -100,6 +119,9 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			}
 			if tc.httpStatus != 0 {
 				env.Targets[0].HTTPProbe = &verification.HTTPProbe{Endpoint: "readiness", ExpectStatus: http.StatusNoContent, Timeout: 500 * time.Millisecond}
+			}
+			if tc.command {
+				env.Targets[0].CommandCheck = &verification.CommandCheck{Command: "readiness"}
 			}
 			_, err := db.Environments().Update(ctx, env)
 			mustDeploy(t, err)
@@ -172,10 +194,13 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 						t.Errorf("the final bake did not obtain a verification verdict, observations = %d", observations.Load())
 					}
 					var expectedCause string
-					if tc.metric == "0.9" {
+					switch {
+					case tc.metric == "0.9":
 						expectedCause = event.FailureCauseCanaryAnalysis
-					} else if tc.httpStatus == http.StatusServiceUnavailable {
+					case tc.httpStatus == http.StatusServiceUnavailable:
 						expectedCause = event.FailureCauseCanaryHTTP
+					case tc.command:
+						expectedCause = event.FailureCauseCanaryCommand
 					}
 					if expectedCause != "" {
 						failure, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))

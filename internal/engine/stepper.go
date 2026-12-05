@@ -222,6 +222,7 @@ var (
 	errCanaryUnhealthy = errors.New("target is unhealthy")
 	errCanaryAnalysis  = errors.New("canary metrics exceeded the reviewed failure limit")
 	errCanaryHTTP      = errors.New("canary HTTP probe returned an unexpected status")
+	errCanaryCommand   = errors.New("canary smoke command returned an unexpected exit code")
 )
 
 func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted bool, healthErr *error) progressive.StepHealth {
@@ -339,14 +340,20 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 			case verifyv1.VerdictPass:
 			case verifyv1.VerdictFail:
 				cause := errCanaryAnalysis
-				if gate == GateHTTP {
+				switch gate {
+				case GateHTTP:
 					cause = errCanaryHTTP
+				case GateSmoke:
+					cause = errCanaryCommand
 				}
 				return e.failProgressive(ctx, lc, r, cfg, r.Desired, cause, actor)
 			default:
 				reason := "canary metrics are inconclusive"
-				if gate == GateHTTP {
+				switch gate {
+				case GateHTTP:
 					reason = "canary HTTP probe is inconclusive"
+				case GateSmoke:
+					reason = "canary smoke command is inconclusive"
 				}
 				worker := rollout.Identity{Kind: "system", Name: "rollops"}
 				paused, err := e.saveCanaryPause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason)
@@ -435,14 +442,17 @@ func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s 
 		}
 	}
 	req := verifyv1.VerificationRequest{DeploymentID: r.ID, TargetRef: r.TargetRef}
-	probe, err := e.smokeCheck(*r)
+	smoke, err := e.smokeChecks(*r)
 	if err != nil {
-		return GateHTTP, verifyv1.VerdictError, nil
+		return GateSmoke, verifyv1.VerdictError, nil
 	}
-	if probe.name == GateHTTP {
-		result := executeCheck(ctx, req, probe)
+	for _, check := range smoke {
+		if check.run == nil {
+			continue
+		}
+		result := executeCheck(ctx, req, check)
 		if result.Verdict != verifyv1.VerdictPass {
-			return GateHTTP, result.Verdict, ctx.Err()
+			return check.name, result.Verdict, ctx.Err()
 		}
 	}
 	metrics, err := e.analysisCheck(*r, true)
@@ -488,6 +498,8 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryAnalysis)
 			case errors.Is(runErr, errCanaryHTTP):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHTTP)
+			case errors.Is(runErr, errCanaryCommand):
+				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryCommand)
 			}
 		}
 	}

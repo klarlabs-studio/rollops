@@ -89,6 +89,7 @@ func environmentView(e environment.Environment) *pb.Environment {
 		Targets: convert(e.Targets, func(t environment.TargetBinding) *pb.TargetBinding {
 			return &pb.TargetBinding{Name: t.Name, Driver: t.Driver, ConfigKeys: slices.Sorted(maps.Keys(t.Config)),
 				Labels: identity.RedactSecrets(t.Labels), PrometheusConfigured: t.Prometheus != nil, HttpProbeConfigured: t.HTTPProbe != nil,
+				CommandCheckConfigured: t.CommandCheck != nil,
 				CanarySteps: convert(t.CanarySteps, func(step deployment.CanaryStep) *pb.CanaryStep {
 					return &pb.CanaryStep{Weight: int32(step.Weight), Pause: durationpb.New(step.Pause)}
 				}),
@@ -155,6 +156,14 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 			}
 			binding.HTTPProbe = &verification.HTTPProbe{Endpoint: probe.GetEndpoint(),
 				ExpectStatus: int(probe.GetExpectStatus()), Timeout: timeout.AsDuration()}
+		}
+		if check := target.GetCommandCheck(); check != nil {
+			timeout := check.GetTimeout()
+			if timeout != nil && (timeout.CheckValid() != nil || !proto.Equal(timeout, durationpb.New(timeout.AsDuration()))) {
+				return environment.Environment{}, errInvalid
+			}
+			binding.CommandCheck = &verification.CommandCheck{Command: check.GetCommand(),
+				ExpectExit: int(check.GetExpectExit()), Timeout: timeout.AsDuration()}
 		}
 		input.Targets = append(input.Targets, binding)
 	}

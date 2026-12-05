@@ -32,8 +32,12 @@ func TestMigrationPreview(t *testing.T) {
 	t.Setenv(config.PrometheusEndpointEnv, metricsEndpoint)
 	const probeURL = "https://checkout.example.com/ready"
 	t.Setenv(config.HTTPProbeEnv, `{"checkout-ready":"`+probeURL+`"}`)
+	t.Setenv(config.SmokeCommandsEnv, `{"checkout-smoke":["/usr/bin/true","private-argument"]}`)
 	cfg += `
   rollback:
+    smokeTest:
+      command: [/usr/bin/true, private-argument]
+      expectExit: 3
     healthCheck:
       http: ` + probeURL + `
       timeout: 2s
@@ -59,7 +63,7 @@ func TestMigrationPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := out.String()
-	if strings.Contains(raw, "private-comment") || strings.Contains(raw, metricsEndpoint) || strings.Contains(raw, probeURL) {
+	if strings.Contains(raw, "private-comment") || strings.Contains(raw, metricsEndpoint) || strings.Contains(raw, probeURL) || strings.Contains(raw, "private-argument") {
 		t.Fatal("the output contained manifest comments or the operator endpoint")
 	}
 	var document struct {
@@ -109,6 +113,10 @@ func TestMigrationPreview(t *testing.T) {
 	}
 	if !plan.GetScheduledFor().AsTime().Equal(at) {
 		t.Fatalf("schedule did not arrive in the v1 create-plan request: %v", plan.GetScheduledFor())
+	}
+	checkoutSmoke := env.GetTargets()[0].GetCommandCheck()
+	if checkoutSmoke.GetCommand() != "checkout-smoke" || checkoutSmoke.GetExpectExit() != 3 {
+		t.Fatalf("unexpected smoke command migration request: %v", checkoutSmoke)
 	}
 	steps := env.GetTargets()[0].GetCanarySteps()
 	if plan.GetStrategy() != pb.Strategy_STRATEGY_CANARY || len(steps) != 2 ||

@@ -28,10 +28,11 @@ type Options struct {
 	Version            string
 	SourceRepository   string
 	SourceRevision     string
-	ConfigRoot         string            // resolves local artifact paths beside the configuration file
-	FileArtifactPath   string            // explicitly supplied release payload for an SSH or FTP target
-	PrometheusEndpoint string            // operator-configured endpoint for catalog verification
-	HTTPProbeEndpoints map[string]string // operator-configured, validated HTTP probe URLs
+	ConfigRoot         string              // resolves local artifact paths beside the configuration file
+	FileArtifactPath   string              // explicitly supplied release payload for an SSH or FTP target
+	PrometheusEndpoint string              // operator-configured endpoint for catalog verification
+	HTTPProbeEndpoints map[string]string   // operator-configured, validated HTTP probe URLs
+	SmokeCommands      map[string][]string // operator-configured, validated smoke commands
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -122,9 +123,13 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	out.Losses = append(out.Losses, strategyLosses...)
 	binding.Prometheus = translatePrometheusCheck(cfg.Spec.Analysis, opts.PrometheusEndpoint)
 	binding.HTTPProbe = translateHTTPProbe(cfg.Spec.Rollback.HealthCheck, opts.HTTPProbeEndpoints)
+	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
 	if binding.HTTPProbe != nil {
 		remaining.Rollback.HealthCheck = nil
+	}
+	if binding.CommandCheck != nil {
+		remaining.Rollback.SmokeTest = nil
 	}
 	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil)...)
 

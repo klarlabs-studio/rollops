@@ -58,10 +58,11 @@ func (a *App) migrationPreview(raw []string) error {
 		return invalid("--file-artifact requires one SSH or FTP rollout")
 	}
 	probeEndpoints, _ := config.HTTPProbeEndpoints(os.Getenv(config.HTTPProbeEnv))
+	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
 	opts := migrate.Options{
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
-		FileArtifactPath: file, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints,
+		FileArtifactPath: file, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, SmokeCommands: smokeCommands,
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`
@@ -174,6 +175,10 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 			if probe := t.HTTPProbe; probe != nil {
 				target.HttpProbe = &pb.HTTPProbe{Endpoint: probe.Endpoint, ExpectStatus: int32(probe.ExpectStatus),
 					Timeout: durationpb.New(probe.Timeout)}
+			}
+			if check := t.CommandCheck; check != nil {
+				target.CommandCheck = &pb.CommandCheck{Command: check.Command, ExpectExit: int32(check.ExpectExit),
+					Timeout: durationpb.New(check.Timeout)}
 			}
 			req.Targets = append(req.Targets, target)
 		}

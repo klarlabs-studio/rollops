@@ -268,8 +268,9 @@ bindings:
     roles: [checkout-canary-rollback]
 ```
 
-A definitive unhealthy observation or failed Prometheus check can start the restore. The worker checks
-the current environment revision, target state, policy, and reviewed baseline
+A definitive failure in target health, a named HTTP or smoke command check, or
+Prometheus analysis can start the restore. The worker checks the current
+environment revision, target state, policy, and reviewed baseline
 before writing. The timeline attributes the rollback to the worker. Rollops
 verifies the restored release before marking it rolled back. If the daemon
 stops after the canary failure, it reevaluates that failure on restart.
@@ -377,6 +378,32 @@ For example, migrate `rollops plan rollout.yaml` to
 available at the top level. Once a target has an admitted catalog deployment,
 use v1 deployment operations for that target reference. The config watcher
 skips its reconcile, and removing its old config cannot reap its resources.
+
+### Named smoke commands
+
+Register commands in `ROLLOPS_SMOKE_COMMANDS` on the daemon and on each
+in-process CLI that plans or runs those checks. Each entry supplies an absolute
+executable path and its exact arguments. For example, register
+`{"checkout-smoke":["/opt/rollops/checks/checkout"]}` and configure the target:
+
+```json
+{
+  "commandCheck": {"command": "checkout-smoke", "expectExit": 0, "timeout": "5s"}
+}
+```
+
+Rollops runs the operator's command through the existing command confinement
+policy. The default timeout is 10 seconds, with a maximum of one minute.
+Use operator-managed executables and keep credentials out of arguments. The
+reviewed plan and stored deployment record carry a digest of the command
+configuration. A change to the registration requires a new plan before
+admission. After admission, verification pauses or withholds promotion if it
+cannot resolve the reviewed registration. An unexpected exit fails the check
+and can trigger reviewed automatic rollback during a canary.
+
+`rollops migrate config` translates `spec.rollback.smokeTest` when its argv
+matches exactly one registered command. The migration preview returns the
+registration name and expected exit code.
 
 ## Watch a v1 release for drift
 
@@ -500,8 +527,8 @@ project and environment names for review. Deployment bindings, artifact
 and release templates and the plan template are emitted only for an item with
 no losses. The report covers settings such as cluster overrides, Helm and dynamic manifest
 sources, traffic routing, promotion stages, risk and rollback settings,
-verification overrides, hooks, and legacy metadata labels. Keep using the
-v1 path for behavior that requires those settings. For a `RolloutSet`,
+verification overrides, hooks, and legacy metadata labels. Keep using
+`rollops rollout` for inputs with reported losses during the cutover. For a `RolloutSet`,
 apply source and version flags to the set only if those build facts are
 shared across its members.
 

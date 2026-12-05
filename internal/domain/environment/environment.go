@@ -63,13 +63,14 @@ const (
 // enum here would make the domain the list of every plugin that will ever
 // exist (ADR-0002).
 type TargetBinding struct {
-	Name        string
-	Driver      string
-	Config      map[string]value.Ref
-	Labels      map[string]string
-	CanarySteps []deployment.CanaryStep
-	Prometheus  *verification.PrometheusCheck
-	HTTPProbe   *verification.HTTPProbe
+	Name         string
+	Driver       string
+	Config       map[string]value.Ref
+	Labels       map[string]string
+	CanarySteps  []deployment.CanaryStep
+	Prometheus   *verification.PrometheusCheck
+	HTTPProbe    *verification.HTTPProbe
+	CommandCheck *verification.CommandCheck
 }
 
 // Validate reports whether the binding can be resolved to a target.
@@ -99,7 +100,12 @@ func (b TargetBinding) Validate() error {
 		}
 	}
 	if b.HTTPProbe != nil {
-		return b.HTTPProbe.Validate()
+		if err := b.HTTPProbe.Validate(); err != nil {
+			return err
+		}
+	}
+	if b.CommandCheck != nil {
+		return b.CommandCheck.Validate()
 	}
 	return nil
 }
