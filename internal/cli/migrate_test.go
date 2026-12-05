@@ -28,6 +28,17 @@ func TestMigrationPreview(t *testing.T) {
 	cfg = strings.Replace(cfg, "    criticality: medium", "    criticality: medium\n    env: prod", 1)
 	cfg = strings.Replace(cfg, "registry.k8s.io/pause:3.9", "registry.k8s.io/pause@sha256:"+strings.Repeat("a", 64), 1)
 	cfg = strings.Replace(cfg, "        kind: Deployment", "        kind: Deployment # private-comment", 1)
+	const metricsEndpoint = "https://metrics.example.com/prometheus"
+	t.Setenv(config.PrometheusEndpointEnv, metricsEndpoint)
+	cfg += `
+  analysis:
+    provider: prometheus
+    address: ` + metricsEndpoint + `
+    metrics: [{name: errors, query: pause_error_ratio}]
+    condition: errors < 0.02
+    count: 2
+    interval: 5s
+`
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +51,8 @@ func TestMigrationPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := out.String()
-	if strings.Contains(raw, "private-comment") {
-		t.Fatal("manifest comments surfaced in the output")
+	if strings.Contains(raw, "private-comment") || strings.Contains(raw, metricsEndpoint) {
+		t.Fatal("the output contained manifest comments or the operator endpoint")
 	}
 	var document struct {
 		APIVersion string
@@ -92,6 +103,11 @@ func TestMigrationPreview(t *testing.T) {
 	if plan.GetStrategy() != pb.Strategy_STRATEGY_CANARY || len(steps) != 2 ||
 		steps[0].GetWeight() != 25 || steps[0].GetPause().AsDuration() != 2*time.Minute || steps[1].GetWeight() != 100 {
 		t.Fatalf("unexpected canary templates: %s", raw)
+	}
+	check := env.GetTargets()[0].GetPrometheus()
+	if check.GetCount() != 2 || check.GetInterval().AsDuration() != 5*time.Second || check.GetCondition() != "errors < 0.02" ||
+		len(check.GetMetrics()) != 1 || check.GetMetrics()[0].GetQuery() != "pause_error_ratio" {
+		t.Fatalf("unexpected Prometheus migration request: %v", check)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != cfg {

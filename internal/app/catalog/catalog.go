@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/event"
@@ -57,6 +58,14 @@ func (s Service) CreateEnvironment(ctx context.Context, by identity.Principal, i
 	e, err := environment.New(s.ids, input)
 	if err != nil {
 		return environment.Environment{}, invalid(err)
+	}
+	for _, target := range e.Targets {
+		if target.Prometheus == nil {
+			continue
+		}
+		if err := config.ValidatePrometheusCheck(*target.Prometheus); err != nil {
+			return environment.Environment{}, invalid(err)
+		}
 	}
 	err = s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
 		e.Revision, err = s.repos.Environments().Create(ctx, e)

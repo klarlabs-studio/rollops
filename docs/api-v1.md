@@ -251,6 +251,45 @@ before writing. The timeline attributes the rollback to the worker. Rollops
 verifies the restored release before marking it rolled back. If the daemon
 stops after the health failure, it reevaluates that failure on restart.
 
+### Prometheus verification
+
+Set `ROLLOPS_PROMETHEUS_URL` on the daemon and on any in-process CLI that
+plans or admits deployments. Use the same credential-free HTTP(S) base URL
+in each process. The target binding in the v1 create-environment request
+can then include this check.
+
+```json
+{
+  "prometheus": {
+    "metrics": [{"name": "failureRate", "query": "checkout_request_failure_ratio", "aggregation": "max"}],
+    "condition": "failureRate < 0.02",
+    "interval": "5s",
+    "count": 3,
+    "failureLimit": 1
+  }
+}
+```
+
+A check accepts up to eight named instant queries and ten samples with up to
+30 seconds of total sampling delay. A count of zero uses one sample. The
+condition is a CEL boolean over the named metrics. Multi-series vectors need
+an explicit `min`, `max`, `sum`, or `any` reduction. Keep credentials out of
+queries and expressions.
+
+Planning records a digest of the check and endpoint without querying the
+provider. A change before apply invalidates the plan. Verify and promote
+use the admitted check snapshot. Failed or incomplete measurements block
+promotion, and `rollops verify` records the verdict. Environment reads show
+whether a check is configured. Plans, environment reads, and verification
+output omit queries, conditions, and the endpoint.
+
+`rollops migrate config` translates existing built-in Prometheus analysis when
+its endpoint matches `ROLLOPS_PROMETHEUS_URL` and its check fits the v1 bounds.
+The local preview includes the queries and condition needed to register the
+environment. Review these as with the source configuration. Plugin providers,
+credential-bearing endpoints, and checks outside the supported bounds are
+reported as migration losses.
+
 Use `get <id>` or `list <project-id>` with `environment`, `artifact`, and
 `release`. `project list` needs no project ID. List commands and timeline
 accept `--page-size` and `--page-token`. Pass `--idempotency-key` to replay

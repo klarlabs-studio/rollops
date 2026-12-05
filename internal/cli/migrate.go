@@ -59,7 +59,7 @@ func (a *App) migrationPreview(raw []string) error {
 	opts := migrate.Options{
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
-		FileArtifactPath: file,
+		FileArtifactPath: file, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv),
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`
@@ -157,6 +157,17 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 				target.CanarySteps = append(target.CanarySteps, &pb.CanaryStep{
 					Weight: int32(step.Weight), Pause: durationpb.New(step.Pause),
 				})
+			}
+			if check := t.Prometheus; check != nil {
+				target.Prometheus = &pb.PrometheusCheck{
+					Condition: check.Condition, Interval: durationpb.New(check.Interval),
+					Count: int32(check.Count), FailureLimit: int32(check.FailureLimit),
+				}
+				for _, m := range check.Metrics {
+					target.Prometheus.Metrics = append(target.Prometheus.Metrics, &pb.PrometheusMetric{
+						Name: m.Name, Query: m.Query, Aggregation: m.Aggregation,
+					})
+				}
 			}
 			req.Targets = append(req.Targets, target)
 		}

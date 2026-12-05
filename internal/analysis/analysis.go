@@ -113,7 +113,7 @@ type Analyzer struct {
 }
 
 // New compiles the template's CEL condition against its metric names.
-func New(provider MetricsProvider, t Template) (*Analyzer, error) {
+func New(provider MetricsProvider, t Template, options ...cel.ProgramOption) (*Analyzer, error) {
 	if t.Condition == "" {
 		return nil, fmt.Errorf("analysis: condition is required")
 	}
@@ -153,7 +153,7 @@ func New(provider MetricsProvider, t Template) (*Analyzer, error) {
 	if ast.OutputType() != cel.BoolType {
 		return nil, fmt.Errorf("analysis: condition %q must evaluate to bool", t.Condition)
 	}
-	prog, err := env.Program(ast)
+	prog, err := env.Program(ast, options...)
 	if err != nil {
 		return nil, fmt.Errorf("analysis: program: %w", err)
 	}

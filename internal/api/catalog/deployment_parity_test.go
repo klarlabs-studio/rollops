@@ -246,9 +246,9 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatal("cross-transport apply replay changed ID")
 	}
 	close(target.release)
-	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
+	waitForVerifying(t, eng, ref, func() (*pb.Deployment, error) {
 		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: d.GetId()})
-	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
+	})
 	if target.calls.Load() != 1 {
 		t.Fatalf("target writes = %d", target.calls.Load())
 	}
@@ -331,9 +331,9 @@ func TestDeploymentParity(t *testing.T) {
 	originalChecksum := target.checksum.Load()
 	replacement, err := rpc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: next.GetId(), PlanHash: next.GetHash()})
 	must(t, err)
-	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
+	waitForVerifying(t, eng, ref, func() (*pb.Deployment, error) {
 		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: replacement.GetId()})
-	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
+	})
 	if target.checksum.Load() == originalChecksum {
 		t.Fatal("new release did not change desired state")
 	}
@@ -400,9 +400,9 @@ func TestDeploymentParity(t *testing.T) {
 	}
 	forCancel, err := rpc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: cancelPlan.GetId(), PlanHash: cancelPlan.GetHash()})
 	must(t, err)
-	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
+	waitForVerifying(t, eng, ref, func() (*pb.Deployment, error) {
 		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: forCancel.GetId()})
-	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
+	})
 	cancelBody := `{"id":"` + cancelPlan.GetId() + `","reason":"stop before promotion"}`
 	consoleCall("cancel", "admin", `{"id":"`+cancelPlan.GetId()+`","reason":"  "}`, http.StatusBadRequest, 4)
 	consoleCall("cancel", "outsider", cancelBody, http.StatusForbidden, 4)
@@ -421,8 +421,9 @@ func TestDeploymentParity(t *testing.T) {
 	}
 }
 
-func waitForStatus(t *testing.T, eng *engine.Engine, ref string, lookup func() (*pb.Deployment, error), want pb.DeploymentStatus) {
+func waitForVerifying(t *testing.T, eng *engine.Engine, ref string, lookup func() (*pb.Deployment, error)) {
 	t.Helper()
+	const want = pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING
 	deadline := time.Now().Add(3 * time.Second)
 	var got pb.DeploymentStatus
 	for time.Now().Before(deadline) {
