@@ -144,11 +144,18 @@ func (s DeploymentService) executeReconciliation(ctx context.Context, p plan.Dep
 			return &r, err
 		}
 	}
+	var outcome event.Type
 	switch r.Phase {
 	case rollout.PhasePromoted:
-		_, err = s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileDone, "")
+		outcome = event.ReconcileDone
 	case rollout.PhaseFailed, rollout.PhaseCancelled, rollout.PhaseRolledBack:
-		_, err = s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileFailed, "")
+		outcome = event.ReconcileFailed
+	default:
+		return &r, nil
+	}
+	recorded, err := s.finishReconciliation(ctx, by, p.ID, observation.Incident, outcome, "")
+	if !recorded && err == nil {
+		return nil, nil
 	}
 	return &r, err
 }

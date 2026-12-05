@@ -98,6 +98,10 @@ func TestCatalogBatchPreflightsBeforeRepairingAnyTarget(t *testing.T) {
 				t.Fatalf("opted-out refusal interfered with sibling: outcomes=%+v dry-runs=%d writes=%d/%d",
 					out, rejected.checks, len(ready.applied), len(rejected.applied))
 			}
+			retry := w.Tick(ctx)
+			if len(retry) != 2 || retry[1].Err != nil || retry[1].Outcome.Rollout != nil || len(ready.applied) != 1 || len(rejected.applied) != 0 {
+				t.Fatalf("batch repeated an already recorded terminal rollout: %+v", retry)
+			}
 		})
 	}
 }
