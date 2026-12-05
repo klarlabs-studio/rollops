@@ -152,17 +152,19 @@ func TestTranslateReviewedAutomaticRollback(t *testing.T) {
 func TestTranslateGitOpsDriftRepair(t *testing.T) {
 	t.Parallel()
 	for _, check := range []struct {
-		name         string
-		verification string
-		strategy     string
-		schedule     string
-		wantMode     config.CatalogMode
-		wantLoss     bool
+		name           string
+		verification   string
+		strategy       string
+		schedule       string
+		wantMode       config.CatalogMode
+		wantMarkerOnly bool
+		wantLoss       bool
 	}{
 		{name: "rolling repair", verification: "full", strategy: "rolling", wantMode: config.CatalogReconcile},
 		{name: "canary repair", verification: "full", strategy: "canary", wantLoss: true},
 		{name: "scheduled repair", verification: "full", strategy: "rolling", schedule: time.Now().Add(time.Hour).Format(time.RFC3339), wantLoss: true},
-		{name: "shallow", verification: "shallow", strategy: "rolling", wantLoss: true},
+		{name: "shallow", verification: "shallow", strategy: "rolling", wantMode: config.CatalogReconcile, wantMarkerOnly: true},
+		{name: "shallow canary", verification: "shallow", strategy: "canary", wantLoss: true},
 		{name: "detect", verification: "detect", strategy: "rolling"},
 	} {
 		t.Run(check.name, func(t *testing.T) {
@@ -172,8 +174,9 @@ func TestTranslateGitOpsDriftRepair(t *testing.T) {
 			cfg.Spec.Schedule = check.schedule
 			result, err := migrate.TranslateRolloutConfig(cfg, options())
 			requireOK(t, err)
-			if result.GitOpsMode != check.wantMode {
-				t.Errorf("GitOps mode = %q, want %q", result.GitOpsMode, check.wantMode)
+			if result.GitOpsMode != check.wantMode || result.GitOpsMarkerOnly != check.wantMarkerOnly {
+				t.Errorf("GitOps mode = %q, marker only = %t; want %q, %t",
+					result.GitOpsMode, result.GitOpsMarkerOnly, check.wantMode, check.wantMarkerOnly)
 			}
 			if check.wantLoss {
 				if len(result.Losses) != 1 || result.Losses[0].Field != "spec.verification" || result.Release != nil {

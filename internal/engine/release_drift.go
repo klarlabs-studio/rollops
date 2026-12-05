@@ -17,8 +17,9 @@ type ReleaseDrift struct {
 }
 
 // ObserveReleaseDrift compares live state against the declared release without
-// saving a plan, updating the observation cache or mutating the target.
-func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, staged *StagedArtifact) (ReleaseDrift, error) {
+// saving a plan, updating the observation cache or mutating the target. Marker-only checks
+// skip payload comparison even when the target supports it.
+func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, staged *StagedArtifact, markerOnly bool) (ReleaseDrift, error) {
 	desired, err := e.releaseManifest(cfg, rootFromContext(ctx), staged)
 	if err != nil {
 		return ReleaseDrift{}, err
@@ -40,7 +41,7 @@ func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, st
 		Observed: observedDigest(live.Fingerprint),
 		Drifted:  live.Fingerprint != desired.Checksum,
 	}
-	if !result.Drifted {
+	if !result.Drifted && !markerOnly {
 		result.Drifted, err = compareReleasePayload(ctx, tgt, desired)
 		if err != nil {
 			return ReleaseDrift{}, err

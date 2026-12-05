@@ -12,18 +12,21 @@ import (
 
 func TestObserveReleaseDrift(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		marker    string
-		deepDrift bool
-		diffError bool
-		wantDrift bool
-		wantDiffs int
+		name       string
+		markerOnly bool
+		marker     string
+		deepDrift  bool
+		diffError  bool
+		wantDrift  bool
+		wantDiffs  int
 	}{
 		{name: "missing marker", wantDrift: true},
 		{name: "unexpected marker", marker: "provider-token-containing-secret", wantDrift: true},
 		{name: "matching marker", marker: "desired", wantDiffs: 1},
 		{name: "live fields differ despite matching marker", marker: "desired", deepDrift: true, wantDrift: true, wantDiffs: 1},
 		{name: "live diff failed", marker: "desired", diffError: true, wantDiffs: 1},
+		{name: "marker-only skips a diverged payload", marker: "desired", markerOnly: true, deepDrift: true},
+		{name: "marker-only spots a changed marker", marker: "wrong", markerOnly: true, wantDrift: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -52,7 +55,7 @@ func TestObserveReleaseDrift(t *testing.T) {
 			if tt.diffError {
 				fake.diffErr = errors.New("provider-token-containing-secret")
 			}
-			got, err := e.ObserveReleaseDrift(ctx, cfg, nil)
+			got, err := e.ObserveReleaseDrift(ctx, cfg, nil, tt.markerOnly)
 			if tt.diffError {
 				if !errors.Is(err, ErrTargetUnavailable) || strings.Contains(err.Error(), fake.diffErr.Error()) {
 					t.Fatalf("expected redacted observation error, got %v", err)

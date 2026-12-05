@@ -57,6 +57,7 @@ type Bundle struct {
 	AutomaticRollback bool
 	ScheduledFor      time.Time
 	GitOpsMode        config.CatalogMode
+	GitOpsMarkerOnly  bool
 	Losses            []Loss
 }
 
@@ -153,11 +154,13 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	}
 	// The catalog watch repairs through the rolling planner. Keep reporting a
 	// loss when activation would replace a canary or bypass a reviewed start time.
-	driftRepair := remaining.Verification == "full" && strategy == deployment.StrategyRolling && strings.TrimSpace(remaining.Schedule) == ""
+	markerOnly := remaining.Verification == "shallow"
+	watchRepairs := remaining.Verification == "full" || markerOnly
+	driftRepair := watchRepairs && strategy == deployment.StrategyRolling && strings.TrimSpace(remaining.Schedule) == ""
 	if driftRepair {
 		remaining.Verification = ""
 	}
-	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && cfg.Spec.Verification != "full"
+	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && !watchRepairs
 	if automaticRollback {
 		remaining.Rollback.Auto = false
 	}
@@ -189,6 +192,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		out.AutomaticRollback = automaticRollback
 		if driftRepair {
 			out.GitOpsMode = config.CatalogReconcile
+			out.GitOpsMarkerOnly = markerOnly
 		}
 		out.Release = &release.Release{
 			Version: version, Source: source, Artifacts: []release.Artifact{{Role: "app"}},

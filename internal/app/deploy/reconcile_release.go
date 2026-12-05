@@ -72,7 +72,7 @@ func (s DeploymentService) planReconciliation(ctx context.Context, env identity.
 		Actor: by, Strategy: deployment.StrategyRolling, Lifetime: 30 * time.Minute}, authorize,
 		func(_ context.Context, req PolicyRequest) (policy.Decision, error) {
 			changes := req.Operations[0].Diff.Changes
-			if changes[0].From == changes[0].To && changes[len(changes)-1] != releaseRepairChange() {
+			if changes[0].From == changes[0].To && (observation.MarkerOnly || changes[len(changes)-1] != releaseRepairChange()) {
 				return policy.Decision{}, plan.ErrPlanStale
 			}
 			return policy.Decision{Allowed: true}, nil
@@ -168,7 +168,7 @@ func (s DeploymentService) checkReconcileIncident(ctx context.Context, p plan.De
 	}
 	var payload releaseDriftPayload
 	if tail.CorrelationID != observation.Incident || requireDrift && tail.Type != event.DriftDetected ||
-		json.Unmarshal(tail.Payload, &payload) != nil || payload.ReleaseID != p.ReleaseID || payload.Target != observation.Target.Ref {
+		json.Unmarshal(tail.Payload, &payload) != nil || payload.ReleaseID != p.ReleaseID || payload.Target != observation.Target.Ref || requireDrift && payload.MarkerOnly != observation.MarkerOnly {
 		return plan.ErrPlanStale
 	}
 	return nil
