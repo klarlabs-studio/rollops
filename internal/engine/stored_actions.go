@@ -92,9 +92,9 @@ func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor 
 }
 
 // RollbackAdmitted restores the previous distinct, promoted deployment on the
-// target. The caller validates its domain identity while the lease is held.
+// target. The caller validates the baseline's plan and checksum under the lease.
 func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
-	validate func(identity.PlanID) error) (rollout.Rollout, error) {
+	validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	ctx = withCommandReason(ctx, reason)
 	return e.ControlStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
 		if r.Phase == rollout.PhaseRolledBack {
@@ -118,7 +118,7 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, actor
 			if err != nil || prior.Phase != rollout.PhasePromoted {
 				return r, ErrDeploymentState
 			}
-			if err := validate(previous); err != nil {
+			if err := validate(previous, prior.Desired.Checksum); err != nil {
 				return r, err
 			}
 			return e.applyRollback(ctx, &r, prior.Desired, "", nil, false, actor)

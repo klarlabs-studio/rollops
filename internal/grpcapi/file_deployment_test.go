@@ -163,13 +163,8 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 			if len(files["payload"]) != 0 || payloadWrites != 2 {
 				t.Fatalf("empty file deployment payload=%q writes=%d", files["payload"], payloadWrites)
 			}
-			eng = engine.New(db, reg)
-			restored, err := eng.RollbackAdmitted(ctx, p2.ID, actor, "restore first file", func(id identity.PlanID) error {
-				if id != p.ID {
-					return errors.New("unexpected rollback plan")
-				}
-				return nil
-			})
+			svc = deploy.New(engine.New(db, reg), db)
+			restored, err := svc.RollbackDeployment(ctx, p2.ID, actor, "restore first file")
 			mustDeploy(t, err)
 			if !bytes.Equal(files["payload"], first) || restored.Phase != rollout.PhaseRolledBack {
 				t.Fatalf("rollback payload=%q phase=%s", files["payload"], restored.Phase)

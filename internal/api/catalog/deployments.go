@@ -391,16 +391,7 @@ func (s *Service) PromoteDeployment(ctx context.Context, req *pb.PromoteDeployme
 func (s *Service) RollbackDeployment(ctx context.Context, req *pb.RollbackDeploymentRequest) (*pb.Deployment, error) {
 	return s.action(ctx, "RollbackDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermRollback,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
-			return s.engine.RollbackAdmitted(ctx, p.ID, actor, req.GetReason(), func(previous identity.PlanID) error {
-				prior, err := s.repos.Plans().Get(ctx, previous)
-				if err != nil {
-					return err
-				}
-				if prior.EnvironmentID != p.EnvironmentID {
-					return errConflict
-				}
-				return nil
-			})
+			return s.deploy.RollbackDeployment(ctx, p.ID, actor, req.GetReason())
 		})
 }
 

@@ -29,6 +29,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
+	"go.klarlabs.de/rollops/internal/ui"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -320,6 +321,18 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatal("new release did not change desired state")
 	}
 	httpCall("POST", path+":verify", "admin", "", nil, nil, http.StatusConflict, "CONFLICT")
+	console := ui.New(eng, auth["admin"], ui.WithPolicy(policy), ui.WithCatalog(service)).Handler()
+	consoleRollback := func(token string, status int, writes int32) {
+		t.Helper()
+		request := httptest.NewRequestWithContext(ui.WithIdentity(ctx, auth[token]), http.MethodPost, "/ui/api/rollback",
+			strings.NewReader(`{"target":"`+ref+`"}`))
+		response := httptest.NewRecorder()
+		console.ServeHTTP(response, request)
+		if response.Code != status || target.calls.Load() != writes {
+			t.Fatalf("console rollback by %s = %d %s, target writes = %d", token, response.Code, response.Body, target.calls.Load())
+		}
+	}
+	consoleRollback("outsider", http.StatusForbidden, 2)
 	rolledBack := new(pb.Deployment)
 	httpCall("POST", "/v1/deployments/"+replacement.GetId()+":rollback", "admin", "rollback",
 		&pb.RollbackDeploymentRequest{Reason: "restore verified release"}, rolledBack, http.StatusOK, "")
@@ -327,6 +340,7 @@ func TestDeploymentParity(t *testing.T) {
 		target.checksum.Load() != originalChecksum || target.calls.Load() != 3 {
 		t.Fatalf("rollback = %v, target writes = %d", rolledBack, target.calls.Load())
 	}
+	consoleRollback("admin", http.StatusOK, 3)
 
 	cancelPlan, err := rpc.CreatePlan(admin, &pb.CreatePlanRequest{
 		EnvironmentId: env.GetId(), ReleaseId: nextRelease.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING,

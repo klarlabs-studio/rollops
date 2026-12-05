@@ -245,6 +245,8 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 	})
 }
 
+const manifestChecksumPath = "manifest.checksum"
+
 // Image operation IDs and paths are part of the persisted v1 plan shape.
 func deploymentOperation(target string, a artifact.Artifact, strategy config.Strategy) plan.PlannedOperation {
 	id, summary, digestPath := plan.OperationID("legacy-image"), "Deploy the pinned release image", "image.digest"
@@ -257,7 +259,7 @@ func deploymentOperation(target string, a artifact.Artifact, strategy config.Str
 		id, summary, digestPath = "release-chart", "Deploy the verified Helm chart", "artifact.digest"
 	}
 	changes := []plan.Change{
-		{Path: "manifest.checksum"},
+		{Path: manifestChecksumPath},
 		{Path: digestPath, To: a.Digest.String()},
 	}
 	if strategy.Type == string(deployment.StrategyCanary) {

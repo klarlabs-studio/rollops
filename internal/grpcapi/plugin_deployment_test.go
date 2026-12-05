@@ -118,12 +118,7 @@ func TestStoredArtifactDeploymentThroughInstalledTargetPlugin(t *testing.T) {
 	_, err = svc.ApplyStoredPlan(ctx, p2.ID, actor, authorize)
 	mustDeploy(t, err)
 	checkPayload(second)
-	_, err = eng.RollbackAdmitted(ctx, p2.ID, actor, "restore verified artifact", func(id identity.PlanID) error {
-		if id != p.ID {
-			return errors.New("unexpected rollback plan")
-		}
-		return nil
-	})
+	_, err = svc.RollbackDeployment(ctx, p2.ID, actor, "restore verified artifact")
 	mustDeploy(t, err)
 	checkPayload(first)
 }

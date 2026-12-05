@@ -1489,6 +1489,9 @@ func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, pri
 	if err != nil {
 		return rollout.Rollout{}, err
 	}
+	if _, err := identity.ParsePlanID(r.ID); err == nil {
+		return r, fmt.Errorf("%w: use the deployment rollback command", ErrDeploymentState)
+	}
 	release, ok, err := e.acquireTarget(ctx, r.TargetRef)
 	if err != nil {
 		return r, err

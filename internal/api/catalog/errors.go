@@ -89,6 +89,12 @@ func ErrorDetails(err error) (code, message string) {
 	return f.Code, f.Message
 }
 
+// HTTPErrorDetails returns the catalog HTTP status and public message.
+func HTTPErrorDetails(err error) (int, string) {
+	f := classify(err)
+	return f.http, f.Message
+}
+
 // GRPCError preserves the catalog error code in the standard ErrorInfo detail.
 func GRPCError(err error) error {
 	if err == nil {

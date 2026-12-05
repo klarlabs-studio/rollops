@@ -15,6 +15,9 @@ import (
 	"net/http"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
@@ -46,6 +49,10 @@ type Backend interface {
 	FreezeStatus() (active bool, reason string)
 }
 
+type deploymentRollback interface {
+	RollbackDeployment(context.Context, *pb.RollbackDeploymentRequest) (*pb.Deployment, error)
+}
+
 // Server serves the SPA and the JSON API.
 type Server struct {
 	be Backend
@@ -53,10 +60,11 @@ type Server struct {
 	// is NOT used for authorization or audit attribution. Every mutating handler
 	// acts as the per-request authenticated identity (see WithIdentity) so the
 	// audit trail records the real principal, not a static "admin".
-	actor  rollout.Identity
-	policy *security.Policy
-	sync   func(context.Context) error
-	static http.Handler
+	actor   rollout.Identity
+	policy  *security.Policy
+	catalog deploymentRollback
+	sync    func(context.Context) error
+	static  http.Handler
 }
 
 // Option configures the Server.
@@ -73,6 +81,11 @@ func WithSync(fn func(context.Context) error) Option {
 // mutating handlers fail closed (deny) rather than acting as an unchecked admin.
 func WithPolicy(p *security.Policy) Option {
 	return func(s *Server) { s.policy = p }
+}
+
+// WithCatalog routes deployment rollback through the shared catalog service.
+func WithCatalog(service deploymentRollback) Option {
+	return func(s *Server) { s.catalog = service }
 }
 
 // New builds the console server.
@@ -462,10 +475,31 @@ func (s *Server) apiRollback(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Target string `json:"target"`
+		ID     string `json:"id"`
 		Force  bool   `json:"force"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&body); err != nil || body.Target == "" {
 		writeErr(w, http.StatusBadRequest, "target required")
+		return
+	}
+	rows, err := s.be.List(r.Context(), 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not find the current rollout")
+		return
+	}
+	var currentID string
+	for _, row := range rows {
+		if row.TargetRef == body.Target {
+			currentID = row.ID
+			break
+		}
+	}
+	if body.ID != "" && currentID != body.ID {
+		writeErr(w, http.StatusConflict, "the current rollout changed before confirmation")
+		return
+	}
+	if planID, err := identity.ParsePlanID(currentID); err == nil {
+		s.rollbackDeployment(w, r, planID, id, body.Force)
 		return
 	}
 	if err := s.authorize(id, security.PermRollback, security.Scope{TargetRef: body.Target}); err != nil {
@@ -474,6 +508,29 @@ func (s *Server) apiRollback(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := s.be.RollbackLastBy(r.Context(), body.Target, body.Force, id); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) rollbackDeployment(w http.ResponseWriter, r *http.Request, planID identity.PlanID, actor rollout.Identity, force bool) {
+	if force {
+		writeErr(w, http.StatusBadRequest, "force is unavailable for deployment rollback")
+		return
+	}
+	if s.catalog == nil {
+		writeErr(w, http.StatusServiceUnavailable, "deployment rollback is unavailable")
+		return
+	}
+	id, err := identity.DeploymentIDForPlan(planID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid deployment")
+		return
+	}
+	ctx := catalog.WithCaller(r.Context(), actor)
+	if _, err := s.catalog.RollbackDeployment(ctx, &pb.RollbackDeploymentRequest{DeploymentId: string(id)}); err != nil {
+		status, message := catalog.HTTPErrorDetails(err)
+		writeErr(w, status, message)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

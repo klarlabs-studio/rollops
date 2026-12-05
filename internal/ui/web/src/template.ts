@@ -128,7 +128,7 @@ export const template = `
           <button v-if="detail.rollout.phase==='deploying'" :disabled="busy" @click="pause(detail.rollout.id)">Pause canary</button>
           <button v-if="detail.rollout.phase==='paused'" :disabled="busy" @click="resume(detail.rollout.id)">Resume canary</button>
           <button v-if="detail.rollout.phase==='deploying' || detail.rollout.phase==='paused'" class="bad" :disabled="busy" @click="abort(detail.rollout.id)">Abort canary</button>
-          <button class="bad" :disabled="busy" @click="rollback(ref)">↩ Rollback</button>
+          <button class="bad" :disabled="busy" @click="rollback(ref, detail.rollout.id)">↩ Rollback</button>
           <span class="vsplit"></span>
           <button :class="{active:mode==='graph'}" @click="mode='graph'" title="Tree view">⤳</button>
           <button :class="{active:mode==='list'}" @click="mode='list'" title="List view">≣</button>
@@ -248,7 +248,7 @@ export const template = `
     <div class="modal" role="dialog" aria-modal="true" aria-label="Confirm rollback">
       <h3>Roll back {{ confirmTarget }}?</h3>
       <p>The target returns to its previous desired state. The change is recorded in history and audit.</p>
-      <label class="force-opt"><input type="checkbox" v-model="confirmForce" /> Force — override the backward-compatibility gate (release ran a non-backwardCompatible migration with no reverse command)</label>
+      <label v-if="!confirmRolloutID.startsWith('pln_')" class="force-opt"><input type="checkbox" v-model="confirmForce" /> Force — override the backward-compatibility gate (release ran a non-backwardCompatible migration with no reverse command)</label>
       <div class="modal-actions">
         <button @click="confirmTarget=''">Cancel</button>
         <button class="bad" :disabled="busy" @click="confirmRollback">↩ Roll back</button>

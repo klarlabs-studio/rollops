@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
@@ -392,5 +394,44 @@ func TestAPI_Sync(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &d)
 	if !d.CanSync {
 		t.Error("dashboard canSync should be true when sync wired")
+	}
+}
+
+type consoleCatalog struct {
+	request *pb.RollbackDeploymentRequest
+	err     error
+}
+
+func (c *consoleCatalog) RollbackDeployment(_ context.Context, req *pb.RollbackDeploymentRequest) (*pb.Deployment, error) {
+	c.request = req
+	return new(pb.Deployment), c.err
+}
+
+func TestTypedRollbackUsesCatalog(t *testing.T) {
+	id, err := identity.NewPlanID(identity.NewGenerator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment, err := identity.DeploymentIDForPlan(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const target = "a/prod/api"
+	be := &fakeBackend{rollouts: []rollout.Rollout{{ID: string(id), TargetRef: target}}}
+	api := &consoleCatalog{err: engine.ErrDeploymentState}
+	h := srv(be, WithPolicy(testPolicy()), WithCatalog(api))
+	resp := doAs(h, privileged, "/ui/api/rollback", `{"target":"a/prod/api"}`)
+	if resp.Code != http.StatusConflict || api.request.GetDeploymentId() != string(deployment) || be.rolledBackTarget != "" {
+		t.Fatalf("typed rollback status=%d, request=%v, target-based rollback=%q", resp.Code, api.request, be.rolledBackTarget)
+	}
+
+	api.request = nil
+	resp = doAs(h, privileged, "/ui/api/rollback", `{"target":"a/prod/api","force":true}`)
+	if resp.Code != http.StatusBadRequest || api.request != nil || be.rolledBackTarget != "" {
+		t.Fatalf("force rollback status=%d, request=%v, target-based rollback=%q", resp.Code, api.request, be.rolledBackTarget)
+	}
+	resp = doAs(h, privileged, "/ui/api/rollback", `{"target":"a/prod/api","id":"ro-stale"}`)
+	if resp.Code != http.StatusConflict || api.request != nil || be.rolledBackTarget != "" {
+		t.Fatalf("stale rollback status=%d, request=%v, target-based rollback=%q", resp.Code, api.request, be.rolledBackTarget)
 	}
 }
