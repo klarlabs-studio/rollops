@@ -70,3 +70,27 @@ func TestLoadWatchSpecs_GitHubAppRequiresAllFields(t *testing.T) {
 		t.Fatal("partial github app config must error")
 	}
 }
+
+func TestLoadWatchSpecsCatalogEnvironment(t *testing.T) {
+	for _, tt := range []struct {
+		name, environment string
+		valid             bool
+	}{
+		{name: "catalog scope", environment: "env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003", valid: true},
+		{name: "invalid catalog scope", environment: "prod"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			file := writeFile(t, t.TempDir(), "watch.json", `[{"name":"app","url":"https://example.test/rollouts","catalogEnvironmentId":"`+tt.environment+`"}]`)
+			specs, err := loadWatchSpecs(file)
+			if !tt.valid {
+				if err == nil {
+					t.Fatal("invalid environment ID enabled a Git watch")
+				}
+				return
+			}
+			if err != nil || len(specs) != 1 || string(specs[0].CatalogEnvironment) != tt.environment {
+				t.Fatalf("watch config = %+v, error = %v", specs, err)
+			}
+		})
+	}
+}

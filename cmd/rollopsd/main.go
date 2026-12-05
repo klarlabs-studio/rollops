@@ -31,6 +31,7 @@ import (
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/boot"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/git"
 	"go.klarlabs.de/rollops/internal/grpcapi"
@@ -246,6 +247,7 @@ func run(args []string) error {
 		rec := reconcile.New(eng, aud)
 		workdir := envOr("ROLLOPS_WORKDIR", filepath.Join(os.TempDir(), "rollops-repos"))
 		watcherOpts := []reconcile.WatcherOption{
+			reconcile.WithCatalogDrift(deploy.New(eng, db), policy),
 			reconcile.WithLogger(func(format string, args ...any) {
 				fmt.Fprintf(os.Stderr, "rollopsd: "+format+"\n", args...)
 			}),
@@ -466,6 +468,7 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 	}
 	var raw []struct {
 		Name, URL, Branch, Path string
+		CatalogEnvironmentID    string `json:"catalogEnvironmentId"`
 		// Auth for a private repo. TokenFile/DeployKeyPath point at files (mount
 		// a Secret); Token is the inline value (env-substituted by the operator).
 		Token         string `json:"token"`
@@ -483,6 +486,13 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 	}
 	specs := make([]reconcile.RepoSpec, 0, len(raw))
 	for _, r := range raw {
+		var catalogEnv identity.EnvironmentID
+		if r.CatalogEnvironmentID != "" {
+			catalogEnv, err = identity.ParseEnvironmentID(r.CatalogEnvironmentID)
+			if err != nil {
+				return nil, fmt.Errorf("watch repo %q: catalogEnvironmentId must be an environment ID", r.Name)
+			}
+		}
 		auth := git.Auth{Token: r.Token, DeployKeyPath: r.DeployKeyPath}
 		if r.TokenFile != "" {
 			b, err := os.ReadFile(r.TokenFile)
@@ -506,11 +516,12 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 			auth.TokenSource = app.Token
 		}
 		specs = append(specs, reconcile.RepoSpec{
-			Name:      r.Name,
-			URL:       r.URL,
-			Ref:       config.RepoRef{Branch: r.Branch, Path: r.Path},
-			Auth:      auth,
-			Initiator: rollout.Identity{Kind: "ci", Name: "reconciler"},
+			Name:               r.Name,
+			CatalogEnvironment: catalogEnv,
+			URL:                r.URL,
+			Ref:                config.RepoRef{Branch: r.Branch, Path: r.Path},
+			Auth:               auth,
+			Initiator:          rollout.Identity{Kind: "ci", Name: "reconciler"},
 		})
 	}
 	return specs, nil

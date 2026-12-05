@@ -1484,6 +1484,7 @@ rollback.completed
 rollback.failed
 
 drift.detected
+drift.resolved
 reconcile.started
 reconcile.completed
 reconcile.failed

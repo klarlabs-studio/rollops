@@ -72,6 +72,7 @@ const (
 	RollbackFailed    Type = "rollback.failed"
 
 	DriftDetected    Type = "drift.detected"
+	DriftResolved    Type = "drift.resolved"
 	ReconcileStarted Type = "reconcile.started"
 	ReconcileDone    Type = "reconcile.completed"
 	ReconcileFailed  Type = "reconcile.failed"
@@ -89,7 +90,7 @@ var types = []Type{
 	DeploymentPromoted, DeploymentSucceeded, DeploymentFailed,
 	DeploymentCancelled,
 	RollbackStarted, RollbackCompleted, RollbackFailed,
-	DriftDetected, ReconcileStarted, ReconcileDone, ReconcileFailed,
+	DriftDetected, DriftResolved, ReconcileStarted, ReconcileDone, ReconcileFailed,
 	PolicyEvaluated, AccessDenied,
 }
 

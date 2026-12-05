@@ -253,6 +253,46 @@ available at the top level. Once a target has an admitted catalog deployment,
 use v1 deployment operations for that target reference. The config watcher
 skips its reconcile, and removing its old config cannot reap its resources.
 
+## Watch a v1 release for drift
+
+Set `catalogEnvironmentId` to an existing environment ID in the daemon's
+`ROLLOPS_WATCH` entry. The entry's `path` points to a JSON file in the
+watched checkout. For example, commit this file as `rollops-release.json`:
+
+```json
+{
+  "apiVersion": "rollops.klarlabs.de/v1",
+  "kind": "DesiredRelease",
+  "releaseId": "rel_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003"
+}
+```
+
+The daemon resolves that immutable release ID within the configured
+environment's project. Scope the watch's `rollouts.status` grant to the
+environment stage and target ref, and bind it to `system:gitops:<watch-name>`
+in `ROLLOPS_POLICY_FILE`. For a watch named `checkout`:
+
+```yaml
+roles:
+  - name: checkout-drift-reader
+    grants:
+      - perm: rollouts.status
+        env: prod
+        targetRef: checkout/prod/app
+bindings:
+  - subject: system:gitops:checkout
+    roles: [checkout-drift-reader]
+```
+
+The daemon checks the desired release against the live target on each poll.
+It uses live resource comparison when the driver declares drift detection,
+and the deployment marker otherwise. A poll can record `drift.detected` or
+`drift.resolved` against the environment and log the transition. These events
+identify the release and contain hashed fingerprints. An identical
+observation produces no new event. Unavailable observations and busy targets
+leave the current incident open. Applying a change still goes through the v1
+plan and deployment workflow.
+
 ## Preview a legacy config migration
 
 ```sh

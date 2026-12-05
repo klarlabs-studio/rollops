@@ -364,7 +364,7 @@ func TestTheVocabularyMatchesTheSpec(t *testing.T) {
 		deployment.paused deployment.resumed deployment.promotion.started deployment.promoted
 		deployment.succeeded deployment.failed deployment.cancelled
 		rollback.started rollback.completed rollback.failed
-		drift.detected reconcile.started reconcile.completed reconcile.failed
+		drift.detected drift.resolved reconcile.started reconcile.completed reconcile.failed
 		policy.evaluated security.access_denied
 	`)
 	if len(Types()) != len(want) {
