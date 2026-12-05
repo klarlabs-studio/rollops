@@ -211,7 +211,8 @@ func TestTypedTools(t *testing.T) {
 	if promoted["status"] != "DEPLOYMENT_STATUS_SUCCEEDED" {
 		t.Fatalf("promotion = %v", promoted)
 	}
-	testCall("deployer", "cancel_deployment", deploymentArgs, http.StatusOK, "CONFLICT")
+	testCall("deployer", "cancel_deployment", deploymentArgs, http.StatusOK, "INVALID_ARGUMENT")
+	testCall("deployer", "cancel_deployment", map[string]any{"deployment_id": admitted["id"], "reason": "already complete"}, http.StatusOK, "CONFLICT")
 	testCall("deployer", "rollback_deployment", deploymentArgs, http.StatusOK, "CONFLICT")
 }
 

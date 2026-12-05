@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/api/catalog/page"
@@ -375,9 +376,13 @@ func (s *Service) action(ctx context.Context, operation, deployment, reason, key
 }
 
 func (s *Service) CancelDeployment(ctx context.Context, req *pb.CancelDeploymentRequest) (*pb.Deployment, error) {
-	return s.action(ctx, "CancelDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermApply,
+	reason := strings.TrimSpace(req.GetReason())
+	if reason == "" {
+		return nil, errInvalid
+	}
+	return s.action(ctx, "CancelDeployment", req.GetDeploymentId(), reason, req.GetIdempotencyKey(), security.PermApply,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
-			return s.engine.CancelAdmitted(ctx, p.ID, actor, req.GetReason())
+			return s.engine.CancelAdmitted(ctx, p.ID, actor, reason)
 		})
 }
 

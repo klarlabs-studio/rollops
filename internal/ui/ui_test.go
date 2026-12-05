@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/api/catalog"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -398,6 +399,7 @@ func TestAPI_Sync(t *testing.T) {
 }
 
 type consoleCatalog struct {
+	*catalog.Service
 	request *pb.RollbackDeploymentRequest
 	err     error
 }

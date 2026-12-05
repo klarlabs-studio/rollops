@@ -87,7 +87,7 @@ func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor 
 		if r.Phase != rollout.PhaseVerifying {
 			return r, ErrDeploymentState
 		}
-		return e.Promote(ctx, r.ID, actor, false)
+		return e.promote(ctx, r, actor, false)
 	})
 }
 

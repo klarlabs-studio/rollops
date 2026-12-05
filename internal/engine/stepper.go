@@ -446,6 +446,9 @@ func (e *Engine) Resume(ctx context.Context, rolloutID string, by rollout.Identi
 // without a second apply. Not valid from verifying/promoted — those use
 // Rollback / RollbackLast.
 func (e *Engine) Abort(ctx context.Context, rolloutID string, by rollout.Identity) (rollout.Rollout, error) {
+	if _, err := identity.ParsePlanID(rolloutID); err == nil {
+		return rollout.Rollout{}, fmt.Errorf("%w: use the deployment cancel command", ErrDeploymentState)
+	}
 	r, release, err := e.holdTarget(ctx, rolloutID)
 	if err != nil {
 		return r, err

@@ -36,8 +36,9 @@ from the bearer token. Requests do not include an actor.
    run ID. Use `:promote` to run the promotion gates and finish the deployment.
 6. Use `:rollback` to restore the previous distinct, promoted deployment for
    the same environment when the existing rollback safety checks allow it.
-   Use `:cancel` to stop further work on an eligible deployment. Cancellation
-   leaves changes that already reached the target in place.
+   Use `:cancel` with a `reason` to stop further work on an eligible deployment.
+   The timeline records the caller and reason. Cancellation leaves changes that
+   already reached the target in place.
 
 ## Retries and errors
 

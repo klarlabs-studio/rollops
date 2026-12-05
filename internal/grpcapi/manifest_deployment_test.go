@@ -148,7 +148,7 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 		t.Fatal("apply did not deploy the verified manifest")
 	}
 	target.fingerprint = digest.Of(content).String()
-	_, err = eng.Promote(ctx, string(p.ID), actor, false)
+	_, err = eng.PromoteAdmitted(ctx, p.ID, actor, "")
 	mustDeploy(t, err)
 	mustDeploy(t, os.Remove(path))
 	_, err = svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)

@@ -289,6 +289,10 @@ const App = defineComponent({
     abort(id: string): void {
       void this.act('/ui/api/abort', { id }, 'aborted').then(() => this.burst());
     },
+    cancel(id: string): void {
+      const reason = window.prompt('Why are you cancelling this deployment?')?.trim();
+      if (reason) void this.act('/ui/api/cancel', { id, reason }, 'cancelled').then(() => this.burst());
+    },
     rollback(t: string, id: string): void {
       this.confirmTarget = t;
       this.confirmRolloutID = id;

@@ -1103,6 +1103,9 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior p
 	if err != nil {
 		return VerifyOutcome{}, err
 	}
+	if _, err := identity.ParsePlanID(r.ID); err == nil {
+		return VerifyOutcome{Rollout: r}, fmt.Errorf("%w: use the deployment verify, promote, or rollback command", ErrDeploymentState)
+	}
 	// A prior loaded from history has no Root (never persisted). Referenced
 	// sources restore their captured Rendered bytes verbatim (no re-render, no
 	// Root); the re-root here only helps inline/flat sources and legacy history
@@ -1370,6 +1373,17 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 	if err != nil {
 		return rollout.Rollout{}, err
 	}
+	if _, err := identity.ParsePlanID(r.ID); err == nil {
+		return r, fmt.Errorf("%w: use the deployment promote command", ErrDeploymentState)
+	}
+	promoted, err := e.promote(ctx, r, by, force)
+	if errors.Is(err, ErrVerificationFailed) {
+		err = fmt.Errorf("%w; force the promote to override", err)
+	}
+	return promoted, err
+}
+
+func (e *Engine) promote(ctx context.Context, r rollout.Rollout, by rollout.Identity, force bool) (rollout.Rollout, error) {
 	note := ""
 	if force {
 		note = "promote: post-deploy gates bypassed (forced)"
@@ -1382,10 +1396,10 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 			return r, err
 		}
 		if result.verdict != verifyv1.VerdictPass {
-			return r, fmt.Errorf("engine: promote: %w: %s; force the promote to override", ErrVerificationFailed, result.reason)
+			return r, fmt.Errorf("engine: promote: %w: %s", ErrVerificationFailed, result.reason)
 		}
 	}
-	promoted, err := e.promoteWithNote(ctx, rolloutID, note, by)
+	promoted, err := e.promoteWithNote(ctx, r.ID, note, by)
 	if err != nil {
 		return promoted, err
 	}

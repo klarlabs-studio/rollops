@@ -1,6 +1,7 @@
 package grpcapi
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,9 @@ func TestStoredCanaryBakeResumesWithoutReapply(t *testing.T) {
 	mustDeploy(t, err)
 	if r.Phase != rollout.PhaseDeploying || r.StepIndex != 1 || len(target.applied) != 1 {
 		t.Fatalf("bake did not pause after the first step: %s step %d", r.Phase, r.StepIndex)
+	}
+	if _, err := eng.Abort(ctx, r.ID, actor); !errors.Is(err, engine.ErrDeploymentState) {
+		t.Fatalf("older abort of a typed canary returned %v", err)
 	}
 	mustDeploy(t, eng.RecoverStoredDeployments(ctx))
 	r, err = svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)

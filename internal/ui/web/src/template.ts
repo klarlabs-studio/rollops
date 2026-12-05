@@ -47,7 +47,8 @@ export const template = `
           <span v-else-if="a.kind==='active' && a.rolloutID && (a.phase==='deploying' || a.phase==='paused')" class="att-actions">
             <button v-if="a.phase==='deploying'" :disabled="busy" @click="pause(a.rolloutID)">Pause canary</button>
             <button v-if="a.phase==='paused'" :disabled="busy" @click="resume(a.rolloutID)">Resume canary</button>
-            <button class="bad" :disabled="busy" @click="abort(a.rolloutID)">Abort canary</button>
+            <button v-if="a.rolloutID.startsWith('pln_')" class="bad" :disabled="busy" @click="cancel(a.rolloutID)">Cancel deployment</button>
+            <button v-else class="bad" :disabled="busy" @click="abort(a.rolloutID)">Abort canary</button>
           </span>
           <span v-else-if="a.kind==='drift'" class="att-actions">
             <button v-if="dashCanSync" class="sync" :disabled="busy" @click="sync">Sync</button>
@@ -127,7 +128,8 @@ export const template = `
           <button v-if="detail.rollout.phase==='verifying'" class="ok" :disabled="busy" @click="promote(detail.rollout.id)">✓ Promote</button>
           <button v-if="detail.rollout.phase==='deploying'" :disabled="busy" @click="pause(detail.rollout.id)">Pause canary</button>
           <button v-if="detail.rollout.phase==='paused'" :disabled="busy" @click="resume(detail.rollout.id)">Resume canary</button>
-          <button v-if="detail.rollout.phase==='deploying' || detail.rollout.phase==='paused'" class="bad" :disabled="busy" @click="abort(detail.rollout.id)">Abort canary</button>
+          <button v-if="detail.rollout.id.startsWith('pln_') && /^(deploying|paused|verifying)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="cancel(detail.rollout.id)">Cancel deployment</button>
+          <button v-if="!detail.rollout.id.startsWith('pln_') && /^(deploying|paused)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="abort(detail.rollout.id)">Abort canary</button>
           <button class="bad" :disabled="busy" @click="rollback(ref, detail.rollout.id)">↩ Rollback</button>
           <span class="vsplit"></span>
           <button :class="{active:mode==='graph'}" @click="mode='graph'" title="Tree view">⤳</button>
@@ -159,7 +161,7 @@ export const template = `
         </div>
         <div class="summary-card">
           <div class="sl">Operator action</div>
-          <div class="sv">{{ detail.awaiting ? 'Approval required' : (detail.rollout.phase==='deploying' ? 'Pause or abort canary' : (detail.rollout.phase==='paused' ? 'Resume or abort canary' : (synced ? 'No action' : 'Sync or rollback'))) }}</div>
+          <div class="sv">{{ detail.awaiting ? 'Approval required' : (/^(deploying|paused|verifying)$/.test(detail.rollout.phase) && detail.rollout.id.startsWith('pln_') ? 'Deployment in progress' : (detail.rollout.phase==='deploying' ? 'Pause or abort canary' : (detail.rollout.phase==='paused' ? 'Resume or abort canary' : (synced ? 'No action' : 'Sync or rollback')))) }}</div>
           <div class="hint">RBAC-checked operation surface</div>
         </div>
       </div>
