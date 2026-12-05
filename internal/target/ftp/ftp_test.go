@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"go.klarlabs.de/rollops/pkg/conformance"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 type fakeConn struct {
@@ -46,27 +45,21 @@ func (f *fakeConn) Ping(context.Context) error {
 
 func (f *fakeConn) Close() error { f.closed = true; return nil }
 
-var sample = pt.Manifest{Kind: "ftp", Spec: []byte("<html>v2</html>"), Checksum: "sum-ftp-v2"}
-
-func TestConformance(t *testing.T) {
-	conformance.Run(t, func() (pt.Target, error) {
-		return newWith(newFakeConn(), spec{"deployPath": "site/index.html"}), nil
-	}, sample)
-}
+var sample = targetv1.DesiredState{Kind: "ftp", Spec: []byte("<html>v2</html>"), Checksum: "sum-ftp-v2"}
 
 func TestApply_Idempotent(t *testing.T) {
 	c := newFakeConn()
-	tgt := newWith(c, spec{"deployPath": "site/index.html"})
+	tgt := newWith(c, spec{"deployPath": "site/index.html"}, "ftp/test")
 	ctx := context.Background()
 
-	r1, _ := tgt.Apply(ctx, sample)
+	r1, _ := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: "initial"})
 	if !r1.Changed {
 		t.Error("first apply should change")
 	}
 	if string(c.files["site/index.html"]) != "<html>v2</html>" {
 		t.Errorf("payload = %q", c.files["site/index.html"])
 	}
-	r2, _ := tgt.Apply(ctx, sample)
+	r2, _ := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: "converge"})
 	if r2.Changed {
 		t.Error("re-apply must be no-op")
 	}
@@ -74,12 +67,12 @@ func TestApply_Idempotent(t *testing.T) {
 
 func TestHealth_Reachability(t *testing.T) {
 	c := newFakeConn()
-	tgt := newWith(c, spec{})
-	if hs, _ := tgt.Health(context.Background()); hs.State != pt.HealthHealthy {
+	tgt := newWith(c, spec{}, "ftp/test")
+	if hs, _ := tgt.Observe(context.Background(), targetv1.ObserveRequest{HealthOnly: true}); hs.Health.State != targetv1.HealthHealthy {
 		t.Error("reachable server should be healthy")
 	}
 	c.down = true
-	if hs, _ := tgt.Health(context.Background()); hs.State != pt.HealthUnhealthy {
+	if hs, _ := tgt.Observe(context.Background(), targetv1.ObserveRequest{HealthOnly: true}); hs.Health.State != targetv1.HealthUnhealthy {
 		t.Error("unreachable server should be unhealthy")
 	}
 }

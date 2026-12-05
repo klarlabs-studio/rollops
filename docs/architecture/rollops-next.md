@@ -1010,12 +1010,14 @@ provider's convergence behaviour.
 Typed plugins can register their target with `plugin.NewTargetV1Server`. The
 plugin manifest declares the capability ceiling, and the typed service
 reports the capabilities available at runtime. The rollout engine uses the
-resolved binding for built-in targets and plugins. Kubernetes implements the
-typed v1 contract directly. SSH, FTP, and plugins using the generic tool
-service enter through the adapter.
-SSH and FTP retain their original payload and checksum marker paths. Existing stamps
-remain valid across bindings. New bindings use the stamp to confirm convergence
-after a restart. Connection credentials are resolved when the target is opened,
+resolved binding for built-in targets and plugins. Kubernetes, SSH, and FTP
+implement typed v1 directly. Target plugins using the generic tool service use
+the adapter.
+
+SSH and FTP keep their payload and checksum marker paths. They clear an existing
+stamp before replacing its payload and commit the new checksum after the
+transfer. A fresh binding can use a valid stamp to confirm convergence after
+a restart. Connection credentials are resolved when the target is opened,
 and saved desired state keeps the original secret references.
 
 Routine rollout planning reads the fingerprint without waiting for readiness.

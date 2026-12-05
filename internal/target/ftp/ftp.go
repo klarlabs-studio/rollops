@@ -11,7 +11,7 @@ import (
 	"io"
 
 	"go.klarlabs.de/rollops/internal/config"
-	pt "go.klarlabs.de/rollops/pkg/target"
+	"go.klarlabs.de/rollops/internal/target/stamped"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -25,15 +25,8 @@ type Conn interface {
 // ErrNotFound is returned by Conn.Retrieve when the path does not exist.
 var ErrNotFound = errors.New("ftp: file not found")
 
-// Target deploys to an FTP server and stamps a checksum marker.
-type Target struct {
-	conn       Conn
-	deployPath string
-	stampPath  string
-}
-
 // New constructs the real FTP target from config.
-func New(cfg config.Target) (pt.Target, error) {
+func New(cfg config.Target) (*targetv1.Bound, error) {
 	s := spec(cfg.Spec)
 	if s.str("host") == "" {
 		return nil, fmt.Errorf("ftp: target %q: spec.host is required", cfg.Ref)
@@ -42,10 +35,10 @@ func New(cfg config.Target) (pt.Target, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newWith(conn, s), nil
+	return newWith(conn, s, cfg.Ref).Bind(), nil
 }
 
-func newWith(conn Conn, s spec) *Target {
+func newWith(conn Conn, s spec, ref string) *stamped.Target {
 	deployPath := s.str("deployPath")
 	if deployPath == "" {
 		deployPath = "payload"
@@ -54,71 +47,28 @@ func newWith(conn Conn, s spec) *Target {
 	if stampPath == "" {
 		stampPath = deployPath + ".rollops-stamp"
 	}
-	return &Target{conn: conn, deployPath: deployPath, stampPath: stampPath}
+	closer, _ := conn.(io.Closer)
+	return stamped.New(targetv1.Metadata{Kind: "ftp", Name: ref, Version: "v1"}, deployPath, stampPath, stamped.Backend{
+		Read: conn.Retrieve, Write: conn.Store, Closer: closer, NotFound: ErrNotFound,
+		Health: func(ctx context.Context) (targetv1.HealthStatus, error) {
+			return health(ctx, conn)
+		},
+	})
 }
 
-// Apply uploads the payload and stamps the checksum. Idempotent.
-func (t *Target) Apply(ctx context.Context, m pt.Manifest) (pt.Result, error) {
-	cur, err := t.Observe(ctx)
-	if err != nil {
-		return pt.Result{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return pt.Result{}, err
-	}
-	if cur.Value == m.Checksum && m.Checksum != "" {
-		return pt.Result{Changed: false, Detail: "already at desired checksum"}, nil
-	}
-	if err := t.conn.Store(ctx, t.deployPath, m.Spec); err != nil {
-		return pt.Result{}, targetv1.Failf(targetv1.KindOf(err), "apply", err, "FTP payload write failed")
-	}
-	if err := ctx.Err(); err != nil {
-		return pt.Result{}, err
-	}
-	if err := t.conn.Store(ctx, t.stampPath, []byte(m.Checksum)); err != nil {
-		return pt.Result{}, targetv1.Failf(targetv1.KindOf(err), "apply", err, "FTP checksum stamp write failed")
-	}
-	return pt.Result{Changed: true, Detail: "uploaded FTP payload"}, nil
-}
-
-// Observe returns the stamped checksum (empty if never deployed).
-func (t *Target) Observe(ctx context.Context) (pt.Fingerprint, error) {
-	cur, err := t.readStamp(ctx)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return pt.Fingerprint{}, targetv1.Failf(targetv1.KindOf(err), "observe", err, "FTP checksum stamp could not be read")
-	}
-	return pt.Fingerprint{Value: cur}, nil
-}
-
-// Health reports the server reachable.
-func (t *Target) Health(ctx context.Context) (pt.HealthStatus, error) {
-	err := t.conn.Ping(ctx)
+// health reports the server reachable.
+func health(ctx context.Context, conn Conn) (targetv1.HealthStatus, error) {
+	err := conn.Ping(ctx)
 	if ctx.Err() != nil {
-		return pt.HealthStatus{}, ctx.Err()
+		return targetv1.HealthStatus{}, ctx.Err()
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return pt.HealthStatus{}, err
+		return targetv1.HealthStatus{}, err
 	}
 	if err != nil {
-		return pt.HealthStatus{State: pt.HealthUnhealthy, Reason: "FTP server unreachable"}, nil
+		return targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "FTP server unreachable"}, nil
 	}
-	return pt.HealthStatus{State: pt.HealthHealthy}, nil
-}
-
-// Close releases the connection owned by this binding.
-func (t *Target) Close() error {
-	if conn, ok := t.conn.(io.Closer); ok {
-		return conn.Close()
-	}
-	return nil
-}
-
-func (t *Target) readStamp(ctx context.Context) (string, error) {
-	b, err := t.conn.Retrieve(ctx, t.stampPath)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 type spec map[string]any

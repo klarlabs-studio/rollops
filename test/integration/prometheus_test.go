@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/analysis"
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 // TestPrometheusAnalysis_Live drives the metric-analysis seam against a real
@@ -44,18 +45,21 @@ func TestPrometheusAnalysis_Live(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := pass.Run(ctx); !r.Passed {
-		t.Fatalf("healthy condition should pass against live prometheus; reason=%q", r.Reason)
+	if r, err := pass.Verify(ctx, verifyv1.VerificationRequest{}); err != nil || r.Verdict != verifyv1.VerdictPass {
+		t.Fatalf("healthy condition = %v, %v, want pass", r, err)
 	}
 
 	// A breaching condition fails (the analyzer would trigger a rollback).
-	fail, _ := analysis.New(prov, analysis.Template{
+	fail, err := analysis.New(prov, analysis.Template{
 		Metrics:      []analysis.Metric{{Name: "up", Query: "sum(up)"}},
 		Condition:    "up < 0.5",
 		Count:        2,
 		FailureLimit: 0,
 	})
-	if r := fail.Run(ctx); r.Passed {
-		t.Fatal("breaching condition should fail against live prometheus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := fail.Verify(ctx, verifyv1.VerificationRequest{}); err != nil || r.Verdict != verifyv1.VerdictFail {
+		t.Fatalf("breaching condition = %v, %v, want fail", r, err)
 	}
 }
