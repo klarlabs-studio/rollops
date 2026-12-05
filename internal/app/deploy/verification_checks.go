@@ -1,0 +1,40 @@
+package deploy
+
+import (
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/plan"
+)
+
+func bindVerificationChecks(cfg *config.Config, binding environment.TargetBinding) ([]plan.Change, error) {
+	var changes []plan.Change
+	metrics, err := bindPrometheusCheck(cfg, binding.Prometheus)
+	if err != nil {
+		return nil, err
+	}
+	if !metrics.IsZero() {
+		changes = append(changes, plan.Change{Path: prometheusDigestPath, To: metrics.String()})
+	}
+	probe, err := bindHTTPProbe(cfg, binding.HTTPProbe)
+	if err != nil {
+		return nil, err
+	}
+	if !probe.IsZero() {
+		changes = append(changes, plan.Change{Path: httpProbeDigestPath, To: probe.String()})
+	}
+	return changes, nil
+}
+
+func verificationChecksMatch(reviewed, current []plan.Change) bool {
+	var reviewedCount int
+	for _, change := range reviewed {
+		switch change.Path {
+		case prometheusDigestPath, httpProbeDigestPath:
+			if reviewedCount == len(current) || change != current[reviewedCount] {
+				return false
+			}
+			reviewedCount++
+		}
+	}
+	return reviewedCount == len(current)
+}

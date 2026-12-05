@@ -221,6 +221,7 @@ func checkCanaryHealthCapability(cfg *config.Config, tgt *targetv1.Bound) error 
 var (
 	errCanaryUnhealthy = errors.New("target is unhealthy")
 	errCanaryAnalysis  = errors.New("canary metrics exceeded the reviewed failure limit")
+	errCanaryHTTP      = errors.New("canary HTTP probe returned an unexpected status")
 )
 
 func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted bool, healthErr *error) progressive.StepHealth {
@@ -319,7 +320,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 	}
 
 	_, planIDErr := identity.ParsePlanID(r.ID)
-	checkMetrics := planIDErr == nil && r.Strategy == rollout.StrategyCanary && len(r.Analysis) > 0
+	checkCanary := planIDErr == nil && r.Strategy == rollout.StrategyCanary && (len(r.Analysis) > 0 || len(r.SmokeTest) > 0)
 	for !s.Complete() && !s.Aborted() {
 		idx := s.Context().Index
 		if idx < 0 || idx >= len(plan.Steps) {
@@ -329,17 +330,24 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		if pause > 0 && e.now().Sub(enteredAt) < pause {
 			break
 		}
-		if checkMetrics && idx == len(plan.Steps)-1 {
-			verdict, err := e.observeCanaryAnalysis(ctx, r, s, plan, enteredAt)
+		if checkCanary && idx == len(plan.Steps)-1 {
+			gate, verdict, err := e.observeCanaryChecks(ctx, r, s, plan, enteredAt)
 			if err != nil {
 				return r, err
 			}
 			switch verdict {
 			case verifyv1.VerdictPass:
 			case verifyv1.VerdictFail:
-				return e.failProgressive(ctx, lc, r, cfg, r.Desired, errCanaryAnalysis, actor)
+				cause := errCanaryAnalysis
+				if gate == GateHTTP {
+					cause = errCanaryHTTP
+				}
+				return e.failProgressive(ctx, lc, r, cfg, r.Desired, cause, actor)
 			default:
-				const reason = "canary metrics are inconclusive"
+				reason := "canary metrics are inconclusive"
+				if gate == GateHTTP {
+					reason = "canary HTTP probe is inconclusive"
+				}
 				worker := rollout.Identity{Kind: "system", Name: "rollops"}
 				paused, err := e.saveCanaryPause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason)
 				return &paused, err
@@ -412,27 +420,40 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 	return r, nil
 }
 
-// observeCanaryAnalysis checkpoints the due bake before contacting Prometheus so
+// observeCanaryChecks checkpoints the due bake before contacting a provider so
 // recovery can retry an interrupted observation without applying again.
-func (e *Engine) observeCanaryAnalysis(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (verifyv1.Verdict, error) {
+func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (string, verifyv1.Verdict, error) {
 	checkpoint, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !bytes.Equal(checkpoint, r.StepperSnap) {
 		r.StepperSnap = checkpoint
 		r.UpdatedAt = e.now()
 		if err := e.store.SaveRollout(ctx, *r); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	check, err := e.analysisCheck(*r, true)
-	if err != nil {
-		return verifyv1.VerdictError, nil
-	}
 	req := verifyv1.VerificationRequest{DeploymentID: r.ID, TargetRef: r.TargetRef}
-	result := executeCheck(ctx, req, check)
-	return result.Verdict, ctx.Err()
+	probe, err := e.smokeCheck(*r)
+	if err != nil {
+		return GateHTTP, verifyv1.VerdictError, nil
+	}
+	if probe.name == GateHTTP {
+		result := executeCheck(ctx, req, probe)
+		if result.Verdict != verifyv1.VerdictPass {
+			return GateHTTP, result.Verdict, ctx.Err()
+		}
+	}
+	metrics, err := e.analysisCheck(*r, true)
+	if err != nil {
+		return GateAnalysis, verifyv1.VerdictError, nil
+	}
+	if metrics.run != nil {
+		result := executeCheck(ctx, req, metrics)
+		return GateAnalysis, result.Verdict, ctx.Err()
+	}
+	return "", verifyv1.VerdictPass, ctx.Err()
 }
 
 // failProgressive is the deploy-step failure path: auto-rollback to a prior
@@ -465,6 +486,8 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHealth)
 			case errors.Is(runErr, errCanaryAnalysis):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryAnalysis)
+			case errors.Is(runErr, errCanaryHTTP):
+				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHTTP)
 			}
 		}
 	}

@@ -322,10 +322,11 @@ type HealthCheck struct {
 	Timeout string   `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 }
 
-// SmokeTest runs a command after deploy and expects ExpectExit.
+// SmokeTest describes the rollout's post-deploy smoke or HTTP check.
 type SmokeTest struct {
-	Command    []string `yaml:"command" json:"command"`
-	ExpectExit int      `yaml:"expectExit,omitempty" json:"expectExit,omitempty"`
+	Command    []string   `yaml:"command" json:"command"`
+	ExpectExit int        `yaml:"expectExit,omitempty" json:"expectExit,omitempty"`
+	HTTP       *HTTPProbe `yaml:"-" json:"-"`
 }
 
 // Parse decodes YAML into a Config and gates the schema version and kind. It

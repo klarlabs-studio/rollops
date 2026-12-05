@@ -26,6 +26,7 @@ var ErrVerificationFailed = errors.New("verification failed")
 const (
 	GateHealth   = "health"
 	GateSmoke    = "smoke"
+	GateHTTP     = "http"
 	GateAnalysis = "analysis"
 )
 
@@ -69,13 +70,19 @@ type postDeployVerification struct {
 	analysisNote string
 }
 
+// smokeCheckSnapshot retains the old command fields and can carry an admitted HTTP probe.
+type smokeCheckSnapshot struct {
+	config.SmokeTest
+	HTTP *config.HTTPProbe `json:"http,omitempty"`
+}
+
 // captureVerificationChecks saves the descriptors used for this deployment.
 func captureVerificationChecks(r *rollout.Rollout, cfg *config.Config) {
 	if an := cfg.Spec.Analysis; len(r.Analysis) == 0 && an != nil {
 		r.Analysis, _ = json.Marshal(an)
 	}
-	if st := cfg.Spec.Rollback.SmokeTest; len(r.SmokeTest) == 0 && st != nil && len(st.Command) > 0 {
-		r.SmokeTest, _ = json.Marshal(st)
+	if st := cfg.Spec.Rollback.SmokeTest; len(r.SmokeTest) == 0 && st != nil && (len(st.Command) > 0 || st.HTTP != nil) {
+		r.SmokeTest, _ = json.Marshal(smokeCheckSnapshot{SmokeTest: *st, HTTP: st.HTTP})
 	}
 }
 
@@ -85,26 +92,39 @@ func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout) (postDepl
 	health := rolloutCheck{name: GateHealth, run: func(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
 		return e.verifyHealth(ctx, req.TargetRef, r.Desired)
 	}}
-	smoke := rolloutCheck{name: GateSmoke, skipDetail: "no smoke test configured"}
-	if len(r.SmokeTest) > 0 {
-		var st config.SmokeTest
-		if err := json.Unmarshal(r.SmokeTest, &st); err != nil {
-			return postDeployVerification{}, errors.New("smoke test descriptor unreadable")
-		}
-		if len(st.Command) > 0 {
-			smoke.run = func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
-				return e.verifySmoke(ctx, st)
-			}
-		}
+	smoke, err := e.smokeCheck(r)
+	if err != nil {
+		return postDeployVerification{}, err
 	}
 	_, planIDErr := identity.ParsePlanID(r.ID)
-	typed := planIDErr == nil
-	metrics, err := e.analysisCheck(r, typed)
+	metrics, err := e.analysisCheck(r, planIDErr == nil)
 	if err != nil {
 		return postDeployVerification{}, err
 	}
 	req := verifyv1.VerificationRequest{DeploymentID: r.ID, TargetRef: r.TargetRef}
 	return runVerification(ctx, req, health, smoke, metrics), nil
+}
+
+func (e *Engine) smokeCheck(r rollout.Rollout) (rolloutCheck, error) {
+	check := rolloutCheck{name: GateSmoke, skipDetail: "no smoke test configured"}
+	if len(r.SmokeTest) == 0 {
+		return check, nil
+	}
+	var snapshot smokeCheckSnapshot
+	if err := json.Unmarshal(r.SmokeTest, &snapshot); err != nil {
+		return rolloutCheck{}, errors.New("smoke test descriptor unreadable")
+	}
+	switch {
+	case snapshot.HTTP != nil:
+		check = rolloutCheck{name: GateHTTP, run: func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+			return runHTTPProbe(ctx, *snapshot.HTTP)
+		}}
+	case len(snapshot.Command) > 0:
+		check.run = func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+			return e.verifySmoke(ctx, snapshot.SmokeTest)
+		}
+	}
+	return check, nil
 }
 
 func (e *Engine) analysisCheck(r rollout.Rollout, typed bool) (rolloutCheck, error) {

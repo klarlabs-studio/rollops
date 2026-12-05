@@ -251,6 +251,40 @@ before writing. The timeline attributes the rollback to the worker. Rollops
 verifies the restored release before marking it rolled back. If the daemon
 stops after the canary failure, it reevaluates that failure on restart.
 
+### HTTP verification
+
+Set `ROLLOPS_HTTP_PROBES` on the daemon and on any in-process CLI that plans
+or admits deployments. It is a JSON object mapping names to exact,
+credential-free HTTP(S) URLs, for example
+`{"checkout-ready":"https://checkout.example.com/ready"}`. In a v1
+create-environment request, a target can declare:
+
+```json
+{
+  "httpProbe": {"endpoint": "checkout-ready", "expectStatus": 200, "timeout": "2s"}
+}
+```
+
+The probe uses a GET and compares the response status. It follows no
+redirects and reads no response body. The timeout defaults to 5 seconds and
+can be set up to 10 seconds. An unexpected status fails the check. A
+connection failure or timeout yields an inconclusive result. Either result
+blocks promotion, and `rollops verify` records the verdict.
+
+At the end of the final canary bake, an unexpected status fails the rollout.
+A reviewed automatic rollback can then restore the previous release. An
+unavailable probe pauses the rollout, and resuming starts the final bake again.
+
+Planning records a digest of the resolved probe without contacting the
+endpoint. An endpoint change before apply invalidates the plan. Verify and
+promote use the admitted snapshot. Public evidence includes the status and
+verdict. The endpoint remains operator configuration.
+
+`rollops migrate config` translates `spec.rollback.healthCheck.http` when
+exactly one operator endpoint matches and the timeout is supported. It
+emits the probe name and expects HTTP 200. Review losses for unmatched or
+unsupported checks.
+
 ### Prometheus verification
 
 Set `ROLLOPS_PROMETHEUS_URL` on the daemon and on any in-process CLI that

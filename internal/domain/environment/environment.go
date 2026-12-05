@@ -69,6 +69,7 @@ type TargetBinding struct {
 	Labels      map[string]string
 	CanarySteps []deployment.CanaryStep
 	Prometheus  *verification.PrometheusCheck
+	HTTPProbe   *verification.HTTPProbe
 }
 
 // Validate reports whether the binding can be resolved to a target.
@@ -93,7 +94,12 @@ func (b TargetBinding) Validate() error {
 		}
 	}
 	if b.Prometheus != nil {
-		return b.Prometheus.Validate()
+		if err := b.Prometheus.Validate(); err != nil {
+			return err
+		}
+	}
+	if b.HTTPProbe != nil {
+		return b.HTTPProbe.Validate()
 	}
 	return nil
 }
