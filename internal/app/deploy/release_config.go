@@ -59,6 +59,7 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		Spec: config.Spec{
 			Target:   config.Target{Kind: binding.Driver, Ref: ref, Env: EnvironmentStage(env), Criticality: criticality},
 			Strategy: config.Strategy{Type: string(strategy)},
+			Risk:     config.Risk{Threshold: binding.ApprovalRiskThreshold},
 		},
 	}
 	switch strategy {

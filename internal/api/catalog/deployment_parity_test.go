@@ -3,9 +3,11 @@ package catalog_test
 import (
 	"bytes"
 	"context"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -146,11 +148,22 @@ func TestDeploymentParity(t *testing.T) {
 		"ref": literal(ref), "namespace": literal("checkout"), "resource": literal("deployment/app"), "manifest": literal(testManifest),
 	}
 	env := new(pb.Environment)
-	wire := httpCall("POST", "/v1/projects/"+project.GetId()+"/environments", "admin", "env", &pb.CreateEnvironmentRequest{
+	envRequest := &pb.CreateEnvironmentRequest{
 		Name: "dev", Kind: pb.EnvironmentKind_ENVIRONMENT_KIND_DEVELOPMENT,
-		Targets:   []*pb.TargetSpec{{Name: "app", Driver: "kubernetes", Config: config}},
+		Targets:   []*pb.TargetSpec{{Name: "app", Driver: "kubernetes", Config: config, ApprovalRiskThreshold: .2}},
 		Variables: map[string]*pb.Value{"DB": {Value: &pb.Value_Secret{Secret: "hidden-database-reference"}}},
-	}, env, http.StatusOK, "")
+	}
+	envPath := "/v1/projects/" + project.GetId() + "/environments"
+	wire := httpCall("POST", envPath, "admin", "env", envRequest, env, http.StatusOK, "")
+	if env.GetTargets()[0].GetApprovalRiskThreshold() != .2 {
+		t.Fatalf("created environment omitted threshold: %s", wire)
+	}
+	for _, invalid := range []float64{-0.1, 1.1, math.NaN(), math.Inf(1)} {
+		envRequest.Targets[0].ApprovalRiskThreshold = invalid
+		httpCall("POST", envPath, "admin", "", envRequest, nil, http.StatusBadRequest, "INVALID_ARGUMENT")
+	}
+	envRequest.Targets[0].ApprovalRiskThreshold = .3
+	httpCall("POST", envPath, "admin", "env", envRequest, nil, http.StatusConflict, "CONFLICT")
 	if strings.Contains(wire, "hidden-database-reference") || strings.Contains(wire, "reviewed-image") {
 		t.Fatalf("environment values surfaced: %s", wire)
 	}
@@ -201,6 +214,11 @@ func TestDeploymentParity(t *testing.T) {
 	httpCall("POST", "/v1/environments/"+env.GetId()+"/deployments:plan", "admin", "plan", planInput, p, http.StatusOK, "")
 	if p.GetCreatedBy().GetId() != "admin" || len(p.GetPolicy().GetRequirements()) != 1 || target.calls.Load() != 0 {
 		t.Fatalf("plan = %v, target calls = %d", p, target.calls.Load())
+	}
+	for _, code := range []string{"policy_floor", "rollout_risk"} {
+		if !slices.ContainsFunc(p.GetPolicy().GetReasons(), func(reason *pb.Reason) bool { return reason.GetCode() == code }) {
+			t.Fatalf("stored plan policy omitted %s: %v", code, p.GetPolicy())
+		}
 	}
 	planInput.EnvironmentId, planInput.IdempotencyKey = env.GetId(), "plan"
 	replayed, err := rpc.CreatePlan(admin, planInput)

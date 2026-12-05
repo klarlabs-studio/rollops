@@ -89,7 +89,7 @@ func environmentView(e environment.Environment) *pb.Environment {
 		Targets: convert(e.Targets, func(t environment.TargetBinding) *pb.TargetBinding {
 			return &pb.TargetBinding{Name: t.Name, Driver: t.Driver, ConfigKeys: slices.Sorted(maps.Keys(t.Config)),
 				Labels: identity.RedactSecrets(t.Labels), PrometheusConfigured: t.Prometheus != nil, HttpProbeConfigured: t.HTTPProbe != nil, TcpProbeConfigured: t.TCPProbe != nil,
-				CommandCheckConfigured: t.CommandCheck != nil,
+				CommandCheckConfigured: t.CommandCheck != nil, ApprovalRiskThreshold: t.ApprovalRiskThreshold,
 				CanarySteps: convert(t.CanarySteps, func(step deployment.CanaryStep) *pb.CanaryStep {
 					return &pb.CanaryStep{Weight: int32(step.Weight), Pause: durationpb.New(step.Pause)}
 				}),
@@ -127,7 +127,7 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 		}
 		binding := environment.TargetBinding{
 			Name: target.GetName(), Driver: target.GetDriver(), Config: config,
-			Labels: identity.RedactSecrets(target.GetLabels()),
+			Labels: identity.RedactSecrets(target.GetLabels()), ApprovalRiskThreshold: target.GetApprovalRiskThreshold(),
 		}
 		for _, step := range target.GetCanarySteps() {
 			pause := step.GetPause()

@@ -35,6 +35,8 @@ func TestMigrationPreview(t *testing.T) {
 	t.Setenv(config.HTTPProbeEnv, `{"checkout-ready":"`+probeURL+`"}`)
 	t.Setenv(config.SmokeCommandsEnv, `{"checkout-smoke":["/usr/bin/true","private-argument"]}`)
 	cfg += `
+  risk:
+    threshold: 0.4
   rollback:
     auto: true
     smokeTest:
@@ -122,6 +124,9 @@ func TestMigrationPreview(t *testing.T) {
 	}
 	if !plan.GetScheduledFor().AsTime().Equal(at) || !plan.GetAutomaticRollback() {
 		t.Fatalf("schedule and automatic rollback did not arrive in the v1 create-plan request: %v", plan)
+	}
+	if env.GetTargets()[0].GetApprovalRiskThreshold() != 0.4 {
+		t.Fatalf("risk threshold did not arrive in the v1 create-environment request: %s", item.Environments[0])
 	}
 	checkoutSmoke := env.GetTargets()[0].GetCommandCheck()
 	if checkoutSmoke.GetCommand() != "checkout-smoke" || checkoutSmoke.GetExpectExit() != 3 {
