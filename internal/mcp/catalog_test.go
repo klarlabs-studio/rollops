@@ -64,6 +64,9 @@ func TestTypedTools(t *testing.T) {
 	service := catalogapi.New(lifetime, eng, db, policy)
 	t.Cleanup(func() { cancel(); service.Wait() })
 	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
+	if _, ok := srv.GetTool("rollouts.history"); ok {
+		t.Fatal("target history still has a separate untyped MCP entry point")
+	}
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
 		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status",
@@ -73,12 +76,19 @@ func TestTypedTools(t *testing.T) {
 			t.Errorf("%s is missing from the typed tool catalog", name)
 		}
 	}
-	if tool, ok := srv.GetTool("rollops.inspect_environment"); ok {
-		result, err := tool.Execute(t.Context(), json.RawMessage(`{"environment_id":"untrusted"}`))
+	for name, arguments := range map[string]json.RawMessage{
+		"rollops.inspect_environment": json.RawMessage(`{"environment_id":"untrusted"}`),
+		"rollops.list_target_history": json.RawMessage(`{"target_ref":"untrusted"}`),
+	} {
+		tool, ok := srv.GetTool(name)
+		if !ok {
+			t.Fatalf("tool %s was not discovered", name)
+		}
+		result, err := tool.Execute(t.Context(), arguments)
 		mcpRequire(t, err)
 		structured, ok := result.(mcpserver.StructuredResult)
 		if !ok || !structured.IsError || structured.StructuredContent["error"] != (toolFailure{Code: "UNAUTHORIZED", Message: "authentication is required"}) {
-			t.Fatalf("unauthenticated handler returned %+v", result)
+			t.Fatalf("unauthenticated %s handler returned %+v", name, result)
 		}
 	}
 	if _, ok := srv.GetTool("rollouts.plan"); !ok {

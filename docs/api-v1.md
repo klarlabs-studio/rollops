@@ -158,7 +158,8 @@ using the returned deployment ID. Tool failures expose `error.code` and
 `error.message`. Approval and stale-plan failures also include
 `next_actions`. List tools use the same pagination fields as HTTP and gRPC.
 Pass `idempotency_key` to retry a mutation with the same authenticated
-principal. Legacy tools remain available under `rollouts.*`.
+principal. Use `rollops.list_target_history` for both retained rollout
+transitions and typed deployment transitions.
 
 ## Release CLI
 
