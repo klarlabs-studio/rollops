@@ -165,9 +165,9 @@ func TestSPA_ServesIndexAndAssets(t *testing.T) {
 		t.Error("app.js bundle lacks blast-radius risk label")
 	}
 	bundle := do(h, "GET", "/ui/app.js", "").Body.String()
-	for _, want := range []string{"Pause canary", "Resume canary", "Abort canary"} {
+	for _, want := range []string{"Pause canary", "Resume deployment", "Abort canary"} {
 		if !strings.Contains(bundle, want) {
-			t.Errorf("app.js bundle lacks in-flight canary control %q", want)
+			t.Errorf("app.js bundle lacks in-flight deployment control %q", want)
 		}
 	}
 }

@@ -46,7 +46,7 @@ export const template = `
           </span>
           <span v-else-if="a.kind==='active' && a.rolloutID && (a.phase==='deploying' || a.phase==='paused')" class="att-actions">
             <button v-if="a.phase==='deploying'" :disabled="busy" @click="pause(a.rolloutID)">Pause canary</button>
-            <button v-if="a.phase==='paused'" :disabled="busy" @click="resume(a.rolloutID)">Resume canary</button>
+            <button v-if="a.phase==='paused'" :disabled="busy" @click="resume(a.rolloutID)">Resume deployment</button>
             <button v-if="a.rolloutID.startsWith('pln_')" class="bad" :disabled="busy" @click="cancel(a.rolloutID)">Cancel deployment</button>
             <button v-else class="bad" :disabled="busy" @click="abort(a.rolloutID)">Abort canary</button>
           </span>
@@ -142,7 +142,7 @@ export const template = `
           <button v-if="detail.awaiting" class="bad" :disabled="busy" @click="reject(detail.rollout.id)">Reject</button>
           <button v-if="detail.rollout.phase==='verifying'" class="ok" :disabled="busy" @click="promote(detail.rollout.id)">✓ Promote</button>
           <button v-if="detail.rollout.phase==='deploying'" :disabled="busy" @click="pause(detail.rollout.id)">Pause canary</button>
-          <button v-if="detail.rollout.phase==='paused'" :disabled="busy" @click="resume(detail.rollout.id)">Resume canary</button>
+          <button v-if="detail.rollout.phase==='paused'" :disabled="busy" @click="resume(detail.rollout.id)">Resume deployment</button>
           <button v-if="detail.rollout.id.startsWith('pln_') && /^(deploying|paused|verifying|rolling-back)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="cancel(detail.rollout.id)">Cancel deployment</button>
           <button v-if="!detail.rollout.id.startsWith('pln_') && /^(deploying|paused)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="abort(detail.rollout.id)">Abort canary</button>
           <button class="bad" :disabled="busy" @click="rollback(ref, detail.rollout.id)">{{ detail.rollout.phase === 'rolling-back' ? 'Retry rollback' : '↩ Rollback' }}</button>

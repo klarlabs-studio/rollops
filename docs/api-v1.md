@@ -54,7 +54,9 @@ from the bearer token. Requests do not include an actor.
    The timeline records the caller and reason. Cancellation leaves changes that
    already reached the target in place.
    Use `:pause` to hold a canary at its current step and `:resume` to restart
-   that step's bake. Both actions record the caller and accept a reason.
+   that step's bake. After inconclusive health holds a rolling deployment,
+   use `:resume` to recheck the deployed release without reapplying it.
+   Both actions record the caller and accept a reason.
 
 ## Schedule a reviewed deployment
 

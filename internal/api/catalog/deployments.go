@@ -209,7 +209,7 @@ func (s *Service) startApplyAuthorized(ctx context.Context, id identity.PlanID, 
 			result <- response
 		}
 		if err == nil && r != nil && r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying {
-			s.startCanary(id)
+			s.startDeploymentProgress(id)
 		}
 		if err != nil && s.lifetime.Err() == nil {
 			slog.Warn("deployment execution did not complete", "plan_id", id)
@@ -223,18 +223,18 @@ func (s *Service) startApplyAuthorized(ctx context.Context, id identity.PlanID, 
 	return start.rollout, start.err
 }
 
-func (s *Service) startCanary(id identity.PlanID) {
+func (s *Service) startDeploymentProgress(id identity.PlanID) {
 	s.workerMu.Lock()
 	defer s.workerMu.Unlock()
 	if s.closed || s.lifetime.Err() != nil {
 		return
 	}
-	if _, running := s.canaries.LoadOrStore(id, struct{}{}); running {
+	if _, running := s.progressing.LoadOrStore(id, struct{}{}); running {
 		return
 	}
 	s.workers.Go(func() {
-		defer s.canaries.Delete(id)
-		if err := s.engine.WaitStoredCanary(s.lifetime, id); err != nil && s.lifetime.Err() == nil {
+		defer s.progressing.Delete(id)
+		if err := s.engine.WaitStoredDeployment(s.lifetime, id); err != nil && s.lifetime.Err() == nil {
 			slog.Warn("deployment execution did not complete", "plan_id", id)
 		}
 		s.tryAutomaticRollback(s.lifetime, id)
@@ -480,7 +480,7 @@ func (s *Service) ResumeDeployment(ctx context.Context, req *pb.ResumeDeployment
 			return s.engine.ResumeAdmitted(ctx, p.ID, actor, req.GetReason())
 		})
 	if err == nil && d.GetStatus() == pb.DeploymentStatus_DEPLOYMENT_STATUS_APPLYING {
-		s.startCanary(identity.PlanID(d.GetPlanId()))
+		s.startDeploymentProgress(identity.PlanID(d.GetPlanId()))
 	}
 	return d, err
 }

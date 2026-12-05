@@ -30,16 +30,16 @@ type Repositories interface {
 // Service handles both wire transports while application services own writes.
 type Service struct {
 	pb.UnimplementedRollOpsServer
-	repos    Repositories
-	catalog  catalog.Service
-	deploy   deploy.DeploymentService
-	engine   *engine.Engine
-	policy   *security.Policy
-	lifetime context.Context
-	workerMu sync.Mutex
-	closed   bool
-	workers  sync.WaitGroup
-	canaries sync.Map
+	repos       Repositories
+	catalog     catalog.Service
+	deploy      deploy.DeploymentService
+	engine      *engine.Engine
+	policy      *security.Policy
+	lifetime    context.Context
+	workerMu    sync.Mutex
+	closed      bool
+	workers     sync.WaitGroup
+	progressing sync.Map
 }
 
 func New(lifetime context.Context, eng *engine.Engine, repos Repositories, policy *security.Policy) *Service {
