@@ -33,6 +33,7 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/version"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // Server implements the generated RolloutServiceServer.
@@ -267,6 +268,8 @@ func (s *Server) applyStoredPlan(ctx context.Context, ref string, actor rollout.
 		return nil, status.Error(codes.Aborted, err.Error())
 	case errors.Is(err, security.ErrRateLimited):
 		return nil, status.Error(codes.ResourceExhausted, err.Error())
+	case errors.Is(err, engine.ErrUnsupported), targetv1.IsUnsupported(err):
+		return nil, status.Error(codes.FailedPrecondition, "the requested combination is unsupported")
 	case errors.Is(err, plan.ErrPlanStale), errors.Is(err, plan.ErrPlanExpired),
 		errors.Is(err, plan.ErrPlanTampered), errors.Is(err, engine.ErrPlanChanged),
 		errors.Is(err, engine.ErrStoredPlanApproval), errors.Is(err, security.ErrFrozen),

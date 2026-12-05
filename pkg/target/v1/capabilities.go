@@ -22,6 +22,7 @@ const (
 	CapabilityPrune               Capability = "prune"
 	CapabilityTrafficSplitting    Capability = "traffic-splitting"
 	CapabilityHealthObservation   Capability = "health-observation"
+	CapabilityFileArtifact        Capability = "file-artifact"
 )
 
 // Capabilities is what a target can do (spec §9.3). It is a struct of
@@ -35,6 +36,8 @@ type Capabilities struct {
 	Prune               bool
 	TrafficSplitting    bool
 	HealthObservation   bool
+	// FileArtifact accepts the verified release file in DesiredState.Spec.
+	FileArtifact bool
 }
 
 // AllCapabilities lists every capability in the order overclaims and names are
@@ -48,6 +51,7 @@ func AllCapabilities() []Capability {
 		CapabilityPrune,
 		CapabilityTrafficSplitting,
 		CapabilityHealthObservation,
+		CapabilityFileArtifact,
 	}
 }
 
@@ -69,6 +73,8 @@ func (c *Capabilities) field(name Capability) *bool {
 		return &c.TrafficSplitting
 	case CapabilityHealthObservation:
 		return &c.HealthObservation
+	case CapabilityFileArtifact:
+		return &c.FileArtifact
 	default:
 		return nil
 	}

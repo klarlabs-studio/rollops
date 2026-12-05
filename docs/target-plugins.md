@@ -185,6 +185,17 @@ target:
     region: eu-central
 ```
 
+### Deploying files from the v1 release catalog
+
+Declare `FileArtifact: true` in the manifest ceiling and return it from the
+target's `Capabilities` method. For a file release, `DesiredState.Spec`
+contains the exact file identified by `DesiredState.Checksum`. The plugin
+reads deployment configuration from its operator-managed installation. Rollback
+reapplies the saved file after the staged copy has been removed. Implement
+read-only admission in `Plan` and return the deployed digest from `Inspect`
+or `Observe` so Rollops can verify the deployment. Keep the installation
+directory writable only by trusted operators.
+
 Per engine operation the host verifies the pin, launches the binary, completes
 the handshake, calls Target v1 over gRPC on the Unix socket, and
 tears the process down afterwards. A version or cookie mismatch, a missing

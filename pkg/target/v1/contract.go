@@ -76,7 +76,8 @@ type Metadata struct {
 
 // DesiredState is what the target should converge on. Spec is opaque to
 // everything but the target that declared Kind, which is what keeps the engine
-// ignorant of any particular substrate (INV-007).
+// ignorant of any particular substrate (INV-007). For a file artifact
+// deployment, Spec carries the raw release bytes identified by Checksum.
 type DesiredState struct {
 	Kind     string
 	Spec     []byte

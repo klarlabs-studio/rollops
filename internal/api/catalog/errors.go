@@ -17,6 +17,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 var (
@@ -65,7 +66,7 @@ func classify(err error) failure {
 		return failure{"TARGET_UNAVAILABLE", "the deployment target could not be reached", http.StatusServiceUnavailable, codes.Unavailable}
 	case errors.Is(err, engine.ErrExecutionFailed):
 		return failure{"EXECUTION_FAILED", "the target operation did not complete", http.StatusBadGateway, codes.FailedPrecondition}
-	case errors.Is(err, deploy.ErrUnsupportedPlan), errors.Is(err, engine.ErrUnsupported):
+	case errors.Is(err, deploy.ErrUnsupportedPlan), errors.Is(err, engine.ErrUnsupported), targetv1.IsUnsupported(err):
 		return failure{"CAPABILITY_UNSUPPORTED", "the requested combination is unsupported", http.StatusUnprocessableEntity, codes.FailedPrecondition}
 	case errors.Is(err, deploy.ErrCrossProject):
 		return failure{"INVALID_ARGUMENT", "the release and environment have different projects", http.StatusBadRequest, codes.InvalidArgument}
