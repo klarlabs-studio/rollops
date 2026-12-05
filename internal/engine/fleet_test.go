@@ -31,7 +31,7 @@ func TestFleetStatus_AggregatesLatestPerTarget(t *testing.T) {
 	seed("await", "web@await", rollout.PhaseAwaitingApproval, ts)
 	seed("other", "api@east", rollout.PhasePromoted, ts) // different set
 
-	rep, err := eng.FleetStatus(ctx, "web")
+	rep, err := eng.FleetStatus(ctx, "web", nil)
 	if err != nil {
 		t.Fatalf("FleetStatus: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestFleetStatus_PrefixAtAndExact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := eng.FleetStatus(ctx, "web@")
+	rep, err := eng.FleetStatus(ctx, "web@", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,13 +75,13 @@ func TestFleetStatus_PrefixAtAndExact(t *testing.T) {
 		t.Fatalf("prefix filter: %+v", rep)
 	}
 
-	if _, err := eng.FleetStatus(ctx, ""); err == nil {
+	if _, err := eng.FleetStatus(ctx, "", nil); err == nil {
 		t.Fatal("empty filter should fail")
 	}
-	if _, err := eng.FleetStatus(ctx, "missing"); err != nil {
+	if _, err := eng.FleetStatus(ctx, "missing", nil); err != nil {
 		t.Fatalf("empty fleet is ok: %v", err)
 	}
-	empty, err := eng.FleetStatus(ctx, "missing")
+	empty, err := eng.FleetStatus(ctx, "missing", nil)
 	if err != nil || empty.Total != 0 || empty.Name != "missing" {
 		t.Fatalf("empty = %+v err=%v", empty, err)
 	}

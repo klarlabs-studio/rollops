@@ -65,7 +65,7 @@ func TestTypedTools(t *testing.T) {
 	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history",
+		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -84,8 +84,10 @@ func TestTypedTools(t *testing.T) {
 		t.Fatal("legacy MCP planning tool is missing")
 	}
 
-	if _, ok := srv.GetTool("rollouts.freeze"); ok {
-		t.Fatal("superseded freeze tool is still registered")
+	for _, name := range []string{"rollouts.freeze", "rollouts.fleet"} {
+		if _, ok := srv.GetTool(name); ok {
+			t.Fatalf("superseded tool %s is still registered", name)
+		}
 	}
 
 	admin := rollout.Identity{Kind: "human", Name: "admin"}
@@ -165,6 +167,16 @@ func TestTypedTools(t *testing.T) {
 		t.Fatalf("target history row = %v", originalRow)
 	}
 
+	testCall("historian", "get_fleet_status", map[string]any{"filter": "another/prefix"}, http.StatusOK, "FORBIDDEN")
+	fleetReport := testCall("historian", "get_fleet_status", map[string]any{"filter": ref}, http.StatusOK, "")
+	members, _ := fleetReport["members"].([]any)
+	if len(members) != 1 || fleetReport["promoted"] != float64(1) {
+		t.Fatalf("fleet report = %v", fleetReport)
+	}
+	member, _ := members[0].(map[string]any)
+	if member["rollout_id"] != original.ID || member["target_ref"] != ref {
+		t.Fatalf("fleet member = %v", member)
+	}
 	freezeArgs := map[string]any{"active": true, "reason": "incident response"}
 	testCall("", "set_freeze", freezeArgs, http.StatusForbidden, "")
 	testCall("reader", "set_freeze", freezeArgs, http.StatusOK, "FORBIDDEN")

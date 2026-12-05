@@ -113,7 +113,7 @@ func TestStoredDeploymentPlanThroughCLI(t *testing.T) {
 			var out bytes.Buffer
 			app := &cli.App{Ops: ops, Out: &out, Actor: actor}
 			for range 2 {
-				if err := app.Run(ctx, []string{"apply", "--plan-id", string(p.ID)}); err != nil {
+				if err := app.Run(ctx, []string{"rollout", "apply", "--plan-id", string(p.ID)}); err != nil {
 					t.Fatal(err)
 				}
 			}
