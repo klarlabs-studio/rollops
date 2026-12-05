@@ -55,10 +55,9 @@ type Cluster interface {
 	LiveChecksum(ctx context.Context) (string, error)
 	// LiveStamp reads the checksum and completed request from one resource snapshot.
 	LiveStamp(ctx context.Context) (applyStamp, error)
-	// LiveYAML is the live object as YAML. Empty means absent. A failed
-	// query returns an error. This is used with
-	// ignoreDifferences so ignored field drift is not reported.
-	LiveYAML(ctx context.Context) ([]byte, error)
+	// CompareApply reports whether all live objects equal their projected
+	// server-side dry-run results after excluding the selected fields.
+	CompareApply(ctx context.Context, manifest []byte, ignore []string) (bool, error)
 	// Healthy reports rollout readiness.
 	Healthy(ctx context.Context) (bool, string, error)
 	// Diff returns the difference between the manifest and live state.
@@ -368,11 +367,8 @@ func clusterFailure(op, action string, err error) error {
 // changes whether a difference counts.
 func (t *Target) diff(ctx context.Context, manifest []byte) (string, error) {
 	if len(t.ignore) > 0 {
-		if live, lerr := t.cl.LiveYAML(ctx); lerr == nil && strings.TrimSpace(string(live)) != "" {
-			same, serr := equivalentIgnoring(live, manifest, t.ignore)
-			if serr == nil && same {
-				return "", nil
-			}
+		if same, err := t.cl.CompareApply(ctx, manifest, t.ignore); err == nil && same {
+			return "", nil
 		}
 	}
 	return t.cl.Diff(ctx, manifest)

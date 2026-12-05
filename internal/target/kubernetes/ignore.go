@@ -1,12 +1,8 @@
 package kubernetes
 
 import (
-	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // kubeNoise is always stripped when evaluating ignoreDifferences so live
@@ -38,24 +34,6 @@ func parseIgnore(s spec) []string {
 		}
 	}
 	return out
-}
-
-// equivalentIgnoring reports whether live and desired are the same after
-// stripping Kubernetes noise and the operator's ignoreDifferences pointers.
-func equivalentIgnoring(live, desired []byte, ignore []string) (bool, error) {
-	var a, b any
-	if err := yaml.Unmarshal(live, &a); err != nil {
-		return false, fmt.Errorf("kubernetes: parse live yaml: %w", err)
-	}
-	if err := yaml.Unmarshal(desired, &b); err != nil {
-		return false, fmt.Errorf("kubernetes: parse desired yaml: %w", err)
-	}
-	ptrs := append(append([]string{}, kubeNoise...), ignore...)
-	for _, p := range ptrs {
-		deleteAt(a, pointerParts(p))
-		deleteAt(b, pointerParts(p))
-	}
-	return reflect.DeepEqual(a, b), nil
 }
 
 func pointerParts(p string) []string {

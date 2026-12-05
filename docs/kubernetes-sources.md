@@ -217,5 +217,12 @@ spec:
         - spec.template.spec.containers.0.resources
 ```
 
-An ignored-only difference is not drift. Any other field still is. The checksum
-stamp (Observe) is unchanged.
+An ignored-only difference is not drift. Rollops compares every live object
+in the desired bundle against the API server's dry-run result, including
+defaults, so an excluded change cannot hide drift on a sibling object. The
+checksum stamp and the manifest applied to the cluster are unchanged.
+
+For a v1 Kubernetes target binding, give `config.ignoreDifferences` a literal
+JSON array of paths, such as `["/spec/replicas"]`. The migration preview maps the
+RolloutConfig list to that literal, and the reviewed plan records the selected
+paths. Changing the paths requires a new plan.

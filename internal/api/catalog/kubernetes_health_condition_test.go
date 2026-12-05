@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ import (
 	"go.klarlabs.de/rollops/internal/testtarget"
 )
 
-func TestKubernetesHealthConditionIsReviewedAndBound(t *testing.T) {
+func TestKubernetesTargetOptionsAreReviewedAndBound(t *testing.T) {
 	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
 	must(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -33,6 +34,10 @@ func TestKubernetesHealthConditionIsReviewedAndBound(t *testing.T) {
 	reg.Register("kubernetes", testtarget.Factory("kubernetes", func(tgt config.Target) (testtarget.Double, error) {
 		if got := tgt.Spec["healthCondition"]; got != "Available" {
 			t.Errorf("driver received condition %v", got)
+		}
+		got, err := json.Marshal(tgt.Spec["ignoreDifferences"])
+		if err != nil || string(got) != `["/spec/replicas"]` {
+			t.Errorf("driver received drift exclusions %s, err=%v", got, err)
 		}
 		return target, nil
 	}))
@@ -50,6 +55,7 @@ func TestKubernetesHealthConditionIsReviewedAndBound(t *testing.T) {
 		Targets: []*pb.TargetSpec{{Name: "app", Driver: "kubernetes", Config: map[string]*pb.Value{
 			"ref": literal(ref), "namespace": literal("checkout"), "resource": literal("deployment/app"),
 			"manifest": literal(testManifest), "healthCondition": literal("Available"),
+			"ignoreDifferences": literal(`["/spec/replicas"]`),
 		}}},
 	})
 	must(t, err)
@@ -67,8 +73,10 @@ func TestKubernetesHealthConditionIsReviewedAndBound(t *testing.T) {
 	must(t, err)
 	body, err := protojson.Marshal(reviewed)
 	must(t, err)
-	if !strings.Contains(string(body), "verification.kubernetes.condition") || !strings.Contains(string(body), "Available") || target.calls.Load() != 0 {
-		t.Fatalf("plan omitted the condition or wrote to the target: %s", body)
+	if !strings.Contains(string(body), "verification.kubernetes.condition") || !strings.Contains(string(body), "Available") ||
+		!strings.Contains(string(body), "target.kubernetes.ignoreDifferences") ||
+		!strings.Contains(string(body), "/spec/replicas") || target.calls.Load() != 0 {
+		t.Fatalf("plan omitted the target options or wrote to the target: %s", body)
 	}
 	envID, err := identity.ParseEnvironmentID(env.GetId())
 	must(t, err)
@@ -83,6 +91,15 @@ func TestKubernetesHealthConditionIsReviewedAndBound(t *testing.T) {
 	stored, err = db.Environments().Get(ctx, envID)
 	must(t, err)
 	stored.Targets[0].Config["healthCondition"] = value.Literal("Available")
+	stored.Targets[0].Config["ignoreDifferences"] = value.Literal(`["/spec/template/spec/containers/0/resources"]`)
+	_, err = db.Environments().Update(ctx, stored)
+	must(t, err)
+	if _, err := svc.ApplyPlan(ctx, &pb.ApplyPlanRequest{PlanId: reviewed.GetId(), PlanHash: reviewed.GetHash()}); !errors.Is(err, plan.ErrPlanStale) || target.calls.Load() != 0 {
+		t.Fatalf("changed exclusions accepted: %v, target calls %d", err, target.calls.Load())
+	}
+	stored, err = db.Environments().Get(ctx, envID)
+	must(t, err)
+	stored.Targets[0].Config["ignoreDifferences"] = value.Literal(`["/spec/replicas"]`)
 	_, err = db.Environments().Update(ctx, stored)
 	must(t, err)
 	fresh, err := svc.CreatePlan(ctx, request)

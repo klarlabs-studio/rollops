@@ -269,15 +269,33 @@ func isNotFound(err error) bool {
 	return strings.Contains(err.Error(), "(NotFound)")
 }
 
-func (k *kubectlCluster) LiveYAML(ctx context.Context) ([]byte, error) {
-	out, err := k.run(ctx, nil, "get", k.resource, "-o", "yaml")
+// CompareApply checks all desired objects against the API server's
+// dry-run result with admission and defaulting applied.
+func (k *kubectlCluster) CompareApply(ctx context.Context, manifest []byte, ignore []string) (bool, error) {
+	labeled, err := labelManifest(manifest, k.pruneVal)
+	if err != nil {
+		return false, err
+	}
+	live, err := k.liveObjects(ctx, labeled)
+	if err != nil || live == "" {
+		return false, err
+	}
+	projected, err := k.run(ctx, labeled, "apply", "--dry-run=server", "-f", "-", "-o", "json")
+	if err != nil {
+		return false, err
+	}
+	return equivalentApplyObjects(live, projected, ignore), nil
+}
+
+func (k *kubectlCluster) liveObjects(ctx context.Context, manifest []byte) (string, error) {
+	out, err := k.run(ctx, manifest, "get", "-f", "-", "-o", "json")
 	if err != nil {
 		if isNotFound(err) {
-			return nil, nil // absent → empty; Diff falls through
+			return "", nil
 		}
-		return nil, fmt.Errorf("kubernetes: read live object: %w", err)
+		return "", fmt.Errorf("kubernetes: read live objects: %w", err)
 	}
-	return []byte(out), nil
+	return out, nil
 }
 
 // rolloutKinds are the workload kinds `kubectl rollout status` understands.

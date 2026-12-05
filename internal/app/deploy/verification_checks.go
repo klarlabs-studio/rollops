@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"go.klarlabs.de/rollops/internal/config"
@@ -9,8 +10,9 @@ import (
 )
 
 const (
-	riskConditionDigestPath = "policy.risk-condition.digest"
-	kubernetesConditionPath = "verification.kubernetes.condition"
+	riskConditionDigestPath       = "policy.risk-condition.digest"
+	kubernetesConditionPath       = "verification.kubernetes.condition"
+	kubernetesDriftExclusionsPath = "target.kubernetes.ignoreDifferences"
 )
 
 func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]plan.Change, error) {
@@ -54,6 +56,13 @@ func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]pl
 	if condition, _ := cfg.Spec.Target.Spec["healthCondition"].(string); cfg.Spec.Target.Kind == "kubernetes" && condition != "" {
 		changes = append(changes, plan.Change{Path: kubernetesConditionPath, To: condition})
 	}
+	if paths, _ := cfg.Spec.Target.Spec["ignoreDifferences"].([]string); cfg.Spec.Target.Kind == "kubernetes" && len(paths) > 0 {
+		encoded, err := json.Marshal(paths)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, plan.Change{Path: kubernetesDriftExclusionsPath, To: string(encoded)})
+	}
 	return changes, nil
 }
 
@@ -61,7 +70,7 @@ func planChecksMatch(reviewed, current []plan.Change) bool {
 	var reviewedCount int
 	for _, change := range reviewed {
 		switch change.Path {
-		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath, kubernetesConditionPath,
+		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath, kubernetesConditionPath, kubernetesDriftExclusionsPath,
 			"database.forward.command", "database.forward.digest", "database.forward.when", "database.forward.backward-compatible",
 			"database.reverse.command", "database.reverse.digest":
 			if reviewedCount == len(current) || change != current[reviewedCount] {

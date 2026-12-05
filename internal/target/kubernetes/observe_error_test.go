@@ -46,17 +46,17 @@ func TestLiveChecksum_UnreachableAPIServerIsAnError(t *testing.T) {
 		if got, err := k.LiveChecksum(context.Background()); err == nil {
 			t.Errorf("stderr %q: LiveChecksum = %q, nil; want an error", stderr, got)
 		}
-		if got, err := k.LiveYAML(context.Background()); err == nil {
-			t.Errorf("stderr %q: LiveYAML = %q, nil; want an error", stderr, got)
+		if got, err := k.liveObjects(context.Background(), nil); err == nil {
+			t.Errorf("stderr %q: LiveObjects = %q, nil; want an error", stderr, got)
 		}
 	}
 }
 
-func TestLiveYAML_AbsentResourceIsEmpty(t *testing.T) {
+func TestLiveObjects_AbsentResourceIsEmpty(t *testing.T) {
 	kubectlFailing(t, `Error from server (NotFound): deployments.apps "api" not found`)
 	k := &kubectlCluster{resource: "deployment/api"}
-	got, err := k.LiveYAML(context.Background())
+	got, err := k.liveObjects(context.Background(), nil)
 	if err != nil || len(got) != 0 {
-		t.Fatalf("LiveYAML = %q, %v; want empty, nil", got, err)
+		t.Fatalf("LiveObjects = %q, %v; want empty, nil", got, err)
 	}
 }

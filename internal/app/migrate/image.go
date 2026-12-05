@@ -34,6 +34,8 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	}
 
 	condition, losses := healthCondition(t)
+	exclusions, ignoreLosses := ignoreDifferences(t)
+	losses = append(losses, ignoreLosses...)
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(t.Ref) {
 		add("spec.target.ref", "supply a stable Kubernetes target identity")
@@ -46,7 +48,7 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	unknownOptions := false
 	for _, key := range slices.Sorted(maps.Keys(t.Spec)) {
 		switch key {
-		case "resource", "namespace", "manifest", "image", "healthCondition":
+		case "resource", "namespace", "manifest", "image", "healthCondition", "ignoreDifferences":
 		case "context", "kubeconfig", "ignore", "prune", "reapOnDelete", "reapTypes",
 			"manifestFrom", "helm", "kustomize", "oci", "bucket":
 			add("spec.target.spec."+key, "the typed compatibility planner cannot retain this target option")
@@ -105,6 +107,9 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 	}
 	if condition != "" {
 		cfg["healthCondition"] = value.Literal(condition)
+	}
+	if exclusions != "" {
+		cfg["ignoreDifferences"] = value.Literal(exclusions)
 	}
 	if t.Criticality != "" {
 		cfg["criticality"] = value.Literal(t.Criticality)
