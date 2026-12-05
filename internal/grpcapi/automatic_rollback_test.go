@@ -3,6 +3,7 @@ package grpcapi
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,6 +41,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 		unknown    bool
 		metric     string
 		httpStatus int
+		tcpRefused bool
 		command    bool
 		worker     bool
 		wantPhase  rollout.Phase
@@ -56,6 +58,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 		{name: "failing HTTP probe restores the reviewed baseline", httpStatus: http.StatusServiceUnavailable, optIn: true, allowed: true, wantPhase: rollout.PhaseRolledBack},
 		{name: "passing HTTP probe allows verification", httpStatus: http.StatusNoContent, optIn: true, allowed: true, wantPhase: rollout.PhaseVerifying},
 		{name: "unavailable HTTP probe pauses the canary", httpStatus: probeUnavailable, optIn: true, allowed: true, wantPhase: rollout.PhasePaused},
+		{name: "refused TCP probe restores the reviewed baseline", tcpRefused: true, optIn: true, allowed: true, wantPhase: rollout.PhaseRolledBack},
 		{name: "unexpected smoke exit restores the reviewed baseline", command: true, optIn: true, allowed: true, wantPhase: rollout.PhaseRolledBack},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,7 +106,15 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 				t.Cleanup(provider.Close)
 				t.Setenv(config.HTTPProbeEnv, `{"readiness":"`+provider.URL+`"}`)
 			}
-			checkConfigured := tc.metric != "" || tc.httpStatus != 0 || tc.command
+			var tcpListener net.Listener
+			if tc.tcpRefused {
+				var err error
+				tcpListener, err = net.Listen("tcp4", "127.0.0.1:0")
+				mustDeploy(t, err)
+				t.Cleanup(func() { _ = tcpListener.Close() })
+				t.Setenv(config.TCPProbeEnv, `{"readiness":"`+tcpListener.Addr().String()+`"}`)
+			}
+			checkConfigured := tc.metric != "" || tc.httpStatus != 0 || tc.tcpRefused || tc.command
 			target.trackAppliedFingerprint = true
 			actor := rollout.Identity{Kind: "human", Name: "admin"}
 			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
@@ -119,6 +130,9 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			}
 			if tc.httpStatus != 0 {
 				env.Targets[0].HTTPProbe = &verification.HTTPProbe{Endpoint: "readiness", ExpectStatus: http.StatusNoContent, Timeout: 500 * time.Millisecond}
+			}
+			if tc.tcpRefused {
+				env.Targets[0].TCPProbe = &verification.TCPProbe{Endpoint: "readiness", Timeout: 500 * time.Millisecond}
 			}
 			if tc.command {
 				env.Targets[0].CommandCheck = &verification.CommandCheck{Command: "readiness"}
@@ -185,12 +199,15 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 					mustDeploy(t, err)
 					now = now.Add(time.Minute)
 					mustDeploy(t, eng.RecoverStoredDeployments(ctx))
-					if observations.Load() != 1 {
+					if !tc.tcpRefused && observations.Load() != 1 {
 						t.Fatalf("verification ran before the final bake finished: %d observations", observations.Load())
+					}
+					if tc.tcpRefused {
+						mustDeploy(t, tcpListener.Close())
 					}
 					now = now.Add(time.Minute)
 					_ = eng.RecoverStoredDeployments(ctx) // an explicit failed sample records a durable failed phase
-					if observations.Load() != 2 {
+					if !tc.tcpRefused && observations.Load() != 2 {
 						t.Errorf("the final bake did not obtain a verification verdict, observations = %d", observations.Load())
 					}
 					var expectedCause string
@@ -199,6 +216,8 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 						expectedCause = event.FailureCauseCanaryAnalysis
 					case tc.httpStatus == http.StatusServiceUnavailable:
 						expectedCause = event.FailureCauseCanaryHTTP
+					case tc.tcpRefused:
+						expectedCause = event.FailureCauseCanaryTCP
 					case tc.command:
 						expectedCause = event.FailureCauseCanaryCommand
 					}
@@ -208,6 +227,11 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 						if failure.Type != event.DeploymentFailed || failure.Metadata[event.FailureCauseKey] != expectedCause {
 							t.Errorf("unexpected failure evidence: %+v", failure)
 						}
+					}
+					if tc.tcpRefused {
+						restored, err := net.Listen("tcp4", tcpListener.Addr().String())
+						mustDeploy(t, err)
+						t.Cleanup(func() { _ = restored.Close() })
 					}
 				} else if (err != nil) == tc.unknown {
 					t.Fatalf("unexpected canary apply error %v", err)

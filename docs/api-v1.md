@@ -284,7 +284,7 @@ bindings:
     roles: [checkout-canary-rollback]
 ```
 
-A definitive failure in target health, a named HTTP or smoke command check, or
+A definitive failure in target health, a named HTTP, TCP, or smoke command check, or
 Prometheus analysis can start the restore. Rolling plans run these checks
 after apply. The daemon retries an inconclusive observation. A passing result
 awaits explicit promotion, which checks the release again. Use the deployment
@@ -328,6 +328,26 @@ verdict. The endpoint remains operator configuration.
 exactly one operator endpoint matches and the timeout is supported. It
 emits the probe name and expects HTTP 200. Review losses for unmatched or
 unsupported checks.
+
+### TCP verification
+
+Set `ROLLOPS_TCP_PROBES` on the daemon and on any in-process CLI that plans
+or admits deployments. It maps endpoint names to a host and numeric port,
+for example `{"checkout-port":"checkout.example.com:8443"}`. Add
+`"tcpProbe": {"endpoint": "checkout-port", "timeout": "2s"}` to a target
+in the v1 create-environment request.
+
+The check opens and closes one TCP connection. The timeout defaults to 5
+seconds and can be set up to 10 seconds. A refused connection fails the
+check and can trigger a reviewed canary rollback. A timeout or resolution
+failure is inconclusive and pauses a final canary bake. Both outcomes
+block promotion.
+
+The plan records a digest without opening a connection. Changing the
+endpoint before admission invalidates the plan. Verification and promotion
+use the admitted snapshot and keep the address out of public evidence.
+`rollops migrate config` translates `spec.rollback.healthCheck.tcp` if
+exactly one operator endpoint matches and the timeout is supported.
 
 ### Prometheus verification
 

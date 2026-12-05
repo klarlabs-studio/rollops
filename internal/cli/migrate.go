@@ -62,11 +62,12 @@ func (a *App) migrationPreview(raw []string) error {
 		return invalid("--manifest-artifact requires one Kubernetes rollout with a Kustomize source")
 	}
 	probeEndpoints, _ := config.HTTPProbeEndpoints(os.Getenv(config.HTTPProbeEnv))
+	tcpEndpoints, _ := config.TCPProbeEndpoints(os.Getenv(config.TCPProbeEnv))
 	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
 	opts := migrate.Options{
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
-		FileArtifactPath: file, ManifestArtifactPath: manifest, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, SmokeCommands: smokeCommands,
+		FileArtifactPath: file, ManifestArtifactPath: manifest, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, TCPProbeEndpoints: tcpEndpoints, SmokeCommands: smokeCommands,
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`
@@ -181,6 +182,9 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 						Name: m.Name, Query: m.Query, Aggregation: m.Aggregation,
 					})
 				}
+			}
+			if probe := t.TCPProbe; probe != nil {
+				target.TcpProbe = &pb.TCPProbe{Endpoint: probe.Endpoint, Timeout: durationpb.New(probe.Timeout)}
 			}
 			if probe := t.HTTPProbe; probe != nil {
 				target.HttpProbe = &pb.HTTPProbe{Endpoint: probe.Endpoint, ExpectStatus: int32(probe.ExpectStatus),

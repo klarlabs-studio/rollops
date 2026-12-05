@@ -51,6 +51,9 @@ const FailureCauseCanaryAnalysis = "canary-analysis"
 // FailureCauseCanaryHTTP means a reviewed canary HTTP probe returned an unexpected status.
 const FailureCauseCanaryHTTP = "canary-http"
 
+// FailureCauseCanaryTCP means a reviewed canary TCP connection was refused.
+const FailureCauseCanaryTCP = "canary-tcp"
+
 // FailureCauseCanaryCommand means a reviewed smoke command returned an unexpected exit code.
 const FailureCauseCanaryCommand = "canary-command"
 

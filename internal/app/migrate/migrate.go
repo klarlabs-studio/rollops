@@ -33,6 +33,7 @@ type Options struct {
 	ManifestArtifactPath string              // explicitly supplied render of a Kustomize overlay
 	PrometheusEndpoint   string              // operator-configured endpoint for catalog verification
 	HTTPProbeEndpoints   map[string]string   // operator-configured, validated HTTP probe URLs
+	TCPProbeEndpoints    map[string]string   // operator-configured TCP service addresses
 	SmokeCommands        map[string][]string // operator-configured, validated smoke commands
 }
 
@@ -128,9 +129,10 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	out.Losses = append(out.Losses, strategyLosses...)
 	binding.Prometheus = translatePrometheusCheck(cfg.Spec.Analysis, opts.PrometheusEndpoint)
 	binding.HTTPProbe = translateHTTPProbe(cfg.Spec.Rollback.HealthCheck, opts.HTTPProbeEndpoints)
+	binding.TCPProbe = translateTCPProbe(cfg.Spec.Rollback.HealthCheck, opts.TCPProbeEndpoints)
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
-	if binding.HTTPProbe != nil {
+	if binding.HTTPProbe != nil || binding.TCPProbe != nil {
 		remaining.Rollback.HealthCheck = nil
 	}
 	if binding.CommandCheck != nil {

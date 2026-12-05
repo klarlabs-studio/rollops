@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var httpEndpointName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+var probeEndpointName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 
 // HTTPProbe names an operator-configured HTTP(S) endpoint and expects one status.
 type HTTPProbe struct {
@@ -17,7 +17,7 @@ type HTTPProbe struct {
 
 // Validate checks the probe reference, expected status and optional timeout.
 func (p HTTPProbe) Validate() error {
-	if !httpEndpointName.MatchString(p.Endpoint) || p.ExpectStatus < 200 || p.ExpectStatus > 599 ||
+	if !probeEndpointName.MatchString(p.Endpoint) || p.ExpectStatus < 200 || p.ExpectStatus > 599 ||
 		p.Timeout < 0 || p.Timeout > 10*time.Second {
 		return errors.New("verification: invalid HTTP probe endpoint, status or timeout")
 	}

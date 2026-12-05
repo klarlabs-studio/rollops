@@ -174,6 +174,8 @@ func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, d
 				reason = "automatic rollback after canary metrics failure"
 			case event.FailureCauseCanaryHTTP:
 				reason = "automatic rollback after canary HTTP probe failure"
+			case event.FailureCauseCanaryTCP:
+				reason = "automatic rollback after canary TCP probe failure"
 			case event.FailureCauseCanaryCommand:
 				reason = "automatic rollback after canary smoke command failure"
 			default:

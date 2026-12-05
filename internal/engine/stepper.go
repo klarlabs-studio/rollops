@@ -221,6 +221,7 @@ func checkCanaryHealthCapability(cfg *config.Config, tgt *targetv1.Bound) error 
 var (
 	errTargetUnhealthy = errors.New("target is unhealthy")
 	errCanaryAnalysis  = errors.New("canary metrics exceeded the reviewed failure limit")
+	errCanaryTCP       = errors.New("canary TCP probe connection was refused")
 	errCanaryHTTP      = errors.New("canary HTTP probe returned an unexpected status")
 	errCanaryCommand   = errors.New("canary smoke command returned an unexpected exit code")
 )
@@ -343,6 +344,8 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 				switch gate {
 				case GateHTTP:
 					cause = errCanaryHTTP
+				case GateTCP:
+					cause = errCanaryTCP
 				case GateSmoke:
 					cause = errCanaryCommand
 				}
@@ -352,6 +355,8 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 				switch gate {
 				case GateHTTP:
 					reason = "canary HTTP probe is inconclusive"
+				case GateTCP:
+					reason = "canary TCP probe is inconclusive"
 				case GateSmoke:
 					reason = "canary smoke command is inconclusive"
 				}
@@ -498,6 +503,8 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryAnalysis)
 			case errors.Is(runErr, errCanaryHTTP):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHTTP)
+			case errors.Is(runErr, errCanaryTCP):
+				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryTCP)
 			case errors.Is(runErr, errCanaryCommand):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryCommand)
 			}
