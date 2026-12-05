@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"gopkg.in/yaml.v3"
+
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	"go.klarlabs.de/rollops/internal/app/migrate"
+	"go.klarlabs.de/rollops/internal/config"
+)
+
+const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>]"
+
+func (a *App) migrate(raw []string) error {
+	if len(raw) > 0 && (raw[len(raw)-1] == "--help" || raw[len(raw)-1] == "-h") {
+		_, err := fmt.Fprintln(a.Out, "rollops "+migrationUsage)
+		return err
+	}
+	err := a.migrationPreview(raw)
+	if err != nil {
+		problem := publicError(err)
+		problem.machine = requestsJSON(raw)
+		return problem
+	}
+	return nil
+}
+
+func (a *App) migrationPreview(raw []string) error {
+	args, err := parseCommandArgs(raw)
+	if err != nil {
+		return err
+	}
+	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision"); err != nil {
+		return err
+	}
+	if args.position[0] != "config" {
+		return invalid("usage: rollops " + migrationUsage)
+	}
+	docs, err := migrationInput(args.position[1])
+	if err != nil {
+		return err
+	}
+	opts := migrate.Options{
+		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
+		SourceRevision: args.flags["--source-revision"],
+	}
+	document := struct {
+		APIVersion string          `json:"apiVersion"`
+		Kind       string          `json:"kind"`
+		Items      []migrationItem `json:"items"`
+	}{APIVersion: "rollops.klarlabs.de/v2", Kind: "MigrationBundle"}
+	document.Items = make([]migrationItem, 0, len(docs))
+	projectNames := make(map[string]bool, len(docs))
+	for i, doc := range docs {
+		bundle, err := migrate.TranslateRolloutConfig(*doc.Config, opts)
+		if err != nil {
+			return invalid(fmt.Sprintf("member %d: %s", i+1, err))
+		}
+		if projectNames[bundle.Project.Name] {
+			return invalid(fmt.Sprintf("member %d: metadata.name must be unique within the input", i+1))
+		}
+		projectNames[bundle.Project.Name] = true
+		item, err := migrationRequests(bundle)
+		if err != nil {
+			return err
+		}
+		document.Items = append(document.Items, item)
+	}
+	enc := json.NewEncoder(a.Out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(document)
+}
+
+func migrationInput(path string) ([]config.NamedConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, invalid("could not read the v1 configuration file")
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var node yaml.Node
+	if err := dec.Decode(&node); err != nil {
+		return nil, invalid("expected one valid v1 YAML document")
+	}
+	if err := dec.Decode(&node); !errors.Is(err, io.EOF) {
+		return nil, invalid("expected one v1 YAML document per file")
+	}
+	kind, err := config.KindOf(data)
+	if err != nil {
+		return nil, invalid("expected a v1 RolloutConfig or RolloutSet")
+	}
+	if kind == config.KindRolloutSet {
+		if err := config.LoadClusterRegistryEnv(os.Getenv); err != nil {
+			return nil, invalid("could not load the cluster registry from ROLLOPS_CLUSTERS")
+		}
+	}
+	docs, err := config.LoadDocuments(data, path)
+	if err != nil {
+		return nil, invalid("could not load the v1 config; check its schema and the local registry for cluster-generated sets")
+	}
+	return docs, nil
+}
+
+type catalogRequest struct{ proto.Message }
+
+func (r catalogRequest) MarshalJSON() ([]byte, error) { return protojson.Marshal(r.Message) }
+
+type migrationItem struct {
+	Project      catalogRequest   `json:"project"`
+	Environments []catalogRequest `json:"environments"`
+	Artifact     *catalogRequest  `json:"artifact,omitempty"`
+	Release      *catalogRequest  `json:"release,omitempty"`
+	Losses       []migrate.Loss   `json:"losses"`
+}
+
+func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
+	item := migrationItem{
+		Project:      catalogRequest{&pb.CreateProjectRequest{Name: bundle.Project.Name}},
+		Environments: make([]catalogRequest, 0, len(bundle.Environments)),
+		Losses:       bundle.Losses,
+	}
+	for _, env := range bundle.Environments {
+		kind := pb.EnvironmentKind_value["ENVIRONMENT_KIND_"+strings.ToUpper(string(env.Kind))]
+		req := &pb.CreateEnvironmentRequest{Name: env.Name, Kind: pb.EnvironmentKind(kind)}
+		for _, t := range env.Targets {
+			options := make(map[string]*pb.Value, len(t.Config))
+			for k, ref := range t.Config {
+				// The translator emits only vetted literals. The wire message
+				// is a create request, so it requires the literal itself.
+				literal, err := ref.Resolve(nil)
+				if err != nil {
+					return migrationItem{}, errors.New("migration binding requires a literal value")
+				}
+				options[k] = &pb.Value{Value: &pb.Value_Literal{Literal: literal}}
+			}
+			req.Targets = append(req.Targets, &pb.TargetSpec{Name: t.Name, Driver: t.Driver, Config: options})
+		}
+		item.Environments = append(item.Environments, catalogRequest{req})
+	}
+	if art, rel := bundle.Artifact, bundle.Release; art != nil && rel != nil {
+		item.Artifact = &catalogRequest{&pb.RegisterArtifactRequest{
+			Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: art.Digest.String(), Locator: art.Locator,
+		}}
+		req := &pb.CreateReleaseRequest{
+			Version: rel.Version,
+			Source:  &pb.Source{Provider: rel.Source.Provider, Repository: rel.Source.Repository, Revision: rel.Source.Revision},
+		}
+		for _, a := range rel.Artifacts {
+			req.Artifacts = append(req.Artifacts, &pb.ReleaseArtifact{Role: a.Role})
+		}
+		item.Release = &catalogRequest{req}
+	}
+	return item, nil
+}

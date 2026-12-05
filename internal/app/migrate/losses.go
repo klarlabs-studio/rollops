@@ -1,0 +1,49 @@
+package migrate
+
+import (
+	"strings"
+
+	"go.klarlabs.de/rollops/internal/config"
+)
+
+// specLosses reports the spec fields that have no release-model counterpart at
+// all, in the order the spec declares them.
+//
+// Only a field that is set is reported: an absent analysis block is not
+// something the translation lost.
+func specLosses(s config.Spec) []Loss {
+	unrepresented := "the release model has no counterpart for this yet, so it must be " +
+		"re-expressed as policy, verification or pipeline configuration"
+
+	var losses []Loss
+	add := func(set bool, field, reason string) {
+		if set {
+			losses = append(losses, Loss{Field: field, Reason: reason})
+		}
+	}
+
+	add(s.Risk != (config.Risk{}), "spec.risk",
+		"risk is computed from the plan and gated by policy, so a declared threshold "+
+			"and its CEL expressions have nowhere to land")
+	add(s.Rollback != (config.Rollback{}), "spec.rollback",
+		"a rollback is a recorded intent in the release model, not a configured "+
+			"automatic reaction with its own probes")
+	add(s.Analysis != nil, "spec.analysis",
+		"metric analysis is a verification concern and must be re-expressed as a "+
+			"check the environment declares")
+	add(s.FeatureFlags != nil, "spec.featureFlags", unrepresented)
+	add(s.TrafficRouting != nil, "spec.trafficRouting", unrepresented)
+	add(s.ImagePolicy != nil, "spec.imagePolicy",
+		"image automation resolves what to deploy, which the release model settles "+
+			"by registering an artifact instead")
+	add(s.Database != nil, "spec.database", unrepresented)
+	add(len(s.DependsOn) > 0, "spec.dependsOn",
+		"ordering between rollouts is a pipeline concern, which is phase two")
+	add(strings.TrimSpace(s.Schedule) != "", "spec.schedule", unrepresented)
+	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
+		"verification depth is decided by the checks an environment declares, not by "+
+			"a word on the config")
+
+	add(s.ContinueOnFailure, "spec.continueOnFailure", unrepresented)
+	return losses
+}
