@@ -36,8 +36,11 @@ from the bearer token. Requests do not include an actor.
    run ID. Use `:promote` to run the promotion gates and finish the deployment.
 6. Use `:rollback` to restore the previous distinct, promoted deployment for
    the same environment when the existing rollback safety checks allow it.
-   Use `:cancel` to stop further work on an eligible deployment. Cancellation
-   leaves changes that already reached the target in place.
+   Use `:cancel` with a `reason` to stop further work on an eligible deployment.
+   The timeline records the caller and reason. Cancellation leaves changes that
+   already reached the target in place.
+   Use `:pause` to hold a canary at its current step and `:resume` to restart
+   that step's bake. Both actions record the caller and accept a reason.
 
 ## Retries and errors
 
@@ -71,8 +74,8 @@ The typed tools share the HTTP and gRPC rollout service and policy. Default
 agents can inspect and plan. Grant `catalog.manage` to agents allowed to
 create releases. Grant `rollouts.apply`, `rollouts.promote`, or
 `rollouts.rollback` to agents allowed to perform those actions, scoped to
-the appropriate targets. Verify uses `rollouts.promote` and cancel uses
-`rollouts.apply`. A permitted reviewer records plan approvals via HTTP or
+the appropriate targets. Verify uses `rollouts.promote`. Cancel, pause, and
+resume use `rollouts.apply`. A permitted reviewer records plan approvals via HTTP or
 gRPC.
 
 | Workflow | Tools |
@@ -80,7 +83,7 @@ gRPC.
 | Catalog | `rollops.inspect_environment`, `rollops.list_releases`, `rollops.create_release` |
 | Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
 | Inspect | `rollops.get_deployment`, `rollops.get_timeline` |
-| Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment` |
+| Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |
 
 Tool results include a structured `data` object using the catalog field names.
 Plan results include `approval_required`, which describes the stored policy

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/api/catalog/page"
@@ -172,10 +173,7 @@ func (s *Service) startApply(ctx context.Context, id identity.PlanID) (rollout.R
 			result <- response
 		}
 		if err == nil && r != nil && r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying {
-			if _, running := s.canaries.LoadOrStore(id, struct{}{}); !running {
-				defer s.canaries.Delete(id)
-				err = s.engine.WaitStoredCanary(s.lifetime, id)
-			}
+			s.startCanary(id)
 		}
 		if err != nil && s.lifetime.Err() == nil {
 			slog.Warn("deployment execution did not complete", "plan_id", id)
@@ -184,6 +182,23 @@ func (s *Service) startApply(ctx context.Context, id identity.PlanID) (rollout.R
 	s.workerMu.Unlock()
 	start := <-result
 	return start.rollout, start.err
+}
+
+func (s *Service) startCanary(id identity.PlanID) {
+	s.workerMu.Lock()
+	defer s.workerMu.Unlock()
+	if s.closed || s.lifetime.Err() != nil {
+		return
+	}
+	if _, running := s.canaries.LoadOrStore(id, struct{}{}); running {
+		return
+	}
+	s.workers.Go(func() {
+		defer s.canaries.Delete(id)
+		if err := s.engine.WaitStoredCanary(s.lifetime, id); err != nil && s.lifetime.Err() == nil {
+			slog.Warn("deployment execution did not complete", "plan_id", id)
+		}
+	})
 }
 
 func (s *Service) ReviewPlan(ctx context.Context, req *pb.ReviewPlanRequest) (*pb.Approval, error) {
@@ -375,10 +390,32 @@ func (s *Service) action(ctx context.Context, operation, deployment, reason, key
 }
 
 func (s *Service) CancelDeployment(ctx context.Context, req *pb.CancelDeploymentRequest) (*pb.Deployment, error) {
-	return s.action(ctx, "CancelDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermApply,
+	reason := strings.TrimSpace(req.GetReason())
+	if reason == "" {
+		return nil, errInvalid
+	}
+	return s.action(ctx, "CancelDeployment", req.GetDeploymentId(), reason, req.GetIdempotencyKey(), security.PermApply,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
-			return s.engine.CancelAdmitted(ctx, p.ID, actor, req.GetReason())
+			return s.engine.CancelAdmitted(ctx, p.ID, actor, reason)
 		})
+}
+
+func (s *Service) PauseDeployment(ctx context.Context, req *pb.PauseDeploymentRequest) (*pb.Deployment, error) {
+	return s.action(ctx, "PauseDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermApply,
+		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
+			return s.engine.PauseAdmitted(ctx, p.ID, actor, req.GetReason())
+		})
+}
+
+func (s *Service) ResumeDeployment(ctx context.Context, req *pb.ResumeDeploymentRequest) (*pb.Deployment, error) {
+	d, err := s.action(ctx, "ResumeDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermApply,
+		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
+			return s.engine.ResumeAdmitted(ctx, p.ID, actor, req.GetReason())
+		})
+	if err == nil && d.GetStatus() == pb.DeploymentStatus_DEPLOYMENT_STATUS_APPLYING {
+		s.startCanary(identity.PlanID(d.GetPlanId()))
+	}
+	return d, err
 }
 
 func (s *Service) PromoteDeployment(ctx context.Context, req *pb.PromoteDeploymentRequest) (*pb.Deployment, error) {
@@ -391,16 +428,7 @@ func (s *Service) PromoteDeployment(ctx context.Context, req *pb.PromoteDeployme
 func (s *Service) RollbackDeployment(ctx context.Context, req *pb.RollbackDeploymentRequest) (*pb.Deployment, error) {
 	return s.action(ctx, "RollbackDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermRollback,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
-			return s.engine.RollbackAdmitted(ctx, p.ID, actor, req.GetReason(), func(previous identity.PlanID) error {
-				prior, err := s.repos.Plans().Get(ctx, previous)
-				if err != nil {
-					return err
-				}
-				if prior.EnvironmentID != p.EnvironmentID {
-					return errConflict
-				}
-				return nil
-			})
+			return s.deploy.RollbackDeployment(ctx, p.ID, actor, req.GetReason())
 		})
 }
 

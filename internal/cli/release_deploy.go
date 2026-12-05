@@ -118,7 +118,7 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 	if command != "status" {
 		flags = append(flags, "--idempotency-key")
 	}
-	if command == "promote" || command == "rollback" || command == "cancel" {
+	if command == "promote" || command == "rollback" || command == "cancel" || command == "pause" || command == "resume" {
 		flags = append(flags, "--reason")
 	}
 	if err := a.check(1, command+" <deployment-id>", flags...); err != nil {
@@ -153,6 +153,16 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 	case "rollback":
 		return invoke(ctx, ops, &pb.RollbackDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
 			pb.RollOpsServer.RollbackDeployment, pb.RollOpsClient.RollbackDeployment)
+	case "pause":
+		return invoke(ctx, ops, &pb.PauseDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
+			pb.RollOpsServer.PauseDeployment, pb.RollOpsClient.PauseDeployment)
+	case "resume":
+		d, err := invoke(ctx, ops, &pb.ResumeDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
+			pb.RollOpsServer.ResumeDeployment, pb.RollOpsClient.ResumeDeployment)
+		if err != nil {
+			return nil, err
+		}
+		return ops.waitForApply(ctx, d)
 	default:
 		return invoke(ctx, ops, &pb.CancelDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
 			pb.RollOpsServer.CancelDeployment, pb.RollOpsClient.CancelDeployment)

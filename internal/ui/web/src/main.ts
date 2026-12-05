@@ -123,6 +123,7 @@ interface State {
   toastErr: boolean;
   busy: boolean;
   confirmTarget: string; // rollback confirmation modal ('' = closed)
+  confirmRolloutID: string;
   confirmForce: boolean; // force rollback past the backward-compatibility gate
   failures: number; // consecutive refresh failures → stale banner
   authFailed: boolean; // last refresh got 401/403 → unauthorized banner
@@ -154,6 +155,7 @@ const App = defineComponent({
       toastErr: false,
       busy: false,
       confirmTarget: '',
+      confirmRolloutID: '',
       confirmForce: false,
       failures: 0,
       authFailed: false,
@@ -287,17 +289,24 @@ const App = defineComponent({
     abort(id: string): void {
       void this.act('/ui/api/abort', { id }, 'aborted').then(() => this.burst());
     },
-    rollback(t: string): void {
+    cancel(id: string): void {
+      const reason = window.prompt('Why are you cancelling this deployment?')?.trim();
+      if (reason) void this.act('/ui/api/cancel', { id, reason }, 'cancelled').then(() => this.burst());
+    },
+    rollback(t: string, id: string): void {
       this.confirmTarget = t;
+      this.confirmRolloutID = id;
       this.confirmForce = false;
     },
     confirmRollback(): void {
       const t = this.confirmTarget;
       const force = this.confirmForce;
+      const id = this.confirmRolloutID;
       this.confirmTarget = '';
+      this.confirmRolloutID = '';
       this.confirmForce = false;
       if (t)
-        void this.act('/ui/api/rollback', { target: t, force }, 'rollback started').then(() => this.burst());
+        void this.act('/ui/api/rollback', { target: t, id, force }, 'rollback started').then(() => this.burst());
     },
     sync(): void {
       // The server kicks off an async reconcile; burst-refresh so the UI visibly

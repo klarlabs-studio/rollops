@@ -896,7 +896,7 @@ Delivery:
   diff <environment-id> --release <id> --strategy rolling|canary
   review <plan-id> --plan-hash <hash> --decision grant|deny
   deploy --plan-id <id> --plan-hash <hash>
-  status|verify|promote|cancel <deployment-id>
+  status|verify|promote|cancel|pause|resume <deployment-id>
   rollback <deployment-id|environment-id>
   history <environment-id>               list deployments
   timeline <deployment-id>               list deployment events
@@ -907,7 +907,7 @@ Use rollops rollout <operation> for RolloutConfig commands, including
   rollout status <rollout-id>, and rollout verify <rollout-id>.
   rollout pause <rollout-id>, rollout resume <rollout-id>, rollout abort <rollout-id>.
   Existing non-conflicting verbs such as apply, approve, reject, fleet,
-  pause, resume, abort, freeze, and unfreeze remain available.
+  abort, freeze, and unfreeze remain available.
 
   doctor [config.yaml]                   check local and daemon readiness
   plugin <operation>                     manage plugins

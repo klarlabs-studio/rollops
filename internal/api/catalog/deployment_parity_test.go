@@ -29,6 +29,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
+	"go.klarlabs.de/rollops/internal/ui"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -120,6 +121,17 @@ func TestDeploymentParity(t *testing.T) {
 			must(t, protojson.Unmarshal(w.Body.Bytes(), answer))
 		}
 		return w.Body.String()
+	}
+	console := ui.New(eng, auth["admin"], ui.WithPolicy(policy), ui.WithCatalog(service)).Handler()
+	consoleCall := func(action, token, body string, status int, writes int32) {
+		t.Helper()
+		request := httptest.NewRequestWithContext(ui.WithIdentity(ctx, auth[token]), http.MethodPost, "/ui/api/"+action,
+			strings.NewReader(body))
+		response := httptest.NewRecorder()
+		console.ServeHTTP(response, request)
+		if response.Code != status || target.calls.Load() != writes {
+			t.Fatalf("console %s by %s = %d %s, target writes = %d", action, token, response.Code, response.Body, target.calls.Load())
+		}
 	}
 
 	project, err := rpc.CreateProject(admin, &pb.CreateProjectRequest{Name: "checkout"})
@@ -274,13 +286,15 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatalf("timeline pagination: %v, %v", events, page2)
 	}
 
+	consoleCall("promote", "outsider", `{"id":"`+p.GetId()+`"}`, http.StatusForbidden, 1)
 	promoted, err := rpc.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: d.GetId(), IdempotencyKey: "promote", Reason: "tests passed"})
 	must(t, err)
 	if promoted.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_SUCCEEDED {
 		t.Fatalf("promotion: %v", promoted)
 	}
+	consoleCall("promote", "admin", `{"id":"`+p.GetId()+`"}`, http.StatusOK, 1)
 	httpCall("POST", path+":promote", "admin", "promote", &pb.PromoteDeploymentRequest{Reason: "different"}, nil, http.StatusConflict, "CONFLICT")
-	_, err = rpc.CancelDeployment(admin, &pb.CancelDeploymentRequest{DeploymentId: d.GetId()})
+	_, err = rpc.CancelDeployment(admin, &pb.CancelDeploymentRequest{DeploymentId: d.GetId(), Reason: "already complete"})
 	if reason(err) != "CONFLICT" {
 		t.Fatalf("cancelling complete deployment: %v", err)
 	}
@@ -320,6 +334,7 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatal("new release did not change desired state")
 	}
 	httpCall("POST", path+":verify", "admin", "", nil, nil, http.StatusConflict, "CONFLICT")
+	consoleCall("rollback", "outsider", `{"target":"`+ref+`"}`, http.StatusForbidden, 2)
 	rolledBack := new(pb.Deployment)
 	httpCall("POST", "/v1/deployments/"+replacement.GetId()+":rollback", "admin", "rollback",
 		&pb.RollbackDeploymentRequest{Reason: "restore verified release"}, rolledBack, http.StatusOK, "")
@@ -327,6 +342,7 @@ func TestDeploymentParity(t *testing.T) {
 		target.checksum.Load() != originalChecksum || target.calls.Load() != 3 {
 		t.Fatalf("rollback = %v, target writes = %d", rolledBack, target.calls.Load())
 	}
+	consoleCall("rollback", "admin", `{"target":"`+ref+`"}`, http.StatusOK, 3)
 
 	cancelPlan, err := rpc.CreatePlan(admin, &pb.CreatePlanRequest{
 		EnvironmentId: env.GetId(), ReleaseId: nextRelease.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING,
@@ -345,12 +361,21 @@ func TestDeploymentParity(t *testing.T) {
 	waitForStatus(t, eng, ref, func() (*pb.Deployment, error) {
 		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: forCancel.GetId()})
 	}, pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING)
+	cancelBody := `{"id":"` + cancelPlan.GetId() + `","reason":"stop before promotion"}`
+	consoleCall("cancel", "admin", `{"id":"`+cancelPlan.GetId()+`","reason":"  "}`, http.StatusBadRequest, 4)
+	consoleCall("cancel", "outsider", cancelBody, http.StatusForbidden, 4)
+	consoleCall("cancel", "admin", cancelBody, http.StatusOK, 4)
 	cancelled, err := rpc.CancelDeployment(admin, &pb.CancelDeploymentRequest{
 		DeploymentId: forCancel.GetId(), Reason: "stop before promotion", IdempotencyKey: "cancel",
 	})
 	must(t, err)
 	if cancelled.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_CANCELLED || target.calls.Load() != 4 {
 		t.Fatalf("cancel = %v, target writes = %d", cancelled, target.calls.Load())
+	}
+	cancelEvents, err := rpc.ListDeploymentEvents(admin, &pb.ListDeploymentEventsRequest{DeploymentId: forCancel.GetId()})
+	must(t, err)
+	if tail := cancelEvents.GetEvents()[len(cancelEvents.GetEvents())-1]; tail.GetMetadata()["reason"] != "stop before promotion" {
+		t.Fatalf("cancellation reason missing from timeline: %v", tail)
 	}
 }
 

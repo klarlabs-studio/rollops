@@ -42,6 +42,8 @@ const (
 	RollOps_ListDeployments_FullMethodName      = "/rollops.v1.RollOps/ListDeployments"
 	RollOps_ReviewPlan_FullMethodName           = "/rollops.v1.RollOps/ReviewPlan"
 	RollOps_CancelDeployment_FullMethodName     = "/rollops.v1.RollOps/CancelDeployment"
+	RollOps_PauseDeployment_FullMethodName      = "/rollops.v1.RollOps/PauseDeployment"
+	RollOps_ResumeDeployment_FullMethodName     = "/rollops.v1.RollOps/ResumeDeployment"
 	RollOps_PromoteDeployment_FullMethodName    = "/rollops.v1.RollOps/PromoteDeployment"
 	RollOps_RollbackDeployment_FullMethodName   = "/rollops.v1.RollOps/RollbackDeployment"
 	RollOps_VerifyDeployment_FullMethodName     = "/rollops.v1.RollOps/VerifyDeployment"
@@ -103,6 +105,10 @@ type RollOpsClient interface {
 	ReviewPlan(ctx context.Context, in *ReviewPlanRequest, opts ...grpc.CallOption) (*Approval, error)
 	// CancelDeployment stops a deployment. Nothing already applied is undone.
 	CancelDeployment(ctx context.Context, in *CancelDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
+	// PauseDeployment holds a running canary at its current step.
+	PauseDeployment(ctx context.Context, in *PauseDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
+	// ResumeDeployment restarts the held canary's current bake interval.
+	ResumeDeployment(ctx context.Context, in *ResumeDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
 	// PromoteDeployment widens a deployment that is serving.
 	PromoteDeployment(ctx context.Context, in *PromoteDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
 	// RollbackDeployment returns a deployment to the release it replaced.
@@ -316,6 +322,26 @@ func (c *rollOpsClient) CancelDeployment(ctx context.Context, in *CancelDeployme
 	return out, nil
 }
 
+func (c *rollOpsClient) PauseDeployment(ctx context.Context, in *PauseDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Deployment)
+	err := c.cc.Invoke(ctx, RollOps_PauseDeployment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *rollOpsClient) ResumeDeployment(ctx context.Context, in *ResumeDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Deployment)
+	err := c.cc.Invoke(ctx, RollOps_ResumeDeployment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *rollOpsClient) PromoteDeployment(ctx context.Context, in *PromoteDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Deployment)
@@ -420,6 +446,10 @@ type RollOpsServer interface {
 	ReviewPlan(context.Context, *ReviewPlanRequest) (*Approval, error)
 	// CancelDeployment stops a deployment. Nothing already applied is undone.
 	CancelDeployment(context.Context, *CancelDeploymentRequest) (*Deployment, error)
+	// PauseDeployment holds a running canary at its current step.
+	PauseDeployment(context.Context, *PauseDeploymentRequest) (*Deployment, error)
+	// ResumeDeployment restarts the held canary's current bake interval.
+	ResumeDeployment(context.Context, *ResumeDeploymentRequest) (*Deployment, error)
 	// PromoteDeployment widens a deployment that is serving.
 	PromoteDeployment(context.Context, *PromoteDeploymentRequest) (*Deployment, error)
 	// RollbackDeployment returns a deployment to the release it replaced.
@@ -499,6 +529,12 @@ func (UnimplementedRollOpsServer) ReviewPlan(context.Context, *ReviewPlanRequest
 }
 func (UnimplementedRollOpsServer) CancelDeployment(context.Context, *CancelDeploymentRequest) (*Deployment, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelDeployment not implemented")
+}
+func (UnimplementedRollOpsServer) PauseDeployment(context.Context, *PauseDeploymentRequest) (*Deployment, error) {
+	return nil, status.Error(codes.Unimplemented, "method PauseDeployment not implemented")
+}
+func (UnimplementedRollOpsServer) ResumeDeployment(context.Context, *ResumeDeploymentRequest) (*Deployment, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResumeDeployment not implemented")
 }
 func (UnimplementedRollOpsServer) PromoteDeployment(context.Context, *PromoteDeploymentRequest) (*Deployment, error) {
 	return nil, status.Error(codes.Unimplemented, "method PromoteDeployment not implemented")
@@ -878,6 +914,42 @@ func _RollOps_CancelDeployment_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RollOps_PauseDeployment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PauseDeploymentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).PauseDeployment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_PauseDeployment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).PauseDeployment(ctx, req.(*PauseDeploymentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RollOps_ResumeDeployment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResumeDeploymentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).ResumeDeployment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_ResumeDeployment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).ResumeDeployment(ctx, req.(*ResumeDeploymentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RollOps_PromoteDeployment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PromoteDeploymentRequest)
 	if err := dec(in); err != nil {
@@ -1050,6 +1122,14 @@ var RollOps_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelDeployment",
 			Handler:    _RollOps_CancelDeployment_Handler,
+		},
+		{
+			MethodName: "PauseDeployment",
+			Handler:    _RollOps_PauseDeployment_Handler,
+		},
+		{
+			MethodName: "ResumeDeployment",
+			Handler:    _RollOps_ResumeDeployment_Handler,
 		},
 		{
 			MethodName: "PromoteDeployment",

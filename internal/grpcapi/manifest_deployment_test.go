@@ -148,7 +148,7 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 		t.Fatal("apply did not deploy the verified manifest")
 	}
 	target.fingerprint = digest.Of(content).String()
-	_, err = eng.Promote(ctx, string(p.ID), actor, false)
+	_, err = eng.PromoteAdmitted(ctx, p.ID, actor, "")
 	mustDeploy(t, err)
 	mustDeploy(t, os.Remove(path))
 	_, err = svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)
@@ -161,15 +161,28 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	cmd.ReleaseID = newRelease.ID
 	next, err := svc.PlanDeploymentAuthorized(ctx, cmd, authorize, nil)
 	mustDeploy(t, err)
-	_, err = svc.ApplyStoredPlan(ctx, next.ID, actor, authorize)
+	replacement, err := svc.ApplyStoredPlan(ctx, next.ID, actor, authorize)
 	mustDeploy(t, err)
 	target.fingerprint = digest.Of(newContent).String()
-	_, err = eng.RollbackAdmitted(ctx, next.ID, actor, "restore manifest", func(id identity.PlanID) error {
-		if id != p.ID {
-			return errors.New("unexpected rollback plan")
-		}
-		return nil
-	})
+	if _, err := eng.RollbackLastBy(ctx, replacement.TargetRef, true, actor); !errors.Is(err, engine.ErrDeploymentState) {
+		t.Fatalf("target-based rollback of typed deployment = %v, want conflict", err)
+	}
+	prior, err := eng.Status(ctx, string(p.ID))
+	mustDeploy(t, err)
+	mismatched := prior
+	mismatched.Desired.Rendered = bytes.Replace(content, []byte(digest.Of([]byte("original image")).String()),
+		[]byte(digest.Of([]byte("unreviewed image")).String()), 1)
+	mismatched.Desired.Checksum = digest.Of(mismatched.Desired.Rendered).String()
+	mustDeploy(t, db.SaveRollout(ctx, mismatched))
+	if _, err := svc.RollbackDeployment(ctx, next.ID, actor, "restore manifest"); !errors.Is(err, engine.ErrDeploymentState) {
+		t.Fatalf("rollback with an unreviewed baseline snapshot = %v, want conflict", err)
+	}
+	if len(target.applied) != 2 {
+		t.Fatal("rolled back to a snapshot different from the reviewed plan")
+	}
+	mustDeploy(t, db.SaveRollout(ctx, prior))
+
+	_, err = svc.RollbackDeployment(ctx, next.ID, actor, "restore manifest")
 	mustDeploy(t, err)
 	if len(target.applied) != 3 || !bytes.Equal(target.applied[2].Rendered, content) {
 		t.Fatal("rollback did not restore the admitted manifest")

@@ -142,11 +142,17 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 			}
 			stamp := files["stamp"]
 			delete(files, "stamp")
-			if _, err := eng.Promote(ctx, r.ID, actor, false); !errors.Is(err, engine.ErrVerificationFailed) {
+			if _, err := eng.Promote(ctx, r.ID, actor, true); !errors.Is(err, engine.ErrDeploymentState) {
+				t.Fatalf("older forced promotion of a typed deployment returned %v", err)
+			}
+			if _, err := eng.VerifyOrRollback(ctx, r.ID, r.Desired, &config.Config{}); !errors.Is(err, engine.ErrDeploymentState) {
+				t.Fatalf("older verify-and-promote of a typed deployment returned %v", err)
+			}
+			if _, err := eng.PromoteAdmitted(ctx, p.ID, actor, ""); !errors.Is(err, engine.ErrVerificationFailed) {
 				t.Fatalf("promotion without a matching artifact stamp returned %v", err)
 			}
 			files["stamp"] = stamp
-			_, err = eng.Promote(ctx, r.ID, actor, false)
+			_, err = eng.PromoteAdmitted(ctx, p.ID, actor, "")
 			mustDeploy(t, err)
 			mustDeploy(t, os.Remove(firstPath))
 			_, err = svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)
@@ -163,13 +169,8 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 			if len(files["payload"]) != 0 || payloadWrites != 2 {
 				t.Fatalf("empty file deployment payload=%q writes=%d", files["payload"], payloadWrites)
 			}
-			eng = engine.New(db, reg)
-			restored, err := eng.RollbackAdmitted(ctx, p2.ID, actor, "restore first file", func(id identity.PlanID) error {
-				if id != p.ID {
-					return errors.New("unexpected rollback plan")
-				}
-				return nil
-			})
+			svc = deploy.New(engine.New(db, reg), db)
+			restored, err := svc.RollbackDeployment(ctx, p2.ID, actor, "restore first file")
 			mustDeploy(t, err)
 			if !bytes.Equal(files["payload"], first) || restored.Phase != rollout.PhaseRolledBack {
 				t.Fatalf("rollback payload=%q phase=%s", files["payload"], restored.Phase)

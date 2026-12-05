@@ -60,6 +60,7 @@ const (
 	DeploymentVerificationStarted Type = "deployment.verification.started"
 	DeploymentVerificationDone    Type = "deployment.verification.completed"
 	DeploymentPaused              Type = "deployment.paused"
+	DeploymentResumed             Type = "deployment.resumed"
 	DeploymentPromotionStarted    Type = "deployment.promotion.started"
 	DeploymentPromoted            Type = "deployment.promoted"
 	DeploymentSucceeded           Type = "deployment.succeeded"
@@ -84,7 +85,7 @@ var types = []Type{
 	DeploymentApprovalRequested, DeploymentApproved, DeploymentApprovalRejected,
 	DeploymentStarted, DeploymentOperationStarted, DeploymentOperationCompleted,
 	DeploymentOperationFailed, DeploymentVerificationStarted,
-	DeploymentVerificationDone, DeploymentPaused, DeploymentPromotionStarted,
+	DeploymentVerificationDone, DeploymentPaused, DeploymentResumed, DeploymentPromotionStarted,
 	DeploymentPromoted, DeploymentSucceeded, DeploymentFailed,
 	DeploymentCancelled,
 	RollbackStarted, RollbackCompleted, RollbackFailed,

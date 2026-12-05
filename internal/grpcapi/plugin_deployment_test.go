@@ -103,7 +103,7 @@ func TestStoredArtifactDeploymentThroughInstalledTargetPlugin(t *testing.T) {
 	_, err = svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)
 	mustDeploy(t, err)
 	checkPayload(first)
-	_, err = eng.Promote(ctx, string(p.ID), actor, false)
+	_, err = eng.PromoteAdmitted(ctx, p.ID, actor, "")
 	mustDeploy(t, err)
 	mustDeploy(t, os.Remove(source))
 
@@ -118,12 +118,7 @@ func TestStoredArtifactDeploymentThroughInstalledTargetPlugin(t *testing.T) {
 	_, err = svc.ApplyStoredPlan(ctx, p2.ID, actor, authorize)
 	mustDeploy(t, err)
 	checkPayload(second)
-	_, err = eng.RollbackAdmitted(ctx, p2.ID, actor, "restore verified artifact", func(id identity.PlanID) error {
-		if id != p.ID {
-			return errors.New("unexpected rollback plan")
-		}
-		return nil
-	})
+	_, err = svc.RollbackDeployment(ctx, p2.ID, actor, "restore verified artifact")
 	mustDeploy(t, err)
 	checkPayload(first)
 }

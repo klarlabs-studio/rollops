@@ -390,11 +390,18 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 // Pause holds an in-flight canary at its current step. Tick is a no-op until
 // Resume. Authorized as apply on the surfaces; this method is the engine core.
 func (e *Engine) Pause(ctx context.Context, rolloutID string, by rollout.Identity) (rollout.Rollout, error) {
+	if _, err := identity.ParsePlanID(rolloutID); err == nil {
+		return rollout.Rollout{}, fmt.Errorf("%w: use the deployment pause command", ErrDeploymentState)
+	}
 	r, release, err := e.holdTarget(ctx, rolloutID)
 	if err != nil {
 		return r, err
 	}
 	defer release()
+	return e.pauseCanary(ctx, r, by)
+}
+
+func (e *Engine) pauseCanary(ctx context.Context, r rollout.Rollout, by rollout.Identity) (rollout.Rollout, error) {
 	if r.Phase != rollout.PhaseDeploying {
 		return r, fmt.Errorf("engine: pause: rollout %s is %s, want deploying", r.ID, r.Phase)
 	}
@@ -411,17 +418,24 @@ func (e *Engine) Pause(ctx context.Context, rolloutID string, by rollout.Identit
 	if _, err := lc.Send(rollout.EventPause); err != nil {
 		return r, err
 	}
-	return e.saveControl(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, audit.ActionApply, "paused")
+	return e.saveControl(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, event.DeploymentPaused, "paused")
 }
 
 // Resume continues an operator-paused canary. The current-step bake restarts
 // from now so a hold does not silently consume the pause duration.
 func (e *Engine) Resume(ctx context.Context, rolloutID string, by rollout.Identity) (rollout.Rollout, error) {
+	if _, err := identity.ParsePlanID(rolloutID); err == nil {
+		return rollout.Rollout{}, fmt.Errorf("%w: use the deployment resume command", ErrDeploymentState)
+	}
 	r, release, err := e.holdTarget(ctx, rolloutID)
 	if err != nil {
 		return r, err
 	}
 	defer release()
+	return e.resumeCanary(ctx, r, by)
+}
+
+func (e *Engine) resumeCanary(ctx context.Context, r rollout.Rollout, by rollout.Identity) (rollout.Rollout, error) {
 	if r.Phase != rollout.PhasePaused {
 		return r, fmt.Errorf("engine: resume: rollout %s is %s, want paused", r.ID, r.Phase)
 	}
@@ -438,7 +452,7 @@ func (e *Engine) Resume(ctx context.Context, rolloutID string, by rollout.Identi
 	if _, err := lc.Send(rollout.EventResume); err != nil {
 		return r, err
 	}
-	return e.saveControl(ctx, &r, lc, s, persisted.Plan, e.now(), by, audit.ActionApply, "resumed")
+	return e.saveControl(ctx, &r, lc, s, persisted.Plan, e.now(), by, event.DeploymentResumed, "resumed")
 }
 
 // Abort stops an in-flight canary and rolls it back. A prior distinct manifest
@@ -446,6 +460,9 @@ func (e *Engine) Resume(ctx context.Context, rolloutID string, by rollout.Identi
 // without a second apply. Not valid from verifying/promoted — those use
 // Rollback / RollbackLast.
 func (e *Engine) Abort(ctx context.Context, rolloutID string, by rollout.Identity) (rollout.Rollout, error) {
+	if _, err := identity.ParsePlanID(rolloutID); err == nil {
+		return rollout.Rollout{}, fmt.Errorf("%w: use the deployment cancel command", ErrDeploymentState)
+	}
 	r, release, err := e.holdTarget(ctx, rolloutID)
 	if err != nil {
 		return r, err
@@ -553,7 +570,7 @@ func (e *Engine) restoreControlStepper(r rollout.Rollout) (*progressive.Stepper,
 	return s, persisted, nil
 }
 
-func (e *Engine) saveControl(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, by rollout.Identity, action audit.Action, detail string) (rollout.Rollout, error) {
+func (e *Engine) saveControl(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, by rollout.Identity, kind event.Type, detail string) (rollout.Rollout, error) {
 	blob, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
 	if err != nil {
 		return *r, fmt.Errorf("engine: stepper snapshot: %w", err)
@@ -562,14 +579,9 @@ func (e *Engine) saveControl(ctx context.Context, r *rollout.Rollout, lc *rollou
 	r.Phase = lc.Phase()
 	r.Note = detail
 	r.UpdatedAt = e.now()
-	if r.Phase == rollout.PhasePaused {
-		err = e.saveTransition(ctx, *r, by, event.DeploymentPaused)
-	} else {
-		err = e.store.SaveRollout(ctx, *r)
-	}
-	if err != nil {
+	if err := e.saveTransition(ctx, *r, by, kind); err != nil {
 		return *r, err
 	}
-	e.record(audit.Entry{Action: action, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: by, Detail: detail})
+	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: by, Detail: detail})
 	return *r, nil
 }

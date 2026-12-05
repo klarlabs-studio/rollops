@@ -76,6 +76,36 @@ func (e *Engine) CancelAdmitted(ctx context.Context, id identity.PlanID, actor r
 	})
 }
 
+// PauseAdmitted holds a canary at its currently applied step.
+func (e *Engine) PauseAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	return e.controlCanary(ctx, id, actor, reason, "pause", rollout.PhaseDeploying, rollout.PhasePaused, e.pauseCanary)
+}
+
+// ResumeAdmitted restarts the held canary's current bake interval.
+func (e *Engine) ResumeAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	return e.controlCanary(ctx, id, actor, reason, "resume", rollout.PhasePaused, rollout.PhaseDeploying, e.resumeCanary)
+}
+
+func (e *Engine) controlCanary(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
+	action audit.Action, before, after rollout.Phase, run func(context.Context, rollout.Rollout, rollout.Identity) (rollout.Rollout, error)) (rollout.Rollout, error) {
+	ctx = withCommandReason(ctx, reason)
+	return e.ControlCurrentStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
+		if r.Strategy != rollout.StrategyCanary || len(r.StepperSnap) == 0 {
+			return r, ErrDeploymentState
+		}
+		if r.Phase == after {
+			return r, nil
+		}
+		if r.Phase != before {
+			return r, ErrDeploymentState
+		}
+		if err := e.checkRolloutGovernance(ctx, action, r, actor); err != nil {
+			return r, err
+		}
+		return run(ctx, r, actor)
+	})
+}
+
 // PromoteAdmitted applies the existing verification and promotion gates under
 // the target lease for the named deployment.
 func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
@@ -87,14 +117,14 @@ func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor 
 		if r.Phase != rollout.PhaseVerifying {
 			return r, ErrDeploymentState
 		}
-		return e.Promote(ctx, r.ID, actor, false)
+		return e.promote(ctx, r, actor, false)
 	})
 }
 
 // RollbackAdmitted restores the previous distinct, promoted deployment on the
-// target. The caller validates its domain identity while the lease is held.
+// target. The caller validates the baseline's plan and checksum under the lease.
 func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
-	validate func(identity.PlanID) error) (rollout.Rollout, error) {
+	validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	ctx = withCommandReason(ctx, reason)
 	return e.ControlStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
 		if r.Phase == rollout.PhaseRolledBack {
@@ -118,7 +148,7 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, actor
 			if err != nil || prior.Phase != rollout.PhasePromoted {
 				return r, ErrDeploymentState
 			}
-			if err := validate(previous); err != nil {
+			if err := validate(previous, prior.Desired.Checksum); err != nil {
 				return r, err
 			}
 			return e.applyRollback(ctx, &r, prior.Desired, "", nil, false, actor)
@@ -172,7 +202,7 @@ func (e *Engine) WaitStoredCanary(ctx context.Context, id identity.PlanID) error
 	for {
 		r, err := e.advanceStoredDeployment(ctx, id)
 		if !errors.Is(err, ErrTargetBusy) {
-			if err != nil || r.Phase != rollout.PhaseDeploying {
+			if err != nil || r.Phase != rollout.PhaseDeploying && r.Phase != rollout.PhasePaused {
 				return err
 			}
 		}

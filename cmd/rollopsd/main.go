@@ -171,11 +171,14 @@ func run(args []string) error {
 			watcher.TickHint(ctx, hint)
 		}
 	})
+	catalog := catalogapi.New(ctx, eng, db, policy)
+	defer func() { stop(); catalog.Wait() }()
 	// The console enforces the same RBAC policy as the REST API (WithPolicy), and
 	// acts as the real per-request identity injected by uiAuth — never a static
 	// admin. The actor arg is legacy and unused for authorization.
 	uiHandler := uiAuth(ui.New(eng, rollout.Identity{Kind: "human", Name: "admin"},
 		ui.WithPolicy(policy),
+		ui.WithCatalog(catalog),
 		ui.WithSync(func(ctx context.Context) error {
 			if watcher != nil {
 				watcher.Tick(ctx)
@@ -188,8 +191,6 @@ func run(args []string) error {
 	// configured; the browser UI (above) shares this listener but is gated by
 	// server TLS + OIDC/session auth only, because browsers can't present client
 	// certs. See requireClientCertIfConfigured.
-	catalog := catalogapi.New(ctx, eng, db, policy)
-	defer func() { stop(); catalog.Wait() }()
 	top.Handle("/", requireClientCertIfConfigured(api.New(eng, httpAuth, policy).WithCatalog(catalog).Handler(), tlsCfg))
 
 	// Fail closed on plaintext exposure: a non-loopback bind ships bearer tokens

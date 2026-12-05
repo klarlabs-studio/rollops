@@ -1472,6 +1472,7 @@ deployment.operation.failed
 deployment.verification.started
 deployment.verification.completed
 deployment.paused
+deployment.resumed
 deployment.promotion.started
 deployment.promoted
 deployment.succeeded
@@ -1508,6 +1509,9 @@ answer does not get this event: a deployment stopped by a denied approval
 already carries `deployment.approval.rejected`, and recording both would put
 two causes on the timeline for one act. This event means an operator
 intervened, not merely that the status is `cancelled`.
+
+`deployment.paused` and `deployment.resumed` record who held or continued a
+canary. Resuming restarts the held step's bake before advancing the canary.
 
 Pipeline phase later:
 

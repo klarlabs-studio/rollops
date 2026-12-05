@@ -119,7 +119,7 @@ func TestStoredDeploymentPlanThroughCLI(t *testing.T) {
 				t.Fatalf("uncorrelated deployment events = %+v", rest)
 			}
 			promoter := rollout.Identity{Kind: "human", Name: "release-operator"}
-			promoted, err := eng.Promote(ctx, string(p.ID), promoter, false)
+			promoted, err := eng.PromoteAdmitted(ctx, p.ID, promoter, "")
 			mustDeploy(t, err)
 			final, err := svc.Timeline(ctx, p.ID, port.Page{After: rest[1].Sequence})
 			mustDeploy(t, err)
