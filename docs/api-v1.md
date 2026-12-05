@@ -423,6 +423,11 @@ exact plan hash. Approval or rejection records the authenticated reviewer's
 answer through the same catalog operation as the CLI. Rejection requires a
 reason, and applying remains a separate operation.
 
+The target detail shows the same `dep_` ID as the deployment API and CLI.
+Choose **Verify deployment** to run the catalog checks and see the verdict
+and verification run ID. Verification uses the deployment's scoped promotion
+permission. **Promote** is a separate action.
+
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and
 `message`, and can also include `resource_id`. Diagnostic messages go to

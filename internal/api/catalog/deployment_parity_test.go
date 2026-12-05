@@ -139,7 +139,7 @@ func TestDeploymentParity(t *testing.T) {
 		return w.Body.String()
 	}
 	console := ui.New(eng, auth["admin"], ui.WithPolicy(policy), ui.WithCatalog(service)).Handler()
-	consoleCall := func(action, token, body string, status int, writes int32) {
+	consoleCall := func(action, token, body string, status int, writes int32) []byte {
 		t.Helper()
 		request := httptest.NewRequestWithContext(ui.WithIdentity(ctx, auth[token]), http.MethodPost, "/ui/api/"+action,
 			strings.NewReader(body))
@@ -149,6 +149,7 @@ func TestDeploymentParity(t *testing.T) {
 		if response.Code != status || target.calls.Load() != writes {
 			t.Fatalf("console %s by %s = %d %s, target writes = %d", action, token, response.Code, response.Body, target.calls.Load())
 		}
+		return response.Body.Bytes()
 	}
 
 	project, err := rpc.CreateProject(admin, &pb.CreateProjectRequest{Name: "checkout"})
@@ -389,7 +390,7 @@ func TestDeploymentParity(t *testing.T) {
 		response := httptest.NewRecorder()
 		console.ServeHTTP(response, request)
 		if response.Code != tc.want || strings.Contains(response.Body.String(), "previous-checkout") ||
-			strings.Contains(response.Body.String(), d.GetId()) != (tc.want == http.StatusOK) {
+			strings.Contains(response.Body.String(), `"id":"`+d.GetId()+`"`) != (tc.want == http.StatusOK) {
 			t.Fatalf("target detail for %s = %d %s", tc.token, response.Code, response.Body)
 		}
 	}
@@ -408,7 +409,7 @@ func TestDeploymentParity(t *testing.T) {
 		response := httptest.NewRecorder()
 		console.ServeHTTP(response, request)
 		body := response.Body.String()
-		if response.Code != tc.code || strings.Contains(body, p.GetId()) != tc.typed ||
+		if response.Code != tc.code || strings.Contains(body, `"id":"`+d.GetId()+`"`) != tc.typed ||
 			strings.Contains(body, "previous-checkout") != tc.retained ||
 			strings.Contains(body, "other/dev/app") != tc.retained || strings.Contains(body, ref) != tc.typed {
 			t.Fatalf("dashboard for %q = %d %s", tc.token, response.Code, body)
@@ -423,7 +424,17 @@ func TestDeploymentParity(t *testing.T) {
 
 	report := new(pb.VerifyDeploymentResponse)
 	path := "/v1/deployments/" + d.GetId()
+	verifyAction := "deployments/" + d.GetId() + "/verify"
+	consoleCall(verifyAction, "", "", http.StatusUnauthorized, 1)
+	consoleCall(verifyAction, "dev-reader", "{}", http.StatusForbidden, 1)
+	consoleCall(verifyAction, "outsider", "{}", http.StatusForbidden, 1)
+	consoleCall(verifyAction, "admin", `{"deploymentId":"`+d.GetId()+`"}`, http.StatusBadRequest, 1)
+	consoleReport := new(pb.VerifyDeploymentResponse)
+	must(t, protojson.Unmarshal(consoleCall(verifyAction, "admin", `{"idempotencyKey":"verify"}`, http.StatusOK, 1), consoleReport))
 	httpCall("POST", path+":verify", "admin", "verify", nil, report, http.StatusOK, "")
+	if !proto.Equal(consoleReport, report) {
+		t.Fatalf("dashboard verification differs from HTTP replay: %v, %v", consoleReport, report)
+	}
 	if report.GetRun().GetVerdict() != pb.Verdict_VERDICT_PASS {
 		t.Fatalf("verification: %v", report)
 	}
@@ -452,13 +463,13 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatalf("timeline pagination: %v, %v", events, page2)
 	}
 
-	consoleCall("promote", "outsider", `{"id":"`+p.GetId()+`"}`, http.StatusForbidden, 1)
+	consoleCall("promote", "outsider", `{"id":"`+d.GetId()+`"}`, http.StatusForbidden, 1)
 	promoted, err := rpc.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: d.GetId(), IdempotencyKey: "promote", Reason: "tests passed"})
 	must(t, err)
 	if promoted.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_SUCCEEDED {
 		t.Fatalf("promotion: %v", promoted)
 	}
-	consoleCall("promote", "admin", `{"id":"`+p.GetId()+`"}`, http.StatusOK, 1)
+	consoleCall("promote", "admin", `{"id":"`+d.GetId()+`"}`, http.StatusOK, 1)
 	httpCall("POST", path+":promote", "admin", "promote", &pb.PromoteDeploymentRequest{Reason: "different"}, nil, http.StatusConflict, "CONFLICT")
 	_, err = rpc.CancelDeployment(admin, &pb.CancelDeploymentRequest{DeploymentId: d.GetId(), Reason: "already complete"})
 	if reason(err) != "CONFLICT" {
@@ -512,6 +523,11 @@ func TestDeploymentParity(t *testing.T) {
 	}
 	target.checksum.Store(replacementChecksum)
 	target.unhealthy.Store(true)
+	failedVerification := new(pb.VerifyDeploymentResponse)
+	must(t, protojson.Unmarshal(consoleCall("deployments/"+replacement.GetId()+"/verify", "admin", "{}", http.StatusOK, 2), failedVerification))
+	if failedVerification.GetRun().GetVerdict() != pb.Verdict_VERDICT_FAIL || failedVerification.GetRun().GetDeploymentId() != replacement.GetId() {
+		t.Fatalf("dashboard verification did not report the failed deployment: %v", failedVerification)
+	}
 	httpCall("POST", rollbackPath, "admin", "rollback", rollbackRequest, nil, http.StatusPreconditionFailed, "VERIFICATION_FAILED")
 	pendingRestore, err := rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: replacement.GetId()})
 	must(t, err)
@@ -546,7 +562,9 @@ func TestDeploymentParity(t *testing.T) {
 	if got := strings.Join(restoreTimeline, ","); got != "rollback.started,rollback.failed,rollback.started,rollback.completed" {
 		t.Fatalf("rollback timeline = %s", got)
 	}
-	consoleCall("rollback", "admin", `{"target":"`+ref+`"}`, http.StatusOK, 3)
+	consoleCall("rollback", "admin", `{"target":"`+ref+`","id":"`+d.GetId()+`"}`, http.StatusConflict, 3)
+	consoleCall("rollback", "admin", `{"target":"`+ref+`","id":"`+replacement.GetId()+`","force":true}`, http.StatusBadRequest, 3)
+	consoleCall("rollback", "admin", `{"target":"`+ref+`","id":"`+replacement.GetId()+`"}`, http.StatusOK, 3)
 
 	cancelPlan, err := rpc.CreatePlan(admin, &pb.CreatePlanRequest{
 		EnvironmentId: env.GetId(), ReleaseId: nextRelease.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING,
