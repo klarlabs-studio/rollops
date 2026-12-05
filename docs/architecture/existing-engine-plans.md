@@ -7,7 +7,7 @@ decision. The engine rechecks the observed fingerprint under its target
 lease before saving the rollout or changing the target.
 
 ```sh
-rollops apply --plan-id "$PLAN_ID"
+rollops rollout apply --plan-id "$PLAN_ID"
 ```
 
 With `ROLLOPS_DAEMON` set, the CLI sends the ID to the daemon's existing
@@ -28,4 +28,4 @@ both paths share a lease and history. The release's immutable `app` artifact sup
 Plan creation is currently an application service operation. The release and
 environment commands are scheduled for R13. Stored plans with unmet approvals
 stop before admission until R10 adds approvals bound to a plan. Legacy
-`rollops apply <config.yaml>` continues to use the existing approval lifecycle.
+`rollops rollout apply <config.yaml>` continues to use the existing approval lifecycle.

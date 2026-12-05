@@ -194,6 +194,9 @@ func (ops *TypedOperations) history(ctx context.Context, command string, a comma
 	if command == "target-history" {
 		object = "<target-ref>"
 	}
+	if command == "fleet" {
+		object = "<group>"
+	}
 	if command == "timeline" {
 		object = "<deployment-id|plan-id>"
 	}
@@ -216,6 +219,10 @@ func (ops *TypedOperations) history(ctx context.Context, command string, a comma
 	if command == "target-history" {
 		return invoke(ctx, ops, &pb.ListTargetHistoryRequest{TargetRef: a.position[0], Page: page},
 			pb.RollOpsServer.ListTargetHistory, pb.RollOpsClient.ListTargetHistory)
+	}
+	if command == "fleet" {
+		return invoke(ctx, ops, &pb.GetFleetStatusRequest{Filter: a.position[0], Page: page},
+			pb.RollOpsServer.GetFleetStatus, pb.RollOpsClient.GetFleetStatus)
 	}
 	return ops.listDeployments(ctx, a.position[0], page)
 }

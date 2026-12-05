@@ -70,6 +70,12 @@ type listDeploymentsArgs struct {
 	PageToken     string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
 }
 
+type fleetArgs struct {
+	Filter    string `json:"filter" jsonschema:"required"`
+	PageSize  int32  `json:"page_size,omitempty" jsonschema:"min=0"`
+	PageToken string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
+}
+
 type targetHistoryArgs struct {
 	TargetRef string `json:"target_ref" jsonschema:"required"`
 	PageSize  int32  `json:"page_size,omitempty" jsonschema:"min=0"`
@@ -156,6 +162,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "list_deployments", "List deployment history for one environment with pagination", service.ListDeployments,
 		func(a listDeploymentsArgs) *pb.ListDeploymentsRequest {
 			return &pb.ListDeploymentsRequest{EnvironmentId: a.EnvironmentID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
+	registerTypedTool(srv, "get_fleet_status", "Summarize the latest visible rollout per target for a rollout group", service.GetFleetStatus,
+		func(a fleetArgs) *pb.GetFleetStatusRequest {
+			return &pb.GetFleetStatusRequest{Filter: a.Filter, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
 	registerTypedTool(srv, "list_target_history", "Read authorized deployment transitions for an exact target ref", service.ListTargetHistory,
 		func(a targetHistoryArgs) *pb.ListTargetHistoryRequest {

@@ -51,6 +51,7 @@ const (
 	RollOps_SetFreeze_FullMethodName            = "/rollops.v1.RollOps/SetFreeze"
 	RollOps_ListDeploymentEvents_FullMethodName = "/rollops.v1.RollOps/ListDeploymentEvents"
 	RollOps_ListTargetHistory_FullMethodName    = "/rollops.v1.RollOps/ListTargetHistory"
+	RollOps_GetFleetStatus_FullMethodName       = "/rollops.v1.RollOps/GetFleetStatus"
 )
 
 // RollOpsClient is the client API for RollOps service.
@@ -129,6 +130,9 @@ type RollOpsClient interface {
 	// ListTargetHistory returns authorized deployment transitions for an
 	// exact target ref. These transitions may predate projects and releases.
 	ListTargetHistory(ctx context.Context, in *ListTargetHistoryRequest, opts ...grpc.CallOption) (*ListTargetHistoryResponse, error)
+	// GetFleetStatus summarizes the latest visible rollout for each observed
+	// target matching a rollout group, including retained pre-catalog targets.
+	GetFleetStatus(ctx context.Context, in *GetFleetStatusRequest, opts ...grpc.CallOption) (*GetFleetStatusResponse, error)
 }
 
 type rollOpsClient struct {
@@ -419,6 +423,16 @@ func (c *rollOpsClient) ListTargetHistory(ctx context.Context, in *ListTargetHis
 	return out, nil
 }
 
+func (c *rollOpsClient) GetFleetStatus(ctx context.Context, in *GetFleetStatusRequest, opts ...grpc.CallOption) (*GetFleetStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetFleetStatusResponse)
+	err := c.cc.Invoke(ctx, RollOps_GetFleetStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RollOpsServer is the server API for RollOps service.
 // All implementations must embed UnimplementedRollOpsServer
 // for forward compatibility.
@@ -495,6 +509,9 @@ type RollOpsServer interface {
 	// ListTargetHistory returns authorized deployment transitions for an
 	// exact target ref. These transitions may predate projects and releases.
 	ListTargetHistory(context.Context, *ListTargetHistoryRequest) (*ListTargetHistoryResponse, error)
+	// GetFleetStatus summarizes the latest visible rollout for each observed
+	// target matching a rollout group, including retained pre-catalog targets.
+	GetFleetStatus(context.Context, *GetFleetStatusRequest) (*GetFleetStatusResponse, error)
 	mustEmbedUnimplementedRollOpsServer()
 }
 
@@ -588,6 +605,9 @@ func (UnimplementedRollOpsServer) ListDeploymentEvents(context.Context, *ListDep
 }
 func (UnimplementedRollOpsServer) ListTargetHistory(context.Context, *ListTargetHistoryRequest) (*ListTargetHistoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListTargetHistory not implemented")
+}
+func (UnimplementedRollOpsServer) GetFleetStatus(context.Context, *GetFleetStatusRequest) (*GetFleetStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetFleetStatus not implemented")
 }
 func (UnimplementedRollOpsServer) mustEmbedUnimplementedRollOpsServer() {}
 func (UnimplementedRollOpsServer) testEmbeddedByValue()                 {}
@@ -1114,6 +1134,24 @@ func _RollOps_ListTargetHistory_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RollOps_GetFleetStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFleetStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).GetFleetStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_GetFleetStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).GetFleetStatus(ctx, req.(*GetFleetStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RollOps_ServiceDesc is the grpc.ServiceDesc for RollOps service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1232,6 +1270,10 @@ var RollOps_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListTargetHistory",
 			Handler:    _RollOps_ListTargetHistory_Handler,
+		},
+		{
+			MethodName: "GetFleetStatus",
+			Handler:    _RollOps_GetFleetStatus_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

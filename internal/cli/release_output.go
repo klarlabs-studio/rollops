@@ -46,6 +46,28 @@ func writeResult(out *strings.Builder, msg proto.Message) {
 		fmt.Fprintln(out, v.GetId(), enumLabel(v.GetStatus().String(), "DEPLOYMENT_STATUS_"), v.GetReleaseId())
 	case *pb.ListDeploymentsResponse:
 		writePage(out, v.GetDeployments(), v.GetNextPageToken())
+	case *pb.GetFleetStatusResponse:
+		fmt.Fprintf(out, "%s: %d/%d promoted", v.GetName(), v.GetPromoted(), v.GetTotal())
+		if v.GetActive() > 0 {
+			fmt.Fprintf(out, " (%d active)", v.GetActive())
+		}
+		if v.GetDegraded() > 0 {
+			fmt.Fprintf(out, " (%d degraded)", v.GetDegraded())
+		}
+		if v.GetAwaiting() > 0 {
+			fmt.Fprintf(out, " (%d awaiting)", v.GetAwaiting())
+		}
+		fmt.Fprintln(out)
+		for _, member := range v.GetMembers() {
+			id := member.GetDeploymentId()
+			if id == "" {
+				id = member.GetRolloutId()
+			}
+			fmt.Fprintf(out, "  %s\t%s\t%s\n", member.GetTargetRef(), member.GetPhase(), id)
+		}
+		if v.GetNextPageToken() != "" {
+			fmt.Fprintln(out, "Next page:", v.GetNextPageToken())
+		}
 	case *pb.TargetHistoryRecord:
 		id := v.GetDeploymentId()
 		if id == "" {

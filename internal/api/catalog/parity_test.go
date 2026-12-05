@@ -181,11 +181,12 @@ func TestVersionsAndReplay(t *testing.T) {
 	if w := request("GET", "/healthz", "", "", ""); w.Code != http.StatusOK {
 		t.Fatalf("health probe: %d %s", w.Code, w.Body)
 	}
-	if w := request("GET", "/v1/fleet?prefix=app", "admin", "", ""); w.Code != http.StatusOK {
-		t.Fatalf("v1 HTTP: %d %s", w.Code, w.Body)
+	if w := request("GET", "/v1/fleet?prefix=app", "admin", "", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("superseded fleet HTTP route: %d %s", w.Code, w.Body)
 	}
-	if _, err := v1.NewRolloutServiceClient(conn).FleetStatus(ctx, &v1.FleetStatusRequest{Filter: "app"}); err != nil {
-		t.Fatal(err)
+	if err := conn.Invoke(ctx, "/rollops.v1.RolloutService/FleetStatus", &pb.GetFleetStatusRequest{Filter: "app"},
+		new(pb.GetFleetStatusResponse)); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("superseded fleet RPC: %v", err)
 	}
 }
 
