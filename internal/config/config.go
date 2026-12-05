@@ -16,6 +16,8 @@ import (
 	"fmt"
 
 	"gopkg.in/yaml.v3"
+
+	"go.klarlabs.de/rollops/internal/domain/policy"
 )
 
 // SchemaVersion is the only apiVersion this build accepts. The version lives in
@@ -227,14 +229,8 @@ type Risk struct {
 	History   RiskHistory `yaml:"history,omitempty" json:"history,omitempty"`
 }
 
-// RiskHistory optionally adds recent rollback history to the risk gate. Lookback
-// is a number of recent target history records, not a wall-clock window, so the
-// signal remains store-local and observability-free.
-type RiskHistory struct {
-	Lookback    int     `yaml:"lookback,omitempty" json:"lookback,omitempty"`
-	Weight      float64 `yaml:"weight,omitempty" json:"weight,omitempty"`
-	MaxFailures int     `yaml:"maxFailures,omitempty" json:"maxFailures,omitempty"`
-}
+// RiskHistory weights recent rollback transitions for this target.
+type RiskHistory = policy.RiskHistory
 
 // Rollback configures auto-rollback. Trigger is an optional CEL expression;
 // the built-in observability-free signals are HealthCheck and SmokeTest.

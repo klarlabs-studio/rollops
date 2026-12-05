@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/name"
+	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/domain/verification"
 )
@@ -75,6 +76,7 @@ type TargetBinding struct {
 	CommandCheck *verification.CommandCheck
 	// ApprovalRiskThreshold requires approval at or above the configured score. Zero disables it.
 	ApprovalRiskThreshold float64
+	ApprovalRiskHistory   policy.RiskHistory
 }
 
 // Validate reports whether the binding can be resolved to a target.
@@ -115,6 +117,9 @@ func (b TargetBinding) Validate() error {
 	}
 	if threshold := b.ApprovalRiskThreshold; math.IsNaN(threshold) || threshold < 0 || threshold > 1 {
 		return fmt.Errorf("environment: approval risk threshold must be between zero and one")
+	}
+	if err := b.ApprovalRiskHistory.Validate(); err != nil {
+		return err
 	}
 	if b.CommandCheck != nil {
 		return b.CommandCheck.Validate()

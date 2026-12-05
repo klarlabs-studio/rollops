@@ -256,7 +256,7 @@ func TestLossesPreventDeployment(t *testing.T) {
 		}},
 		{"spec.risk", func(c *config.Config, _ *migrate.Options) { c.Spec.Risk.Threshold = 1.1 }},
 		{"spec.risk", func(c *config.Config, _ *migrate.Options) {
-			c.Spec.Risk = config.Risk{Threshold: 0.1, History: config.RiskHistory{Lookback: 5}}
+			c.Spec.Risk = config.Risk{Threshold: 0.1, History: config.RiskHistory{Lookback: -5}}
 		}},
 		{"release.source", func(_ *config.Config, o *migrate.Options) { o.SourceRevision = "main" }},
 		{"release.source", func(_ *config.Config, o *migrate.Options) {

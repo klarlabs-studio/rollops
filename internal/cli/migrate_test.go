@@ -37,6 +37,7 @@ func TestMigrationPreview(t *testing.T) {
 	cfg += `
   risk:
     threshold: 0.4
+    history: {lookback: 5, weight: 0.3, maxFailures: 2}
   rollback:
     auto: true
     smokeTest:
@@ -127,6 +128,10 @@ func TestMigrationPreview(t *testing.T) {
 	}
 	if env.GetTargets()[0].GetApprovalRiskThreshold() != 0.4 {
 		t.Fatalf("risk threshold did not arrive in the v1 create-environment request: %s", item.Environments[0])
+	}
+	history := env.GetTargets()[0].GetApprovalRiskHistory()
+	if history.GetLookback() != 5 || history.GetWeight() != 0.3 || history.GetMaxFailures() != 2 {
+		t.Fatalf("risk history did not arrive in the v1 create-environment request: %v", history)
 	}
 	checkoutSmoke := env.GetTargets()[0].GetCommandCheck()
 	if checkoutSmoke.GetCommand() != "checkout-smoke" || checkoutSmoke.GetExpectExit() != 3 {

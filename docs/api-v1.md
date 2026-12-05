@@ -544,13 +544,18 @@ than zero and at most one. A plan records `rollout_risk` as a policy reason
 and binds the approval requirement to the plan hash. Apply also evaluates the
 live policy. Existing approval rules still apply.
 
+Set `approvalRiskHistory` to include recent rollback transitions for the same
+target ref, including transitions recorded before adopting the catalog.
+When enabled, omitted fields use a `lookback` of 10 records, a `weight` of 0.15,
+and `maxFailures` of three. A plan with a contributing rollback records the
+`recent_rollbacks` factor. Apply reevaluates the history through the same gate.
+
 ## Preview a legacy config migration
 
-The preview carries a threshold-only `spec.risk` policy into
-`approvalRiskThreshold`. V1 release plans score the artifact rollout as a code
-change, so the same threshold can require approval more often. Review the
-policy in the first v1 plan. Sensitive CEL rules and risk history weighting
-continue to require a migration decision.
+The preview carries the `spec.risk` threshold and history into
+`approvalRiskThreshold` and `approvalRiskHistory`. V1 release plans score the
+artifact rollout as a code change. Review the resulting policy in the first
+v1 plan. Sensitive CEL rules still require a migration decision.
 
 ```sh
 rollops migrate config rollops.yaml \

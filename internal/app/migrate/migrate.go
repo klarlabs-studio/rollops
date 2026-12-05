@@ -136,8 +136,9 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	binding.TCPProbe = translateTCPProbe(cfg.Spec.Rollback.HealthCheck, opts.TCPProbeEndpoints)
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
-	if risk := remaining.Risk; risk.Threshold > 0 && risk.Threshold <= 1 && risk.Sensitive == "" && risk.History == (config.RiskHistory{}) {
+	if risk := remaining.Risk; risk.Threshold >= 0 && risk.Threshold <= 1 && risk.Sensitive == "" && risk.History.Validate() == nil {
 		binding.ApprovalRiskThreshold = risk.Threshold
+		binding.ApprovalRiskHistory = risk.History
 		remaining.Risk = config.Risk{}
 	}
 	if binding.HTTPProbe != nil || binding.TCPProbe != nil {
