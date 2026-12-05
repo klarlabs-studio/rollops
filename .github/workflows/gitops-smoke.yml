@@ -1,7 +1,6 @@
 name: GitOps smoke
 
 on:
-  workflow_dispatch:
   pull_request:
     branches: [main]
     paths:
@@ -15,10 +14,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: gitops-smoke-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   reconcile:
