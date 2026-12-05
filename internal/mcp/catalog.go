@@ -18,7 +18,12 @@ type environmentArgs struct {
 	EnvironmentID string `json:"environment_id" jsonschema:"required"`
 }
 
-type listReleasesArgs struct {
+type listProjectsArgs struct {
+	PageSize  int32  `json:"page_size,omitempty" jsonschema:"min=0"`
+	PageToken string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
+}
+
+type projectPageArgs struct {
 	ProjectID string `json:"project_id" jsonschema:"required"`
 	PageSize  int32  `json:"page_size,omitempty" jsonschema:"min=0"`
 	PageToken string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
@@ -94,12 +99,24 @@ type typedToolOutput struct {
 }
 
 func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
+	registerTypedTool(srv, "list_projects", "List catalog projects with pagination", service.ListProjects,
+		func(a listProjectsArgs) *pb.ListProjectsRequest {
+			return &pb.ListProjectsRequest{Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
+	registerTypedTool(srv, "list_environments", "List a project's environments with pagination", service.ListEnvironments,
+		func(a projectPageArgs) *pb.ListEnvironmentsRequest {
+			return &pb.ListEnvironmentsRequest{ProjectId: a.ProjectID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
 	registerTypedTool(srv, "inspect_environment", "Inspect an environment and its configuration keys", service.GetEnvironment,
 		func(a environmentArgs) *pb.GetEnvironmentRequest {
 			return &pb.GetEnvironmentRequest{Id: a.EnvironmentID}
 		})
+	registerTypedTool(srv, "list_artifacts", "List a project's registered artifacts with pagination", service.ListArtifacts,
+		func(a projectPageArgs) *pb.ListArtifactsRequest {
+			return &pb.ListArtifactsRequest{ProjectId: a.ProjectID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
 	registerTypedTool(srv, "list_releases", "List a project's releases with pagination", service.ListReleases,
-		func(a listReleasesArgs) *pb.ListReleasesRequest {
+		func(a projectPageArgs) *pb.ListReleasesRequest {
 			return &pb.ListReleasesRequest{ProjectId: a.ProjectID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
 	registerTypedTool(srv, "create_release", "Create a release from existing artifact IDs and a source revision", service.CreateRelease,

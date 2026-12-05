@@ -2059,7 +2059,10 @@ MCP mirrors safe engine operations. It is not a privileged bypass.
 Initial tools:
 
 ```text
+rollops.list_projects
+rollops.list_environments
 rollops.inspect_environment
+rollops.list_artifacts
 rollops.list_releases
 rollops.create_release
 rollops.plan_deployment

@@ -132,7 +132,7 @@ gRPC.
 
 | Workflow | Tools |
 | --- | --- |
-| Catalog | `rollops.inspect_environment`, `rollops.list_releases`, `rollops.create_release` |
+| Catalog | `rollops.list_projects`, `rollops.list_environments`, `rollops.inspect_environment`, `rollops.list_artifacts`, `rollops.list_releases`, `rollops.create_release` |
 | Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
 | Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline` |
 | Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |

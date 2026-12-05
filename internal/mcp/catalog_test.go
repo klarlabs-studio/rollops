@@ -54,7 +54,7 @@ func TestTypedTools(t *testing.T) {
 	t.Cleanup(func() { cancel(); service.Wait() })
 	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
 	for _, name := range []string{
-		"inspect_environment", "list_releases", "create_release", "plan_deployment", "explain_plan",
+		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
 		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
@@ -134,6 +134,25 @@ func TestTypedTools(t *testing.T) {
 		return data
 	}
 
+	projectPage := map[string]any{"page_size": 1}
+	testCall("", "list_projects", projectPage, http.StatusForbidden, "")
+	projects := testCall("reader", "list_projects", projectPage, http.StatusOK, "")
+	if items, ok := projects["projects"].([]any); !ok || len(items) != 1 || items[0].(map[string]any)["id"] != project.GetId() {
+		t.Fatalf("project discovery = %v", projects)
+	}
+	envPage := map[string]any{"project_id": project.GetId(), "page_size": 1}
+	environments := testCall("reader", "list_environments", envPage, http.StatusOK, "")
+	if items, ok := environments["environments"].([]any); !ok || len(items) != 1 || items[0].(map[string]any)["id"] != env.GetId() {
+		t.Fatalf("environment discovery = %v", environments)
+	}
+	environmentWire, err := json.Marshal(environments)
+	mcpRequire(t, err)
+	if bytes.Contains(environmentWire, []byte("private-db-reference")) {
+		t.Fatalf("environment discovery exposed a secret reference: %s", environmentWire)
+	}
+	envPage["page_token"] = "invalid"
+	testCall("reader", "list_environments", envPage, http.StatusOK, "INVALID_ARGUMENT")
+
 	envArgs := map[string]any{"environment_id": env.GetId()}
 	testCall("", "inspect_environment", envArgs, http.StatusForbidden, "")
 	inspected := testCall("reader", "inspect_environment", envArgs, http.StatusOK, "")
@@ -141,6 +160,10 @@ func TestTypedTools(t *testing.T) {
 	mcpRequire(t, err)
 	if inspected["id"] != env.GetId() || bytes.Contains(wire, []byte("private-db-reference")) || bytes.Contains(wire, []byte("example.com/catalog")) {
 		t.Fatalf("unexpected environment projection: %s", wire)
+	}
+	artifacts := testCall("reader", "list_artifacts", map[string]any{"project_id": project.GetId(), "page_size": 1}, http.StatusOK, "")
+	if items, ok := artifacts["artifacts"].([]any); !ok || len(items) != 1 || items[0].(map[string]any)["id"] != art.GetId() {
+		t.Fatalf("artifact discovery = %v", artifacts)
 	}
 	releaseArgs := map[string]any{
 		"project_id": project.GetId(), "version": "1.2.3", "idempotency_key": "release",
