@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/provenance"
 	"go.klarlabs.de/rollops/internal/domain/release"
@@ -83,6 +84,13 @@ func projectView(p project.Project) *pb.Project {
 		CreatedAt: stamp(p.CreatedAt), UpdatedAt: stamp(p.UpdatedAt)}
 }
 
+func riskHistoryView(h policy.RiskHistory) *pb.RiskHistory {
+	if h == (policy.RiskHistory{}) {
+		return nil
+	}
+	return &pb.RiskHistory{Lookback: int32(h.Lookback), Weight: h.Weight, MaxFailures: int32(h.MaxFailures)}
+}
+
 func environmentView(e environment.Environment) *pb.Environment {
 	return &pb.Environment{Id: string(e.ID), ProjectId: string(e.ProjectID), Name: e.Name, Kind: enumOf(environmentKinds, e.Kind),
 		Revision: uint64(e.Revision), Labels: identity.RedactSecrets(e.Labels), VariableNames: slices.Sorted(maps.Keys(e.Variables)),
@@ -90,6 +98,7 @@ func environmentView(e environment.Environment) *pb.Environment {
 			return &pb.TargetBinding{Name: t.Name, Driver: t.Driver, ConfigKeys: slices.Sorted(maps.Keys(t.Config)),
 				Labels: identity.RedactSecrets(t.Labels), PrometheusConfigured: t.Prometheus != nil, HttpProbeConfigured: t.HTTPProbe != nil, TcpProbeConfigured: t.TCPProbe != nil,
 				CommandCheckConfigured: t.CommandCheck != nil, ApprovalRiskThreshold: t.ApprovalRiskThreshold,
+				ApprovalRiskHistory: riskHistoryView(t.ApprovalRiskHistory),
 				CanarySteps: convert(t.CanarySteps, func(step deployment.CanaryStep) *pb.CanaryStep {
 					return &pb.CanaryStep{Weight: int32(step.Weight), Pause: durationpb.New(step.Pause)}
 				}),
@@ -125,9 +134,11 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 		if err != nil {
 			return environment.Environment{}, err
 		}
+		history := target.GetApprovalRiskHistory()
 		binding := environment.TargetBinding{
 			Name: target.GetName(), Driver: target.GetDriver(), Config: config,
 			Labels: identity.RedactSecrets(target.GetLabels()), ApprovalRiskThreshold: target.GetApprovalRiskThreshold(),
+			ApprovalRiskHistory: policy.RiskHistory{Lookback: int(history.GetLookback()), Weight: history.GetWeight(), MaxFailures: int(history.GetMaxFailures())},
 		}
 		for _, step := range target.GetCanarySteps() {
 			pause := step.GetPause()

@@ -360,10 +360,14 @@ func insertTargets(ctx context.Context, q querier, e environment.Environment) er
 		if err != nil {
 			return err
 		}
+		riskHistory, err := json.Marshal(t.ApprovalRiskHistory)
+		if err != nil {
+			return err
+		}
 		if _, err := q.ExecContext(ctx,
-			`INSERT INTO target_bindings (environment_id, name, driver, config, labels, position, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			e.ID, t.Name, t.Driver, config, labels, i, string(steps), string(check), string(probe), string(command), string(tcp), t.ApprovalRiskThreshold,
+			`INSERT INTO target_bindings (environment_id, name, driver, config, labels, position, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			e.ID, t.Name, t.Driver, config, labels, i, string(steps), string(check), string(probe), string(command), string(tcp), t.ApprovalRiskThreshold, string(riskHistory),
 		); err != nil {
 			return wrap("insert target binding", err)
 		}
@@ -376,18 +380,18 @@ func insertTargets(ctx context.Context, q querier, e environment.Environment) er
 // written with rather than one sorted by name.
 func withTargets(ctx context.Context, q querier, e environment.Environment) (environment.Environment, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT name, driver, config, labels, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold FROM target_bindings
+		`SELECT name, driver, config, labels, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history FROM target_bindings
 		 WHERE environment_id = ? ORDER BY position`, e.ID)
 	if err != nil {
 		return environment.Environment{}, wrap("load target bindings", err)
 	}
 	e.Targets, err = collect(rows, func(sc scanner) (environment.TargetBinding, error) {
 		var (
-			t                                 environment.TargetBinding
-			config, labels                    string
-			steps, check, probe, command, tcp []byte
+			t                                              environment.TargetBinding
+			config, labels                                 string
+			steps, check, probe, command, tcp, riskHistory []byte
 		)
-		if err := sc.Scan(&t.Name, &t.Driver, &config, &labels, &steps, &check, &probe, &command, &tcp, &t.ApprovalRiskThreshold); err != nil {
+		if err := sc.Scan(&t.Name, &t.Driver, &config, &labels, &steps, &check, &probe, &command, &tcp, &t.ApprovalRiskThreshold, &riskHistory); err != nil {
 			return environment.TargetBinding{}, err
 		}
 		if t.Config, err = decodeRefMap(config); err != nil {
@@ -410,6 +414,9 @@ func withTargets(ctx context.Context, q querier, e environment.Environment) (env
 		}
 		if err := json.Unmarshal(command, &t.CommandCheck); err != nil {
 			return environment.TargetBinding{}, wrap("decode target binding smoke command", err)
+		}
+		if err := json.Unmarshal(riskHistory, &t.ApprovalRiskHistory); err != nil {
+			return environment.TargetBinding{}, wrap("decode target binding risk history", err)
 		}
 		return t, nil
 	})

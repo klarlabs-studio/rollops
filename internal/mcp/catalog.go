@@ -70,6 +70,12 @@ type listDeploymentsArgs struct {
 	PageToken     string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
 }
 
+type targetHistoryArgs struct {
+	TargetRef string `json:"target_ref" jsonschema:"required"`
+	PageSize  int32  `json:"page_size,omitempty" jsonschema:"min=0"`
+	PageToken string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
+}
+
 type verifyArgs struct {
 	DeploymentID   string `json:"deployment_id" jsonschema:"required"`
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -150,6 +156,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "list_deployments", "List deployment history for one environment with pagination", service.ListDeployments,
 		func(a listDeploymentsArgs) *pb.ListDeploymentsRequest {
 			return &pb.ListDeploymentsRequest{EnvironmentId: a.EnvironmentID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
+	registerTypedTool(srv, "list_target_history", "Read retained pre-cutover rollout transitions for an exact target ref", service.ListTargetHistory,
+		func(a targetHistoryArgs) *pb.ListTargetHistoryRequest {
+			return &pb.ListTargetHistoryRequest{TargetRef: a.TargetRef, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
 	registerTypedTool(srv, "verify_deployment", "Run checks for the current deployment and record a verification run", service.VerifyDeployment,
 		func(a verifyArgs) *pb.VerifyDeploymentRequest {

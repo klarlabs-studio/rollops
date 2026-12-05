@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -45,6 +46,10 @@ func writeResult(out *strings.Builder, msg proto.Message) {
 		fmt.Fprintln(out, v.GetId(), enumLabel(v.GetStatus().String(), "DEPLOYMENT_STATUS_"), v.GetReleaseId())
 	case *pb.ListDeploymentsResponse:
 		writePage(out, v.GetDeployments(), v.GetNextPageToken())
+	case *pb.TargetHistoryRecord:
+		fmt.Fprintln(out, v.GetAt().AsTime().Format(time.RFC3339), v.GetRolloutId(), v.GetPhase(), v.GetActor().GetId())
+	case *pb.ListTargetHistoryResponse:
+		writePage(out, v.GetRecords(), v.GetNextPageToken())
 	case *pb.Event:
 		fmt.Fprintln(out, v.GetSequence(), v.GetType(), v.GetPrincipal().GetId())
 	case *pb.ListDeploymentEventsResponse:

@@ -1975,6 +1975,10 @@ func (e *Engine) applyScheduled(ctx context.Context, s rollout.ScheduledRollout)
 	}
 	defer release()
 
+	if err := e.checkConfigTarget(ctx, s.TargetRef); err != nil {
+		return rollout.Rollout{}, err
+	}
+
 	// A scheduled apply must still clear the guardrails at FIRE time, not only at
 	// queue time: an emergency freeze engaged after queuing must block it, and a
 	// policy floor that demands human approval cannot be self-approved by a

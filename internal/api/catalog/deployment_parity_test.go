@@ -149,15 +149,16 @@ func TestDeploymentParity(t *testing.T) {
 		"ref": literal(ref), "namespace": literal("checkout"), "resource": literal("deployment/app"), "manifest": literal(testManifest),
 	}
 	env := new(pb.Environment)
+	historyTuning := &pb.RiskHistory{Lookback: 5, Weight: .3, MaxFailures: 1}
 	envRequest := &pb.CreateEnvironmentRequest{
 		Name: "dev", Kind: pb.EnvironmentKind_ENVIRONMENT_KIND_DEVELOPMENT,
-		Targets:   []*pb.TargetSpec{{Name: "app", Driver: "kubernetes", Config: config, ApprovalRiskThreshold: .2}},
+		Targets:   []*pb.TargetSpec{{Name: "app", Driver: "kubernetes", Config: config, ApprovalRiskThreshold: .2, ApprovalRiskHistory: historyTuning}},
 		Variables: map[string]*pb.Value{"DB": {Value: &pb.Value_Secret{Secret: "hidden-database-reference"}}},
 	}
 	envPath := "/v1/projects/" + project.GetId() + "/environments"
 	wire := httpCall("POST", envPath, "admin", "env", envRequest, env, http.StatusOK, "")
-	if env.GetTargets()[0].GetApprovalRiskThreshold() != .2 {
-		t.Fatalf("created environment omitted threshold: %s", wire)
+	if env.GetTargets()[0].GetApprovalRiskThreshold() != .2 || !proto.Equal(env.GetTargets()[0].GetApprovalRiskHistory(), historyTuning) {
+		t.Fatalf("created environment omitted risk settings: %s", wire)
 	}
 	for _, invalid := range []float64{-0.1, 1.1, math.NaN(), math.Inf(1)} {
 		envRequest.Targets[0].ApprovalRiskThreshold = invalid
@@ -165,6 +166,18 @@ func TestDeploymentParity(t *testing.T) {
 	}
 	envRequest.Targets[0].ApprovalRiskThreshold = .3
 	httpCall("POST", envPath, "admin", "env", envRequest, nil, http.StatusConflict, "CONFLICT")
+	envRequest.Targets[0].ApprovalRiskThreshold = .2
+	for _, invalid := range []*pb.RiskHistory{{Lookback: -1}, {Weight: math.NaN()}, {Weight: 1.1}, {MaxFailures: -1}} {
+		envRequest.Targets[0].ApprovalRiskHistory = invalid
+		httpCall("POST", envPath, "admin", "", envRequest, nil, http.StatusBadRequest, "INVALID_ARGUMENT")
+	}
+	envRequest.Targets[0].ApprovalRiskHistory = &pb.RiskHistory{Lookback: 6, Weight: .3, MaxFailures: 1}
+	httpCall("POST", envPath, "admin", "env", envRequest, nil, http.StatusConflict, "CONFLICT")
+	storedEnv, err := rpc.GetEnvironment(admin, &pb.GetEnvironmentRequest{Id: env.GetId()})
+	must(t, err)
+	if got := storedEnv.GetTargets()[0].GetApprovalRiskHistory(); !proto.Equal(got, historyTuning) {
+		t.Fatalf("stored risk history = %v, want %v", got, historyTuning)
+	}
 	if strings.Contains(wire, "hidden-database-reference") || strings.Contains(wire, "reviewed-image") {
 		t.Fatalf("environment values surfaced: %s", wire)
 	}
@@ -212,9 +225,27 @@ func TestDeploymentParity(t *testing.T) {
 
 	p := new(pb.Plan)
 	planInput := &pb.CreatePlanRequest{ReleaseId: rel.GetId(), Strategy: pb.Strategy_STRATEGY_ROLLING}
+	now := time.Now().UTC()
+	priorRollback := rollout.Rollout{ID: "previous-other", TargetRef: "other/dev/app", Phase: rollout.PhaseRolledBack,
+		Strategy: rollout.StrategyRolling, Initiator: auth["admin"], CreatedAt: now, UpdatedAt: now}
+	must(t, db.SaveRollout(ctx, priorRollback))
+	before := new(pb.Plan)
+	planPath := "/v1/environments/" + env.GetId() + "/deployments:plan"
+	httpCall("POST", planPath, "admin", "", planInput, before, http.StatusOK, "")
+	if score := before.GetPolicy().GetRisk().GetScore(); score >= .2 {
+		t.Fatalf("an unrelated rollback shifted the risk score above the approval threshold: %v", score)
+	}
+	priorRollback.ID, priorRollback.TargetRef = "previous-checkout", ref
+	must(t, db.SaveRollout(ctx, priorRollback))
 	httpCall("POST", "/v1/environments/"+env.GetId()+"/deployments:plan", "admin", "plan", planInput, p, http.StatusOK, "")
 	if p.GetCreatedBy().GetId() != "admin" || len(p.GetPolicy().GetRequirements()) != 1 || target.calls.Load() != 0 {
 		t.Fatalf("plan = %v, target calls = %d", p, target.calls.Load())
+	}
+	risk := p.GetPolicy().GetRisk()
+	if risk.GetScore() < .2 || !slices.ContainsFunc(risk.GetFactors(), func(factor *pb.RiskFactor) bool {
+		return factor.GetCode() == "recent_rollbacks"
+	}) {
+		t.Fatalf("the plan omitted the target's prior rollback: %v", risk)
 	}
 	for _, code := range []string{"policy_floor", "rollout_risk"} {
 		if !slices.ContainsFunc(p.GetPolicy().GetReasons(), func(reason *pb.Reason) bool { return reason.GetCode() == code }) {

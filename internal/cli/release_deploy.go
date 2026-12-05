@@ -191,6 +191,9 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 
 func (ops *TypedOperations) history(ctx context.Context, command string, a commandArgs) (proto.Message, error) {
 	object := "<environment-id>"
+	if command == "target-history" {
+		object = "<target-ref>"
+	}
 	if command == "timeline" {
 		object = "<deployment-id|plan-id>"
 	}
@@ -209,6 +212,10 @@ func (ops *TypedOperations) history(ctx context.Context, command string, a comma
 		}
 		return invoke(ctx, ops, req,
 			pb.RollOpsServer.ListDeploymentEvents, pb.RollOpsClient.ListDeploymentEvents)
+	}
+	if command == "target-history" {
+		return invoke(ctx, ops, &pb.ListTargetHistoryRequest{TargetRef: a.position[0], Page: page},
+			pb.RollOpsServer.ListTargetHistory, pb.RollOpsClient.ListTargetHistory)
 	}
 	return ops.listDeployments(ctx, a.position[0], page)
 }

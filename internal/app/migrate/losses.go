@@ -21,7 +21,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	}
 
 	add(s.Risk != (config.Risk{}), "spec.risk",
-		"v1 supports a numeric approval threshold greater than zero and at most one; review a replacement for sensitivity conditions and history weighting")
+		"review the approval threshold and rollback history settings within v1 bounds, and replace sensitivity conditions explicitly")
 	add(s.Rollback.HealthCheck != nil, "spec.rollback.healthCheck",
 		"register a matching HTTP or TCP endpoint, or one matching command in ROLLOPS_SMOKE_COMMANDS when no separate smoke test is configured")
 	add(s.Rollback.SmokeTest != nil, "spec.rollback.smokeTest",
@@ -45,7 +45,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	add(len(s.DependsOn) > 0, "spec.dependsOn",
 		"ordering between rollouts is a pipeline concern, which is phase two")
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
-		"v1 GitOps drift repair uses rolling plans without a scheduled start")
+		"use a rolling or canary GitOps watch with no scheduled start")
 
 	add(s.ContinueOnFailure, "spec.continueOnFailure", unrepresented)
 	return losses

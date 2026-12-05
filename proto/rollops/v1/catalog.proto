@@ -88,6 +88,10 @@ service RollOps {
   // ListDeploymentEvents returns a page of one deployment's events, oldest
   // first.
   rpc ListDeploymentEvents(ListDeploymentEventsRequest) returns (ListDeploymentEventsResponse);
+
+  // ListTargetHistory returns retained pre-cutover rollout transitions for an
+  // exact target ref. These transitions may predate projects and releases.
+  rpc ListTargetHistory(ListTargetHistoryRequest) returns (ListTargetHistoryResponse);
 }
 
 // SetFreezeRequest sets the global switch. Active must be explicitly supplied.
@@ -359,6 +363,7 @@ message TargetSpec {
   // A score at or above this threshold requires human approval. Set a value
   // greater than zero and at most one to enable this additional policy.
   double approval_risk_threshold = 10;
+  RiskHistory approval_risk_history = 11;
 }
 
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
@@ -379,6 +384,7 @@ message TargetBinding {
   bool command_check_configured = 8;
   bool tcp_probe_configured = 9;
   double approval_risk_threshold = 10;
+  RiskHistory approval_risk_history = 11;
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is
@@ -959,4 +965,32 @@ message ListDeploymentEventsRequest {
 message ListDeploymentEventsResponse {
   repeated Event events = 1;
   string next_page_token = 2;
+}
+
+// ListTargetHistoryRequest scopes the query to one original target ref.
+message ListTargetHistoryRequest {
+  string target_ref = 1;
+  PageRequest page = 2;
+}
+
+message ListTargetHistoryResponse {
+  repeated TargetHistoryRecord records = 1;
+  string next_page_token = 2;
+}
+
+// TargetHistoryRecord preserves the original rollout ID and phase.
+message TargetHistoryRecord {
+  string rollout_id = 1;
+  string phase = 2;
+  Principal actor = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+// RiskHistory adds past rollbacks on the target to the rollout risk score.
+// When enabled, omitted fields default to 10 records, weight 0.15, and three
+// failures at maximum risk.
+message RiskHistory {
+  int32 lookback = 1;
+  double weight = 2;
+  int32 max_failures = 3;
 }

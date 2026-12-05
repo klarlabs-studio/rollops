@@ -50,6 +50,7 @@ const (
 	RollOps_GetVerificationRun_FullMethodName   = "/rollops.v1.RollOps/GetVerificationRun"
 	RollOps_SetFreeze_FullMethodName            = "/rollops.v1.RollOps/SetFreeze"
 	RollOps_ListDeploymentEvents_FullMethodName = "/rollops.v1.RollOps/ListDeploymentEvents"
+	RollOps_ListTargetHistory_FullMethodName    = "/rollops.v1.RollOps/ListTargetHistory"
 )
 
 // RollOpsClient is the client API for RollOps service.
@@ -125,6 +126,9 @@ type RollOpsClient interface {
 	// ListDeploymentEvents returns a page of one deployment's events, oldest
 	// first.
 	ListDeploymentEvents(ctx context.Context, in *ListDeploymentEventsRequest, opts ...grpc.CallOption) (*ListDeploymentEventsResponse, error)
+	// ListTargetHistory returns retained pre-cutover rollout transitions for an
+	// exact target ref. These transitions may predate projects and releases.
+	ListTargetHistory(ctx context.Context, in *ListTargetHistoryRequest, opts ...grpc.CallOption) (*ListTargetHistoryResponse, error)
 }
 
 type rollOpsClient struct {
@@ -405,6 +409,16 @@ func (c *rollOpsClient) ListDeploymentEvents(ctx context.Context, in *ListDeploy
 	return out, nil
 }
 
+func (c *rollOpsClient) ListTargetHistory(ctx context.Context, in *ListTargetHistoryRequest, opts ...grpc.CallOption) (*ListTargetHistoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTargetHistoryResponse)
+	err := c.cc.Invoke(ctx, RollOps_ListTargetHistory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RollOpsServer is the server API for RollOps service.
 // All implementations must embed UnimplementedRollOpsServer
 // for forward compatibility.
@@ -478,6 +492,9 @@ type RollOpsServer interface {
 	// ListDeploymentEvents returns a page of one deployment's events, oldest
 	// first.
 	ListDeploymentEvents(context.Context, *ListDeploymentEventsRequest) (*ListDeploymentEventsResponse, error)
+	// ListTargetHistory returns retained pre-cutover rollout transitions for an
+	// exact target ref. These transitions may predate projects and releases.
+	ListTargetHistory(context.Context, *ListTargetHistoryRequest) (*ListTargetHistoryResponse, error)
 	mustEmbedUnimplementedRollOpsServer()
 }
 
@@ -568,6 +585,9 @@ func (UnimplementedRollOpsServer) SetFreeze(context.Context, *SetFreezeRequest) 
 }
 func (UnimplementedRollOpsServer) ListDeploymentEvents(context.Context, *ListDeploymentEventsRequest) (*ListDeploymentEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListDeploymentEvents not implemented")
+}
+func (UnimplementedRollOpsServer) ListTargetHistory(context.Context, *ListTargetHistoryRequest) (*ListTargetHistoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTargetHistory not implemented")
 }
 func (UnimplementedRollOpsServer) mustEmbedUnimplementedRollOpsServer() {}
 func (UnimplementedRollOpsServer) testEmbeddedByValue()                 {}
@@ -1076,6 +1096,24 @@ func _RollOps_ListDeploymentEvents_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RollOps_ListTargetHistory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTargetHistoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).ListTargetHistory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_ListTargetHistory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).ListTargetHistory(ctx, req.(*ListTargetHistoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RollOps_ServiceDesc is the grpc.ServiceDesc for RollOps service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1190,6 +1228,10 @@ var RollOps_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListDeploymentEvents",
 			Handler:    _RollOps_ListDeploymentEvents_Handler,
+		},
+		{
+			MethodName: "ListTargetHistory",
+			Handler:    _RollOps_ListTargetHistory_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -38,6 +38,8 @@ func TestPlansUpgradeFromDomainSchema0013(t *testing.T) {
 			VALUES ('prj_1', 'checkout', '2026-09-19T12:00:00Z', '2026-09-19T12:00:00Z');
 			INSERT INTO environments (id, project_id, name, kind, revision)
 			VALUES ('env_1', 'prj_1', 'production', 'production', 4);
+			INSERT INTO target_bindings (environment_id, name, driver, position)
+			VALUES ('env_1', 'primary', 'kubernetes', 0);
 			INSERT INTO releases (id, project_id, version, fingerprint, source, created_by, created_at)
 			VALUES ('rel_1', 'prj_1', '2.0.0', 'fixture-fingerprint', '{}', '{}', '2026-09-19T12:00:00Z');`)
 		return err
@@ -51,11 +53,12 @@ func TestPlansUpgradeFromDomainSchema0013(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	if got := appliedVersions(t, s.db); !slices.Equal(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24}) {
+	if got := appliedVersions(t, s.db); !slices.Equal(got, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25}) {
 		t.Fatalf("schema versions after upgrade: %v", got)
 	}
 	env, err := s.Environments().Get(ctx, "env_1")
-	if err != nil || env.Revision != 4 {
+	if err != nil || env.Revision != 4 || len(env.Targets) != 1 ||
+		env.Targets[0].ApprovalRiskHistory != (policy.RiskHistory{}) {
 		t.Fatalf("load pre-upgrade environment: %+v, %v", env, err)
 	}
 

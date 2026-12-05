@@ -94,6 +94,10 @@ withdraw them from the console.
 `rollops migrate config` carries a future `spec.schedule` into the v1 plan
 request. A past timestamp needs a new reviewed start time.
 
+A schedule queued before cutover stops at the ownership check once the
+target has an admitted v1 deployment. The original queue entry is retained.
+Use a newly reviewed v1 plan to schedule the release for that target.
+
 ## Retries and errors
 
 Pass `Idempotency-Key` in HTTP or `idempotency_key` in the gRPC request. The
@@ -134,7 +138,7 @@ gRPC.
 | --- | --- |
 | Catalog | `rollops.list_projects`, `rollops.list_environments`, `rollops.inspect_environment`, `rollops.list_artifacts`, `rollops.list_releases`, `rollops.create_release` |
 | Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
-| Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline` |
+| Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline`, `rollops.list_target_history` |
 | Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |
 | Emergency controls | `rollops.set_freeze` |
 
@@ -398,6 +402,15 @@ accept `--page-size` and `--page-token`. Pass `--idempotency-key` to replay
 a mutation with the same principal and inputs. For file-based mutations, put
 `idempotency_key` in the JSON request where the schema supports it.
 
+After adopting the v1 catalog, use `rollops target-history payments/prod/checkout --output json`
+to read earlier rollout transitions in newest-first order. The same query is
+available through `GET /v1/targets/payments%2Fprod%2Fcheckout/history`, gRPC
+`ListTargetHistory`, and MCP `rollops.list_target_history`. It requires
+`rollouts.status` for the exact target ref and supports the usual page size
+and token. The results preserve original rollout IDs, phases, initiators, and
+timestamps. Free-form provider notes stay in storage. Use `rollops timeline`
+for deployments admitted through the catalog.
+
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and
 `message`, and can also include `resource_id`. Diagnostic messages go to
@@ -531,13 +544,18 @@ than zero and at most one. A plan records `rollout_risk` as a policy reason
 and binds the approval requirement to the plan hash. Apply also evaluates the
 live policy. Existing approval rules still apply.
 
+Set `approvalRiskHistory` to include recent rollback transitions for the same
+target ref, including transitions recorded before adopting the catalog.
+When enabled, omitted fields use a `lookback` of 10 records, a `weight` of 0.15,
+and `maxFailures` of three. A plan with a contributing rollback records the
+`recent_rollbacks` factor. Apply reevaluates the history through the same gate.
+
 ## Preview a legacy config migration
 
-The preview carries a threshold-only `spec.risk` policy into
-`approvalRiskThreshold`. V1 release plans score the artifact rollout as a code
-change, so the same threshold can require approval more often. Review the
-policy in the first v1 plan. Sensitive CEL rules and risk history weighting
-continue to require a migration decision.
+The preview carries the `spec.risk` threshold and history into
+`approvalRiskThreshold` and `approvalRiskHistory`. V1 release plans score the
+artifact rollout as a code change. Review the resulting policy in the first
+v1 plan. Sensitive CEL rules still require a migration decision.
 
 ```sh
 rollops migrate config rollops.yaml \
