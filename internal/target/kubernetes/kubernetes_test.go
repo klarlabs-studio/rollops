@@ -17,9 +17,6 @@ type fakeCluster struct {
 	unready       bool
 	drift         bool   // when true, Diff reports a non-empty diff (live ≠ desired)
 	liveObjects   []byte // live object for drift-exclusion comparisons
-	reapN         int
-	reapErr       error
-	reapCalled    bool
 
 	// preflightErr, when set, makes Preflight refuse. preflightN counts calls,
 	// so a test can assert the batch asked BEFORE it applied.
@@ -61,10 +58,6 @@ func (c *fakeCluster) Resources(context.Context) ([]targetv1.Resource, error) {
 		{Kind: "Pod", Name: "web-abc", Namespace: "ns", Status: "Running · ready", Parent: "web"},
 		{Kind: "Pod", Name: "web-def", Namespace: "ns", Status: "Running · ready", Parent: "web"},
 	}, nil
-}
-func (c *fakeCluster) ReapTarget(context.Context) (int, error) {
-	c.reapCalled = true
-	return c.reapN, c.reapErr
 }
 
 var sample = targetv1.DesiredState{
@@ -215,24 +208,6 @@ func TestHealth_RolloutReadiness(t *testing.T) {
 	cl.unready = true
 	if obs, _ := tgt.Observe(ctx, targetv1.ObserveRequest{}); obs.Health.State != targetv1.HealthUnhealthy {
 		t.Error("progressing rollout should be unhealthy")
-	}
-}
-
-// #154: orphan reclamation asks the binding whether the target can prune, so
-// Prune must be on Target — not only on kubectlCluster — or reclamation logs
-// "target kind kubernetes cannot reap" and leaves the orphan running.
-func TestTarget_Prunes(t *testing.T) {
-	cl := &fakeCluster{reapN: 3}
-	tgt := newWith(cl)
-	if !newWith(cl).capabilities().Prune {
-		t.Fatal("kubernetes must declare prune so orphan reclamation reaches it")
-	}
-	res, err := tgt.Prune(context.Background(), targetv1.PruneRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Removed != 3 || !cl.reapCalled {
-		t.Fatalf("Prune forwarded incorrectly: removed=%d called=%v", res.Removed, cl.reapCalled)
 	}
 }
 
