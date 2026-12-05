@@ -205,7 +205,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if driftRepair {
 		remaining.Verification = ""
 	}
-	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && !watchRepairs
+	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto
 	if automaticRollback {
 		remaining.Rollback.Auto = false
 	}

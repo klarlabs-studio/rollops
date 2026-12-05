@@ -124,7 +124,9 @@ func TestTranslateReviewedAutomaticRollback(t *testing.T) {
 		trigger      string
 		wantLoss     string
 	}{
-		{name: "full GitOps verification retains the loss", auto: true, verification: "full", wantLoss: "spec.rollback.auto"},
+		{name: "full GitOps reviewed rollback", auto: true, verification: "full"},
+		{name: "marker-only GitOps reviewed rollback", auto: true, verification: "shallow"},
+		{name: "read-only watch", auto: true, verification: "detect"},
 		{name: "custom trigger retains the loss", auto: true, trigger: "failed", wantLoss: "spec.rollback.trigger"},
 		{name: "default stays manual"},
 		{name: "reviewed rolling restore", auto: true},
@@ -157,7 +159,6 @@ func TestTranslateSeparatesUnsupportedRollbackSettings(t *testing.T) {
 		Auto: true, Trigger: "nonportable-custom-condition",
 		Database: &config.DatabaseRollback{Command: []string{"private-db-operation"}},
 	}
-	opts.AutomaticRollback = true
 	bundle, err := migrate.TranslateRolloutConfig(cfg, opts)
 	requireOK(t, err)
 	want := []string{"spec.rollback.auto", "spec.rollback.trigger", "spec.rollback.database"}

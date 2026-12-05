@@ -340,6 +340,7 @@ spec:
       password: secret:ftp-password
   strategy: {type: rolling}
   verification: shallow
+  rollback: {auto: true}
   continueOnFailure: true
   schedule: "` + start.Format(time.RFC3339) + `"
 `
@@ -352,7 +353,7 @@ spec:
 	var out bytes.Buffer
 	app := &cli.App{Out: &out}
 	err := app.Run(t.Context(), []string{"migrate", "config", path, "--version", "1.0", "--source-repository",
-		"https://github.com/example/payments", "--source-revision", strings.Repeat("b", 40), "--file-artifact", "payload"})
+		"https://github.com/example/payments", "--source-revision", strings.Repeat("b", 40), "--file-artifact", "payload", "--automatic-rollback", "true"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +365,10 @@ spec:
 				CatalogMode                 string
 				CatalogMarkerOnly           bool
 				RequiresScheduledDeployment bool
-				DesiredRelease              struct{ ContinueOnFailure bool }
+				DesiredRelease              struct {
+					ContinueOnFailure bool
+					AutomaticRollback bool
+				}
 			}
 		}
 	}
@@ -379,8 +383,8 @@ spec:
 	if err := protojson.Unmarshal(item.Plan, req); err != nil {
 		t.Fatal(err)
 	}
-	if !req.GetScheduledFor().AsTime().Equal(start) || item.GitOps.CatalogMode != "reconcile" ||
-		!item.GitOps.DesiredRelease.ContinueOnFailure || !item.GitOps.CatalogMarkerOnly || !item.GitOps.RequiresScheduledDeployment {
+	if !req.GetScheduledFor().AsTime().Equal(start) || !req.GetAutomaticRollback() || item.GitOps.CatalogMode != "reconcile" ||
+		!item.GitOps.DesiredRelease.AutomaticRollback || !item.GitOps.DesiredRelease.ContinueOnFailure || !item.GitOps.CatalogMarkerOnly || !item.GitOps.RequiresScheduledDeployment {
 		t.Fatalf("schedule or watch handoff missing from preview: %s", &out)
 	}
 }

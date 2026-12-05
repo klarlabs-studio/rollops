@@ -726,7 +726,12 @@ Set `"automaticRollback": true` in the desired release to request a reviewed
 restore if the candidate definitively fails verification. The plan must pin a
 distinct, promoted v1 release that matches live state. The watch also needs
 `rollouts.rollback`, and the associated strategy principal needs its own
-scoped rollback grant.
+scoped rollback grant. When migrating a RolloutConfig with `spec.rollback.auto`
+and `spec.verification` set to `full` or `shallow`, pass `--automatic-rollback true`
+to include this option in the plan and the generated `DesiredRelease`. Establish
+and promote a v1 baseline before applying a candidate with automatic rollback.
+Review a fresh repair plan if the declared release is already the promoted
+baseline and no distinct restore is available.
 Any approval required by policy still applies to the complete plan. After
 rollback, the watcher keeps the failed plan attached to that desired release
 even if the observed fingerprint changes. Commit a new release to change the
@@ -866,7 +871,7 @@ the rendered bytes and the same scope, image pin, and staging requirements
 as a local manifest bundle. Publish a new artifact and release whenever
 the overlay changes. The preview does not fetch the overlay or run Kustomize.
 
-For `manifestFrom.oci` or `manifestFrom.bucket`, obtain the effective manifest
+For `spec.target.spec.oci` or `spec.target.spec.bucket`, obtain the effective manifest
 from an approved source in your build and pass the resulting file through the
 same `--manifest-artifact` flag. The preview accepts only the local file and
 stores its digest, size, and `file:` locator. Stage those exact bytes before

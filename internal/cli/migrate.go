@@ -269,6 +269,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 					APIVersion: config.SchemaVersion, Kind: config.KindDesiredRelease, Strategy: bundle.Strategy,
 					DependsOn: bundle.GitOpsDependsOn, ImagePolicy: bundle.GitOpsImagePolicy,
 					ContinueOnFailure: bundle.GitOpsContinueOnFailure,
+					AutomaticRollback: bundle.AutomaticRollback && bundle.GitOpsMode == config.CatalogReconcile,
 				},
 			}
 		}
