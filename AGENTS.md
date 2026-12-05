@@ -103,8 +103,9 @@ compatibility tested · docs and examples updated.
 
 R1 begins Phase A with typed identity. Follow [issue #241](https://github.com/klarlabs-studio/rollops/issues/241)
 and spec §45 for the remaining slices in order. R2 adds Project, Environment,
-Artifact, and Release persistence. R3 adds DeploymentPlan v2, R4 wraps the
-engine in a DeploymentService, and R5 adds the event envelope and timeline.
+Artifact, and Release persistence. R3 adds immutable deployment plans to the v1
+catalog, R4 wraps the engine in a DeploymentService, and R5 adds the event
+envelope and timeline.
 Pipeline and executor work starts after R1–R14 are stable.
 
 Everything listed in spec §2 — the existing engine, targets, conformance suite,
