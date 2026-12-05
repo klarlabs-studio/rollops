@@ -1,11 +1,6 @@
-// Package mcp is the agent surface: an MCP server (mcp-go) exposing the engine
-// operations 1:1 as tools — rollouts.plan, rollouts.apply, rollouts.status,
-// rollouts.list, rollouts.history, rollouts.drift, rollouts.fleet,
-// rollouts.rollback, rollouts.pause, rollouts.resume, rollouts.abort. It is
-// embedded in the daemon; there is no standalone MCP binary. The agent endpoint
-// can deploy, so it is privileged: every tool authorizes through the same RBAC
-// policy as the other interfaces, against the identity the MCP connection
-// authenticated as.
+// Package mcp exposes the typed rollops.* and legacy rollouts.* tools through
+// the daemon. Both tool sets authorize against the shared RBAC policy using the
+// authenticated caller. The typed tools use the same service as HTTP and gRPC.
 package mcp
 
 import (
@@ -15,6 +10,7 @@ import (
 
 	mcpserver "go.klarlabs.de/mcp"
 
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -28,6 +24,7 @@ import (
 // than as one fixed identity shared by every connection. Tool handlers are
 // methods on it.
 type Tools struct {
+	v2     *apiv2.Service
 	deploy deploy.DeploymentService
 	eng    *engine.Engine
 	policy *security.Policy
@@ -37,6 +34,12 @@ type Tools struct {
 // the request context and is fail-closed when none is present.
 func NewTools(eng *engine.Engine, policy *security.Policy) *Tools {
 	return &Tools{deploy: deploy.DeploymentService{Engine: eng}, eng: eng, policy: policy}
+}
+
+// WithV2 adds typed rollout tools that share the daemon's v2 services.
+func (t *Tools) WithV2(service *apiv2.Service) *Tools {
+	t.v2 = service
+	return t
 }
 
 // --- tool I/O ---
@@ -594,4 +597,7 @@ func Register(srv *mcpserver.Server, t *Tools) {
 	srv.Tool("rollouts.history").Description("Read rollout history for a target").Handler(t.History)
 	srv.Tool("rollouts.drift").Description("Report desired-vs-observed drift for every target").Handler(t.Drift)
 	srv.Tool("rollouts.fleet").Description("Aggregate latest phases for a RolloutSet-style prefix (e.g. web or web@)").Handler(t.Fleet)
+	if t.v2 != nil {
+		registerV2(srv, t.v2)
+	}
 }

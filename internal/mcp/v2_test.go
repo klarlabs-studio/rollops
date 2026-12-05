@@ -1,0 +1,261 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	mcpserver "go.klarlabs.de/mcp"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"go.klarlabs.de/rollops/internal/api"
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/digest"
+	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
+	itarget "go.klarlabs.de/rollops/internal/target"
+	pt "go.klarlabs.de/rollops/pkg/target"
+)
+
+func TestTypedTools(t *testing.T) {
+	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
+	mcpRequire(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	reg := itarget.NewRegistry()
+	reg.Register("kubernetes", itarget.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return &fakeTarget{}, nil }))
+	const ref = "catalog/dev/api"
+	policy := security.DefaultRBACPolicy()
+	policy.DefineRole(security.Role{Name: "scoped-operator", Grants: []security.Grant{
+		{Perm: security.PermApply, Scope: security.Scope{TargetRef: ref}},
+		{Perm: security.PermPromote, Scope: security.Scope{TargetRef: ref}},
+		{Perm: security.PermRollback, Scope: security.Scope{TargetRef: ref}},
+		{Perm: security.PermManageCatalog},
+	}})
+	policy.Bind("agent:deployer", "scoped-operator")
+	policy.DefineRole(security.Role{Name: "review", Grants: []security.Grant{
+		{Perm: security.PermApprove, Scope: security.Scope{TargetRef: ref}},
+	}})
+	policy.Bind("human:reviewer", "review")
+	eng := engine.New(db, reg, engine.WithGuardrails(&security.Guardrails{
+		Floor: security.PolicyFloor{CriticalTargets: map[string]struct{}{ref: {}}},
+	}))
+	lifetime, cancel := context.WithCancel(t.Context())
+	service := apiv2.New(lifetime, eng, db, policy)
+	t.Cleanup(func() { cancel(); service.Wait() })
+	srv := NewServer(NewTools(eng, policy).WithV2(service))
+	for _, name := range []string{
+		"inspect_environment", "list_releases", "create_release", "plan_deployment", "explain_plan",
+		"apply_plan", "get_deployment", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "get_timeline",
+	} {
+		tool, ok := srv.GetTool("rollops." + name)
+		if !ok || tool.OutputSchema() == nil {
+			t.Errorf("%s is missing from the typed tool catalog", name)
+		}
+	}
+	if tool, ok := srv.GetTool("rollops.inspect_environment"); ok {
+		result, err := tool.Execute(t.Context(), json.RawMessage(`{"environment_id":"untrusted"}`))
+		mcpRequire(t, err)
+		structured, ok := result.(mcpserver.StructuredResult)
+		if !ok || !structured.IsError || structured.StructuredContent["error"] != (toolFailure{Code: "UNAUTHORIZED", Message: "authentication is required"}) {
+			t.Fatalf("unauthenticated handler returned %+v", result)
+		}
+	}
+	if _, ok := srv.GetTool("rollouts.plan"); !ok {
+		t.Fatal("legacy MCP planning tool is missing")
+	}
+
+	admin := rollout.Identity{Kind: "human", Name: "admin"}
+	deployer := rollout.Identity{Kind: "agent", Name: "deployer"}
+	readOnly := rollout.Identity{Kind: "agent", Name: "reader"}
+	adminAPI := apiv2.WithCaller(t.Context(), admin)
+	project, err := service.CreateProject(adminAPI, &pb.CreateProjectRequest{Name: "catalog"})
+	mcpRequire(t, err)
+	literal := func(v string) *pb.Value { return &pb.Value{Value: &pb.Value_Literal{Literal: v}} }
+	env, err := service.CreateEnvironment(adminAPI, &pb.CreateEnvironmentRequest{
+		ProjectId: project.GetId(), Name: "dev", Kind: pb.EnvironmentKind_ENVIRONMENT_KIND_DEVELOPMENT,
+		Targets: []*pb.TargetSpec{{Name: "api", Driver: "kubernetes", Config: map[string]*pb.Value{
+			"ref": literal(ref), "namespace": literal("catalog"), "resource": literal("deployment/api"), "manifest": literal(typedManifest),
+		}}},
+		Variables: map[string]*pb.Value{"DB": {Value: &pb.Value_Secret{Secret: "private-db-reference"}}},
+	})
+	mcpRequire(t, err)
+	img := digest.Of([]byte("image")).String()
+	art, err := service.RegisterArtifact(adminAPI, &pb.RegisterArtifactRequest{ProjectId: project.GetId(),
+		Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: img, Locator: "oci://example.com/catalog@" + img})
+	mcpRequire(t, err)
+
+	auth := api.TokenAuth{"deployer": deployer, "reader": readOnly}
+	addr := freeAddr(t)
+	go func() { _ = mcpserver.ServeHTTP(lifetime, srv, addr, AuthServeOptions(auth)...) }()
+	waitReady(t, addr)
+
+	testCall := func(token, name string, args map[string]any, status int, code string) map[string]any {
+		t.Helper()
+		statusCode, body := callMCP(t, addr, token, name, args)
+		if statusCode != status {
+			t.Fatalf("%s returned %d, want %d: %s", name, statusCode, status, body)
+		}
+		if status != http.StatusOK {
+			return nil
+		}
+		var response struct {
+			Result struct {
+				IsError    bool                `json:"isError"`
+				Structured map[string]any      `json:"structuredContent"`
+				Content    []mcpserver.Content `json:"content"`
+			} `json:"result"`
+		}
+		mcpRequire(t, json.Unmarshal(body, &response))
+		result := response.Result
+		if result.Structured == nil || result.IsError != (code != "") || len(result.Content) != 1 {
+			t.Fatalf("%s returned an unexpected tool result: %s", name, body)
+		}
+		if code != "" {
+			got, _ := result.Structured["error"].(map[string]any)
+			if got["code"] != code {
+				t.Fatalf("%s returned %v, want %s", name, got, code)
+			}
+			return result.Structured
+		}
+		data, _ := result.Structured["data"].(map[string]any)
+		if data == nil {
+			t.Fatalf("%s returned no data: %s", name, body)
+		}
+		return data
+	}
+
+	envArgs := map[string]any{"environment_id": env.GetId()}
+	testCall("", "inspect_environment", envArgs, http.StatusForbidden, "")
+	inspected := testCall("reader", "inspect_environment", envArgs, http.StatusOK, "")
+	wire, err := json.Marshal(inspected)
+	mcpRequire(t, err)
+	if inspected["id"] != env.GetId() || bytes.Contains(wire, []byte("private-db-reference")) || bytes.Contains(wire, []byte("example.com/catalog")) {
+		t.Fatalf("unexpected environment projection: %s", wire)
+	}
+	releaseArgs := map[string]any{
+		"project_id": project.GetId(), "version": "1.2.3", "idempotency_key": "release",
+		"source":    map[string]string{"provider": "git", "repository": "catalog", "revision": strings.Repeat("a", 40)},
+		"artifacts": []map[string]string{{"artifact_id": art.GetId(), "role": "app"}},
+	}
+	testCall("reader", "create_release", releaseArgs, http.StatusOK, "FORBIDDEN")
+	created := testCall("deployer", "create_release", releaseArgs, http.StatusOK, "")
+	releaseJSON, err := json.Marshal(releaseArgs)
+	mcpRequire(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/v2/projects/"+project.GetId()+"/releases", bytes.NewReader(releaseJSON))
+	req.Header.Set("Authorization", "Bearer deployer")
+	rec := httptest.NewRecorder()
+	api.New(eng, auth, policy).WithV2(service).Handler().ServeHTTP(rec, req)
+	httpRelease := new(pb.Release)
+	mcpRequire(t, protojson.Unmarshal(rec.Body.Bytes(), httpRelease))
+	if rec.Code != http.StatusOK || httpRelease.GetId() != created["id"] {
+		t.Fatalf("HTTP replay returned %d %s, expected MCP release %v", rec.Code, rec.Body, created["id"])
+	}
+	testCall("reader", "list_releases", map[string]any{"project_id": project.GetId(), "page_size": 1}, http.StatusOK, "")
+	planArgs := map[string]any{"environment_id": env.GetId(), "release_id": created["id"], "strategy": "STRATEGY_ROLLING", "idempotency_key": "plan"}
+	planned := testCall("deployer", "plan_deployment", planArgs, http.StatusOK, "")
+	planID, hash := planned["id"].(string), planned["hash"].(string)
+	explained := testCall("reader", "explain_plan", map[string]any{"plan_id": planID}, http.StatusOK, "")
+	if explained["hash"] != hash || explained["approval_required"] != true {
+		t.Fatalf("explanation = %v", explained)
+	}
+	apply := map[string]any{"plan_id": planID, "plan_hash": hash, "idempotency_key": "apply"}
+	testCall("reader", "apply_plan", apply, http.StatusOK, "FORBIDDEN")
+	pending := testCall("deployer", "apply_plan", apply, http.StatusOK, "APPROVAL_REQUIRED")
+	if actions, ok := pending["next_actions"].([]any); !ok || len(actions) != 1 || actions[0] != "request_plan_review" {
+		t.Fatalf("approval guidance = %v", pending)
+	}
+	apply["plan_hash"] = digest.Of([]byte("different plan")).String()
+	testCall("deployer", "apply_plan", apply, http.StatusOK, "PLAN_STALE")
+	apply["plan_hash"] = hash
+	reviewer := apiv2.WithCaller(t.Context(), rollout.Identity{Kind: "human", Name: "reviewer"})
+	grant := true
+	_, err = service.ReviewPlan(reviewer, &pb.ReviewPlanRequest{PlanId: planID, PlanHash: hash, Granted: &grant})
+	mcpRequire(t, err)
+	admitted := testCall("deployer", "apply_plan", apply, http.StatusOK, "")
+	actor, ok := admitted["actor"].(map[string]any)
+	if !ok || actor["id"] != "deployer" || actor["type"] != "PRINCIPAL_TYPE_AGENT" {
+		t.Fatalf("deployment actor = %v", admitted["actor"])
+	}
+	deploymentArgs := map[string]any{"deployment_id": admitted["id"]}
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		current := testCall("reader", "get_deployment", deploymentArgs, http.StatusOK, "")
+		if current["status"] == "DEPLOYMENT_STATUS_VERIFYING" && eng.WithTargetLease(t.Context(), ref, func() error { return nil }) == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deployment never reached verification: %v", current)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	testCall("reader", "verify_deployment", deploymentArgs, http.StatusOK, "FORBIDDEN")
+	report := testCall("deployer", "verify_deployment", deploymentArgs, http.StatusOK, "")
+	run, ok := report["run"].(map[string]any)
+	if !ok || run["verdict"] != "VERDICT_PASS" {
+		t.Fatalf("verification evidence = %v", report)
+	}
+	timeline := testCall("reader", "get_timeline", map[string]any{"deployment_id": admitted["id"], "page_size": 1}, http.StatusOK, "")
+	if timeline["next_page_token"] == "" {
+		t.Fatalf("timeline has no continuation: %v", timeline)
+	}
+	promoted := testCall("deployer", "promote_deployment", deploymentArgs, http.StatusOK, "")
+	if promoted["status"] != "DEPLOYMENT_STATUS_SUCCEEDED" {
+		t.Fatalf("promotion = %v", promoted)
+	}
+	testCall("deployer", "cancel_deployment", deploymentArgs, http.StatusOK, "CONFLICT")
+	testCall("deployer", "rollback_deployment", deploymentArgs, http.StatusOK, "CONFLICT")
+}
+
+func callMCP(t *testing.T, addr, token, name string, args map[string]any) (int, []byte) {
+	t.Helper()
+	params := map[string]any{"name": "rollops." + name, "arguments": args}
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+	mcpRequire(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/mcp", bytes.NewReader(body))
+	mcpRequire(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	mcpRequire(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	mcpRequire(t, err)
+	return resp.StatusCode, raw
+}
+
+func mcpRequire(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+const typedManifest = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: catalog
+spec:
+  selector:
+    matchLabels: {app: catalog}
+  template:
+    metadata:
+      labels: {app: catalog}
+    spec:
+      containers:
+        - name: api
+          image: example.com/catalog:baseline
+`

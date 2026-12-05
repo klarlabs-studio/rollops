@@ -56,3 +56,36 @@ List endpoints accept `page_size` and an opaque `page_token`. Use the
 response's `next_page_token` to continue. Environment reads return target
 configuration and variable keys only. Keep command reasons free of credentials
 and other secrets because reasons appear in the deployment timeline.
+
+## MCP
+
+Set `ROLLOPS_MCP_ADDR` to enable the daemon's MCP listener. MCP callers send
+a bearer token configured in `ROLLOPS_MCP_TOKENS_FILE`, a JSON object mapping
+tokens to agent names. `ROLLOPS_MCP_TOKENS` accepts the same JSON when no file
+is configured. Each token authenticates as `agent:<name>`. The listener
+requires TLS on external addresses and requires a client certificate when a
+client CA is configured.
+
+The typed tools share the HTTP and gRPC rollout service and policy. Default
+agents can inspect and plan. Grant `catalog.manage` to agents allowed to
+create releases. Grant `rollouts.apply`, `rollouts.promote`, or
+`rollouts.rollback` to agents allowed to perform those actions, scoped to
+the appropriate targets. Verify uses `rollouts.promote` and cancel uses
+`rollouts.apply`. A permitted reviewer records plan approvals via HTTP or
+gRPC.
+
+| Workflow | Tools |
+| --- | --- |
+| Catalog | `rollops.inspect_environment`, `rollops.list_releases`, `rollops.create_release` |
+| Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
+| Inspect | `rollops.get_deployment`, `rollops.get_timeline` |
+| Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment` |
+
+Tool results include a structured `data` object using the v2 field names.
+Plan results include `approval_required`, which describes the stored policy
+requirement. Pass the exact `plan_id` and `plan_hash` to apply, then poll
+using the returned deployment ID. Tool failures expose `error.code` and
+`error.message`. Approval and stale-plan failures also include
+`next_actions`. List tools use the same pagination fields as HTTP and gRPC.
+Pass `idempotency_key` to retry a mutation with the same authenticated
+principal. Legacy tools remain available under `rollouts.*`.

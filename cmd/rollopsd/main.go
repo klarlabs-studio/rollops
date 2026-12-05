@@ -292,7 +292,7 @@ func run(args []string) error {
 		// client at the transport; the bearer token proves WHICH caller. Fail-closed:
 		// with no token map or an unresolved token the request is rejected before any
 		// tool runs.
-		tools := mcp.NewTools(eng, policy)
+		tools := mcp.NewTools(eng, policy).WithV2(v2)
 		mcpOpts := mcp.AuthServeOptions(mcpAuth)
 		if tlsCfg != nil {
 			tc, err := tlsCfg.ServerTLS(tlsCfg.HasClientCA())

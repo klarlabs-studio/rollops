@@ -20,7 +20,8 @@ import (
 )
 
 var (
-	errUnauthenticated = errors.New("authentication required")
+	// ErrUnauthenticated reports a request without a valid authenticated principal.
+	ErrUnauthenticated = errors.New("authentication required")
 	errInvalid         = errors.New("invalid argument")
 	errRoute           = errors.New("route not found")
 	errConflict        = errors.New("command conflicts with existing state")
@@ -36,7 +37,7 @@ type failure struct {
 func classify(err error) failure {
 	var forbidden security.ErrForbidden
 	switch {
-	case errors.Is(err, errUnauthenticated):
+	case errors.Is(err, ErrUnauthenticated):
 		return unauthorized()
 	case errors.Is(err, context.Canceled):
 		return failure{"CANCELLED", "the request was cancelled", 499, codes.Canceled}
@@ -77,6 +78,12 @@ func classify(err error) failure {
 
 func unauthorized() failure {
 	return failure{"UNAUTHORIZED", "authentication is required", http.StatusUnauthorized, codes.Unauthenticated}
+}
+
+// ErrorDetails returns the stable code and public message shared by v2 transports.
+func ErrorDetails(err error) (code, message string) {
+	f := classify(err)
+	return f.Code, f.Message
 }
 
 // GRPCError preserves the v2 error code in the standard ErrorInfo detail.
