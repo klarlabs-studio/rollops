@@ -135,16 +135,18 @@ After a RolloutSet expands to `web@east`, `web@west`, …, ask the daemon for an
 aggregate of the **latest** phase per matching target:
 
 ```bash
-rollops rollout fleet web          # or: web@
+rollops fleet web          # or: web@
 # web: 9/10 promoted (1 active)
 #   web@awaiting	awaiting-approval	ro-…
 #   web@east	promoted	ro-…
 ```
 
-Same data over HTTP (`GET /v1/fleet?prefix=web`), gRPC `FleetStatus`, and MCP
-`rollouts.fleet` (authorized as `status`). The denominator is store-observed
-targets only — clusters that have never applied are invisible until first
-reconcile.
+The same report is available over HTTP (`GET /v1/target-groups?filter=web`),
+gRPC (`RollOps.GetFleetStatus`), and MCP (`get_fleet_status`). The totals
+include targets with visible rollout activity. Environment-scoped readers can
+see v1 deployments authorized by the recorded environment binding. Retained
+rollout IDs require target or global status access. Use `--page-size` and
+`--page-token` to navigate the members and `--output json` for machine output.
 
 Matrix/`git` generators and multi-daemon Studio fleet dashboards remain out of
 scope. This is one daemon’s prefix rollup, not a control plane.

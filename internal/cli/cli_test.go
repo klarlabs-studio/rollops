@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -227,36 +226,6 @@ func (statusNoteOps) RollbackLast(context.Context, string, bool) (rollout.Rollou
 }
 func (statusNoteOps) History(context.Context, string) ([]rollout.RolloutRecord, error) {
 	return []rollout.RolloutRecord{{RolloutID: "ro-cli", Note: "database rollback: succeeded"}}, nil
-}
-
-type fleetOps struct{ statusNoteOps }
-
-func (fleetOps) FleetStatus(_ context.Context, filter string) (engine.FleetReport, error) {
-	if filter == "" {
-		return engine.FleetReport{}, fmt.Errorf("filter required")
-	}
-	return engine.FleetReport{
-		Name: "web", Total: 2, Promoted: 1, Active: 1,
-		Members: []engine.FleetMember{
-			{ID: "r1", Target: "web@east", Phase: rollout.PhasePromoted},
-			{ID: "r2", Target: "web@west", Phase: rollout.PhaseDeploying},
-		},
-	}, nil
-}
-
-func TestCLI_Fleet(t *testing.T) {
-	var buf strings.Builder
-	app := &App{Ops: fleetOps{}, Out: &buf}
-	if err := app.Run(context.Background(), []string{"rollout", "fleet", "web"}); err != nil {
-		t.Fatalf("fleet: %v", err)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "web: 1/2 promoted") || !strings.Contains(out, "web@east") {
-		t.Fatalf("output = %q", out)
-	}
-	if err := app.Run(context.Background(), []string{"rollout", "fleet"}); err == nil {
-		t.Fatal("expected missing filter error")
-	}
 }
 
 func TestCLI_RollbackLast(t *testing.T) {
@@ -646,14 +615,21 @@ func TestCLI_TopLevelDeliveryGuidesToV1(t *testing.T) {
 		{command: "approve", want: "rollops review"},
 		{command: "reject", want: "rollops review"},
 		{command: "abort", want: "rollops cancel"},
-		{command: "fleet", want: "rollops history"},
 	} {
 		t.Run(tt.command, func(t *testing.T) {
-			app := &App{Ops: fleetOps{}}
+			app := &App{}
 			err := app.Run(t.Context(), []string{tt.command})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v, want guidance to %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestCLI_RetiredRolloutFleet(t *testing.T) {
+	app := &App{}
+	err := app.Run(t.Context(), []string{"rollout", "fleet", "web"})
+	if err == nil || !strings.Contains(err.Error(), "use rollops fleet") {
+		t.Fatalf("retired command failed without its v1 replacement: %v", err)
 	}
 }

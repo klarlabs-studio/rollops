@@ -357,6 +357,39 @@ func TestDeploymentParity(t *testing.T) {
 		}
 	}
 
+	// Give the retained target the same fleet prefix as the v1 deployment.
+	priorRollback.ID, priorRollback.TargetRef = "previous-west", ref+"@west"
+	must(t, db.SaveRollout(ctx, priorRollback))
+	for _, tc := range []struct {
+		name                    string
+		wantTotal, wantDegraded int32
+	}{{"admin", 2, 1}, {"dev-reader", 1, 0}} {
+		t.Run("fleet/"+tc.name, func(t *testing.T) {
+			req := &pb.GetFleetStatusRequest{Filter: ref, Page: &pb.PageRequest{PageSize: 1}}
+			rpcPage, err := rpc.GetFleetStatus(as(tc.name), req)
+			must(t, err)
+			httpPage := new(pb.GetFleetStatusResponse)
+			httpCall("GET", "/v1/target-groups?filter="+ref+"&page_size=1", tc.name, "", nil, httpPage, http.StatusOK, "")
+			if !proto.Equal(rpcPage, httpPage) || rpcPage.GetTotal() != tc.wantTotal || rpcPage.GetDegraded() != tc.wantDegraded ||
+				len(rpcPage.GetMembers()) != 1 || rpcPage.GetMembers()[0].GetDeploymentId() != d.GetId() {
+				t.Fatalf("fleet gRPC=%v HTTP=%v", rpcPage, httpPage)
+			}
+			if tc.wantTotal == 1 {
+				if rpcPage.GetNextPageToken() != "" {
+					t.Fatal("scope exposed the existence of another member")
+				}
+				return
+			}
+			req.Page.PageToken = rpcPage.GetNextPageToken()
+			next, err := rpc.GetFleetStatus(as(tc.name), req)
+			must(t, err)
+			if req.Page.PageToken == "" || len(next.GetMembers()) != 1 || next.GetMembers()[0].GetRolloutId() != "previous-west" {
+				t.Fatalf("retained fleet member was lost: %v", next)
+			}
+		})
+	}
+	httpCall("GET", "/v1/target-groups?filter="+ref, "outsider", "", nil, nil, http.StatusForbidden, "FORBIDDEN")
+
 	all := new(pb.ListDeploymentsResponse)
 	httpCall("GET", "/v1/environments/"+env.GetId()+"/deployments", "admin", "", nil, all, http.StatusOK, "")
 	if len(all.GetDeployments()) != 1 || all.GetDeployments()[0].GetId() != d.GetId() {

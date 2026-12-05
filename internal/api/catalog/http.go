@@ -74,6 +74,10 @@ func (s *Service) HTTP(fallback http.Handler, identify func(*http.Request) (roll
 		p.EnvironmentId = r.PathValue("id")
 		return queryPage(r, &p.Page)
 	}))
+	routes.add("GET", "/v1/target-groups", "", endpoint(http.StatusOK, s.GetFleetStatus, func(r *http.Request, p *pb.GetFleetStatusRequest) error {
+		p.Filter = r.URL.Query().Get("filter")
+		return queryPage(r, &p.Page)
+	}))
 	routes.add("GET", "/v1/targets/{ref}/history", "", endpoint(http.StatusOK, s.ListTargetHistory, func(r *http.Request, p *pb.ListTargetHistoryRequest) error {
 		p.TargetRef = r.PathValue("ref")
 		return queryPage(r, &p.Page)

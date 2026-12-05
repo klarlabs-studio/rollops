@@ -277,6 +277,16 @@ func runReleaseLifecycle(t *testing.T, ctx context.Context, app *App, command fu
 	if len(history.GetDeployments()) != 1 || history.GetDeployments()[0].GetId() != dep.GetId() {
 		t.Fatalf("history = %v", history)
 	}
+	fleet := new(pb.GetFleetStatusResponse)
+	run(fleet, "fleet", ref)
+	if len(fleet.GetMembers()) != 1 || fleet.GetPromoted() != 1 || fleet.GetMembers()[0].GetDeploymentId() != dep.GetId() {
+		t.Fatalf("fleet = %v", fleet)
+	}
+	out.Reset()
+	if err := app.Run(ctx, []string{"fleet", ref}); err != nil || !strings.Contains(out.String(), "1/1 promoted") ||
+		!strings.Contains(out.String(), dep.GetId()) {
+		t.Fatalf("human fleet = %q, err = %v", out, err)
+	}
 	timeline := new(pb.ListDeploymentEventsResponse)
 	run(timeline, "timeline", dep.GetId(), "--page-size", "1")
 	if len(timeline.GetEvents()) != 1 || timeline.GetNextPageToken() == "" {

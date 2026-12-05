@@ -58,6 +58,15 @@ from the bearer token. Requests do not include an actor.
    use `:resume` to recheck the deployed release without reapplying it.
    Both actions record the caller and accept a reason.
 
+## Read fleet status
+
+Use `rollops fleet <group>` to see the latest visible rollout per observed target
+and the totals for its phases. Use `GET /v1/target-groups?filter=<group>`,
+`rollops.v1.RollOps/GetFleetStatus` over gRPC, or `rollops.get_fleet_status`
+over MCP for the same report. The member list is paginated. An entry carries
+either a v1 deployment ID or the retained rollout ID. Totals respect the
+caller's status permissions.
+
 ## Engage or lift an emergency freeze
 
 Use `rollops freeze [reason...]` and `rollops unfreeze` to set the global
