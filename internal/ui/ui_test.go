@@ -102,8 +102,7 @@ func srv(be Backend, opts ...Option) http.Handler {
 	return New(be, rollout.Identity{Kind: "human", Name: "admin"}, opts...).Handler()
 }
 
-// do issues a request with no authenticated identity in context (read-only
-// endpoints ignore it; mutating ones must reject it).
+// do issues a request with no authenticated identity in context.
 func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	return doAsCtx(h, method, path, body, context.Background())
 }
@@ -178,9 +177,10 @@ func TestSPA_SecurityHeaders(t *testing.T) {
 func TestAPI_Dashboard(t *testing.T) {
 	be := &fakeBackend{
 		rollouts: []rollout.Rollout{{ID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Strategy: rollout.StrategyCanary, Initiator: rollout.Identity{Kind: "ci", Name: "rec"}}},
-		drift:    []engine.DriftItem{{TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Desired: "abc", Observed: "abc", Drifted: false}},
+		drift:    []engine.DriftItem{{RolloutID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Desired: "abc", Observed: "abc", Drifted: false}},
 	}
-	rr := do(srv(be), "GET", "/ui/api/dashboard", "")
+	rr := doAsCtx(srv(be, WithPolicy(testPolicy())), "GET", "/ui/api/dashboard", "",
+		WithIdentity(t.Context(), viewer))
 	var d dashboardJSON
 	if err := json.Unmarshal(rr.Body.Bytes(), &d); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -202,7 +202,8 @@ func TestAPI_DashboardCarriesRiskActorAndTime(t *testing.T) {
 			Initiator: rollout.Identity{Kind: "agent", Name: "release-bot"}, UpdatedAt: at,
 		}},
 	}
-	rr := do(srv(be), "GET", "/ui/api/dashboard", "")
+	rr := doAsCtx(srv(be, WithPolicy(testPolicy())), "GET", "/ui/api/dashboard", "",
+		WithIdentity(t.Context(), viewer))
 	var d dashboardJSON
 	if err := json.Unmarshal(rr.Body.Bytes(), &d); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -232,7 +233,7 @@ func TestAPI_TargetDetail(t *testing.T) {
 	t.Cleanup(service.Wait)
 	be := &fakeBackend{
 		rollouts: []rollout.Rollout{{ID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Strategy: rollout.StrategyCanary}},
-		drift:    []engine.DriftItem{{TargetRef: "a/prod/api", Drifted: true}},
+		drift:    []engine.DriftItem{{RolloutID: "ro-1", TargetRef: "a/prod/api", Drifted: true}},
 		diff:     "- old\n+ new",
 		resources: []targetv1.Resource{
 			{Kind: "Deployment", Name: "api", Namespace: "prod", Status: "ready 2/2"},
@@ -407,7 +408,7 @@ func TestAPI_Sync(t *testing.T) {
 		t.Errorf("sync = %d called=%v", rr.Code, called)
 	}
 	// canSync reflected in dashboard.
-	rr := do(h, "GET", "/ui/api/dashboard", "")
+	rr := doAsCtx(h, "GET", "/ui/api/dashboard", "", WithIdentity(t.Context(), viewer))
 	var d dashboardJSON
 	_ = json.Unmarshal(rr.Body.Bytes(), &d)
 	if !d.CanSync {
