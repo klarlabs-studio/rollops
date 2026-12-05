@@ -17,8 +17,16 @@ func manifestConfig(cfg *config.Config, binding environment.TargetBinding, kind 
 	spec := map[string]any{"releaseManifest": true}
 	for key, ref := range binding.Config {
 		switch key {
-		case "ref", "criticality":
+		case "ref", "criticality", "cluster":
 			continue
+		case "ignoreDifferences":
+			literal, err := ref.Resolve(nil)
+			if err != nil {
+				return ErrUnsupportedPlan
+			}
+			if err := setKubernetesIgnorePaths(spec, literal); err != nil {
+				return err
+			}
 		case "namespace", "resource", "releaseName", "healthCondition":
 			value, err := ref.Resolve(nil)
 			if err != nil {
@@ -60,6 +68,17 @@ func manifestConfig(cfg *config.Config, binding environment.TargetBinding, kind 
 		spec["chartRelease"] = release
 	}
 	cfg.Spec.Target.Spec = spec
+	return nil
+}
+
+func setKubernetesIgnorePaths(spec map[string]any, literal string) error {
+	paths, err := kubernetes.DecodeIgnorePaths(literal)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsupportedPlan, err)
+	}
+	if len(paths) > 0 {
+		spec["ignoreDifferences"] = paths
+	}
 	return nil
 }
 

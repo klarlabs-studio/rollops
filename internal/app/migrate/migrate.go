@@ -4,6 +4,7 @@ package migrate
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/provenance"
 	"go.klarlabs.de/rollops/internal/domain/release"
+	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/progressive"
 )
@@ -42,6 +44,7 @@ type Options struct {
 	SmokeCommands        map[string][]string // operator-configured, validated smoke commands
 	DatabaseCommands     config.DatabaseCommands
 	RiskConditions       map[string]string // operator-configured, validated CEL approval rules
+	Clusters             []config.Cluster
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -107,6 +110,12 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		return Bundle{}, err
 	}
 	t := cfg.Spec.Target
+	cluster := registeredCluster(t, opts.Clusters)
+	if cluster != "" {
+		t.Spec = maps.Clone(t.Spec)
+		delete(t.Spec, "context")
+		delete(t.Spec, "kubeconfig")
+	}
 	if len(cfg.Spec.Environments) > 0 {
 		add("spec.environments", "promotion stages become environment names; promotion order, overrides and automation require explicit configuration")
 	} else if t.Env != deploy.EnvironmentStage(out.Environments[0]) {
@@ -134,6 +143,9 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		binding, releaseArtifact, targetLosses = targetBinding(t)
 	}
 	out.Losses = append(out.Losses, targetLosses...)
+	if cluster != "" && binding.Config != nil {
+		binding.Config["cluster"] = value.Literal(cluster)
+	}
 	strategy, steps, strategyLosses := targetStrategy(cfg)
 	if FileArtifactTarget(t.Kind) && strategy == deployment.StrategyCanary {
 		add("spec.strategy.type", "review a rolling strategy for this file deployment")
@@ -153,7 +165,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if route := remaining.TrafficRouting; route != nil && binding.Driver == "kubernetes" &&
 		releaseArtifact.Kind == artifact.KindOCIImage && (strategy == deployment.StrategyCanary || strategy == deployment.StrategyBlueGreen) {
 		namespace, _ := binding.Config["namespace"].Resolve(nil)
-		if traffic := translateGateway(route, namespace); traffic != (deployment.GatewayTraffic{}) {
+		if traffic := translateGateway(route, namespace, cfg.Spec.Target, cluster); traffic != (deployment.GatewayTraffic{}) {
 			binding.GatewayTraffic = traffic
 			remaining.TrafficRouting = nil
 		}

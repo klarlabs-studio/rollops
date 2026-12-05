@@ -686,6 +686,15 @@
       "created_at": "2026-08-29T14:47:55.04285Z"
     },
     {
+      "fingerprint": "c67fb6cdc376b1df78b80340bb13d7a643139d65a11835bb10e6eba103dfbdfc",
+      "rule_id": "TAINT-004",
+      "file_path": "internal/config/clusters.go",
+      "severity": "high",
+      "reason": "CI for the named-cluster change reports a new fingerprint for the pre-existing LoadClusterRegistryEnv to LoadClustersFile flow. ROLLOPS_CLUSTERS is private operator configuration. The same absolute-path and dot-dot checks still run before file access, and TestLoadClustersFile_RejectsUnsafePath verifies them. A reviewed target supplies an alias and namespace, which are used to look up an entry only after the operator-selected file is loaded. Re-verify the finding if a request can select the registry file path.",
+      "owner": "platform",
+      "created_at": "2026-12-05T21:43:00Z"
+    },
+    {
       "fingerprint": "2098b2311082cb7d1561bc110e81791665fa2c4b017ab56b9c37f21833695e60",
       "rule_id": "TAINT-004",
       "file_path": "internal/pluginhost/cosign.go",

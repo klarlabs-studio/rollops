@@ -165,8 +165,10 @@ func validateStoredRollback(current, prior rollout.Manifest) error {
 	// Inline OCI deployments bind exactly one named Kubernetes resource.
 	// Their manifests may change between releases, but the destination cannot.
 	type destination struct {
-		Namespace string `json:"namespace"`
-		Resource  string `json:"resource"`
+		Namespace    string `json:"namespace"`
+		Resource     string `json:"resource"`
+		Cluster      string `json:"cluster"`
+		NamespaceUID string `json:"clusterNamespaceUID"`
 	}
 	var live, baseline destination
 	if current.Kind != "kubernetes" || prior.Kind != current.Kind ||

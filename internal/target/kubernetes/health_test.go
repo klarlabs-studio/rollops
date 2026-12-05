@@ -80,8 +80,7 @@ func TestBaseArgs_MultiCluster(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newKubectl: %v", err)
 	}
-	cl := cc.(*kubectlCluster)
-	got := strings.Join(cl.baseArgs(), " ")
+	got := strings.Join(cc.baseArgs(), " ")
 	want := "--kubeconfig /creds/prod-east.kubeconfig --context prod-east -n web"
 	if got != want {
 		t.Errorf("baseArgs = %q, want %q", got, want)
@@ -93,9 +92,8 @@ func TestBaseArgs_AmbientWhenUnset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newKubectl: %v", err)
 	}
-	cl := cc.(*kubectlCluster)
 	// No kubeconfig/context → ambient resolution; only the default namespace.
-	if got := strings.Join(cl.baseArgs(), " "); got != "-n default" {
+	if got := strings.Join(cc.baseArgs(), " "); got != "-n default" {
 		t.Errorf("baseArgs = %q, want '-n default'", got)
 	}
 }

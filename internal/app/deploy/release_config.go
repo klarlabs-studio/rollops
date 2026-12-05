@@ -95,6 +95,9 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		} else {
 			err = imageConfig(cfg, binding, a)
 		}
+		if err == nil {
+			err = bindKubernetesCluster(cfg, binding)
+		}
 	case "ssh", "ftp":
 		err = fileConfig(cfg, binding, a)
 	case "plugin":
@@ -106,6 +109,25 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		return nil, artifact.Artifact{}, err
 	}
 	return cfg, a, nil
+}
+
+func bindKubernetesCluster(cfg *config.Config, binding environment.TargetBinding) error {
+	ref, specified := binding.Config["cluster"]
+	if !specified {
+		return nil
+	}
+	alias, err := ref.Resolve(nil)
+	if err != nil || alias == "" {
+		return ErrUnsupportedPlan
+	}
+	spec := cfg.Spec.Target.Spec
+	namespace, _ := spec["namespace"].(string)
+	_, uid, err := config.ResolveCluster(alias, namespace)
+	if err != nil {
+		return fmt.Errorf("%w: configure %s: %w", ErrUnsupportedPlan, config.ClusterRegistryEnv, err)
+	}
+	spec["cluster"], spec["clusterNamespaceUID"] = alias, uid
+	return nil
 }
 
 func fileConfig(cfg *config.Config, binding environment.TargetBinding, a artifact.Artifact) error {

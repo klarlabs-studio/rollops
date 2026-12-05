@@ -3,7 +3,9 @@ package migrate
 import (
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
@@ -81,6 +83,8 @@ func manifestArtifactBinding(target config.Target, root, path, sourceKey, field 
 
 func referencedKubernetesBinding(target config.Target, sourceKey string) (environment.TargetBinding, string, string, []Loss) {
 	condition, losses := healthCondition(target)
+	exclusions, ignoreLosses := ignoreDifferences(target)
+	losses = append(losses, ignoreLosses...)
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(target.Ref) {
 		add("spec.target.ref", "supply a stable Kubernetes target identity")
@@ -95,17 +99,27 @@ func referencedKubernetesBinding(target config.Target, sourceKey string) (enviro
 	if !deploy.ValidManifestTarget(namespace, resource) {
 		add("spec.target.spec", "supply an explicit namespace and a named Kubernetes workload")
 	}
-	for key := range target.Spec {
-		if key != "namespace" && key != "resource" && key != sourceKey && key != "healthCondition" {
-			add("spec.target.spec", "the v1 Kubernetes binding cannot retain additional target options")
-			break
+	var extra bool
+	for _, key := range slices.Sorted(maps.Keys(target.Spec)) {
+		switch key {
+		case "namespace", "resource", sourceKey, "healthCondition", "ignoreDifferences":
+		case "context", "kubeconfig":
+			add("spec.target.spec."+key, "register a single matching cluster and namespace in ROLLOPS_CLUSTERS")
+		default:
+			extra = true
 		}
+	}
+	if extra {
+		add("spec.target.spec", "the v1 Kubernetes binding cannot retain additional target options")
 	}
 	binding := environment.TargetBinding{Driver: target.Kind, Config: map[string]value.Ref{
 		"ref": value.Literal(target.Ref), "namespace": value.Literal(namespace), "resource": value.Literal(resource),
 	}}
 	if condition != "" {
 		binding.Config["healthCondition"] = value.Literal(condition)
+	}
+	if exclusions != "" {
+		binding.Config["ignoreDifferences"] = value.Literal(exclusions)
 	}
 	if target.Criticality != "" {
 		binding.Config["criticality"] = value.Literal(target.Criticality)

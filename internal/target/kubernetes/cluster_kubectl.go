@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/security"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
@@ -19,11 +20,12 @@ import (
 // kubectlCluster drives a cluster through the external kubectl binary. No
 // client-go is compiled into the Rollops core.
 type kubectlCluster struct {
-	kubeconfig string // explicit kubeconfig file (multi-cluster: per-target credentials)
-	context    string
-	namespace  string
-	resource   string // e.g. deployment/api
-	prune      bool
+	kubeconfig   string // explicit kubeconfig file (multi-cluster: per-target credentials)
+	context      string
+	namespace    string
+	namespaceUID string
+	resource     string // e.g. deployment/api
+	prune        bool
 	// reapOnDelete opts this target into removal when its RolloutConfig is
 	// deleted (#154). Separate from prune: pruning drops resources from a LIVE
 	// apply set; reaping removes everything when the declaration itself is gone.
@@ -38,7 +40,7 @@ type kubectlCluster struct {
 	healthCond string   // explicit status.conditions type to gate on (CRDs)
 }
 
-func newKubectl(s spec, ref string, conf security.Confinement) (Cluster, error) {
+func newKubectl(s spec, ref string, conf security.Confinement) (*kubectlCluster, error) {
 	ns := s.str("namespace")
 	if ns == "" {
 		ns = "default"
@@ -52,6 +54,21 @@ func newKubectl(s spec, ref string, conf security.Confinement) (Cluster, error) 
 
 	kubeconfig := s.str("kubeconfig")
 	kctx := s.str("context")
+	alias, hasAlias := s["cluster"]
+	rawUID, hasUID := s["clusterNamespaceUID"]
+	var uid string
+	if hasAlias || hasUID {
+		name, _ := alias.(string)
+		uid, _ = rawUID.(string)
+		if name == "" || uid == "" || kubeconfig != "" || kctx != "" || conf.ClusterConfined() {
+			return nil, errors.New("kubernetes: named cluster is incompatible with the target configuration or confinement")
+		}
+		cluster, expected, err := config.ResolveCluster(name, ns)
+		if err != nil || uid != expected {
+			return nil, errors.New("kubernetes: reviewed cluster registration changed or is unavailable")
+		}
+		kubeconfig, kctx = cluster.Kubeconfig, cluster.Context
+	}
 	// Cluster confinement: ignore repo-supplied kubeconfig/context so a tenant
 	// repo cannot select another cluster or credential file — the daemon uses its
 	// own ambient/in-cluster credentials only. Confinement wins over repo values.
@@ -67,6 +84,7 @@ func newKubectl(s spec, ref string, conf security.Confinement) (Cluster, error) 
 		kubeconfig:   kubeconfig,
 		context:      kctx,
 		namespace:    ns,
+		namespaceUID: uid,
 		resource:     s.str("resource"),
 		prune:        s.boolVal("prune"),
 		pruneVal:     labelValue(ref),
@@ -74,6 +92,20 @@ func newKubectl(s spec, ref string, conf security.Confinement) (Cluster, error) 
 		reapTypes:    s.strSlice("reapTypes"),
 		healthCond:   s.str("healthCondition"),
 	}, nil
+}
+
+// ReviewedClusterRunner runs kubectl with the same destination guard as the
+// workload driver. The Gateway API controller uses it for the same namespace.
+func ReviewedClusterRunner(alias, namespace, uid string) (func(context.Context, []byte, ...string) (string, error), error) {
+	if alias == "" || namespace == "" || uid == "" {
+		return nil, errors.New("kubernetes: named cluster identity is incomplete")
+	}
+	c, err := newKubectl(spec{"cluster": alias, "namespace": namespace, "clusterNamespaceUID": uid},
+		alias, security.ConfinementFromEnv(os.Getenv))
+	if err != nil {
+		return nil, err
+	}
+	return c.run, nil
 }
 
 func (k *kubectlCluster) baseArgs() []string {
@@ -93,6 +125,22 @@ func (k *kubectlCluster) baseArgs() []string {
 }
 
 func (k *kubectlCluster) run(ctx context.Context, stdin []byte, args ...string) (string, error) {
+	if k.namespaceUID != "" {
+		out, err := k.runKubectl(ctx, nil, "get", "namespace", k.namespace, "-o", "jsonpath={.metadata.uid}")
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", errors.New("kubernetes: reviewed namespace identity could not be confirmed")
+		}
+		if strings.TrimSpace(out) != k.namespaceUID {
+			return "", errors.New("kubernetes: reviewed namespace identity changed")
+		}
+	}
+	return k.runKubectl(ctx, stdin, args...)
+}
+
+func (k *kubectlCluster) runKubectl(ctx context.Context, stdin []byte, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "kubectl", append(k.baseArgs(), args...)...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
@@ -269,15 +317,33 @@ func isNotFound(err error) bool {
 	return strings.Contains(err.Error(), "(NotFound)")
 }
 
-func (k *kubectlCluster) LiveYAML(ctx context.Context) ([]byte, error) {
-	out, err := k.run(ctx, nil, "get", k.resource, "-o", "yaml")
+// CompareApply checks all desired objects against the API server's
+// dry-run result with admission and defaulting applied.
+func (k *kubectlCluster) CompareApply(ctx context.Context, manifest []byte, ignore []string) (bool, error) {
+	labeled, err := labelManifest(manifest, k.pruneVal)
+	if err != nil {
+		return false, err
+	}
+	live, err := k.liveObjects(ctx, labeled)
+	if err != nil || live == "" {
+		return false, err
+	}
+	projected, err := k.run(ctx, labeled, "apply", "--dry-run=server", "-f", "-", "-o", "json")
+	if err != nil {
+		return false, err
+	}
+	return equivalentApplyObjects(live, projected, ignore), nil
+}
+
+func (k *kubectlCluster) liveObjects(ctx context.Context, manifest []byte) (string, error) {
+	out, err := k.run(ctx, manifest, "get", "-f", "-", "-o", "json")
 	if err != nil {
 		if isNotFound(err) {
-			return nil, nil // absent → empty; Diff falls through
+			return "", nil
 		}
-		return nil, fmt.Errorf("kubernetes: read live object: %w", err)
+		return "", fmt.Errorf("kubernetes: read live objects: %w", err)
 	}
-	return []byte(out), nil
+	return out, nil
 }
 
 // rolloutKinds are the workload kinds `kubectl rollout status` understands.

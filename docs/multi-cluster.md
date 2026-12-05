@@ -4,6 +4,46 @@ One Rollops daemon can drive rollouts across many Kubernetes clusters. There is
 no central cluster registry to operate: each target selects its cluster through
 standard kubectl credentials, so multi-cluster is just per-target configuration.
 
+
+## Reviewed v1 cluster bindings
+
+For a catalog environment, set the Kubernetes target's literal
+`config.cluster` to an alias in the operator's `ROLLOPS_CLUSTERS` file.
+
+```yaml
+clusters:
+  - name: west
+    kubeconfig: /etc/rollops/clusters/west.kubeconfig
+    context: west
+    namespaceUIDs:
+      checkout: 94699a4f-2ad4-43c6-bc87-87ff28360ab6
+```
+
+Record the namespace UID from the intended cluster.
+
+```sh
+kubectl --kubeconfig /etc/rollops/clusters/west.kubeconfig --context west \
+  get namespace checkout -o 'jsonpath={.metadata.uid}'
+```
+
+The operator file and credential configuration belong on the CLI or daemon
+host. Keep them outside watched repositories. The target binding contains the
+alias and namespace. The plan and stored deployment pin the selected namespace
+UID. Access requires permission to read that exact namespace and the existing
+workload permissions. A recreated namespace or a changed registry identity
+requires a new plan. Rollback uses a snapshot for the same destination.
+
+The same destination applies to inline images, manifest bundles, Helm packages,
+and reviewed Gateway routes. `ROLLOPS_CONFINE_TARGET_CLUSTER` limits the host
+to ambient cluster credentials and rejects named cluster bindings.
+
+`rollops migrate config` translates explicit `context` and `kubeconfig`
+settings when exactly one registration matches those coordinates and permits the
+workload namespace. A reviewed Gateway route must use the same coordinates.
+The migration emits the alias and keeps the original credential path and
+context on the host. A binding without a cluster alias uses ambient Kubernetes
+credentials.
+
 ## Selecting a cluster per target
 
 A Kubernetes target picks its cluster with `context` (a kubeconfig context) and,

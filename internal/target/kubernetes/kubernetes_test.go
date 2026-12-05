@@ -16,7 +16,7 @@ type fakeCluster struct {
 	applied       [][]byte
 	unready       bool
 	drift         bool   // when true, Diff reports a non-empty diff (live ≠ desired)
-	liveYAML      []byte // live object; LiveYAML returns this
+	liveObjects   []byte // live object for drift-exclusion comparisons
 	reapN         int
 	reapErr       error
 	reapCalled    bool
@@ -40,7 +40,9 @@ func (c *fakeCluster) LiveChecksum(context.Context) (string, error) { return c.c
 func (c *fakeCluster) LiveStamp(context.Context) (applyStamp, error) {
 	return applyStamp{checksum: c.checksum, key: c.key, requestDigest: c.requestDigest}, nil
 }
-func (c *fakeCluster) LiveYAML(context.Context) ([]byte, error) { return c.liveYAML, nil }
+func (c *fakeCluster) CompareApply(_ context.Context, desired []byte, ignore []string) (bool, error) {
+	return equivalentApplyObjects(string(c.liveObjects), string(desired), ignore), nil
+}
 func (c *fakeCluster) Healthy(context.Context) (bool, string, error) {
 	if c.unready {
 		return false, "progressing", nil

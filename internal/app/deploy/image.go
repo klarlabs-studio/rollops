@@ -24,8 +24,8 @@ func imageConfig(cfg *config.Config, binding environment.TargetBinding, a artifa
 	options := make(map[string]string, len(binding.Config))
 	for key, ref := range binding.Config {
 		switch key {
-		case "resource", "namespace", "manifest", "healthCondition":
-		case "ref", "criticality":
+		case "resource", "namespace", "manifest", "healthCondition", "ignoreDifferences":
+		case "ref", "criticality", "cluster":
 			continue
 		default:
 			return ErrUnsupportedPlan
@@ -55,6 +55,11 @@ func imageConfig(cfg *config.Config, binding environment.TargetBinding, a artifa
 			return ErrUnsupportedPlan
 		}
 		cfg.Spec.Target.Spec["healthCondition"] = condition
+	}
+	if literal, present := options["ignoreDifferences"]; present {
+		if err := setKubernetesIgnorePaths(cfg.Spec.Target.Spec, literal); err != nil {
+			return err
+		}
 	}
 	return nil
 }

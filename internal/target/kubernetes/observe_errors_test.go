@@ -71,22 +71,22 @@ func TestLiveChecksum_AbsentResourceIsEmptyNotAnError(t *testing.T) {
 	}
 }
 
-// LiveYAML feeds Diff's ignoreDifferences filtering, and had the same hole: a
+// LiveObjects feeds Diff's ignoreDifferences filtering, and had the same hole: a
 // failed get returned empty YAML, which reads as "nothing live to compare".
-func TestLiveYAML_FailedQueryIsAnError(t *testing.T) {
+func TestLiveObjects_FailedQueryIsAnError(t *testing.T) {
 	stubFailingKubectl(t, `Error from server (Forbidden): deployments.apps \"api\" is forbidden`)
 	k := &kubectlCluster{resource: "deployment/api", namespace: "prod"}
 
-	if _, err := k.LiveYAML(context.Background()); err == nil {
+	if _, err := k.liveObjects(context.Background(), nil); err == nil {
 		t.Error("a Forbidden get reported no error")
 	}
 }
 
-func TestLiveYAML_AbsentResourceIsEmptyNotAnError(t *testing.T) {
+func TestLiveObjects_AbsentResourceIsEmptyNotAnError(t *testing.T) {
 	stubFailingKubectl(t, `Error from server (NotFound): deployments.apps \"api\" not found`)
 	k := &kubectlCluster{resource: "deployment/api", namespace: "prod"}
 
-	out, err := k.LiveYAML(context.Background())
+	out, err := k.liveObjects(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("an absent resource must not be an error: %v", err)
 	}

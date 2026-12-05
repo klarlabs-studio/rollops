@@ -66,3 +66,31 @@ func TestTranslateGatewayInWorkloadNamespace(t *testing.T) {
 		})
 	}
 }
+
+func TestTranslateGatewayInRegisteredWorkloadCluster(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		cfg := minimal()
+		cfg.Spec.Strategy.Type = "blue-green"
+		cfg.Spec.Target.Spec["context"] = "workload-context"
+		cfg.Spec.Target.Spec["kubeconfig"] = "/private/test/workload"
+		cfg.Spec.TrafficRouting = &config.TrafficRouting{Provider: "gateway", Route: "pay",
+			Namespace: "payments", Context: "workload-context", Kubeconfig: "/private/test/workload",
+			StableService: "pay-stable", CanaryService: "pay-green"}
+		if !same {
+			cfg.Spec.TrafficRouting.Context = "other-context"
+		}
+		opts := options()
+		opts.Clusters = []config.Cluster{{Name: "west", Context: "workload-context", Kubeconfig: "/private/test/workload",
+			NamespaceUIDs: map[string]string{"payments": "94699a4f-2ad4-43c6-bc87-87ff28360ab6"}}}
+		result, err := migrate.TranslateRolloutConfig(cfg, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if same && (len(result.Losses) != 0 || !result.Environments[0].CanDeploy()) {
+			t.Fatalf("same-cluster route failed migration: %+v", result)
+		}
+		if !same && (result.Release != nil || len(result.Losses) != 1 || result.Losses[0].Field != "spec.trafficRouting") {
+			t.Fatalf("cross-cluster route passed migration: %+v", result)
+		}
+	}
+}
