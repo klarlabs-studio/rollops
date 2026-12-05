@@ -48,17 +48,17 @@ func TestLoadFileFromProjectStagingDirectory(t *testing.T) {
 		{name: "missing", locator: "file:missing", wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			file, err := svc.loadFile(t.Context(), artifact.Artifact{
+			file, err := svc.loadStagedArtifact(t.Context(), artifact.Artifact{
 				ProjectID: project, Kind: artifact.KindFile, Digest: digest.Of(content), Locator: tc.locator, Size: tc.size,
 			})
 			if tc.wantError {
 				if file != nil || !errors.Is(err, ErrArtifactContent) {
-					t.Fatalf("loadFile returned %v, %v, want artifact error", file, err)
+					t.Fatalf("loadStagedArtifact returned %v, %v, want artifact error", file, err)
 				}
 				return
 			}
 			if err != nil || file == nil || !bytes.Equal(file.Content, content) {
-				t.Fatalf("loadFile returned %v, %v, want verified content", file, err)
+				t.Fatalf("loadStagedArtifact returned %v, %v, want verified content", file, err)
 			}
 		})
 	}

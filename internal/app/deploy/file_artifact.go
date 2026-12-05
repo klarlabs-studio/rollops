@@ -17,11 +17,11 @@ import (
 // ErrArtifactContent reports a staged file that could not be verified.
 var ErrArtifactContent = errors.New("deploy: staged artifact is unavailable or invalid")
 
-// A file snapshot is stored with its admitted rollout for rollback.
+// A staged snapshot is stored with its admitted rollout for rollback.
 const maxArtifactSize = 16 << 20
 
-func (s DeploymentService) loadFile(ctx context.Context, a artifact.Artifact) (*engine.FileArtifact, error) {
-	if a.Kind != artifact.KindFile {
+func (s DeploymentService) loadStagedArtifact(ctx context.Context, a artifact.Artifact) (*engine.StagedArtifact, error) {
+	if a.Kind != artifact.KindFile && a.Kind != artifact.KindManifestBundle {
 		return nil, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -72,5 +72,5 @@ func (s DeploymentService) loadFile(ctx context.Context, a artifact.Artifact) (*
 	if len(content) > maxArtifactSize || a.Size != 0 && int64(len(content)) != a.Size || !a.Digest.Matches(content) {
 		return nil, fmt.Errorf("%w: content does not match the registered digest and size", ErrArtifactContent)
 	}
-	return &engine.FileArtifact{Digest: a.Digest, Content: content}, nil
+	return &engine.StagedArtifact{Kind: a.Kind, Digest: a.Digest, Content: content}, nil
 }

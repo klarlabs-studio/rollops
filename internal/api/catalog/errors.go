@@ -60,7 +60,7 @@ func classify(err error) failure {
 		errors.Is(err, deploy.ErrApprovalConflict), errors.Is(err, deploy.ErrApprovalClosed), errors.Is(err, engine.ErrTargetBusy), errors.Is(err, engine.ErrDeploymentState):
 		return failure{"CONFLICT", "the request conflicts with existing state", http.StatusConflict, codes.Aborted}
 	case errors.Is(err, deploy.ErrArtifactContent):
-		return failure{"ARTIFACT_UNAVAILABLE", "the staged file could not be verified against its registered digest and size", http.StatusUnprocessableEntity, codes.FailedPrecondition}
+		return failure{"ARTIFACT_UNAVAILABLE", "the staged artifact could not be verified against its registered digest and size", http.StatusUnprocessableEntity, codes.FailedPrecondition}
 	case errors.Is(err, engine.ErrTargetUnavailable):
 		return failure{"TARGET_UNAVAILABLE", "the deployment target could not be reached", http.StatusServiceUnavailable, codes.Unavailable}
 	case errors.Is(err, engine.ErrExecutionFailed):

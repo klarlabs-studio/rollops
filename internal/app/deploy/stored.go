@@ -96,11 +96,11 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 			return plan.DeploymentPlan{}, err
 		}
 	}
-	file, err := s.loadFile(ctx, a)
+	staged, err := s.loadStagedArtifact(ctx, a)
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	observed, err := s.Engine.PlanWithFile(ctx, cfg, file)
+	observed, err := s.Engine.PlanWithArtifact(ctx, cfg, staged)
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -216,7 +216,7 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 		changes[1] != want.Diff.Changes[1] {
 		return nil, ErrUnsupportedPlan
 	}
-	file, err := s.loadFile(ctx, a)
+	staged, err := s.loadStagedArtifact(ctx, a)
 	if err != nil {
 		if errors.Is(err, ErrArtifactContent) {
 			return nil, fmt.Errorf("%w: %w", engine.ErrPlanChanged, err)
@@ -225,7 +225,7 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 	}
 
 	return s.ApplyConfig(ctx, engine.ApplyRequest{
-		Config: cfg, FileArtifact: file, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
+		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
 		ExpectedPlan: &engine.Plan{
 			TargetRef: cfg.Spec.Target.Ref,
 			Desired:   pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
@@ -247,8 +247,11 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 // Image operation IDs and paths are part of the persisted v1 plan shape.
 func deploymentOperation(target string, a artifact.Artifact) plan.PlannedOperation {
 	id, summary, digestPath := plan.OperationID("legacy-image"), "Deploy the pinned release image", "image.digest"
-	if a.Kind == artifact.KindFile {
+	switch a.Kind {
+	case artifact.KindFile:
 		id, summary, digestPath = "release-file", "Deploy the verified release file", "artifact.digest"
+	case artifact.KindManifestBundle:
+		id, summary, digestPath = "release-manifest", "Deploy the verified Kubernetes manifest bundle", "artifact.digest"
 	}
 	return plan.PlannedOperation{
 		ID: id, Target: target, Kind: plan.OperationApply, Summary: summary,

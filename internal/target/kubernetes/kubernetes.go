@@ -73,11 +73,12 @@ type Cluster interface {
 // Target deploys to a Kubernetes cluster through a Cluster. It renders the
 // desired manifest from raw YAML, a Helm chart, or a Kustomize overlay.
 type Target struct {
-	cl          Cluster
-	run         cmdRunner // helm/kubectl renderer; injectable for tests
-	ignore      []string  // json-pointers / field paths ignored in Observe/Diff
-	meta        targetv1.Metadata
-	reapEnabled bool
+	cl           Cluster
+	run          cmdRunner // helm/kubectl renderer; injectable for tests
+	ignore       []string  // json-pointers / field paths ignored in Observe/Diff
+	meta         targetv1.Metadata
+	reapEnabled  bool
+	releaseScope *releaseManifestScope
 }
 
 // New constructs the real kubectl-backed target from config, applying the
@@ -104,7 +105,11 @@ func newTarget(cfg config.Target, conf security.Confinement) (*Target, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Target{cl: cl, run: execRunner, ignore: parseIgnore(s), meta: meta(cfg.Ref), reapEnabled: s.boolVal("reapOnDelete")}, nil
+	t := &Target{cl: cl, run: execRunner, ignore: parseIgnore(s), meta: meta(cfg.Ref), reapEnabled: s.boolVal("reapOnDelete")}
+	if s.boolVal("releaseManifest") {
+		t.releaseScope = &releaseManifestScope{namespace: s.str("namespace"), resource: s.str("resource")}
+	}
+	return t, nil
 }
 
 func newWith(cl Cluster) *Target {
@@ -372,6 +377,11 @@ func (t *Target) diff(ctx context.Context, manifest []byte) (string, error) {
 // failure, and says so: the host retries what is unavailable and does not
 // retry what is invalid.
 func (t *Target) desired(ctx context.Context, op string, d targetv1.DesiredState) ([]byte, error) {
+	if t.releaseScope != nil {
+		if err := t.releaseScope.validate(d.Rendered); err != nil {
+			return nil, targetv1.Failf(targetv1.KindInvalid, op, err, "invalid release manifest: %s", err)
+		}
+	}
 	if len(d.Rendered) > 0 {
 		return d.Rendered, nil
 	}

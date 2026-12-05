@@ -109,13 +109,24 @@ Use the returned `id` as `project_id` in the input files for these commands.
 | `rollops release create release.json` | `CreateReleaseRequest` with `project_id`, `version`, `source`, and artifact IDs |
 
 Use the [protobuf schema](../proto/rollops/v1/catalog.proto) for the JSON field
-names and enum values. For the currently supported rolling Kubernetes
-deployment, use a single target with driver `kubernetes`. Set `ref`,
+names and enum values. For a rolling OCI image deployment to Kubernetes, use a single target with driver `kubernetes`. Set `ref`,
 `namespace`, `resource`, and the inline single-container Deployment
 `manifest` in its `config`. Each setting is an object containing a
 `literal` string. Register a pinned OCI image and use its artifact ID with the
 role `app` in the release. Save the environment and release IDs from the CLI
 output.
+
+For a rolling Kubernetes manifest bundle, configure one `kubernetes` target
+with literal `ref`, `namespace`, and `resource` such as `deployment/app`.
+Register the bundle with kind `ARTIFACT_KIND_MANIFEST_BUNDLE` and stage the
+multi-document YAML as described below. Put its artifact ID in the release
+with role `app`. The bundle must contain the named Deployment, StatefulSet,
+or DaemonSet and pin every container and init container image by digest.
+It can also include Services, ConfigMaps, ServiceAccounts, PersistentVolumeClaims,
+Ingresses, NetworkPolicies, HorizontalPodAutoscalers, and PodDisruptionBudgets
+in the binding namespace. Omit the namespace to inherit the binding. Use
+Kubernetes Secret references for sensitive values. Rollback reapplies the
+prior bundle. Objects omitted by that bundle are retained.
 
 For rolling file deployments, bind one `ssh` or `ftp` target with literal
 `ref`, `host`, and destination `deployPath`. Optional settings include
@@ -126,8 +137,8 @@ using the Rollops secret provider.
 
 Set `ROLLOPS_ARTIFACT_ROOT` to an absolute, operator-managed staging
 directory in the process that runs the deployment. Stage a regular file
-under `$ROLLOPS_ARTIFACT_ROOT/<project-id>/`. Register it with kind
-`ARTIFACT_KIND_FILE`, a locator such as `file:build/app.bin` relative to that
+under `$ROLLOPS_ARTIFACT_ROOT/<project-id>/`. Register it with the appropriate
+artifact kind, a locator such as `file:build/app.bin` relative to that
 project directory, and its SHA-256 or SHA-512 digest. Use the artifact ID
 with role `app` in the release. A staged file can be up to 16 MiB.
 
@@ -137,8 +148,7 @@ Rollops retains the verified bytes in its deployment store so rollback can
 restore a prior promoted file after the staged copy is removed. Stage only
 deployment artifacts suitable for retention in that store. Verification checks
 the target's digest stamp and health. Deployments run with the existing policy
-and approval gates. An enforcing OCI signature policy also blocks file
-deployments until a file signature verifier is available.
+and approval gates. An enforcing OCI signature policy also blocks staged deployments that lack an applicable signature verifier.
 
 ```sh
 rollops plan "$env_id" --release "$release_id" --strategy rolling --output json
