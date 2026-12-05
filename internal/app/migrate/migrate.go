@@ -25,14 +25,15 @@ import (
 // Options supplies release facts the legacy config may lack. A revision must
 // identify the source that built the image, which can differ from config Git.
 type Options struct {
-	Version            string
-	SourceRepository   string
-	SourceRevision     string
-	ConfigRoot         string              // resolves local artifact paths beside the configuration file
-	FileArtifactPath   string              // explicitly supplied release payload for an SSH or FTP target
-	PrometheusEndpoint string              // operator-configured endpoint for catalog verification
-	HTTPProbeEndpoints map[string]string   // operator-configured, validated HTTP probe URLs
-	SmokeCommands      map[string][]string // operator-configured, validated smoke commands
+	Version              string
+	SourceRepository     string
+	SourceRevision       string
+	ConfigRoot           string              // resolves local artifact paths beside the configuration file
+	FileArtifactPath     string              // explicitly supplied release payload for an SSH or FTP target
+	ManifestArtifactPath string              // explicitly supplied render of a Kustomize overlay
+	PrometheusEndpoint   string              // operator-configured endpoint for catalog verification
+	HTTPProbeEndpoints   map[string]string   // operator-configured, validated HTTP probe URLs
+	SmokeCommands        map[string][]string // operator-configured, validated smoke commands
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -102,9 +103,12 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	var releaseArtifact artifact.Artifact
 	var targetLosses []Loss
 	_, referenced := t.Spec["manifestFrom"]
+	kustomize := kustomizeSource(t)
 	switch {
 	case t.Kind == "ssh" || t.Kind == "ftp":
 		binding, releaseArtifact, targetLosses = fileBinding(t, opts)
+	case kustomize != "" && opts.ConfigRoot != "":
+		binding, releaseArtifact, targetLosses = kustomizeBinding(t, opts, kustomize)
 	case t.Kind == "kubernetes" && referenced && opts.ConfigRoot != "":
 		sources, _ := t.Spec["manifestFrom"].(map[string]any)
 		if chart, ok := sources["helm"].(map[string]any); ok && len(sources) == 1 {

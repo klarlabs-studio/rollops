@@ -22,7 +22,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 )
 
-const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>]"
+const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>]"
 
 func (a *App) migrate(raw []string) error {
 	if len(raw) > 0 && (raw[len(raw)-1] == "--help" || raw[len(raw)-1] == "-h") {
@@ -43,7 +43,7 @@ func (a *App) migrationPreview(raw []string) error {
 	if err != nil {
 		return err
 	}
-	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact"); err != nil {
+	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact"); err != nil {
 		return err
 	}
 	if args.position[0] != "config" {
@@ -57,12 +57,16 @@ func (a *App) migrationPreview(raw []string) error {
 	if file != "" && (len(docs) != 1 || (docs[0].Config.Spec.Target.Kind != "ssh" && docs[0].Config.Spec.Target.Kind != "ftp")) {
 		return invalid("--file-artifact requires one SSH or FTP rollout")
 	}
+	manifest := args.flags["--manifest-artifact"]
+	if manifest != "" && (len(docs) != 1 || !migrate.UsesKustomize(docs[0].Config.Spec.Target)) {
+		return invalid("--manifest-artifact requires one Kubernetes rollout with a Kustomize source")
+	}
 	probeEndpoints, _ := config.HTTPProbeEndpoints(os.Getenv(config.HTTPProbeEnv))
 	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
 	opts := migrate.Options{
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
-		FileArtifactPath: file, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, SmokeCommands: smokeCommands,
+		FileArtifactPath: file, ManifestArtifactPath: manifest, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, SmokeCommands: smokeCommands,
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`

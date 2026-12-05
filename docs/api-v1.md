@@ -499,6 +499,13 @@ and use digest-pinned images. Copy the exact file bytes to the project
 artifact staging directory at the same relative path before planning.
 The preview includes the artifact digest, byte size, and `file:` locator.
 
+For a single Kustomize rollout, render the overlay in your build and pass
+`--manifest-artifact path/to/rendered.yaml` to the migration preview. This
+works with `manifestFrom.kustomize` and `kustomize.path`. The preview uses
+the rendered bytes and the same scope, image pin, and staging requirements
+as a local manifest bundle. Publish a new artifact and release whenever
+the overlay changes. The preview does not fetch the overlay or run Kustomize.
+
 A rollout using `spec.target.spec.manifestFrom.helm` can migrate when it
 references a local packaged chart (`.tgz`) with its Helm namespace explicitly
 set to the target namespace. The preview retains the Helm release name and
