@@ -19,48 +19,63 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 )
 
-func TestStoredImageRollbackRefusesMovedDestination(t *testing.T) {
-	ctx := t.Context()
-	db, target, eng := deploymentEngine(t)
-	target.trackAppliedFingerprint = true
-	actor := rollout.Identity{Kind: "human", Name: "release-operator"}
-	principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
-	env, release, _ := seedDeployment(t, db, principal)
-	svc := deploy.New(eng, db)
-	cmd := deploy.PlanCommand{
-		EnvironmentID: env.ID, ReleaseID: release.ID,
-		Strategy: deployment.StrategyRolling, Actor: principal, Lifetime: time.Hour,
-	}
-	baseline, err := svc.PlanDeployment(ctx, cmd, nil)
-	mustDeploy(t, err)
-	authorize := func(config.Target) error { return nil }
-	_, err = svc.ApplyStoredPlan(ctx, baseline.ID, actor, authorize)
-	mustDeploy(t, err)
-	_, err = eng.PromoteAdmitted(ctx, baseline.ID, actor, "")
-	mustDeploy(t, err)
+func TestStoredImageRollbackRequiresReviewedBaseline(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		moved bool
+	}{
+		{name: "moved Kubernetes destination", moved: true},
+		{name: "unreviewed live fingerprint"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db, target, eng := deploymentEngine(t)
+			target.trackAppliedFingerprint = true
+			actor := rollout.Identity{Kind: "human", Name: "release-operator"}
+			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
+			env, rel, _ := seedDeployment(t, db, principal)
+			svc := deploy.New(eng, db)
+			cmd := deploy.PlanCommand{
+				EnvironmentID: env.ID, ReleaseID: rel.ID,
+				Strategy: deployment.StrategyRolling, Actor: principal, Lifetime: time.Hour,
+			}
+			baseline, err := svc.PlanDeployment(ctx, cmd, nil)
+			mustDeploy(t, err)
+			authorize := func(config.Target) error { return nil }
+			_, err = svc.ApplyStoredPlan(ctx, baseline.ID, actor, authorize)
+			mustDeploy(t, err)
+			_, err = eng.PromoteAdmitted(ctx, baseline.ID, actor, "")
+			mustDeploy(t, err)
 
-	// Preserve the logical ref and pretend the new destination happens to
-	// show the old fingerprint. Scope must come from the reviewed snapshots.
-	binding := env.Targets[0].Config
-	manifest, err := binding["manifest"].Resolve(nil)
-	mustDeploy(t, err)
-	binding["namespace"] = value.Literal("moved")
-	binding["manifest"] = value.Literal(strings.Replace(manifest, "namespace: checkout", "namespace: moved", 1))
-	_, err = db.Environments().Update(ctx, env)
-	mustDeploy(t, err)
-	cmd.ReleaseID = registerNextDeploymentRelease(t, db, principal, release).ID
-	moved, err := svc.PlanDeployment(ctx, cmd, nil)
-	mustDeploy(t, err)
-	if moved.Rollback.ToRelease != "" {
-		t.Error("a plan reviewed a baseline from a previous Kubernetes namespace")
-	}
-	_, err = svc.ApplyStoredPlan(ctx, moved.ID, actor, authorize)
-	mustDeploy(t, err)
-	if _, err := svc.RollbackDeployment(ctx, moved.ID, actor, "restore old namespace"); !errors.Is(err, engine.ErrDeploymentState) {
-		t.Errorf("rollback to a different namespace = %v, want conflict", err)
-	}
-	if len(target.applied) != 2 {
-		t.Errorf("rollback issued a write to the previous namespace; writes=%d", len(target.applied))
+			if tc.moved {
+				// Keep the ref and the old fingerprint. The reviewed
+				// snapshots must still identify the same destination.
+				binding := env.Targets[0].Config
+				manifest, err := binding["manifest"].Resolve(nil)
+				mustDeploy(t, err)
+				binding["namespace"] = value.Literal("moved")
+				binding["manifest"] = value.Literal(strings.Replace(manifest, "namespace: checkout", "namespace: moved", 1))
+				_, err = db.Environments().Update(ctx, env)
+				mustDeploy(t, err)
+			} else {
+				target.fingerprint = "externally changed deployment"
+			}
+
+			cmd.ReleaseID = registerNextDeploymentRelease(t, db, principal, rel).ID
+			proposal, err := svc.PlanDeployment(ctx, cmd, nil)
+			mustDeploy(t, err)
+			if proposal.Rollback.ToRelease != "" {
+				t.Error("the plan included an unavailable rollback baseline")
+			}
+			_, err = svc.ApplyStoredPlan(ctx, proposal.ID, actor, authorize)
+			mustDeploy(t, err)
+			if _, err := svc.RollbackDeployment(ctx, proposal.ID, actor, "restore prior release"); !errors.Is(err, engine.ErrDeploymentState) {
+				t.Errorf("rollback without a reviewed operation = %v, want conflict", err)
+			}
+			if len(target.applied) != 2 {
+				t.Errorf("an unreviewed rollback issued a write; writes=%d", len(target.applied))
+			}
+		})
 	}
 }
 

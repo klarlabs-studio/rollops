@@ -38,14 +38,15 @@ from the bearer token. Requests do not include an actor.
    environment, a new plan for a distinct release includes a rollback
    operation with the reviewed release and snapshot checksum. Apply rejects
    the plan if that baseline changes. Use `:rollback` to restore the reviewed
-   snapshot after deployment. A restore remains in `ROLLING_BACK` until the
-   target fingerprint and health pass verification. Rollops also checks live
+   snapshot after deployment. If the admitted plan has no rollback operation,
+   plan and deploy the previous release as a new deployment. A restore remains
+   in `ROLLING_BACK` until the target fingerprint and health pass verification.
+   Rollops also checks live
    drift when the target supports it. If verification fails, retry
    `:rollback` after inspecting the target. An already-applied snapshot
    can be verified without another write.
-   A failed deployment can be rolled back when its plan pinned a baseline
-   and the live fingerprint matches the failed release or the reviewed
-   baseline. A different fingerprint returns a conflict.
+   After a failed deployment, the live fingerprint must match the failed
+   release or the reviewed baseline. A different fingerprint returns a conflict.
    The reviewed snapshot must target the same destination. An inline OCI
    deployment cannot roll back to a snapshot for a different Kubernetes
    namespace or resource.
