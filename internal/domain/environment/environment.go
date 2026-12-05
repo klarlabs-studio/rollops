@@ -65,16 +65,17 @@ const (
 // enum here would make the domain the list of every plugin that will ever
 // exist (ADR-0002).
 type TargetBinding struct {
-	Name         string
-	Driver       string
-	Config       map[string]value.Ref
-	Labels       map[string]string
-	CanarySteps  []deployment.CanaryStep
-	FeatureFlag  deployment.FeatureFlag
-	Prometheus   *verification.PrometheusCheck
-	HTTPProbe    *verification.HTTPProbe
-	TCPProbe     *verification.TCPProbe
-	CommandCheck *verification.CommandCheck
+	Name           string
+	Driver         string
+	Config         map[string]value.Ref
+	Labels         map[string]string
+	CanarySteps    []deployment.CanaryStep
+	FeatureFlag    deployment.FeatureFlag
+	GatewayTraffic deployment.GatewayTraffic
+	Prometheus     *verification.PrometheusCheck
+	HTTPProbe      *verification.HTTPProbe
+	TCPProbe       *verification.TCPProbe
+	CommandCheck   *verification.CommandCheck
 	// ApprovalRiskThreshold requires approval at or above the configured score. Zero disables it.
 	ApprovalRiskThreshold float64
 	ApprovalRiskHistory   policy.RiskHistory
@@ -105,6 +106,14 @@ func (b TargetBinding) Validate() error {
 	}
 	if b.FeatureFlag != (deployment.FeatureFlag{}) {
 		if err := b.FeatureFlag.Validate(); err != nil {
+			return err
+		}
+	}
+	if b.GatewayTraffic != (deployment.GatewayTraffic{}) {
+		if b.Driver != "kubernetes" {
+			return fmt.Errorf("environment: Gateway traffic requires a Kubernetes binding")
+		}
+		if err := b.GatewayTraffic.Validate(); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,243 @@
+package catalog_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/digest"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
+	itarget "go.klarlabs.de/rollops/internal/target"
+	"go.klarlabs.de/rollops/internal/testtarget"
+	"go.klarlabs.de/rollops/internal/trafficrouting"
+)
+
+func TestGatewayBindingIsScopedAndPersisted(t *testing.T) {
+	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
+	must(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	svc := catalogapi.New(t.Context(), engine.New(db, itarget.NewRegistry()), db, security.DefaultRBACPolicy())
+	admin := catalogapi.WithCaller(t.Context(), rollout.Identity{Kind: "human", Name: "admin"})
+	project, err := svc.CreateProject(admin, &pb.CreateProjectRequest{Name: "store"})
+	must(t, err)
+
+	route := &pb.GatewayTraffic{Route: "store.internal", StableService: "store-stable", CanaryService: "store-canary"}
+	binding := &pb.TargetSpec{Name: "app", Driver: "kubernetes", GatewayTraffic: route,
+		Config: map[string]*pb.Value{"ref": literal("store/prod/app"), "namespace": literal("prod")}}
+	req := &pb.CreateEnvironmentRequest{ProjectId: project.GetId(), Name: "prod", IdempotencyKey: "create-prod",
+		Kind: pb.EnvironmentKind_ENVIRONMENT_KIND_PRODUCTION, Targets: []*pb.TargetSpec{binding}}
+	created, err := svc.CreateEnvironment(admin, req)
+	must(t, err)
+	loaded, err := svc.GetEnvironment(admin, &pb.GetEnvironmentRequest{Id: created.GetId()})
+	must(t, err)
+	if !loaded.GetTargets()[0].GetGatewayTrafficConfigured() {
+		t.Fatal("read did not report the configured Gateway route")
+	}
+	env, err := db.Environments().Get(t.Context(), identity.EnvironmentID(created.GetId()))
+	must(t, err)
+	want := deployment.GatewayTraffic{Route: route.GetRoute(), StableService: route.GetStableService(), CanaryService: route.GetCanaryService()}
+	if got := env.Targets[0].GatewayTraffic; got != want {
+		t.Fatalf("stored Gateway binding = %+v, want %+v", got, want)
+	}
+	route.Route = "other"
+	if _, err := svc.CreateEnvironment(admin, req); err == nil || !strings.Contains(err.Error(), "conflict") {
+		t.Fatalf("changed Gateway binding did not conflict with the original idempotency key: %v", err)
+	}
+	req.Name, req.IdempotencyKey = "other", "create-other"
+	binding.Driver = "ftp"
+	if _, err := svc.CreateEnvironment(admin, req); err == nil {
+		t.Fatal("Gateway control was accepted for a non-Kubernetes target")
+	}
+}
+
+type catalogGateway struct {
+	mu        sync.Mutex
+	topology  trafficrouting.GatewayWorkloadObservation
+	exposure  trafficrouting.GatewayExposure
+	lastKey   string
+	writes    int
+	dropReply bool
+}
+
+func (g *catalogGateway) InspectWorkload(context.Context, trafficrouting.Change, string) (trafficrouting.GatewayWorkloadObservation, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.topology, nil
+}
+
+func (g *catalogGateway) InspectExposure(context.Context, trafficrouting.Change) (trafficrouting.GatewayExposure, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.exposure, nil
+}
+
+func (g *catalogGateway) SetReviewedExposure(_ context.Context, _ trafficrouting.Change, before trafficrouting.GatewayExposure, weights []trafficrouting.GatewayWeights, key string) (trafficrouting.GatewayExposure, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.lastKey == key {
+		return g.exposure, nil
+	}
+	if !g.exposure.Matches(before) {
+		return trafficrouting.GatewayExposure{}, trafficrouting.ErrGatewayChanged
+	}
+	g.exposure.Generation++
+	g.exposure.Weights = weights
+	g.lastKey = key
+	g.writes++
+	if g.dropReply {
+		g.dropReply = false
+		return trafficrouting.GatewayExposure{}, trafficrouting.ErrGatewayUnavailable
+	}
+	return g.exposure, nil
+}
+
+func TestGatewayCanaryBindsThePlanAndReplaysAnInterruptedStep(t *testing.T) {
+	const ref = "checkout/dev/app"
+	const bake = time.Minute
+	shape, err := trafficrouting.GatewayManifestWorkload(testManifest)
+	must(t, err)
+	gateway := &catalogGateway{topology: trafficrouting.GatewayWorkloadObservation{Workload: shape, Topology: digest.Of([]byte("topology")).String()},
+		exposure: trafficrouting.GatewayExposure{Layout: digest.Of([]byte("route")).String(), Generation: 7,
+			Weights: []trafficrouting.GatewayWeights{{Stable: 45, Canary: 0}}}}
+	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
+	must(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	target := &blockedTarget{release: make(chan struct{})}
+	close(target.release)
+	reg := itarget.NewRegistry()
+	reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return target, nil }))
+	withGateway := engine.WithReviewedGatewayBuilder(func() trafficrouting.ReviewedGateway { return gateway })
+	eng := engine.New(db, reg, withGateway)
+	lifetime, cancel := context.WithCancel(t.Context())
+	svc := catalogapi.New(lifetime, eng, db, security.DefaultRBACPolicy())
+	t.Cleanup(func() { cancel(); svc.Wait() })
+	admin := catalogapi.WithCaller(lifetime, rollout.Identity{Kind: "human", Name: "admin"})
+	project, err := svc.CreateProject(admin, &pb.CreateProjectRequest{Name: "checkout"})
+	must(t, err)
+	env, err := svc.CreateEnvironment(admin, &pb.CreateEnvironmentRequest{ProjectId: project.GetId(), Name: "dev",
+		Kind: pb.EnvironmentKind_ENVIRONMENT_KIND_DEVELOPMENT, Targets: []*pb.TargetSpec{{
+			Name: "app", Driver: "kubernetes",
+			GatewayTraffic: &pb.GatewayTraffic{Route: "checkout", StableService: "checkout-stable", CanaryService: "checkout-canary"},
+			CanarySteps:    []*pb.CanaryStep{{Weight: 10, Pause: durationpb.New(bake)}, {Weight: 100}},
+			Config:         map[string]*pb.Value{"ref": literal(ref), "namespace": literal("checkout"), "resource": literal("deployment/app"), "manifest": literal(testManifest)},
+		}}})
+	must(t, err)
+	image := digest.Of([]byte("test image")).String()
+	artifact, err := svc.RegisterArtifact(admin, &pb.RegisterArtifactRequest{ProjectId: project.GetId(),
+		Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: image, Locator: "oci://example.com/checkout@" + image})
+	must(t, err)
+	release, err := svc.CreateRelease(admin, &pb.CreateReleaseRequest{ProjectId: project.GetId(), Version: "1.0.0",
+		Artifacts: []*pb.ReleaseArtifact{{Role: "app", ArtifactId: artifact.GetId()}},
+		Source:    &pb.Source{Provider: "git", Repository: "checkout", Revision: strings.Repeat("a", 40)},
+	})
+	must(t, err)
+	req := &pb.CreatePlanRequest{EnvironmentId: env.GetId(), ReleaseId: release.GetId(), Strategy: pb.Strategy_STRATEGY_CANARY}
+	p, err := svc.CreatePlan(admin, req)
+	must(t, err)
+	if !strings.Contains(p.String(), "gateway.exposure") || gateway.writes != 0 {
+		t.Fatalf("plan did not bind route exposure read-only: %v", p)
+	}
+	gateway.exposure.Generation++
+	if _, err := svc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: p.GetId(), PlanHash: p.GetHash()}); !errors.Is(err, engine.ErrPlanChanged) {
+		t.Fatalf("stale route was accepted: %v", err)
+	}
+	if target.calls.Load() != 0 || gateway.writes != 0 {
+		t.Fatal("stale route plan wrote to the target")
+	}
+
+	fresh, err := svc.CreatePlan(admin, req)
+	must(t, err)
+	gateway.dropReply = true
+	first, err := svc.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: fresh.GetId(), PlanHash: fresh.GetHash()})
+	must(t, err)
+	svc.Wait()
+	cancel()
+
+	read := func() rollout.Rollout {
+		t.Helper()
+		r, err := db.LoadRollout(t.Context(), fresh.GetId())
+		must(t, err)
+		return r
+	}
+	r := read()
+	if r.Phase != rollout.PhaseDeploying || r.StepIndex != 0 || gateway.writes != 1 {
+		t.Fatalf("uncertain write was not checkpointed: phase=%s step=%d writes=%d", r.Phase, r.StepIndex, gateway.writes)
+	}
+	now := time.Now().Add(2 * bake)
+	restarted := engine.New(db, reg, withGateway, engine.WithClock(func() time.Time { return now }))
+	must(t, restarted.RecoverStoredDeployments(t.Context()))
+	r = read()
+	if r.Phase != rollout.PhaseDeploying || r.StepIndex != 1 || r.StepWeight != 10 || gateway.writes != 1 {
+		t.Fatalf("first bake did not start after clean replay: phase=%s step=%d weight=%d writes=%d", r.Phase, r.StepIndex, r.StepWeight, gateway.writes)
+	}
+	now = now.Add(bake)
+	must(t, restarted.RecoverStoredDeployments(t.Context()))
+	r = read()
+	if r.Phase != rollout.PhaseVerifying || r.StepWeight != 100 || gateway.writes != 2 || target.calls.Load() != 1 {
+		t.Fatalf("canary did not finish once: phase=%s weight=%d route writes=%d target writes=%d",
+			r.Phase, r.StepWeight, gateway.writes, target.calls.Load())
+	}
+
+	post := catalogapi.New(t.Context(), restarted, db, security.DefaultRBACPolicy())
+	t.Cleanup(post.Wait)
+	admin = catalogapi.WithCaller(t.Context(), rollout.Identity{Kind: "human", Name: "admin"})
+	_, err = post.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: first.GetId()})
+	must(t, err)
+	exactStable := trafficrouting.GatewayWeights{Stable: 45}
+	gateway.exposure.Generation++
+	gateway.exposure.Weights = []trafficrouting.GatewayWeights{exactStable}
+	v, err := post.VerifyDeployment(admin, &pb.VerifyDeploymentRequest{DeploymentId: first.GetId()})
+	must(t, err)
+	if v.GetRun().GetVerdict() != pb.Verdict_VERDICT_FAIL {
+		t.Fatalf("changed Gateway exposure passed verification: %v", v)
+	}
+	secondImage := digest.Of([]byte("next test image")).String()
+	nextArtifact, err := post.RegisterArtifact(admin, &pb.RegisterArtifactRequest{ProjectId: project.GetId(),
+		Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: secondImage, Locator: "oci://example.com/checkout@" + secondImage})
+	must(t, err)
+	next, err := post.CreateRelease(admin, &pb.CreateReleaseRequest{ProjectId: project.GetId(), Version: "1.1.0",
+		Artifacts: []*pb.ReleaseArtifact{{Role: "app", ArtifactId: nextArtifact.GetId()}},
+		Source:    &pb.Source{Provider: "git", Repository: "checkout", Revision: strings.Repeat("b", 40)},
+	})
+	must(t, err)
+	req.ReleaseId = next.GetId()
+	nextPlan, err := post.CreatePlan(admin, req)
+	must(t, err)
+	second, err := post.ApplyPlan(admin, &pb.ApplyPlanRequest{PlanId: nextPlan.GetId(), PlanHash: nextPlan.GetHash()})
+	must(t, err)
+	post.Wait()
+	now = now.Add(bake)
+	must(t, restarted.RecoverStoredDeployments(t.Context()))
+	mutations := catalogapi.New(t.Context(), restarted, db, security.DefaultRBACPolicy())
+	t.Cleanup(mutations.Wait)
+	_, err = mutations.PromoteDeployment(admin, &pb.PromoteDeploymentRequest{DeploymentId: second.GetId()})
+	must(t, err)
+	gateway.dropReply = true
+	rollback := &pb.RollbackDeploymentRequest{DeploymentId: second.GetId(), Reason: "restore reviewed route and release",
+		IdempotencyKey: "restore-checkout"}
+	if _, err := mutations.RollbackDeployment(admin, rollback); !errors.Is(err, engine.ErrTargetUnavailable) {
+		t.Fatalf("unacknowledged rollback = %v", err)
+	}
+	if gateway.writes != 5 || gateway.exposure.Weights[0] != exactStable || target.calls.Load() != 2 {
+		t.Fatalf("rollback did not restore exact weights before workload: weights=%v route writes=%d target writes=%d",
+			gateway.exposure.Weights, gateway.writes, target.calls.Load())
+	}
+	_, err = mutations.RollbackDeployment(admin, rollback)
+	must(t, err)
+	if gateway.writes != 5 || target.calls.Load() != 3 {
+		t.Fatalf("replayed rollback did not restore only once: route writes=%d target writes=%d", gateway.writes, target.calls.Load())
+	}
+}

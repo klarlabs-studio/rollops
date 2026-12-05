@@ -99,7 +99,8 @@ func environmentView(e environment.Environment) *pb.Environment {
 				Labels: identity.RedactSecrets(t.Labels), PrometheusConfigured: t.Prometheus != nil, HttpProbeConfigured: t.HTTPProbe != nil, TcpProbeConfigured: t.TCPProbe != nil,
 				CommandCheckConfigured: t.CommandCheck != nil, ApprovalRiskThreshold: t.ApprovalRiskThreshold,
 				ApprovalRiskHistory: riskHistoryView(t.ApprovalRiskHistory), ApprovalRiskCondition: t.ApprovalRiskCondition,
-				FeatureFlagConfigured: t.FeatureFlag != (deployment.FeatureFlag{}),
+				FeatureFlagConfigured:    t.FeatureFlag != (deployment.FeatureFlag{}),
+				GatewayTrafficConfigured: t.GatewayTraffic != (deployment.GatewayTraffic{}),
 				CanarySteps: convert(t.CanarySteps, func(step deployment.CanaryStep) *pb.CanaryStep {
 					return &pb.CanaryStep{Weight: int32(step.Weight), Pause: durationpb.New(step.Pause)}
 				}),
@@ -147,6 +148,14 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 				Provider: flag.GetProvider(), Key: flag.GetKey(), Environment: flag.GetEnvironment(), At: deployment.FlagTiming(flag.GetAt()),
 			}
 			if err := binding.FeatureFlag.Validate(); err != nil {
+				return environment.Environment{}, err
+			}
+		}
+		if route := target.GetGatewayTraffic(); route != nil {
+			binding.GatewayTraffic = deployment.GatewayTraffic{
+				Route: route.GetRoute(), StableService: route.GetStableService(), CanaryService: route.GetCanaryService(),
+			}
+			if err := binding.GatewayTraffic.Validate(); err != nil {
 				return environment.Environment{}, err
 			}
 		}

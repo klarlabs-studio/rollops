@@ -1,5 +1,9 @@
 # Traffic Routing
 
+For catalog environments and reviewed deployments, configure
+[`gatewayTraffic` on a v1 environment target](api-v1.md#reviewed-gateway-traffic).
+The configurations below use RolloutConfig.
+
 A weighted canary is only real if the weight shifts live traffic. Rollops drives
 traffic at each canary step through either the **built-in Gateway API router**
 (no plugin needed) or a **traffic-router plugin** — so a step weight of 25 sends

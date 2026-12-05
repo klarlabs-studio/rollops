@@ -143,6 +143,14 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	binding.TCPProbe = translateTCPProbe(cfg.Spec.Rollback.HealthCheck, opts.TCPProbeEndpoints)
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
+	if route := remaining.TrafficRouting; route != nil && binding.Driver == "kubernetes" &&
+		releaseArtifact.Kind == artifact.KindOCIImage && strategy == deployment.StrategyCanary {
+		namespace, _ := binding.Config["namespace"].Resolve(nil)
+		if traffic := translateGateway(route, namespace); traffic != (deployment.GatewayTraffic{}) {
+			binding.GatewayTraffic = traffic
+			remaining.TrafficRouting = nil
+		}
+	}
 	flag, flagProvider := translateFeatureFlag(remaining.FeatureFlags, opts.FeatureFlagProvider, t.Ref, strategy)
 	if flagProvider != nil {
 		binding.FeatureFlag = flag

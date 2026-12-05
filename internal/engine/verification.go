@@ -23,12 +23,13 @@ var ErrVerificationFailed = errors.New("verification failed")
 
 // Post-deploy gate names in VerifyReport.
 const (
-	GateHealth      = "health"
-	GateSmoke       = "smoke"
-	GateHTTP        = "http"
-	GateTCP         = "tcp"
-	GateAnalysis    = "analysis"
-	GateFeatureFlag = "feature-flag"
+	GateHealth         = "health"
+	GateSmoke          = "smoke"
+	GateHTTP           = "http"
+	GateTCP            = "tcp"
+	GateAnalysis       = "analysis"
+	GateFeatureFlag    = "feature-flag"
+	GateGatewayTraffic = "gateway-traffic"
 )
 
 // Post-deploy gate statuses in VerifyReport.

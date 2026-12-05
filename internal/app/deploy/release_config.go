@@ -78,6 +78,9 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		flag.At != deployment.FlagAtPromote && strategy != deployment.StrategyCanary {
 		return nil, artifact.Artifact{}, fmt.Errorf("%w: step-based feature flags require a canary", ErrUnsupportedPlan)
 	}
+	if binding.GatewayTraffic != (deployment.GatewayTraffic{}) && (strategy != deployment.StrategyCanary || a.Kind != artifact.KindOCIImage) {
+		return nil, artifact.Artifact{}, fmt.Errorf("%w: Gateway traffic requires an inline Kubernetes image canary", ErrUnsupportedPlan)
+	}
 	switch binding.Driver {
 	case "kubernetes":
 		if a.Kind == artifact.KindManifestBundle || a.Kind == artifact.KindHelmChart {

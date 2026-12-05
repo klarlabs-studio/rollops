@@ -193,6 +193,9 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 					Provider: flag.Provider, Key: flag.Key, Environment: flag.Environment, At: string(flag.At),
 				}
 			}
+			if route := t.GatewayTraffic; route != (deployment.GatewayTraffic{}) {
+				target.GatewayTraffic = &pb.GatewayTraffic{Route: route.Route, StableService: route.StableService, CanaryService: route.CanaryService}
+			}
 			if history := t.ApprovalRiskHistory; history != (config.RiskHistory{}) {
 				target.ApprovalRiskHistory = &pb.RiskHistory{Lookback: int32(history.Lookback), Weight: history.Weight, MaxFailures: int32(history.MaxFailures)}
 			}

@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/notify"
 	"go.klarlabs.de/rollops/internal/progressive"
 	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/trafficrouting"
 	"go.klarlabs.de/rollops/pkg/plugin"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
@@ -291,6 +292,11 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		return r, err
 	}
 	flagAtStep := flag != nil && flag.Review.Control.At != deployment.FlagAtPromote
+	gateway, err := loadReviewedGateway(*r)
+	if err != nil {
+		return r, err
+	}
+	controlStep := flagAtStep || gateway != nil
 
 	recordStep := func() error {
 		cur := s.Context()
@@ -298,17 +304,28 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		if r.StepIndex == i && r.StepWeight == w {
 			return nil // already persisted this step (Tick restore)
 		}
-		if flagAtStep {
-			if err := e.checkpointFlagStep(ctx, r, s, plan, enteredAt); err != nil {
+		if controlStep {
+			if err := e.checkpointControlledStep(ctx, r, s, plan, enteredAt); err != nil {
 				return err
 			}
 			stage := fmt.Sprintf("step:%d", i)
-			if err := e.setReviewedFlag(ctx, r, flag, stage, plugin.FlagValue{Percentage: w}, audit.ActionApply, actor); err != nil {
-				return err
+			if gateway != nil {
+				weights := make([]trafficrouting.GatewayWeights, len(gateway.Current.Weights))
+				for n := range weights {
+					weights[n] = trafficrouting.GatewayWeights{Stable: 100 - w, Canary: w}
+				}
+				if err := e.setReviewedGateway(ctx, r, gateway, stage, weights, audit.ActionApply, actor); err != nil {
+					return err
+				}
+			}
+			if flagAtStep {
+				if err := e.setReviewedFlag(ctx, r, flag, stage, plugin.FlagValue{Percentage: w}, audit.ActionApply, actor); err != nil {
+					return err
+				}
 			}
 			enteredAt = e.now()
 			r.StepIndex, r.StepTotal, r.StepWeight = i, total, w
-			return e.checkpointFlagStep(ctx, r, s, plan, enteredAt)
+			return e.checkpointControlledStep(ctx, r, s, plan, enteredAt)
 		}
 		r.StepIndex, r.StepTotal, r.StepWeight = i, total, w
 		r.Note = fmt.Sprintf("%s step %d/%d (%d%%) passed health gate", plan.Strategy, i, total, w)
@@ -337,7 +354,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		return e.holdForInconclusiveHealth(ctx, r, lc, s, plan, enteredAt)
 	}
 	failStep := func(err error) (*rollout.Rollout, error) {
-		if flagAtStep {
+		if controlStep {
 			return r, err
 		}
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
@@ -359,6 +376,11 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		}
 		if flagAtStep {
 			if err := e.checkReviewedFlag(ctx, *r, flag); err != nil {
+				return r, err
+			}
+		}
+		if gateway != nil {
+			if err := e.checkReviewedGateway(ctx, gateway); err != nil {
 				return r, err
 			}
 		}
@@ -462,9 +484,9 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 	return r, nil
 }
 
-// checkpointFlagStep ties a provider request to the exact stepper state, even
-// when the process loses the first provider response before a bake has begun.
-func (e *Engine) checkpointFlagStep(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) error {
+// checkpointControlledStep ties a delivery control request to the exact stepper state, even
+// when the process loses the first write response before a bake has begun.
+func (e *Engine) checkpointControlledStep(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) error {
 	checkpoint, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
 	if err != nil {
 		return err
