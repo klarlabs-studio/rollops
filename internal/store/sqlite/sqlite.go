@@ -503,7 +503,7 @@ func (s *Store) DueSchedules(ctx context.Context, now time.Time) ([]rollout.Sche
 // History returns the audit/history records for a target, newest first.
 func (s *Store) History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT rollout_id, target_ref, phase, note, initiator_kind, initiator_name, at
+		SELECT seq, rollout_id, target_ref, phase, note, initiator_kind, initiator_name, at
 		FROM history WHERE target_ref = ? ORDER BY seq DESC`, targetRef)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: history: %w", err)
@@ -517,7 +517,7 @@ func (s *Store) History(ctx context.Context, targetRef string) ([]rollout.Rollou
 			phase string
 			at    string
 		)
-		if err := rows.Scan(&rec.RolloutID, &rec.TargetRef, &phase, &rec.Note, &rec.Initiator.Kind, &rec.Initiator.Name, &at); err != nil {
+		if err := rows.Scan(&rec.Sequence, &rec.RolloutID, &rec.TargetRef, &phase, &rec.Note, &rec.Initiator.Kind, &rec.Initiator.Name, &at); err != nil {
 			return nil, fmt.Errorf("sqlite: scan history: %w", err)
 		}
 		rec.Phase = rollout.Phase(phase)

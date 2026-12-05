@@ -146,6 +146,7 @@ type ScheduledRollout struct {
 
 // RolloutRecord is an audit/history entry — believed-vs-actual over time.
 type RolloutRecord struct {
+	Sequence  int64 `json:"-"`
 	RolloutID string
 	TargetRef string
 	Phase     Phase

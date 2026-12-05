@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -97,6 +98,25 @@ func TestReleaseCLI(t *testing.T) {
 				stderr.Reset()
 				return app.Run(ctx, append(args, "--output", "json"))
 			}
+			now := time.Now().UTC()
+			original := rollout.Rollout{ID: "original", TargetRef: ref, Phase: rollout.PhasePromoted,
+				Strategy: rollout.StrategyRolling, Initiator: actor, CreatedAt: now, UpdatedAt: now}
+			if err := db.SaveRollout(ctx, original); err != nil {
+				t.Fatal(err)
+			}
+			if err := command("target-history", ref); err != nil {
+				t.Fatal(err)
+			}
+			history := new(pb.ListTargetHistoryResponse)
+			if err := protojson.Unmarshal(out.Bytes(), history); err != nil || len(history.GetRecords()) != 1 ||
+				history.GetRecords()[0].GetRolloutId() != original.ID {
+				t.Fatalf("target history output = %q, err = %v", out.String(), err)
+			}
+			out.Reset()
+			if err := app.Run(ctx, []string{"target-history", ref}); err != nil || !strings.Contains(out.String(), "original promoted admin") {
+				t.Fatalf("text target history output = %q, err = %v", out.String(), err)
+			}
+
 			create := []string{"project", "create", "checkout", "--idempotency-key", "create-project"}
 			if err := command(create...); err != nil {
 				t.Fatal(err)

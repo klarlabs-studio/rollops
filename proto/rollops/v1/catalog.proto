@@ -88,6 +88,10 @@ service RollOps {
   // ListDeploymentEvents returns a page of one deployment's events, oldest
   // first.
   rpc ListDeploymentEvents(ListDeploymentEventsRequest) returns (ListDeploymentEventsResponse);
+
+  // ListTargetHistory returns retained pre-cutover rollout transitions for an
+  // exact target ref. These transitions may predate projects and releases.
+  rpc ListTargetHistory(ListTargetHistoryRequest) returns (ListTargetHistoryResponse);
 }
 
 // SetFreezeRequest sets the global switch. Active must be explicitly supplied.
@@ -959,4 +963,23 @@ message ListDeploymentEventsRequest {
 message ListDeploymentEventsResponse {
   repeated Event events = 1;
   string next_page_token = 2;
+}
+
+// ListTargetHistoryRequest scopes the query to one original target ref.
+message ListTargetHistoryRequest {
+  string target_ref = 1;
+  PageRequest page = 2;
+}
+
+message ListTargetHistoryResponse {
+  repeated TargetHistoryRecord records = 1;
+  string next_page_token = 2;
+}
+
+// TargetHistoryRecord preserves the original rollout ID and phase.
+message TargetHistoryRecord {
+  string rollout_id = 1;
+  string phase = 2;
+  Principal actor = 3;
+  google.protobuf.Timestamp at = 4;
 }

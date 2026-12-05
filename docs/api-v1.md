@@ -134,7 +134,7 @@ gRPC.
 | --- | --- |
 | Catalog | `rollops.list_projects`, `rollops.list_environments`, `rollops.inspect_environment`, `rollops.list_artifacts`, `rollops.list_releases`, `rollops.create_release` |
 | Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
-| Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline` |
+| Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline`, `rollops.list_target_history` |
 | Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |
 | Emergency controls | `rollops.set_freeze` |
 
@@ -397,6 +397,15 @@ Use `get <id>` or `list <project-id>` with `environment`, `artifact`, and
 accept `--page-size` and `--page-token`. Pass `--idempotency-key` to replay
 a mutation with the same principal and inputs. For file-based mutations, put
 `idempotency_key` in the JSON request where the schema supports it.
+
+After adopting the v1 catalog, use `rollops target-history payments/prod/checkout --output json`
+to read earlier rollout transitions in newest-first order. The same query is
+available through `GET /v1/targets/payments%2Fprod%2Fcheckout/history`, gRPC
+`ListTargetHistory`, and MCP `rollops.list_target_history`. It requires
+`rollouts.status` for the exact target ref and supports the usual page size
+and token. The results preserve original rollout IDs, phases, initiators, and
+timestamps. Free-form provider notes stay in storage. Use `rollops timeline`
+for deployments admitted through the catalog.
 
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and

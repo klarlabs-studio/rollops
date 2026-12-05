@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -23,6 +24,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/grpcapi"
 	v1 "go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
@@ -98,6 +100,24 @@ func TestVersionsAndReplay(t *testing.T) {
 		}
 		if state, err := db.LoadFreeze(ctx); err != nil || state.Active || state.Reason != "" {
 			t.Fatalf("lift did not persist: %+v, %v", state, err)
+		}
+	})
+
+	t.Run("target history", func(t *testing.T) {
+		const ref = "checkout/dev/app"
+		now := time.Now().UTC()
+		must(t, db.SaveRollout(t.Context(), rollout.Rollout{ID: "original", TargetRef: ref,
+			Phase: rollout.PhasePromoted, Strategy: rollout.StrategyRolling, Initiator: auth["admin"],
+			CreatedAt: now, UpdatedAt: now}))
+		got, err := client.ListTargetHistory(ctx, &pb.ListTargetHistoryRequest{TargetRef: ref})
+		must(t, err)
+		records := got.GetRecords()
+		if len(records) != 1 || records[0].GetRolloutId() != "original" ||
+			records[0].GetActor().GetId() != "admin" || !records[0].GetAt().AsTime().Equal(now) {
+			t.Fatalf("target history = %v", got)
+		}
+		if _, err := client.ListTargetHistory(t.Context(), &pb.ListTargetHistoryRequest{TargetRef: ref}); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("unauthenticated target history = %v", err)
 		}
 	})
 

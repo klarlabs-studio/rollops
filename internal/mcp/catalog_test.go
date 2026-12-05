@@ -34,7 +34,10 @@ func TestTypedTools(t *testing.T) {
 	reg := itarget.NewRegistry()
 	reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return &fakeTarget{}, nil }))
 	const ref = "catalog/dev/api"
-	policy := security.DefaultRBACPolicy()
+	policy := security.LocalRBACPolicy()
+	policy.Bind("human:admin", security.RoleAdmin)
+	policy.Bind("agent:reader", security.RoleAgent)
+	policy.Bind("agent:deployer", security.RoleAgent)
 	policy.DefineRole(security.Role{Name: "scoped-operator", Grants: []security.Grant{
 		{Perm: security.PermApply, Scope: security.Scope{TargetRef: ref}},
 		{Perm: security.PermPromote, Scope: security.Scope{TargetRef: ref}},
@@ -44,6 +47,10 @@ func TestTypedTools(t *testing.T) {
 	policy.Bind("agent:deployer", "scoped-operator")
 	policy.DefineRole(security.Role{Name: "freeze-operator", Grants: []security.Grant{{Perm: security.PermFreeze}}})
 	policy.Bind("agent:responder", "freeze-operator")
+	policy.DefineRole(security.Role{Name: "original-target-reader", Grants: []security.Grant{{
+		Perm: security.PermStatus, Scope: security.Scope{TargetRef: ref},
+	}}})
+	policy.Bind("agent:historian", "original-target-reader")
 	policy.DefineRole(security.Role{Name: "review", Grants: []security.Grant{
 		{Perm: security.PermApprove, Scope: security.Scope{TargetRef: ref}},
 	}})
@@ -58,7 +65,7 @@ func TestTypedTools(t *testing.T) {
 	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze",
+		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -102,7 +109,8 @@ func TestTypedTools(t *testing.T) {
 	mcpRequire(t, err)
 
 	responder := rollout.Identity{Kind: "agent", Name: "responder"}
-	auth := api.TokenAuth{"deployer": deployer, "reader": readOnly, "responder": responder}
+	auth := api.TokenAuth{"deployer": deployer, "reader": readOnly, "responder": responder,
+		"historian": {Kind: "agent", Name: "historian"}}
 	addr := freeAddr(t)
 	go func() { _ = mcpserver.ServeHTTP(lifetime, srv, addr, AuthServeOptions(auth)...) }()
 	waitReady(t, addr)
@@ -140,6 +148,21 @@ func TestTypedTools(t *testing.T) {
 			t.Fatalf("%s returned no data: %s", name, body)
 		}
 		return data
+	}
+
+	now := time.Now().UTC()
+	original := rollout.Rollout{ID: "original", TargetRef: ref, Phase: rollout.PhasePromoted,
+		Strategy: rollout.StrategyRolling, Initiator: admin, CreatedAt: now, UpdatedAt: now}
+	mcpRequire(t, db.SaveRollout(t.Context(), original))
+	testCall("historian", "list_target_history", map[string]any{"target_ref": "another/prefix"}, http.StatusOK, "FORBIDDEN")
+	page := testCall("historian", "list_target_history", map[string]any{"target_ref": ref, "page_size": 1}, http.StatusOK, "")
+	originalRows, _ := page["records"].([]any)
+	if len(originalRows) != 1 {
+		t.Fatalf("target history page = %v", page)
+	}
+	originalRow, _ := originalRows[0].(map[string]any)
+	if originalRow["rollout_id"] != original.ID || originalRow["phase"] != string(original.Phase) {
+		t.Fatalf("target history row = %v", originalRow)
 	}
 
 	freezeArgs := map[string]any{"active": true, "reason": "incident response"}

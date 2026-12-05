@@ -873,6 +873,7 @@ Delivery:
   status|verify|promote|cancel|pause|resume <deployment-id>
   rollback <deployment-id|environment-id>
   history <environment-id>               list deployments
+  target-history <target-ref>             list retained rollout transitions
   timeline <deployment-id|plan-id>       list deployment or plan events
 
 Pass --output json for machine output, or --help to see command usage.
