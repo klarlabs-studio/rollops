@@ -94,3 +94,22 @@ func TestLoadWatchSpecsCatalogEnvironment(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadWatchSpecsCatalogBatch(t *testing.T) {
+	file := writeFile(t, t.TempDir(), "watch.json", `[{
+		"name":"apps","url":"https://example.test/rollouts","catalogMode":"reconcile",
+		"catalogBatch":[
+			{"environmentId":"env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003","path":"web.json"},
+			{"environmentId":"env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d004","path":"assets.json","catalogMode":"alert","catalogMarkerOnly":true}
+		]
+	}]`)
+	specs, err := loadWatchSpecs(file)
+	if err != nil || len(specs) != 1 {
+		t.Fatalf("watch config = %+v, error = %v", specs, err)
+	}
+	members := specs[0].CatalogBatch
+	if len(members) != 2 || members[0].Path != "web.json" ||
+		members[1].Mode != "alert" || members[1].MarkerOnly == nil || !*members[1].MarkerOnly {
+		t.Fatalf("batch watch did not retain member scope: %+v", members)
+	}
+}

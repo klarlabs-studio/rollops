@@ -40,11 +40,13 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 		out.Err = err
 		return out
 	}
+	return w.tickCatalogDesired(ctx, r, desired, out)
+}
+
+func (w *Watcher) tickCatalogDesired(ctx context.Context, r *watched, desired config.DesiredRelease, out RepoOutcome) RepoOutcome {
 	actor := identity.Principal{ID: "gitops:" + r.spec.Name, Type: identity.PrincipalSystem}
 	who := rollout.Identity{Kind: string(actor.Type), Name: actor.ID}
-	authorize := func(target config.Target) error {
-		return w.catalog.policy.Authorize(who, security.PermStatus, security.Scope{Env: target.Env, TargetRef: target.Ref})
-	}
+	authorize := w.catalog.authorize(who, security.PermStatus)
 	wait, err := w.catalog.deploy.WithPromotedDependencies(ctx, r.spec.CatalogEnvironment, desired.DependsOn, authorize, func() error {
 		out = w.tickCatalogRelease(ctx, r, desired, actor, who, authorize, out)
 		return out.Err
@@ -55,18 +57,7 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 
 func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired config.DesiredRelease, actor identity.Principal,
 	who rollout.Identity, authorize func(config.Target) error, out RepoOutcome) RepoOutcome {
-	authorizeMutation := func(t config.Target) error {
-		scope := security.Scope{Env: t.Env, TargetRef: t.Ref}
-		for _, perm := range []security.Permission{security.PermPlan, security.PermApply, security.PermPromote} {
-			if err := w.catalog.policy.Authorize(who, perm, scope); err != nil {
-				return err
-			}
-		}
-		if desired.AutomaticRollback {
-			return w.catalog.policy.Authorize(who, security.PermRollback, scope)
-		}
-		return nil
-	}
+	authorizeMutation := w.catalog.authorizeMutation(who, desired)
 	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, desired, actor, authorize, r.spec.CatalogMarkerOnly)
 	if !errors.Is(err, engine.ErrTargetBusy) {
 		out.Err = err
@@ -93,6 +84,26 @@ func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired co
 		}
 	}
 	return out
+}
+
+func (c *catalogDriftWatch) authorize(actor rollout.Identity, permissions ...security.Permission) func(config.Target) error {
+	return func(t config.Target) error {
+		scope := security.Scope{Env: t.Env, TargetRef: t.Ref}
+		for _, perm := range permissions {
+			if err := c.policy.Authorize(actor, perm, scope); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+func (c *catalogDriftWatch) authorizeMutation(actor rollout.Identity, desired config.DesiredRelease) func(config.Target) error {
+	permissions := []security.Permission{security.PermPlan, security.PermApply, security.PermPromote}
+	if desired.AutomaticRollback {
+		permissions = append(permissions, security.PermRollback)
+	}
+	return c.authorize(actor, permissions...)
 }
 
 const desiredReleaseMaxBytes = 4096

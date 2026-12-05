@@ -10,9 +10,6 @@ import (
 // Only a field that is set is reported: an absent analysis block is not
 // something the translation lost.
 func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
-	unrepresented := "the release model has no counterpart for this yet, so it must be " +
-		"re-expressed as policy, verification or pipeline configuration"
-
 	var losses []Loss
 	add := func(set bool, field, reason string) {
 		if set {
@@ -47,7 +44,5 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 		"register each exact migration command once for this target in ROLLOPS_DATABASE_HOOKS and review its replay contract and timeouts")
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
 		"use a rolling, direct, canary, or blue-green GitOps watch")
-
-	add(s.ContinueOnFailure, "spec.continueOnFailure", unrepresented)
 	return losses
 }

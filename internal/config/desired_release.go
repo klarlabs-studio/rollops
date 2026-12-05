@@ -34,6 +34,8 @@ type DesiredRelease struct {
 	ActivateAfterDeployment identity.DeploymentID `json:"activateAfterDeployment,omitempty"`
 	// DependsOn lists target refs whose current v1 deployment must be promoted.
 	DependsOn []string `json:"dependsOn,omitempty"`
+	// ContinueOnFailure excludes this release from the GitOps batch preflight gate.
+	ContinueOnFailure bool `json:"continueOnFailure,omitempty"`
 	// ImagePolicy can advance this declaration to a registered OCI release.
 	ImagePolicy *DesiredReleaseImagePolicy `json:"imagePolicy,omitempty"`
 }

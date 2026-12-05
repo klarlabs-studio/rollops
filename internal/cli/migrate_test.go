@@ -338,6 +338,7 @@ spec:
       password: secret:ftp-password
   strategy: {type: rolling}
   verification: shallow
+  continueOnFailure: true
   schedule: "` + start.Format(time.RFC3339) + `"
 `
 	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
@@ -361,6 +362,7 @@ spec:
 				CatalogMode                 string
 				CatalogMarkerOnly           bool
 				RequiresScheduledDeployment bool
+				DesiredRelease              struct{ ContinueOnFailure bool }
 			}
 		}
 	}
@@ -376,7 +378,7 @@ spec:
 		t.Fatal(err)
 	}
 	if !req.GetScheduledFor().AsTime().Equal(start) || item.GitOps.CatalogMode != "reconcile" ||
-		!item.GitOps.CatalogMarkerOnly || !item.GitOps.RequiresScheduledDeployment {
+		!item.GitOps.DesiredRelease.ContinueOnFailure || !item.GitOps.CatalogMarkerOnly || !item.GitOps.RequiresScheduledDeployment {
 		t.Fatalf("schedule or watch handoff missing from preview: %s", &out)
 	}
 }
