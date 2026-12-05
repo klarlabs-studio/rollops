@@ -215,6 +215,11 @@ The value appears in the reviewed plan. Verification requires the condition
 to be present and `True`. The migration preview carries this option forward
 for pinned images, manifest bundles, and packaged charts.
 
+For a manifest bundle or Helm chart, set `config.prune` to
+`{"literal":"true"}` to review removal of supporting objects omitted from the
+new release. Plans with removals require approval and perform the exact
+cleanup during promotion. See [reviewed pruning](kubernetes-sources.md#reviewed-pruning-in-v1).
+
 To use a canary bake, supply `canarySteps` on a target that supports health
 observations when creating the environment, then plan with `--strategy canary`.
 For example, set `[{"weight":25,"pause":"120s"},{"weight":100}]` for a

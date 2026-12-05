@@ -96,6 +96,9 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 			err = imageConfig(cfg, binding, a)
 		}
 		if err == nil {
+			_, err = kubernetesPruneSetting(binding)
+		}
+		if err == nil {
 			err = bindKubernetesCluster(cfg, binding)
 		}
 	case "ssh", "ftp":

@@ -154,6 +154,23 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		}
 		checks = append(checks, routeChanges...)
 	}
+	pruneEnabled, err := kubernetesPruneSetting(env.Targets[0])
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	needsPruneApproval := false
+	if pruneEnabled {
+		reviewed, err := s.reviewKubernetesPrune(ctx, env, cfg.Spec.Target, *observed)
+		if err != nil {
+			return plan.DeploymentPlan{}, err
+		}
+		change, err := pruneChange(reviewed)
+		if err != nil {
+			return plan.DeploymentPlan{}, err
+		}
+		checks = append(checks, change)
+		needsPruneApproval = len(reviewed) > 0
+	}
 	operation := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checks)
 	operation.Diff.Changes[0].From = observed.ObservedDigest()
 	operation.Diff.Changes[0].To = observed.Desired.Checksum
@@ -169,7 +186,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		return plan.DeploymentPlan{}, ErrUnsupportedPlan
 	}
 	rollback.Automatic = cmd.AutomaticRollback
-	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: catalogRisk(cfg, database)})
+	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: catalogRisk(cfg, database), NeedsApproval: needsPruneApproval})
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -307,6 +324,15 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 		return nil, err
 	}
 	checks = append(checks, routeChanges...)
+	pruneEnabled, err := kubernetesPruneSetting(env.Targets[0])
+	if err != nil {
+		return nil, plan.ErrPlanStale
+	}
+	reviewedPrune, pruneChanges, err := readPruneChange(changes, pruneEnabled)
+	if err != nil {
+		return nil, err
+	}
+	checks = append(checks, pruneChanges...)
 	want := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checks)
 	repair := len(changes) == len(want.Diff.Changes)+1 && changes[len(changes)-1] == releaseRepairChange()
 	if repair {
@@ -328,15 +354,23 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	}
 
 	var checkRollback func(context.Context, engine.Plan) error
-	if p.Rollback.ToRelease != "" {
+	if p.Rollback.ToRelease != "" || pruneEnabled {
 		checkRollback = func(ctx context.Context, live engine.Plan) error {
-			baseline, err := s.reviewRollbackBaseline(ctx, env, rel.ID, live)
-			if err != nil {
-				return err
+			if p.Rollback.ToRelease != "" {
+				baseline, err := s.reviewRollbackBaseline(ctx, env, rel.ID, live)
+				if err != nil {
+					return err
+				}
+				baseline.Automatic = p.Rollback.Automatic
+				if !sameRollbackPlan(p.Rollback, baseline) {
+					return engine.ErrPlanChanged
+				}
 			}
-			baseline.Automatic = p.Rollback.Automatic
-			if !sameRollbackPlan(p.Rollback, baseline) {
-				return engine.ErrPlanChanged
+			if pruneEnabled {
+				current, err := s.reviewKubernetesPrune(ctx, env, cfg.Spec.Target, live)
+				if err != nil || !slices.Equal(current, reviewedPrune) {
+					return errors.Join(engine.ErrPlanChanged, err)
+				}
 			}
 			return nil
 		}
@@ -344,7 +378,7 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	return s.ApplyConfig(ctx, engine.ApplyRequest{
 		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
 		CheckRollbackBaseline: checkRollback, RequireSettledTarget: checkCurrent != nil, ReviewedFlag: reviewedFlag, ReviewedGateway: reviewedGateway,
-		ReviewedDatabase: database,
+		ReviewedDatabase: database, ReviewedPrune: reviewedPrune, NeedsApproval: len(reviewedPrune) > 0,
 		ExpectedPlan: &engine.Plan{
 			TargetRef:  cfg.Spec.Target.Ref,
 			Desired:    rollout.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},

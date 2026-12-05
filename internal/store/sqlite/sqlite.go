@@ -235,6 +235,13 @@ func (s *Store) SaveRollout(ctx context.Context, r rollout.Rollout) error {
 				return fmt.Errorf("sqlite: save database checkpoint: %w", err)
 			}
 		}
+		if len(r.ReviewedPrune) != 0 {
+			_, err := tx.ExecContext(ctx, `INSERT INTO reviewed_prune_progress (rollout_id, checkpoint)
+				VALUES (?, ?) ON CONFLICT(rollout_id) DO UPDATE SET checkpoint=excluded.checkpoint`, r.ID, string(r.ReviewedPrune))
+			if err != nil {
+				return fmt.Errorf("sqlite: save prune checkpoint: %w", err)
+			}
+		}
 		_, err = tx.ExecContext(ctx, `
 		INSERT INTO history (rollout_id, target_ref, phase, note, initiator_kind, initiator_name, at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -291,13 +298,14 @@ func (s *Store) LoadRollout(ctx context.Context, id string) (rollout.Rollout, er
 		deliveryTraffic, deliveryFlag, reviewedDatabase string
 		analysis, smokeTest                             string
 		stepperSnap                                     string
-		created, updated                                string
+		created, updated, reviewedPrune                 string
 	)
 	err := s.conn(ctx).QueryRowContext(ctx, `
 		SELECT id, target_ref, phase, strategy, manifest, risk_score, initiator_kind, initiator_name, step_index, step_total, step_weight, db_rollback_cmd, db_rollback_timeout, db_migrate_cmd, db_backward_compatible, db_migrate_timeout, db_migrate_when, delivery_traffic, delivery_flag, analysis, smoke_test, stepper_snap, rollback_blocked, note, created_at, updated_at,
-		COALESCE((SELECT checkpoint FROM reviewed_database_progress WHERE rollout_id = rollouts.id), '')
+		COALESCE((SELECT checkpoint FROM reviewed_database_progress WHERE rollout_id = rollouts.id), ''),
+		COALESCE((SELECT checkpoint FROM reviewed_prune_progress WHERE rollout_id = rollouts.id), '')
 		FROM rollouts WHERE id = ?`, id).
-		Scan(&r.ID, &r.TargetRef, &phase, &strategy, &manifest, &r.RiskScore, &r.Initiator.Kind, &r.Initiator.Name, &r.StepIndex, &r.StepTotal, &r.StepWeight, &dbCmd, &r.DBRollbackTimeout, &migCmd, &r.DBBackwardCompatible, &r.DBMigrateTimeout, &r.DBMigrateWhen, &deliveryTraffic, &deliveryFlag, &analysis, &smokeTest, &stepperSnap, &r.RollbackBlocked, &r.Note, &created, &updated, &reviewedDatabase)
+		Scan(&r.ID, &r.TargetRef, &phase, &strategy, &manifest, &r.RiskScore, &r.Initiator.Kind, &r.Initiator.Name, &r.StepIndex, &r.StepTotal, &r.StepWeight, &dbCmd, &r.DBRollbackTimeout, &migCmd, &r.DBBackwardCompatible, &r.DBMigrateTimeout, &r.DBMigrateWhen, &deliveryTraffic, &deliveryFlag, &analysis, &smokeTest, &stepperSnap, &r.RollbackBlocked, &r.Note, &created, &updated, &reviewedDatabase, &reviewedPrune)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rollout.Rollout{}, store.ErrNotFound
 	}
@@ -309,6 +317,7 @@ func (s *Store) LoadRollout(ctx context.Context, id string) (rollout.Rollout, er
 	r.DeliveryTraffic = blobBytes(deliveryTraffic)
 	r.DeliveryFlag = blobBytes(deliveryFlag)
 	r.ReviewedDatabase = blobBytes(reviewedDatabase)
+	r.ReviewedPrune = blobBytes(reviewedPrune)
 	r.Analysis = blobBytes(analysis)
 	r.SmokeTest = blobBytes(smokeTest)
 	r.StepperSnap = blobBytes(stepperSnap)
@@ -333,7 +342,8 @@ func (s *Store) LoadRollout(ctx context.Context, id string) (rollout.Rollout, er
 // ListRollouts returns the most recent rollouts, newest first.
 func (s *Store) ListRollouts(ctx context.Context, limit int) ([]rollout.Rollout, error) {
 	q := `SELECT id, target_ref, phase, strategy, manifest, risk_score, initiator_kind, initiator_name, step_index, step_total, step_weight, db_rollback_cmd, db_rollback_timeout, db_migrate_cmd, db_backward_compatible, db_migrate_timeout, db_migrate_when, delivery_traffic, delivery_flag, analysis, smoke_test, stepper_snap, rollback_blocked, note, created_at, updated_at,
-		COALESCE((SELECT checkpoint FROM reviewed_database_progress WHERE rollout_id = rollouts.id), '')
+		COALESCE((SELECT checkpoint FROM reviewed_database_progress WHERE rollout_id = rollouts.id), ''),
+		COALESCE((SELECT checkpoint FROM reviewed_prune_progress WHERE rollout_id = rollouts.id), '')
 		FROM rollouts ORDER BY updated_at DESC`
 	args := []any{}
 	if limit > 0 {
@@ -356,10 +366,10 @@ func (s *Store) ListRollouts(ctx context.Context, limit int) ([]rollout.Rollout,
 			deliveryTraffic, deliveryFlag, reviewedDatabase string
 			analysis, smokeTest                             string
 			stepperSnap                                     string
-			created, updated                                string
+			created, updated, reviewedPrune                 string
 		)
 		if err := rows.Scan(&r.ID, &r.TargetRef, &phase, &strategy, &manifest, &r.RiskScore,
-			&r.Initiator.Kind, &r.Initiator.Name, &r.StepIndex, &r.StepTotal, &r.StepWeight, &dbCmd, &r.DBRollbackTimeout, &migCmd, &r.DBBackwardCompatible, &r.DBMigrateTimeout, &r.DBMigrateWhen, &deliveryTraffic, &deliveryFlag, &analysis, &smokeTest, &stepperSnap, &r.RollbackBlocked, &r.Note, &created, &updated, &reviewedDatabase); err != nil {
+			&r.Initiator.Kind, &r.Initiator.Name, &r.StepIndex, &r.StepTotal, &r.StepWeight, &dbCmd, &r.DBRollbackTimeout, &migCmd, &r.DBBackwardCompatible, &r.DBMigrateTimeout, &r.DBMigrateWhen, &deliveryTraffic, &deliveryFlag, &analysis, &smokeTest, &stepperSnap, &r.RollbackBlocked, &r.Note, &created, &updated, &reviewedDatabase, &reviewedPrune); err != nil {
 			return nil, fmt.Errorf("sqlite: scan rollout: %w", err)
 		}
 		r.Phase = rollout.Phase(phase)
@@ -367,6 +377,7 @@ func (s *Store) ListRollouts(ctx context.Context, limit int) ([]rollout.Rollout,
 		r.DeliveryTraffic = blobBytes(deliveryTraffic)
 		r.DeliveryFlag = blobBytes(deliveryFlag)
 		r.ReviewedDatabase = blobBytes(reviewedDatabase)
+		r.ReviewedPrune = blobBytes(reviewedPrune)
 		r.Analysis = blobBytes(analysis)
 		r.SmokeTest = blobBytes(smokeTest)
 		r.StepperSnap = blobBytes(stepperSnap)

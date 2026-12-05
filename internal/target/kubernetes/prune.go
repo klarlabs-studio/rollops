@@ -29,12 +29,9 @@ func labelValue(ref string) string {
 	return v
 }
 
-// labelManifest injects key=val into every document's metadata.labels so the
-// whole set is selectable for pruning. Multi-doc YAML is preserved doc-by-doc.
-// key is always PruneLabel — the identity marker that ties a resource to the
-// target that manages it — so it is not a parameter.
-func labelManifest(manifest []byte, val string) ([]byte, error) {
-	const key = PruneLabel
+// markManifest stamps a target label and optional exact ownership annotation
+// on each YAML document without changing workload selectors.
+func markManifest(manifest []byte, label, owner string) ([]byte, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(manifest))
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
@@ -61,7 +58,15 @@ func labelManifest(manifest []byte, val string) ([]byte, error) {
 			labels = map[string]any{}
 			meta["labels"] = labels
 		}
-		labels[key] = val
+		labels[PruneLabel] = label
+		if owner != "" {
+			annotations, _ := meta["annotations"].(map[string]any)
+			if annotations == nil {
+				annotations = map[string]any{}
+				meta["annotations"] = annotations
+			}
+			annotations[pruneOwnershipAnnotation] = owner
+		}
 		if err := enc.Encode(doc); err != nil {
 			return nil, err
 		}

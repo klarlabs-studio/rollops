@@ -466,3 +466,20 @@ func TestOpen_MigratesExistingDBForFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReviewedPruneSurvivesRolloutReload(t *testing.T) {
+	db := openTemp(t)
+	plan := sampleRollout("prune-plan", rollout.PhaseVerifying)
+	plan.ReviewedPrune = []byte(`{"objects":[{"uid":"original","resourceVersion":"42"}],"started":true}`)
+	if err := db.SaveRollout(t.Context(), plan); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := db.LoadRollout(t.Context(), plan.ID)
+	if err != nil || string(saved.ReviewedPrune) != string(plan.ReviewedPrune) {
+		t.Fatalf("read checkpoint %q: %v", saved.ReviewedPrune, err)
+	}
+	history, err := db.ListRollouts(t.Context(), 1)
+	if err != nil || len(history) != 1 || string(history[0].ReviewedPrune) != string(plan.ReviewedPrune) {
+		t.Fatalf("missing list checkpoint: %v, %v", history, err)
+	}
+}

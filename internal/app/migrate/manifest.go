@@ -150,6 +150,8 @@ func referencedKubernetesBinding(target config.Target, sourceKey string) (enviro
 	condition, losses := healthCondition(target)
 	exclusions, ignoreLosses := ignoreDifferences(target)
 	losses = append(losses, ignoreLosses...)
+	prune, pruneLosses := kubernetesPrune(target, true)
+	losses = append(losses, pruneLosses...)
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(target.Ref) {
 		add("spec.target.ref", "supply a stable Kubernetes target identity")
@@ -167,7 +169,7 @@ func referencedKubernetesBinding(target config.Target, sourceKey string) (enviro
 	var extra bool
 	for _, key := range slices.Sorted(maps.Keys(target.Spec)) {
 		switch key {
-		case "namespace", "resource", sourceKey, "healthCondition", "ignoreDifferences":
+		case "namespace", "resource", sourceKey, "healthCondition", "ignoreDifferences", "prune":
 		case "context", "kubeconfig":
 			add("spec.target.spec."+key, "register a single matching cluster and namespace in ROLLOPS_CLUSTERS")
 		default:
@@ -185,6 +187,9 @@ func referencedKubernetesBinding(target config.Target, sourceKey string) (enviro
 	}
 	if exclusions != "" {
 		binding.Config["ignoreDifferences"] = value.Literal(exclusions)
+	}
+	if prune {
+		binding.Config["prune"] = value.Literal("true")
 	}
 	if target.Criticality != "" {
 		binding.Config["criticality"] = value.Literal(target.Criticality)

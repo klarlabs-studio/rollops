@@ -551,11 +551,16 @@ func (e *Engine) planWithArtifact(ctx context.Context, c *config.Config, staged 
 		}
 	}
 	// Only referenced configuration manifests are suitable as a preview.
-	// A staged snapshot belongs to an admitted deployment.
+	// Keep the verified bytes private when a catalog plan compares inventories.
+	var catalogSnapshot []byte
 	if m.IsStagedArtifact() {
+		if catalog && m.ManifestArtifact {
+			catalogSnapshot = m.Rendered
+		}
 		m.Rendered = nil
 	}
 	p := newPlan(c.Spec.Target.Ref, m, cur, deepDrift)
+	p.catalogSnapshot = catalogSnapshot
 	p.Rendered = m.Rendered
 	p.StrategyNote = c.HonestStrategy()
 	p.Summary = p.render()
@@ -642,16 +647,17 @@ const (
 // is the "show exactly what will change before anything is applied" contract:
 // an agent-driven Apply requires a Plan to have been produced first.
 type Plan struct {
-	TargetRef  string
-	Desired    rollout.Manifest
-	Current    rollout.Fingerprint
-	Changed    bool
-	Action     PlanAction
-	Summary    string
-	DeepDrift  bool   // full-verification diff found live ≠ desired despite a matching stamp
-	DriftAlert bool   // detect-verification found live drift, but it is NOT auto-corrected (alert only)
-	Migration  string // pending database migration ("migrate (when): cmd"), empty when none
-	Rendered   []byte // rendered manifest when resolved from a referenced source (manifestFrom); nil otherwise
+	TargetRef       string
+	Desired         rollout.Manifest
+	Current         rollout.Fingerprint
+	Changed         bool
+	Action          PlanAction
+	Summary         string
+	DeepDrift       bool   // full-verification diff found live ≠ desired despite a matching stamp
+	DriftAlert      bool   // detect-verification found live drift, but it is NOT auto-corrected (alert only)
+	Migration       string // pending database migration ("migrate (when): cmd"), empty when none
+	Rendered        []byte // rendered manifest when resolved from a referenced source (manifestFrom); nil otherwise
+	catalogSnapshot []byte // private verified bundle used by catalog-only review
 	// StrategyNote is the honest delivery name when strategy.type overclaims:
 	// canary without trafficRouting/featureFlags is a health-gated bake;
 	// blue-green without traffic routing is a full cutover. Empty when the
@@ -895,6 +901,8 @@ type ApplyRequest struct {
 	ReviewedGateway *GatewayReview
 	// ReviewedDatabase pins the target-scoped migration registrations and timing.
 	ReviewedDatabase *DatabaseReview
+	// ReviewedPrune is the exact cleanup approved in the stored catalog plan.
+	ReviewedPrune []k8s.ReviewedPrune
 	// CheckRollbackBaseline validates the rollback instructions against the live
 	// baseline under the target lease before admitting the deployment.
 	CheckRollbackBaseline func(context.Context, Plan) error
@@ -1160,6 +1168,15 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	}
 	if database != nil {
 		r.ReviewedDatabase, err = json.Marshal(database)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(req.ReviewedPrune) > 0 {
+		if req.StoredPlanID == "" || req.CheckRollbackBaseline == nil || !m.ManifestArtifact {
+			return nil, ErrPlanChanged
+		}
+		r.ReviewedPrune, err = json.Marshal(reviewedPruneProgress{Objects: req.ReviewedPrune})
 		if err != nil {
 			return nil, err
 		}
@@ -1646,6 +1663,9 @@ func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string, ac
 		if _, err := resolveReviewedDatabase(r.TargetRef, database.Review.Hooks.Forward, database.Review.ForwardDigest); err != nil {
 			return r, err
 		}
+	}
+	if err := e.promoteReviewedPrune(ctx, &r, actor); err != nil {
+		return r, err
 	}
 	if err := e.promoteReviewedFlag(ctx, &r, actor); err != nil {
 		return r, err
