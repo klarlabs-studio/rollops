@@ -83,7 +83,7 @@ func OpenChecked(ctx context.Context, path string) (*Store, error) {
 	return open(ctx, path, checkStartupIntegrity)
 }
 
-// OpenForV1 checks for queued original work before applying any migrations.
+// OpenForV1 checks for unfinished original rollouts and queued schedules before applying any migrations.
 func OpenForV1(ctx context.Context, path string) (*Store, error) {
 	return open(ctx, path, checkV1Startup)
 }

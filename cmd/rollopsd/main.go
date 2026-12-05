@@ -86,6 +86,11 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	specs, err := loadWatchSpecs(os.Getenv("ROLLOPS_WATCH"))
+	if err != nil {
+		return err
+	}
+
 	db, err := openStartupStore(ctx, dbPath, os.Getenv("ROLLOPS_SQLITE_RECOVERY") == "stage")
 	if err != nil {
 		return err
@@ -178,7 +183,7 @@ func run(args []string) error {
 	// The console enforces the same RBAC policy as the REST API (WithPolicy), and
 	// acts as the real per-request identity injected by uiAuth — never a static
 	// admin. The actor arg is legacy and unused for authorization.
-	uiHandler := uiAuth(ui.New(eng, rollout.Identity{Kind: "human", Name: "admin"},
+	uiHandler := uiAuth(ui.New(eng,
 		ui.WithPolicy(policy),
 		ui.WithCatalog(catalog),
 		ui.WithSync(func(ctx context.Context) error {
@@ -241,11 +246,8 @@ func run(args []string) error {
 
 	// Git-watch reconciliation: if repos are configured (ROLLOPS_WATCH points to
 	// a JSON list of {name,url,branch,path}), watch and reconcile them on a tick.
-	if specs, err := loadWatchSpecs(os.Getenv("ROLLOPS_WATCH")); err != nil {
-		return err
-	} else if len(specs) > 0 {
+	if len(specs) > 0 {
 		aud := audit.New(os.Stderr)
-		rec := reconcile.New(eng, aud)
 		workdir := envOr("ROLLOPS_WORKDIR", filepath.Join(os.TempDir(), "rollops-repos"))
 		watcherOpts := []reconcile.WatcherOption{
 			reconcile.WithCatalogDrift(deploy.New(eng, db), policy),
@@ -260,21 +262,20 @@ func run(args []string) error {
 		// imagePolicy are scanned + bumped back to Git. Registry creds optional.
 		if os.Getenv("ROLLOPS_IMAGE_AUTOMATION") != "" {
 			scanner := imageupdate.Scanner{
-				Username: os.Getenv("ROLLOPS_REGISTRY_USER"),
-				Password: os.Getenv("ROLLOPS_REGISTRY_TOKEN"),
+				Username:           os.Getenv("ROLLOPS_REGISTRY_USER"),
+				Password:           os.Getenv("ROLLOPS_REGISTRY_TOKEN"),
+				ConstrainEndpoints: true,
+				CredentialHost:     strings.TrimSpace(os.Getenv("ROLLOPS_REGISTRY_CREDENTIAL_HOST")),
 			}
-			catalogScanner := scanner
-			catalogScanner.ConstrainEndpoints = true
-			catalogScanner.CredentialHost = strings.TrimSpace(os.Getenv("ROLLOPS_REGISTRY_CREDENTIAL_HOST"))
 			registries := strings.FieldsFunc(os.Getenv("ROLLOPS_CATALOG_IMAGE_REGISTRIES"), func(r rune) bool {
 				return r == ',' || unicode.IsSpace(r)
 			})
 			watcherOpts = append(watcherOpts, reconcile.WithImageAutomation(&reconcile.ImageAuto{
-				Scanner: scanner, CatalogScanner: catalogScanner, CatalogRegistries: registries,
+				Scanner: scanner, Registries: registries,
 			}))
 		}
 		watcherOpts = append(watcherOpts, reconcile.WithMetrics(met))
-		w, err := reconcile.NewWatcher(ctx, rec, workdir, specs, watcherOpts...)
+		w, err := reconcile.NewWatcher(ctx, aud, workdir, specs, watcherOpts...)
 		if err != nil {
 			return err
 		}
@@ -496,6 +497,9 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 	}
 	specs := make([]reconcile.RepoSpec, 0, len(raw))
 	for _, r := range raw {
+		if r.CatalogEnvironmentID == "" && len(r.CatalogBatch) == 0 && r.CatalogMode != config.CatalogOff {
+			return nil, fmt.Errorf("watch repo %q needs catalogEnvironmentId or catalogBatch; use rollops migrate config to translate RolloutConfig", r.Name)
+		}
 		var catalogEnv identity.EnvironmentID
 		if r.CatalogEnvironmentID != "" {
 			catalogEnv, err = identity.ParseEnvironmentID(r.CatalogEnvironmentID)
@@ -534,7 +538,6 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 			URL:                r.URL,
 			Ref:                config.RepoRef{Branch: r.Branch, Path: r.Path},
 			Auth:               auth,
-			Initiator:          rollout.Identity{Kind: "ci", Name: "reconciler"},
 		})
 	}
 	return specs, nil

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **One v1 release workflow.** The CLI, HTTP and gRPC catalog APIs, MCP tools,
+  dashboard, and GitOps watcher share the same deployment plans, policy
+  decisions, and verification and promotion steps. Kubernetes (including Helm
+  bundles), SSH, FTP, and target plugins use the Target v1 contract.
+- **Upgrade with the original history intact.** Before upgrading from v0,
+  back up SQLite and run `rollops migrate state`. Resolve unfinished rollouts
+  and queued schedules on the old binary. Use `rollops migrate config` to
+  translate configuration and address any options the preview reports.
+  The v1 CLI and daemon refuse to migrate a database with unfinished v0 work.
+  Use `rollops target-history` to read retained rollout transitions.
+- **GitOps uses explicit environment bindings.** Point watched sources to
+  a v1 environment or catalog batch and commit desired releases. Removing a
+  watched source stops reconciliation and leaves its Kubernetes resources in
+  place. v1 supports reviewed pruning of explicitly identified resources
+  through a deployment plan.
+- **Plugins declare `target/1`.** Update target plugins before upgrading.
+  Reviewed feature flags require a provider that implements atomic revision
+  checks and durable replay.
+
 ## v0.34.15 - Clear reconcile status and recoverable preflight holds
 
 - **SQLite corruption is detected at daemon startup.** Rollops checks

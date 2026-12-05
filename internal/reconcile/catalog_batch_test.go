@@ -81,7 +81,7 @@ func TestCatalogBatchPreflightsBeforeRepairingAnyTarget(t *testing.T) {
 			repo := makeRepoFiles(t, map[string]string{"web.json": file(false), "assets.json": file(optOut)})
 			spec := RepoSpec{Name: "catalog", URL: repo, Ref: config.RepoRef{Branch: "main"}, CatalogMode: config.CatalogReconcile,
 				CatalogBatch: []CatalogBatchEntry{{Environment: webEnv, Path: "web.json"}, {Environment: assetsEnv, Path: "assets.json"}}}
-			w, err := NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+			w, err := NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 			mustWatch(t, err)
 			out := w.Tick(ctx)
 			if ready.checks != 1 {

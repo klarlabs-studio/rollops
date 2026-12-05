@@ -1,19 +1,20 @@
 package main
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/api"
+	"go.klarlabs.de/rollops/internal/api/catalog"
 	"go.klarlabs.de/rollops/internal/engine"
-	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/servertls"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
+	"go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/ui"
-	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func TestIsLoopbackAddr(t *testing.T) {
@@ -53,77 +54,41 @@ func TestEnsureTransportSecure(t *testing.T) {
 	}
 }
 
-// stubBackend is a minimal ui.Backend for wiring tests: it records the actor
-// that approved so the test can prove the REAL principal (not a static admin)
-// reached the engine.
-type stubBackend struct {
-	rollout    rollout.Rollout
-	approvedBy rollout.Identity
-}
-
-func (b *stubBackend) List(context.Context, int) ([]rollout.Rollout, error) {
-	return []rollout.Rollout{b.rollout}, nil
-}
-func (b *stubBackend) DriftReport(context.Context) ([]engine.DriftItem, error) { return nil, nil }
-func (b *stubBackend) History(context.Context, string) ([]rollout.RolloutRecord, error) {
-	return nil, nil
-}
-func (b *stubBackend) Diff(context.Context, string) (string, error) { return "", nil }
-func (b *stubBackend) Resources(context.Context, string) ([]targetv1.Resource, error) {
-	return nil, nil
-}
-func (b *stubBackend) Approve(_ context.Context, id string, by rollout.Identity) (rollout.Rollout, error) {
-	b.approvedBy = by
-	return rollout.Rollout{ID: id, Phase: rollout.PhaseVerifying}, nil
-}
-func (b *stubBackend) Reject(_ context.Context, id string, _ rollout.Identity) (rollout.Rollout, error) {
-	return rollout.Rollout{ID: id}, nil
-}
-func (b *stubBackend) Promote(_ context.Context, id string, _ rollout.Identity, _ bool) (rollout.Rollout, error) {
-	return rollout.Rollout{ID: id}, nil
-}
-func (b *stubBackend) Pause(_ context.Context, id string, _ rollout.Identity) (rollout.Rollout, error) {
-	return rollout.Rollout{ID: id}, nil
-}
-func (b *stubBackend) Resume(_ context.Context, id string, _ rollout.Identity) (rollout.Rollout, error) {
-	return rollout.Rollout{ID: id}, nil
-}
-func (b *stubBackend) Abort(_ context.Context, id string, _ rollout.Identity) (rollout.Rollout, error) {
-	return rollout.Rollout{ID: id}, nil
-}
-func (b *stubBackend) RollbackLastBy(_ context.Context, ref string, _ bool, _ rollout.Identity) (rollout.Rollout, error) {
-	return rollout.Rollout{TargetRef: ref}, nil
-}
-func (b *stubBackend) Freeze(_ context.Context, on bool, _ rollout.Identity, reason string) (bool, string, error) {
-	return on, reason, nil
-}
-func (b *stubBackend) FreezeStatus(context.Context) (bool, string, error) { return false, "", nil }
-
-// TestUIAuth_InjectsRealIdentityForRBAC proves the daemon wiring: uiAuth puts the
-// bearer-authenticated identity into the request context, and the console
-// authorizes and attributes the action to that real principal — not a static
-// admin.
+// The console receives the identity of the bearer-authenticated operator.
 func TestUIAuth_InjectsRealIdentityForRBAC(t *testing.T) {
-	t.Setenv("ROLLOPS_UI_PASSWORD", "") // force the OIDC/bearer path only
+	t.Setenv("ROLLOPS_UI_PASSWORD", "")
 
-	be := &stubBackend{rollout: rollout.Rollout{ID: "ro-1", TargetRef: "a/prod/api"}}
-	pol := security.NewPolicy()
-	pol.DefineRole(security.Role{Name: "op", Grants: []security.Grant{{Perm: security.PermApprove}}})
-	pol.Bind("human:ada", "op")
-
-	console := ui.New(be, rollout.Identity{Kind: "human", Name: "static-admin"}, ui.WithPolicy(pol)).Handler()
-	bearer := api.TokenAuth{"ada-token": rollout.Identity{Kind: "human", Name: "ada"}}
-	h := uiAuth(console, bearer)
-
-	// Authenticated as ada (who holds PermApprove) → 200, attributed to ada.
-	req := httptest.NewRequest("POST", "/ui/api/approve", strings.NewReader(`{"id":"ro-1"}`))
-	req.Header.Set("Authorization", "Bearer ada-token")
-	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("approve as ada = %d, want 200 (body %s)", rr.Code, rr.Body.String())
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rollops.db"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if be.approvedBy.Name != "ada" {
-		t.Errorf("approve attributed to %q, want the real principal ada (static-admin leak)", be.approvedBy.Name)
+	t.Cleanup(func() { _ = db.Close() })
+	eng := engine.New(db, target.Builtin(), engine.WithGuardrails(&security.Guardrails{Freeze: security.NewFreeze()}))
+	pol := security.LocalRBACPolicy()
+	pol.Bind("human:ada", security.RoleAdmin)
+	service := catalog.New(t.Context(), eng, db, pol)
+	bearer := api.TokenAuth{
+		"ada-token":    {Kind: "human", Name: "ada"},
+		"viewer-token": {Kind: "human", Name: "viewer"},
+	}
+	h := uiAuth(ui.New(eng, ui.WithPolicy(pol), ui.WithCatalog(service)).Handler(), bearer)
+	for _, tt := range []struct {
+		token  string
+		status int
+	}{
+		{"viewer-token", http.StatusForbidden},
+		{"ada-token", http.StatusOK},
+	} {
+		req := httptest.NewRequest("POST", "/ui/api/freeze", strings.NewReader(`{"active":true,"reason":"incident"}`))
+		req.Header.Set("Authorization", "Bearer "+tt.token)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != tt.status {
+			t.Fatalf("freeze = %d, want %d: %s", rr.Code, tt.status, rr.Body)
+		}
+	}
+	state, err := db.LoadFreeze(t.Context())
+	if err != nil || !state.Active || state.By.Name != "ada" {
+		t.Fatalf("freeze state = %+v, %v, want the authenticated operator", state, err)
 	}
 }

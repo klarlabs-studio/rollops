@@ -138,7 +138,7 @@ func TestDeploymentParity(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	console := ui.New(eng, auth["admin"], ui.WithPolicy(policy), ui.WithCatalog(service)).Handler()
+	console := ui.New(eng, ui.WithPolicy(policy), ui.WithCatalog(service)).Handler()
 	consoleCall := func(action, token, body string, status int, writes int32) []byte {
 		t.Helper()
 		request := httptest.NewRequestWithContext(ui.WithIdentity(ctx, auth[token]), http.MethodPost, "/ui/api/"+action,
@@ -567,7 +567,7 @@ func TestDeploymentParity(t *testing.T) {
 		t.Fatal("new release did not change desired state")
 	}
 	httpCall("POST", path+":verify", "admin", "", nil, nil, http.StatusConflict, "CONFLICT")
-	consoleCall("rollback", "outsider", `{"target":"`+ref+`"}`, http.StatusForbidden, 2)
+	consoleCall("rollback", "outsider", `{"target":"`+ref+`","id":"`+replacement.GetId()+`"}`, http.StatusForbidden, 2)
 	rollbackPath := "/v1/deployments/" + replacement.GetId() + ":rollback"
 	rollbackRequest := &pb.RollbackDeploymentRequest{Reason: "restore verified release"}
 	replacementChecksum := target.checksum.Load()
@@ -639,8 +639,8 @@ func TestDeploymentParity(t *testing.T) {
 	waitForVerifying(t, eng, ref, func() (*pb.Deployment, error) {
 		return rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: forCancel.GetId()})
 	})
-	cancelBody := `{"id":"` + cancelPlan.GetId() + `","reason":"stop before promotion"}`
-	consoleCall("cancel", "admin", `{"id":"`+cancelPlan.GetId()+`","reason":"  "}`, http.StatusBadRequest, 4)
+	cancelBody := `{"id":"` + forCancel.GetId() + `","reason":"stop before promotion"}`
+	consoleCall("cancel", "admin", `{"id":"`+forCancel.GetId()+`","reason":"  "}`, http.StatusBadRequest, 4)
 	consoleCall("cancel", "outsider", cancelBody, http.StatusForbidden, 4)
 	consoleCall("cancel", "admin", cancelBody, http.StatusOK, 4)
 	cancelled, err := rpc.CancelDeployment(admin, &pb.CancelDeploymentRequest{

@@ -186,8 +186,8 @@ func (f *failStreak) clearRepo(repo string) {
 // will not heal by waiting. Called from logOutcomes on failEscalate when the
 // error is permanent.
 func (w *Watcher) reportPermanentFailure(key, detail string) {
-	if w.rec != nil {
-		w.rec.record(audit.Entry{
+	if w.audit != nil {
+		w.audit.Record(audit.Entry{
 			Action:    audit.ActionApply,
 			TargetRef: key,
 			Phase:     "permanent",

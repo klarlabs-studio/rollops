@@ -43,88 +43,39 @@ clusterissuers.cert-manager.io "rollopsd-selfsigned" is forbidden: User
 "clusterissuers" in API group "cert-manager.io" at the cluster scope
 ```
 
-The watch ConfigMap is in neither file: re-applying a manifest must never
-clobber a running fleet's watch list. Create it once from
-`rollopsd-watch.example.yaml`.
-
-## Secrets (out of band — never committed)
-
-```sh
-# API + UI auth
-kubectl -n rollops-system create secret generic rollopsd-secrets \
-  --from-literal=admin-token="$(openssl rand -hex 24)" \
-  --from-literal=ui-password="$(openssl rand -hex 12)"
-
-# Image pull (only if the image is private)
-kubectl -n rollops-system create secret docker-registry ghcr \
-  --docker-server=ghcr.io --docker-username=<user> --docker-password=<token>
-```
-
-## What rollopsd watches
-
-The watch ConfigMap lists the repos to reconcile — name, URL, branch, and a path
-within the repo holding `rollops.yaml` rollout configs:
+The watch ConfigMap maps a Git file to a registered v1 environment. Commit a
+`DesiredRelease` JSON file with the exact catalog release ID before enabling
+the watch. For a private repository, mount Git credentials from a Secret.
 
 ```json
-[{ "name": "demo", "url": "https://github.com/acme/config", "branch": "main", "path": "deploy" }]
+[
+  {
+    "name": "checkout",
+    "url": "https://github.com/acme/checkout",
+    "branch": "main",
+    "path": ".rollops/release.json",
+    "catalogEnvironmentId": "<registered environment ID>",
+    "catalogMode": "alert",
+    "tokenFile": "/etc/rollops/git/token"
+  }
+]
 ```
 
-`path` may be a single file (`deploy/rollops.yaml`) or a **directory** — a
-directory loads every `*.yaml` in it, so one repo path manages many apps.
+`ROLLOPS_WATCH` points at the mounted `watch.json`.
+`ROLLOPS_RECONCILE_INTERVAL` sets the poll cadence. The console's **Sync now**
+action triggers a tick. Use `catalogBatch` with explicit environment IDs for
+multiple applications in one repository. See the [GitOps configuration
+guide](api-v1.md#watch-a-v1-release-for-drift) and [Git auth guide](git-auth.md).
 
-For a **private** repo, add auth (mount a Secret, never inline the token in the
-ConfigMap):
+### Self-management
 
-```json
-[{ "name": "cluster", "url": "https://github.com/acme/cluster-config",
-   "branch": "main", "path": "apps", "tokenFile": "/etc/rollops/git/token" }]
-```
-
-`tokenFile` is read at startup and sent as an `Authorization` header (never
-written to disk or the remote URL). `deployKeyPath` is the SSH alternative for
-`git+ssh` remotes.
-
-`ROLLOPS_WATCH` points at the mounted `watch.json`; `ROLLOPS_RECONCILE_INTERVAL`
-sets the poll cadence. A "Sync now" button in the UI triggers an immediate
-reconcile.
-
-## rollops deploys rollops
-
-The daemon executes the rollouts; the CLI only asks it to. A client newer than
-the daemon therefore describes behaviour that is not in force — which is how a
-cluster ran `rollopsd:v0.34.3` while this repository pinned `v0.34.8`, four
-releases of rollout fixes that never deployed. Nothing applied the pin.
-
-`rollops.yaml` at the repository root is rollops' own rollout config: it targets
-`rollops-system/deployment/rollopsd`, renders
-`deploy/kubernetes/rollopsd-deployment.yaml`, and carries an `imagePolicy` that follows the released image. It sits at the
-root because a referenced manifest resolves against the **repo checkout root**
-for the daemon and against the **config file's own directory** for the CLI,
-and `..` is refused — only a root config reads the same way to both. Watch this
-repository with `path: rollops.yaml` and the daemon keeps itself current: a release
-publishes `ghcr.io/klarlabs-studio/rollopsd:vX.Y.Z`, the daemon notices the new
-tag, opens a PR bumping the tracked image (main is protected, so writeback is
-`pull-request`), and the merge deploys it on the next reconcile.
-
-Two things follow from that:
-
-- **The manifest must be the whole desired state of what it manages.**
-  Self-management applies `deploy/kubernetes/rollopsd-deployment.yaml`, so
-  anything set by hand on the live Deployment and missing from that file is
-  withdrawn on the next apply. Bootstrap objects are outside that loop, so a
-  hand-granted RBAC rule survives — but it also drifts silently from the
-  repository, which is why the Prometheus-operator rules were written back into
-  `rollopsd-infra.yaml` rather than left on the cluster.
-- **A hand-apply strips the target label.** rollops stamps
-  `rollops.klarlabs.de/target` onto what it applies, so the live Deployment
-  carries a label the manifest does not, and `kubectl apply -f` removes it. The
-  next reconcile puts it back; if you are applying by hand *instead of*
-  reconciling, re-add it.
-- **Check the skew when something looks wrong.** `rollops doctor` reports the
-  daemon's version beside the client's and **fails** when they differ; every
-  daemon-mode command prints a one-line warning after it runs. A daemon older
-  than the version handshake reports no version, and doctor says so rather than
-  claiming a match.
+To manage Rollops with Rollops, register a Kubernetes environment for
+`rollops-system/deployment/rollopsd`, create a release for the pinned daemon
+image, and configure a v1 watch for its declaration. The root `rollops.yaml`
+is an input to `rollops migrate config`. Use the deployment manifest in
+`deploy/kubernetes/rollopsd-deployment.yaml` to bootstrap access before
+enabling the watch. Check the client and daemon versions with `rollops doctor`
+after upgrading.
 
 ## Apply
 

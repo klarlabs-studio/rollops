@@ -91,7 +91,7 @@ func TestWatchWaitsForCurrentPromotedDependencies(t *testing.T) {
 		t.Helper()
 		repo := makeRepo(t, fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q,"dependsOn":[%q]}`, first.ID, ref))
 		spec := RepoSpec{Name: "catalog", URL: repo, CatalogEnvironment: dependent.ID, CatalogMode: config.CatalogReconcile}
-		w, err := NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(svc, policy))
+		w, err := NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(svc, policy))
 		mustWatch(t, err)
 		return w
 	}

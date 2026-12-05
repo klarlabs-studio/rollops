@@ -95,7 +95,7 @@ spec:
 	repo := makeRepo(t, fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q,"strategy":"canary"}`, rel.ID))
 	spec := RepoSpec{Name: "catalog-canary", URL: repo, CatalogEnvironment: env.ID, CatalogMode: config.CatalogReconcile}
 	newWatcher := func() *Watcher {
-		w, err := NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+		w, err := NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 		mustWatch(t, err)
 		return w
 	}

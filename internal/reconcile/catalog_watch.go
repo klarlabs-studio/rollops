@@ -68,6 +68,7 @@ func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired co
 	}
 	if err == nil && observation.Incident != "" && r.spec.CatalogMode == config.CatalogReconcile {
 		out.Outcome.Rollout, err = w.catalog.deploy.ReconcileDesiredRelease(ctx, r.spec.CatalogEnvironment, desired.ReleaseID, actor, observation, authorizeMutation)
+		out.Outcome.Reconciled = err == nil && out.Outcome.Rollout != nil
 		if !errors.Is(err, engine.ErrTargetBusy) {
 			out.Err = err
 		}

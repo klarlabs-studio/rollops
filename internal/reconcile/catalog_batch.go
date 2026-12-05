@@ -75,20 +75,17 @@ func (w *Watcher) tickCatalogBatch(ctx context.Context, r *watched, changed bool
 		}
 		members = append(members, catalogBatchMember{watch: child, desired: desired})
 	}
-	if w.preflight {
-		w.ensureOrphanState()
-		if changed {
-			w.failures.clearRepo(r.spec.Name)
-		}
-		if msg, held := w.failures.held(r.spec.Name); held {
-			batch.held = true
-			return fail(fmt.Errorf("%s", msg))
-		}
-		if err := w.preflightCatalogBatch(ctx, r.spec.Name, members); err != nil {
-			return fail(err)
-		}
-		w.failures.clear(r.spec.Name)
+	if changed {
+		w.failures.clearRepo(r.spec.Name)
 	}
+	if msg, held := w.failures.held(r.spec.Name); held {
+		batch.held = true
+		return fail(fmt.Errorf("%s", msg))
+	}
+	if err := w.preflightCatalogBatch(ctx, r.spec.Name, members); err != nil {
+		return fail(err)
+	}
+	w.failures.clear(r.spec.Name)
 	outcomes := make([]RepoOutcome, 0, len(members))
 	for _, member := range members {
 		out := RepoOutcome{Repo: r.spec.Name + "/" + member.watch.spec.Ref.Path, Changed: changed}
