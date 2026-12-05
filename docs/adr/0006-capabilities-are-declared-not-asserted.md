@@ -1,4 +1,4 @@
-# ADR-0006 — Target contract v2 is a typed RPC whose capabilities are declared, not asserted
+# ADR-0006 — The typed target v1 RPC and its declared capabilities
 
 - **Status:** accepted
 - **Date:** 2026-09-19
@@ -10,14 +10,14 @@
 
 §9 asks for a deployment-oriented Target contract with an explicit capability
 struct (§9.3), a mandatory idempotency key (§9.4), ten conformance axes (§9.5)
-and an adapter so v1 implementations keep working (§9.6). §33.3 requires "a
+and an adapter so legacy implementations keep working (§9.6). §33.3 requires "a
 versioned RPC protocol" for out-of-process plugins and forbids Go's `plugin`
 package, but does not name a transport.
 
 Four things about what exists today shape the decision.
 
 **A type assertion does not cross a process boundary, and the code assumes it
-does.** v1 declares optional capabilities as Go subinterfaces — `Differ`,
+does.** The legacy contract declares optional capabilities as Go subinterfaces — `Differ`,
 `Renderer`, `Inspector`, `Reaper`, `Preflighter` — and six production sites ask
 for them by assertion: `internal/engine/engine.go:344`, `:405`, `:1748`,
 `:1766`, `:2049`, and `internal/reconcile/reap.go:266`. The plugin adapter,
@@ -53,22 +53,22 @@ distinguished from a new request.
 
 ## Decision
 
-### 1. v2 is a typed gRPC service beside the generic one, not a new transport.
+### 1. Target v1 is a typed gRPC service on the existing plugin transport.
 
 Launch, handshake, artifact pinning, manifest fetch and safety validation stay
 exactly as they are: a subprocess, one stdout handshake line, a unix socket, a
 `GetManifest` gated by `pluginhost.Policy.Validate` before any call. That
 machinery is the part §33.3 and §33.4 are actually about, and it works.
 
-What changes is what is served over the socket. A v2 target plugin serves
+What changes is what is served over the socket. A typed v1 target plugin serves
 **two** gRPC services on the same server: the existing
 `rollops.plugin.v1.Plugin` for the manifest, and a new
-`rollops.target.v2.Target` with one RPC per §9.2 method. `bytes`-of-JSON is
+`rollops.target.v1.Target` with one RPC per §9.2 method. `bytes`-of-JSON is
 gone from the target path.
 
 Per §24, this is a new package rather than a mutation of the old messages:
-proto package `rollops.target.v2`, generated to `pkg/target/rollopstargetv2`,
-with the Go contract at `pkg/target/v2` per §7.2's layout. `rollops.plugin.v1`
+proto package `rollops.target.v1`, generated to `pkg/target/rollopstargetv1`,
+with the Go contract at `pkg/target/v1` per §7.2's layout. `rollops.plugin.v1`
 is not extended for target purposes and no removed field number is reused. The
 other plugin kinds — `featureflag`, `trafficrouter`, `metricprovider` — keep
 using the generic `InvokeTool` wire until each gets a contract of its own; this
@@ -78,11 +78,10 @@ ADR does not decide their shape.
 
 `plugin.ProtocolVersion` stays `1` and `Handshake.Verify` stays an equality
 check, because the thing it versions — launch, cookie, socket advertisement,
-manifest fetch — is not changing. The version that says `2` is the *contract*
-version, and §9.6 step 4 already says where it belongs: the manifest advertises
-it. `GetManifestResponse` gains a repeated `DeclaredContract {string kind;
-int32 version;}` at a fresh field number, so `target/2` is something the host
-reads before it dials anything typed.
+manifest fetch — remains the same. The manifest advertises the typed contract
+version independently of the handshake, as specified by §9.6 step 4.
+`GetManifestResponse` adds a repeated `DeclaredContract` field that lets the host
+read the declared `target/1` contract before calling the typed service.
 
 This is why the handshake can keep an equality check that would otherwise be
 too strict: one number now means one thing.
@@ -125,7 +124,7 @@ supports.
 It is explicitly **not** honoured as a statement about how support is
 *detected*:
 
-- The `rollops.target.v2.Target` service declares every method, optional ones
+- The `rollops.target.v1.Target` service declares every method, optional ones
   included. A plugin that does not implement one returns `codes.Unimplemented`,
   which the host maps to a typed `target.ErrUnsupported{Capability: …}`.
 - The host-side adapter implements **every** subinterface unconditionally.
@@ -143,7 +142,7 @@ Making the struct authoritative is the only shape that reads identically for an
 in-process target and a subprocess, which is what INV-007 asks for.
 
 There is one place a type assertion stays correct, and it is instructive: the
-v1 adapter (decision 6) derives its `Capabilities` by asserting the v1
+legacy adapter (decision 6) derives its `Capabilities` by asserting the legacy
 subinterfaces on a value it holds in its own process. Assertions are right
 exactly where both sides are in the same address space. The bug was using one
 where they are not.
@@ -157,14 +156,11 @@ second half is the one that would have caught today's bug — a `DriftResult`
 with no drift and a target that cannot detect drift are the same value, and
 only the error tells them apart.
 
-§9.5's ten axes live in a new `pkg/conformance/v2` taking a v2 factory, beside
-the three v1 checks rather than replacing them: `pkg/conformance` is written
-against the v1 `Target` and a target that has not migrated should keep being
-measured while it waits. §9.6 step 3 requires both contracts to be supported;
-`SuiteForV1` does it by wrapping a v1 factory through the adapter and running
-the same ten axes, so "v1 target" and "v2 target that declares fewer
-capabilities" are the same case. `pkg/conformance` is deleted with v1, at the
-major boundary and not before.
+The ten axes in §9.5 live in `pkg/conformance/v1`, which takes a typed target
+factory. The three legacy checks in `pkg/conformance` still cover the original
+`Target`. `SuiteForV1` uses the adapter to run the ten typed checks against a
+legacy target factory, using the capabilities the adapter derives. The legacy
+suite is removed with the legacy interface at a major version boundary.
 
 ### 6. The idempotency key is minted by RollOps from durable state.
 
@@ -191,7 +187,7 @@ twice, which is §9.4's second branch and the reason it is a branch.
 `HealthObservation` is a declared capability, so "this target cannot tell you
 whether it is healthy" becomes expressible — which it is not today, where
 `Health` is mandatory and a target with nothing to say must invent an answer.
-v1's `Health` maps through the adapter; `HealthState`'s values are unchanged.
+The adapter maps the legacy `Health` method and preserves its `HealthState` values.
 
 ## Consequences
 
@@ -206,21 +202,21 @@ v1's `Health` maps through the adapter; `HealthState`'s values are unchanged.
   direction, so a new target author now answers six questions before anything
   compiles. That is the intended cost of INV-014.
 - **Two contracts are alive at once for at least one major version**, per §9.6.
-  `pkg/target` (v1) and `pkg/target/v2` both exist, conformance runs both, and
-  v1 warns. v1 is removed only at a major boundary — this ADR does not schedule
-  that.
+  Conformance covers `pkg/target` and `pkg/target/v1`. The legacy interface
+  stays available until a future major version boundary.
 - **`internal/engine` gets worse before it gets better.** It is written against
-  v1 `Target` throughout; R6 introduces v2 and the adapter, and R7 turns the
-  engine over to v2 before porting a real target to prove the contract. Until
+  the legacy `Target` throughout. R6 introduces the typed contract and the
+  adapter. R7 moves the engine to the typed contract, then ports a target to
+  prove the contract. Until
   each first-party target is ported it travels through the adapter in the
   opposite direction from the one §9.6 names — which is what makes the port a
   deletion rather than a rewrite.
 - **Proto generation is now two packages**, and `.coverctl.yaml`'s exclusion
   list grows a third generated path beside `internal/grpcapi/rollopsv1/*` and
   `pkg/plugin/rollopspluginv1/*`.
-- **The `capability` collision survives on the v1 wire.** §24 forbids reusing or
+- **The `capability` collision survives on the legacy wire.** §24 forbids reusing or
   repurposing field numbers, so `rollops.plugin.v1.Capability` keeps its name
-  and meaning — a tool namespace — forever. The v2 vocabulary says *contract*
+  and meaning — a tool namespace — forever. The typed v1 vocabulary says *contract*
   for the namespace and *capability* for the boolean. Anyone reading both files
   in one sitting will need this paragraph.
 - **Nothing here changes what a plugin is allowed to do.** Safety scopes, risk
@@ -231,7 +227,7 @@ v1's `Health` maps through the adapter; `HealthState`'s values are unchanged.
 
 ## Alternatives rejected
 
-- **Keep `InvokeTool` and add target v2 tools to it.** Cheapest, and it keeps
+- **Keep `InvokeTool` and add typed target operations to it.** Cheapest, and it keeps
   the JSON tunnel: no schema, no typed errors, no way to express a conflict, and
   a silent drop on every field mismatch. §9.5 lists typed error mapping as a
   conformance axis, which a `bytes` payload cannot satisfy.

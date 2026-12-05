@@ -19,8 +19,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/api"
-	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
-	rollopsv2 "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	rollopscatalogv1 "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
@@ -37,8 +37,8 @@ import (
 
 // Server implements the generated RolloutServiceServer.
 type Server struct {
-	v2          *apiv2.Service
-	v2Auth      api.Authenticator
+	catalog     *catalogapi.Service
+	catalogAuth api.Authenticator
 	storedPlans bool
 	deploy      deploy.DeploymentService
 	rollopsv1.UnimplementedRolloutServiceServer
@@ -59,11 +59,11 @@ func (s *Server) WithDeployments(svc deploy.DeploymentService) *Server {
 	return s
 }
 
-// WithV2 attaches the typed service and keeps existing v1 auth behavior.
-func (s *Server) WithV2(service *apiv2.Service, auth ...api.Authenticator) *Server {
-	s.v2, s.v2Auth = service, s.auth
+// WithCatalog attaches the typed service and keeps the legacy service’s authentication.
+func (s *Server) WithCatalog(service *catalogapi.Service, auth ...api.Authenticator) *Server {
+	s.catalog, s.catalogAuth = service, s.auth
 	if len(auth) > 0 {
-		s.v2Auth = auth[0]
+		s.catalogAuth = auth[0]
 	}
 	return s
 }
@@ -72,8 +72,8 @@ func (s *Server) WithV2(service *apiv2.Service, auth ...api.Authenticator) *Serv
 // construction (see NewGRPCServer).
 func (s *Server) Register(gs grpc.ServiceRegistrar) {
 	rollopsv1.RegisterRolloutServiceServer(gs, s)
-	if s.v2 != nil {
-		rollopsv2.RegisterRollOpsServer(gs, s.v2)
+	if s.catalog != nil {
+		rollopscatalogv1.RegisterRollOpsServer(gs, s.catalog)
 	}
 }
 
@@ -109,21 +109,21 @@ func (s *Server) versionInterceptor(ctx context.Context, req any, _ *grpc.UnaryS
 // authInterceptor resolves the bearer token from metadata to an identity, or
 // rejects with Unauthenticated. No anonymous calls.
 func (s *Server) authInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	if strings.HasPrefix(info.FullMethod, "/rollops.v2.RollOps/") {
+	if strings.HasPrefix(info.FullMethod, "/"+rollopscatalogv1.RollOps_ServiceDesc.ServiceName+"/") {
 		raw := metadata.ValueFromIncomingContext(ctx, "authorization")
 		if len(raw) != 1 {
-			return nil, apiv2.GRPCUnauthorized()
+			return nil, catalogapi.GRPCUnauthorized()
 		}
 		token, bearer := strings.CutPrefix(raw[0], "Bearer ")
 		if !bearer || token == "" {
-			return nil, apiv2.GRPCUnauthorized()
+			return nil, catalogapi.GRPCUnauthorized()
 		}
-		id, ok := s.v2Auth.Identify(token)
+		id, ok := s.catalogAuth.Identify(token)
 		if !ok {
-			return nil, apiv2.GRPCUnauthorized()
+			return nil, catalogapi.GRPCUnauthorized()
 		}
-		out, err := handler(apiv2.WithCaller(ctx, id), req)
-		return out, apiv2.GRPCError(err)
+		out, err := handler(catalogapi.WithCaller(ctx, id), req)
+		return out, catalogapi.GRPCError(err)
 	}
 	token := bearerFromMD(ctx)
 	id, ok := s.auth.Identify(token)

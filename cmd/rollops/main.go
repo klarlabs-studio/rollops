@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/boot"
 	"go.klarlabs.de/rollops/internal/cli"
@@ -74,7 +74,7 @@ func run(ctx context.Context, args []string) error {
 			return cli.StartupError(args, err, "could not configure the daemon connection")
 		}
 		defer func() { _ = client.Close() }()
-		app.Ops, app.Typed = client, cli.Remote(client.V2())
+		app.Ops, app.Typed = client, cli.Remote(client.Catalog())
 		err = app.Run(ctx, args)
 		// The daemon runs the rollouts; the CLI only asks. A daemon on another
 		// version is running different rollout logic from the one this binary
@@ -112,7 +112,7 @@ func run(ctx context.Context, args []string) error {
 		} else {
 			policy.Bind(app.Actor.Kind+":"+app.Actor.Name, security.RoleAdmin)
 		}
-		service := apiv2.New(ctx, eng, db, policy)
+		service := catalogapi.New(ctx, eng, db, policy)
 		defer service.Wait()
 		app.Typed = cli.InProcess(service, app.Actor)
 	}

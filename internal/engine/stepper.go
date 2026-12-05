@@ -15,7 +15,7 @@ import (
 	"go.klarlabs.de/rollops/internal/progressive"
 	"go.klarlabs.de/rollops/internal/rollout"
 	pt "go.klarlabs.de/rollops/pkg/target"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	"go.klarlabs.de/statekit"
 )
 
@@ -167,14 +167,14 @@ func (e *Engine) InFlight(ctx context.Context, targetRef string) (rollout.Rollou
 	return rollout.Rollout{}, false, nil
 }
 
-func (e *Engine) stepHealth(ctx context.Context, tgt *targetv2.Bound, healthErr *error) progressive.StepHealth {
+func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, healthErr *error) progressive.StepHealth {
 	return func(stepIndex, weight int) bool {
 		hs, herr := e.healthWithRetry(ctx, tgt)
 		if herr != nil {
 			*healthErr = herr
 			return false
 		}
-		if hs.State == targetv2.HealthUnhealthy {
+		if hs.State == targetv1.HealthUnhealthy {
 			*healthErr = fmt.Errorf("unhealthy: %s", hs.Reason)
 			return false
 		}
@@ -186,7 +186,7 @@ func (e *Engine) stepHealth(ctx context.Context, tgt *targetv2.Bound, healthErr 
 // rollout shares a key, because they are one intent converging rather than
 // several: a step that repeats after a lost response must not land as a second
 // deploy.
-func (e *Engine) deployOnce(ctx context.Context, cfg *config.Config, tgt *targetv2.Bound, rolloutID string, m pt.Manifest) error {
+func (e *Engine) deployOnce(ctx context.Context, cfg *config.Config, tgt *targetv1.Bound, rolloutID string, m pt.Manifest) error {
 	if mig := cfg.Spec.DatabaseMigrate(); mig != nil && cfg.Spec.DatabaseMigrateWhen() == config.MigratePreDeploy {
 		if err := e.runDatabaseCommand(ctx, mig); err != nil {
 			return fmt.Errorf("database migrate: %w", err)
@@ -196,7 +196,7 @@ func (e *Engine) deployOnce(ctx context.Context, cfg *config.Config, tgt *target
 	return err
 }
 
-func (e *Engine) startStepper(ctx context.Context, lc *rollout.Lifecycle, r *rollout.Rollout, cfg *config.Config, tgt *targetv2.Bound, actor rollout.Identity) (*rollout.Rollout, error) {
+func (e *Engine) startStepper(ctx context.Context, lc *rollout.Lifecycle, r *rollout.Rollout, cfg *config.Config, tgt *targetv1.Bound, actor rollout.Identity) (*rollout.Rollout, error) {
 	plan := progressive.PlanFor(cfg.Spec.Strategy)
 	var healthErr error
 	health := e.stepHealth(ctx, tgt, &healthErr)

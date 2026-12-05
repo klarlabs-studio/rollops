@@ -14,8 +14,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"go.klarlabs.de/rollops/internal/api"
-	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
-	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -48,7 +48,7 @@ func TestReleaseCLI(t *testing.T) {
 			policy := security.DefaultRBACPolicy()
 			policy.DefineRole(security.Role{Name: "reviewer", Grants: []security.Grant{{Perm: security.PermApprove, Scope: security.Scope{TargetRef: ref}}}})
 			policy.Bind("human:reviewer", "reviewer")
-			svc := apiv2.New(ctx, eng, db, policy)
+			svc := catalogapi.New(ctx, eng, db, policy)
 			t.Cleanup(svc.Wait)
 			var out, stderr bytes.Buffer
 			app := &App{Out: &out, Actor: actor, Ops: EngineOps{Engine: eng, Actor: actor}, Typed: InProcess(svc, actor)}
@@ -58,7 +58,7 @@ func TestReleaseCLI(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				server := grpcapi.NewGRPCServer(grpcapi.New(eng, api.TokenAuth{"authorized": actor, "reviewer": reviewer}, policy).WithV2(svc))
+				server := grpcapi.NewGRPCServer(grpcapi.New(eng, api.TokenAuth{"authorized": actor, "reviewer": reviewer}, policy).WithCatalog(svc))
 				go func() { _ = server.Serve(lis) }()
 				t.Cleanup(server.Stop)
 				client, err := grpcapi.Dial(lis.Addr().String(), "authorized")
@@ -66,13 +66,13 @@ func TestReleaseCLI(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = client.Close() })
-				app.Ops, app.Typed = client, Remote(client.V2())
+				app.Ops, app.Typed = client, Remote(client.Catalog())
 				reviewClient, err := grpcapi.Dial(lis.Addr().String(), "reviewer")
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = reviewClient.Close() })
-				reviewOps = Remote(reviewClient.V2())
+				reviewOps = Remote(reviewClient.Catalog())
 			}
 			command := func(args ...string) error {
 				t.Helper()

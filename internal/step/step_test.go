@@ -7,8 +7,8 @@ import (
 	"time"
 
 	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	"go.klarlabs.de/rollops/pkg/target/v1adapter"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // flakyTarget fails the first failFor Apply calls, then succeeds. It is written
@@ -46,38 +46,38 @@ func fastPolicy(maxAttempts int, threshold uint32) Policy {
 
 // bind lifts a v1 target and binds it to the capabilities the adapter derives,
 // the way the registry does.
-func bind(t *testing.T, inner pt.Target) *targetv2.Bound {
+func bind(t *testing.T, inner pt.Target) *targetv1.Bound {
 	t.Helper()
-	a := v1adapter.New(inner, targetv2.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
+	a := v1adapter.New(inner, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
 	caps, err := a.Capabilities(context.Background())
 	if err != nil {
 		t.Fatalf("Capabilities: %v", err)
 	}
-	return targetv2.NewBound(a, caps)
+	return targetv1.NewBound(a, caps)
 }
 
-func applyReq() targetv2.ApplyRequest {
-	return targetv2.ApplyRequest{IdempotencyKey: targetv2.IdempotencyKeyFor("rollout-1", "sum-1")}
+func applyReq() targetv1.ApplyRequest {
+	return targetv1.ApplyRequest{IdempotencyKey: targetv1.IdempotencyKeyFor("rollout-1", "sum-1")}
 }
 
 type replayableTarget struct {
-	targetv2.Target
+	targetv1.Target
 	calls int
 }
 
-func (r *replayableTarget) Apply(context.Context, targetv2.ApplyRequest) (targetv2.ApplyResult, error) {
+func (r *replayableTarget) Apply(context.Context, targetv1.ApplyRequest) (targetv1.ApplyResult, error) {
 	r.calls++
 	if r.calls < 3 {
-		return targetv2.ApplyResult{}, targetv2.Failf(targetv2.KindUnavailable, "Apply", errTransient, "target unavailable")
+		return targetv1.ApplyResult{}, targetv1.Failf(targetv1.KindUnavailable, "Apply", errTransient, "target unavailable")
 	}
-	return targetv2.ApplyResult{Changed: true}, nil
+	return targetv1.ApplyResult{Changed: true}, nil
 }
 
-func (r *replayableTarget) Metadata() targetv2.Metadata { return targetv2.Metadata{Version: "v2"} }
+func (r *replayableTarget) Metadata() targetv1.Metadata { return targetv1.Metadata{Version: "v2"} }
 
 func TestApply_RetriesTransientThenSucceeds(t *testing.T) {
 	f := &replayableTarget{}
-	g := Wrap(targetv2.NewBound(f, targetv2.Capabilities{}), fastPolicy(3, 5))
+	g := Wrap(targetv1.NewBound(f, targetv1.Capabilities{}), fastPolicy(3, 5))
 	res, err := g.Apply(t.Context(), applyReq())
 	if err != nil || !res.Changed || f.calls != 3 {
 		t.Fatalf("Apply = %+v, %v after %d calls", res, err, f.calls)
@@ -96,7 +96,7 @@ func TestApply_DoesNotRetryAmbiguousLegacyFailure(t *testing.T) {
 func TestObserve_Retries(t *testing.T) {
 	f := &flakyTarget{failFor: 1, err: errTransient}
 	g := Wrap(bind(t, f), fastPolicy(3, 5))
-	obs, err := g.Observe(context.Background(), targetv2.ObserveRequest{})
+	obs, err := g.Observe(context.Background(), targetv1.ObserveRequest{})
 	if err != nil {
 		t.Fatalf("Observe: %v", err)
 	}
@@ -130,9 +130,9 @@ func TestApply_CircuitOpensAfterRepeatedFailure(t *testing.T) {
 func TestApply_RefusesAMissingIdempotencyKey(t *testing.T) {
 	f := &flakyTarget{}
 	g := Wrap(bind(t, f), fastPolicy(3, 5))
-	_, err := g.Apply(context.Background(), targetv2.ApplyRequest{})
-	if got := targetv2.KindOf(err); got != targetv2.KindInvalid {
-		t.Fatalf("an apply with no idempotency key gave kind %q, want %q", got, targetv2.KindInvalid)
+	_, err := g.Apply(context.Background(), targetv1.ApplyRequest{})
+	if got := targetv1.KindOf(err); got != targetv1.KindInvalid {
+		t.Fatalf("an apply with no idempotency key gave kind %q, want %q", got, targetv1.KindInvalid)
 	}
 	if f.calls != 0 {
 		t.Errorf("the target was applied %d times without an idempotency key", f.calls)
@@ -158,16 +158,16 @@ func (d *driftingTarget) Diff(context.Context, pt.Manifest) (string, error) {
 func TestWrap_KeepsOptionalCapabilitiesReachable(t *testing.T) {
 	d := &driftingTarget{}
 	b := bind(t, d)
-	if !b.Can(targetv2.CapabilityDriftDetection) {
+	if !b.Can(targetv1.CapabilityDriftDetection) {
 		t.Fatal("the undecorated binding did not grant drift detection")
 	}
 
 	g := Wrap(b, DefaultPolicy())
 
-	if !g.Can(targetv2.CapabilityDriftDetection) {
+	if !g.Can(targetv1.CapabilityDriftDetection) {
 		t.Fatal("the decoration dropped the capability from the binding")
 	}
-	res, err := g.DetectDrift(context.Background(), targetv2.DriftRequest{})
+	res, err := g.DetectDrift(context.Background(), targetv1.DriftRequest{})
 	if err != nil {
 		t.Fatalf("DetectDrift through the envelope: %v", err)
 	}
@@ -184,10 +184,10 @@ func TestWrap_KeepsOptionalCapabilitiesReachable(t *testing.T) {
 // hand back what the operator refused.
 func TestWrap_RefusesACapabilityTheBindingDidNotGrant(t *testing.T) {
 	d := &driftingTarget{}
-	a := v1adapter.New(d, targetv2.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
-	g := Wrap(targetv2.NewBound(a, targetv2.Capabilities{}), DefaultPolicy())
+	a := v1adapter.New(d, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
+	g := Wrap(targetv1.NewBound(a, targetv1.Capabilities{}), DefaultPolicy())
 
-	if _, err := g.DetectDrift(context.Background(), targetv2.DriftRequest{}); !targetv2.IsUnsupported(err) {
+	if _, err := g.DetectDrift(context.Background(), targetv1.DriftRequest{}); !targetv1.IsUnsupported(err) {
 		t.Fatalf("DetectDrift gave %v, want an unsupported error", err)
 	}
 	if d.diffs != 0 {
@@ -221,8 +221,8 @@ func TestClose_ForwardsToCloserInner(t *testing.T) {
 // because a leaked process still answers.
 func TestClose_ReleasesWhatTheBindingHeld(t *testing.T) {
 	released := 0
-	a := v1adapter.New(&flakyTarget{}, targetv2.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
-	b := targetv2.NewBound(a, targetv2.Capabilities{}, targetv2.OnClose(func() error { released++; return nil }))
+	a := v1adapter.New(&flakyTarget{}, targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "v1"})
+	b := targetv1.NewBound(a, targetv1.Capabilities{}, targetv1.OnClose(func() error { released++; return nil }))
 
 	if err := Wrap(b, DefaultPolicy()).Close(); err != nil {
 		t.Fatalf("Close: %v", err)

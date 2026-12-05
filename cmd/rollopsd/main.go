@@ -26,7 +26,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"go.klarlabs.de/rollops/internal/api"
-	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/boot"
@@ -188,9 +188,9 @@ func run(args []string) error {
 	// configured; the browser UI (above) shares this listener but is gated by
 	// server TLS + OIDC/session auth only, because browsers can't present client
 	// certs. See requireClientCertIfConfigured.
-	v2 := apiv2.New(ctx, eng, db, policy)
-	defer func() { stop(); v2.Wait() }()
-	top.Handle("/", requireClientCertIfConfigured(api.New(eng, httpAuth, policy).WithV2(v2).Handler(), tlsCfg))
+	catalog := catalogapi.New(ctx, eng, db, policy)
+	defer func() { stop(); catalog.Wait() }()
+	top.Handle("/", requireClientCertIfConfigured(api.New(eng, httpAuth, policy).WithCatalog(catalog).Handler(), tlsCfg))
 
 	// Fail closed on plaintext exposure: a non-loopback bind ships bearer tokens
 	// and the UI password in cleartext. Native TLS is required for any
@@ -292,7 +292,7 @@ func run(args []string) error {
 		// client at the transport; the bearer token proves WHICH caller. Fail-closed:
 		// with no token map or an unresolved token the request is rejected before any
 		// tool runs.
-		tools := mcp.NewTools(eng, policy).WithV2(v2)
+		tools := mcp.NewTools(eng, policy).WithCatalog(catalog)
 		mcpOpts := mcp.AuthServeOptions(mcpAuth)
 		if tlsCfg != nil {
 			tc, err := tlsCfg.ServerTLS(tlsCfg.HasClientCA())
@@ -326,7 +326,7 @@ func run(args []string) error {
 			}
 			grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tc)))
 		}
-		gs := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithDeployments(deploy.New(eng, db)).WithV2(v2, httpAuth), grpcOpts...)
+		gs := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithDeployments(deploy.New(eng, db)).WithCatalog(catalog, httpAuth), grpcOpts...)
 		go func() {
 			<-ctx.Done()
 			gs.GracefulStop()

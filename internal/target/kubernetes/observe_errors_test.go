@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // stubFailingKubectl puts a kubectl on PATH whose every `get` fails with the
@@ -49,7 +49,7 @@ func TestLiveChecksum_FailedQueryIsAnError(t *testing.T) {
 
 	// And it must reach the caller, not be swallowed one layer up.
 	tgt := &Target{cl: k}
-	if _, err := tgt.Inspect(context.Background(), targetv2.InspectRequest{FingerprintOnly: true}); err == nil {
+	if _, err := tgt.Inspect(context.Background(), targetv1.InspectRequest{FingerprintOnly: true}); err == nil {
 		t.Error("Observe reported no error for a failed query")
 	} else if !strings.Contains(err.Error(), "live checksum") {
 		t.Errorf("error does not say what failed: %v", err)

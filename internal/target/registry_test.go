@@ -6,7 +6,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	pt "go.klarlabs.de/rollops/pkg/target"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 type noopTarget struct{}
@@ -54,10 +54,10 @@ func TestRegistry_BuildResolvesCapabilitiesFromWhatTheV1TargetImplements(t *test
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if !got.Can(targetv2.CapabilityDriftDetection) {
+	if !got.Can(targetv1.CapabilityDriftDetection) {
 		t.Error("a v1 Differ did not arrive as drift detection")
 	}
-	if got.Can(targetv2.CapabilityPrune) {
+	if got.Can(targetv1.CapabilityPrune) {
 		t.Error("prune was granted to a target that cannot reap")
 	}
 	if meta := got.Metadata(); meta.Kind != "ssh" || meta.Name != "x/prod/one" {

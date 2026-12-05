@@ -44,7 +44,7 @@ import (
 	k8s "go.klarlabs.de/rollops/internal/target/kubernetes"
 	"go.klarlabs.de/rollops/internal/trafficrouting"
 	pt "go.klarlabs.de/rollops/pkg/target"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
@@ -278,11 +278,11 @@ func (e *Engine) notifyEvent(ctx context.Context, ev notify.Event) {
 // closeTarget releases a binding's runtime resources (a plugin subprocess);
 // no-op for a target that holds nothing. Engine operations defer this after
 // every build.
-func closeTarget(b *targetv2.Bound) { _ = b.Close() }
+func closeTarget(b *targetv1.Bound) { _ = b.Close() }
 
 // build resolves a target by kind and wraps it in the fortify resilience
 // envelope so every engine-driven target operation is retried/circuit-broken.
-func (e *Engine) build(ctx context.Context, t config.Target) (*targetv2.Bound, error) {
+func (e *Engine) build(ctx context.Context, t config.Target) (*targetv1.Bound, error) {
 	resolved, err := e.resolveSecrets(ctx, t)
 	if err != nil {
 		return nil, err
@@ -290,7 +290,7 @@ func (e *Engine) build(ctx context.Context, t config.Target) (*targetv2.Bound, e
 	return e.buildResolved(resolved)
 }
 
-func (e *Engine) buildResolved(t config.Target) (*targetv2.Bound, error) {
+func (e *Engine) buildResolved(t config.Target) (*targetv1.Bound, error) {
 	inner, err := e.reg.Build(t)
 	if err != nil {
 		return nil, err
@@ -304,8 +304,8 @@ func (e *Engine) buildResolved(t config.Target) (*targetv2.Bound, error) {
 // rollback path has no checkout at all. Rendered does survive — it is what the
 // pointer already resolved to, and it is the only way a rollback restores the
 // bytes that were deployed rather than whatever the source says today.
-func desiredOf(m pt.Manifest) targetv2.DesiredState {
-	return targetv2.DesiredState{
+func desiredOf(m pt.Manifest) targetv1.DesiredState {
+	return targetv1.DesiredState{
 		Kind:     m.Kind,
 		Spec:     m.Spec,
 		Checksum: m.Checksum,
@@ -321,10 +321,10 @@ func desiredOf(m pt.Manifest) targetv2.DesiredState {
 // call. The checksum is what separates a deploy from the rollback that follows
 // it in the same rollout — two intents, and replaying one as the other would
 // put the wrong release back.
-func applyOf(rolloutID string, m pt.Manifest) targetv2.ApplyRequest {
-	return targetv2.ApplyRequest{
+func applyOf(rolloutID string, m pt.Manifest) targetv1.ApplyRequest {
+	return targetv1.ApplyRequest{
 		Desired:        desiredOf(m),
-		IdempotencyKey: targetv2.IdempotencyKeyFor(rolloutID, m.Checksum),
+		IdempotencyKey: targetv1.IdempotencyKeyFor(rolloutID, m.Checksum),
 	}
 }
 
@@ -407,7 +407,7 @@ func (e *Engine) Preflight(ctx context.Context, cs []RootedConfig) []error {
 			out = append(out, fmt.Errorf("%s: build target: %w", c.Spec.Target.Ref, err))
 			continue
 		}
-		res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv2.PlanRequest{Desired: desiredOf(m), Mode: targetv2.PlanPreflight})
+		res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desiredOf(m), Mode: targetv1.PlanPreflight})
 		closeTarget(tgt)
 		if err != nil {
 			out = append(out, fmt.Errorf("%s: %w", c.Spec.Target.Ref, err))
@@ -437,7 +437,7 @@ func (e *Engine) WarnDanglingMiddlewares(ctx context.Context, cs []RootedConfig)
 		if err != nil {
 			continue
 		}
-		res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv2.PlanRequest{Desired: desiredOf(m), Mode: targetv2.PlanRenderOnly})
+		res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desiredOf(m), Mode: targetv1.PlanRenderOnly})
 		closeTarget(tgt)
 		if err == nil && len(res.Rendered) > 0 {
 			docs = append(docs, res.Rendered)
@@ -468,7 +468,7 @@ func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
 	if err := e.stampReferencedChecksum(ctx, tgt, &m); err != nil {
 		return nil, err
 	}
-	obs, err := tgt.Inspect(ctx, targetv2.InspectRequest{FingerprintOnly: true})
+	obs, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("engine: plan: observe: %w: %w", ErrTargetUnavailable, err)
 	}
@@ -492,8 +492,8 @@ func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
 	}
 	deepDrift := false  // drift that triggers auto-reconcile (full)
 	driftAlert := false // drift detected but intentionally not auto-corrected (detect)
-	if (ver == "detect" || ver == "full") && cur.Value == m.Checksum && m.Checksum != "" && tgt.Can(targetv2.CapabilityDriftDetection) {
-		drift, err := tgt.DetectDrift(WithRoot(ctx, m.Root), targetv2.DriftRequest{Desired: desiredOf(m)})
+	if (ver == "detect" || ver == "full") && cur.Value == m.Checksum && m.Checksum != "" && tgt.Can(targetv1.CapabilityDriftDetection) {
+		drift, err := tgt.DetectDrift(WithRoot(ctx, m.Root), targetv1.DriftRequest{Desired: desiredOf(m)})
 		if ver == "full" {
 			deepDrift = err != nil || drift.Drifted
 		} else {
@@ -1260,7 +1260,7 @@ func (e *Engine) Observe(ctx context.Context, t config.Target) (pt.Fingerprint, 
 		return pt.Fingerprint{}, err
 	}
 	defer closeTarget(tgt)
-	obs, err := tgt.Inspect(ctx, targetv2.InspectRequest{FingerprintOnly: true})
+	obs, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
 	fp := pt.Fingerprint{Value: obs.Fingerprint, Meta: obs.Meta}
 	if err != nil {
 		return pt.Fingerprint{}, fmt.Errorf("engine: observe: %w", err)
@@ -1623,7 +1623,7 @@ var ErrUnsupported = errors.New("engine: target does not support this operation"
 
 // rawTarget builds a target without the resilience envelope, for the read-only
 // paths that have nothing to retry.
-func (e *Engine) rawTarget(ctx context.Context, ref string, m pt.Manifest) (*targetv2.Bound, error) {
+func (e *Engine) rawTarget(ctx context.Context, ref string, m pt.Manifest) (*targetv1.Bound, error) {
 	var spec map[string]any
 	if len(m.Spec) > 0 {
 		if err := json.Unmarshal(m.Spec, &spec); err != nil {
@@ -1645,10 +1645,10 @@ func (e *Engine) Diff(ctx context.Context, rolloutID string) (string, error) {
 		return "", err
 	}
 	defer closeTarget(tgt)
-	if !tgt.Can(targetv2.CapabilityDriftDetection) {
+	if !tgt.Can(targetv1.CapabilityDriftDetection) {
 		return "", ErrUnsupported
 	}
-	res, err := tgt.DetectDrift(WithRoot(ctx, r.Desired.Root), targetv2.DriftRequest{Desired: desiredOf(r.Desired)})
+	res, err := tgt.DetectDrift(WithRoot(ctx, r.Desired.Root), targetv1.DriftRequest{Desired: desiredOf(r.Desired)})
 	if err != nil {
 		return "", err
 	}
@@ -1656,7 +1656,7 @@ func (e *Engine) Diff(ctx context.Context, rolloutID string) (string, error) {
 }
 
 // Resources lists the live resources a rollout's target manages. Inspect is
-// mandatory in v2, so a target with no inventory to report answers with an
+// mandatory in the typed contract, so a target with no inventory to report answers with an
 // empty one rather than refusing — "this target manages nothing it can name" is
 // a true answer, where the old ErrUnsupported forced every caller to hold a
 // branch for a question that no longer has two outcomes.
@@ -1670,7 +1670,7 @@ func (e *Engine) Resources(ctx context.Context, rolloutID string) ([]pt.Resource
 		return nil, err
 	}
 	defer closeTarget(tgt)
-	state, err := tgt.Inspect(ctx, targetv2.InspectRequest{})
+	state, err := tgt.Inspect(ctx, targetv1.InspectRequest{})
 	if err != nil {
 		return nil, err
 	}
@@ -1742,13 +1742,13 @@ func (e *Engine) rollbackBaseline(ctx context.Context, ref string, desired pt.Ma
 		return "the live state could not be compared with the recorded rollback target: " + err.Error()
 	}
 	defer closeTarget(raw)
-	if !raw.Can(targetv2.CapabilityDriftDetection) {
+	if !raw.Can(targetv1.CapabilityDriftDetection) {
 		return ""
 	}
 	if prior.Root == "" {
 		prior.Root = rootFromContext(ctx)
 	}
-	diff, err := raw.DetectDrift(WithRoot(ctx, prior.Root), targetv2.DriftRequest{Desired: desiredOf(prior)})
+	diff, err := raw.DetectDrift(WithRoot(ctx, prior.Root), targetv1.DriftRequest{Desired: desiredOf(prior)})
 	if err != nil {
 		return "the live state could not be compared with the recorded rollback target: " + err.Error()
 	}
@@ -1924,7 +1924,7 @@ func (e *Engine) applyScheduled(ctx context.Context, s rollout.ScheduledRollout)
 }
 
 // buildTarget reconstructs a bound Target from a persisted manifest.
-func (e *Engine) buildTarget(ctx context.Context, ref string, m pt.Manifest) (*targetv2.Bound, error) {
+func (e *Engine) buildTarget(ctx context.Context, ref string, m pt.Manifest) (*targetv1.Bound, error) {
 	var spec map[string]any
 	if len(m.Spec) > 0 {
 		if err := json.Unmarshal(m.Spec, &spec); err != nil {
@@ -2010,9 +2010,9 @@ func manifestFromConfig(c *config.Config, root string) (pt.Manifest, error) {
 // Plan, whose signature is fixed by the Operations gRPC boundary. Apply takes it
 // explicitly via ApplyRequest.Root, falling back to the context.
 // WithRoot sets the base directory for referenced local manifests.
-func WithRoot(ctx context.Context, root string) context.Context { return targetv2.WithRoot(ctx, root) }
+func WithRoot(ctx context.Context, root string) context.Context { return targetv1.WithRoot(ctx, root) }
 
-func rootFromContext(ctx context.Context) string { return targetv2.LocalRoot(ctx) }
+func rootFromContext(ctx context.Context) string { return targetv1.LocalRoot(ctx) }
 
 // stampReferencedChecksum re-keys a manifest's drift checksum over the bytes
 // the target will actually apply, when the plan says the desired checksum does
@@ -2022,8 +2022,8 @@ func rootFromContext(ctx context.Context) string { return targetv2.LocalRoot(ctx
 // own checksum makes the edit surface even under shallow verification. A spec
 // that carries its own bytes reports no second checksum and keeps the one it
 // has.
-func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv2.Bound, m *pt.Manifest) error {
-	res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv2.PlanRequest{Desired: desiredOf(*m), Mode: targetv2.PlanRenderOnly})
+func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Bound, m *pt.Manifest) error {
+	res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desiredOf(*m), Mode: targetv1.PlanRenderOnly})
 	if err != nil || res.RenderedChecksum == "" {
 		return err
 	}
@@ -2066,7 +2066,7 @@ func strategyFrom(c *config.Config) rollout.Strategy {
 // path, which starts from a config that still exists. The registry is otherwise
 // private to the engine and stays that way; this hands back a built target and
 // nothing else.
-func (e *Engine) BuildTarget(ctx context.Context, t config.Target) (*targetv2.Bound, error) {
+func (e *Engine) BuildTarget(ctx context.Context, t config.Target) (*targetv1.Bound, error) {
 	resolved, err := e.resolveSecrets(ctx, t)
 	if err != nil {
 		return nil, err

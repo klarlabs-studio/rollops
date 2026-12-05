@@ -30,7 +30,7 @@ MCP, UI — is a thin client over it. One-shot CLI runs the engine in-process
 (no daemon); the daemon wraps the same engine behind authenticated HTTP/JSON
 and gRPC surfaces, with the MCP server embedded. See `rollops-tdd.md`.
 
-The [v2 daemon API guide](docs/api-v2.md) describes the typed HTTP and gRPC workflow.
+The [v1 catalog API guide](docs/api-v1.md) describes the typed HTTP and gRPC workflow.
 
 ## Layout
 
@@ -80,7 +80,7 @@ backend. See `memory/status.md` for the detailed map and remaining follow-ups.
 ## Quickstart
 
 For typed releases, environments, and deployments, start with the
-[release CLI guide](docs/api-v2.md#release-cli). The commands below use the
+[release CLI guide](docs/api-v1.md#release-cli). The commands below use the
 RolloutConfig workflow.
 
 ```sh

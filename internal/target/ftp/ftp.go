@@ -12,7 +12,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	pt "go.klarlabs.de/rollops/pkg/target"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // Conn stores and retrieves files on an FTP server and reports reachability.
@@ -70,13 +70,13 @@ func (t *Target) Apply(ctx context.Context, m pt.Manifest) (pt.Result, error) {
 		return pt.Result{Changed: false, Detail: "already at desired checksum"}, nil
 	}
 	if err := t.conn.Store(ctx, t.deployPath, m.Spec); err != nil {
-		return pt.Result{}, targetv2.Failf(targetv2.KindOf(err), "apply", err, "FTP payload write failed")
+		return pt.Result{}, targetv1.Failf(targetv1.KindOf(err), "apply", err, "FTP payload write failed")
 	}
 	if err := ctx.Err(); err != nil {
 		return pt.Result{}, err
 	}
 	if err := t.conn.Store(ctx, t.stampPath, []byte(m.Checksum)); err != nil {
-		return pt.Result{}, targetv2.Failf(targetv2.KindOf(err), "apply", err, "FTP checksum stamp write failed")
+		return pt.Result{}, targetv1.Failf(targetv1.KindOf(err), "apply", err, "FTP checksum stamp write failed")
 	}
 	return pt.Result{Changed: true, Detail: "uploaded FTP payload"}, nil
 }
@@ -85,7 +85,7 @@ func (t *Target) Apply(ctx context.Context, m pt.Manifest) (pt.Result, error) {
 func (t *Target) Observe(ctx context.Context) (pt.Fingerprint, error) {
 	cur, err := t.readStamp(ctx)
 	if err != nil && !errors.Is(err, ErrNotFound) {
-		return pt.Fingerprint{}, targetv2.Failf(targetv2.KindOf(err), "observe", err, "FTP checksum stamp could not be read")
+		return pt.Fingerprint{}, targetv1.Failf(targetv1.KindOf(err), "observe", err, "FTP checksum stamp could not be read")
 	}
 	return pt.Fingerprint{Value: cur}, nil
 }

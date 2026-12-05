@@ -23,7 +23,7 @@ starting the relevant workstream writes the ADR first.
 | 1   | UUIDv7 vs ULID for typed domain IDs                                    | R1, Phase A        | ADR-0001 |
 | 2   | Event persistence in SQLite vs a dedicated Bolt continuation           | R5, Phase B        | ADR-0005 |
 | 3   | Aggregate/projection transaction model                                 | R5, Phase B        | ADR-0003 |
-| 4   | Target plugin RPC protocol (v2)                                        | R6, Phase D        | ADR-0006 |
+| 4   | Typed target plugin RPC protocol (v1)                                        | R6, Phase D        | ADR-0006 |
 | 5   | Config API version naming and domain (`rollops.dev/v1alpha1`)          | R14, Phase E       | —        |
 | 6   | Remote executor transport                                              | Phase J            | —        |
 | 7   | Artifact store abstraction boundaries                                  | R2, Phase A        | ADR-0004 |

@@ -1,0 +1,210 @@
+# Rollops v1 catalog API
+
+The daemon serves catalog resources under `/v1` over HTTP/JSON and as
+`rollops.v1.RollOps` over gRPC. Both use daemon authentication and the same
+RBAC and deployment policy. The catalog coexists with the original rollout
+routes and the `rollops.v1.RolloutService` gRPC service. The
+[protobuf schema](../proto/rollops/v1/catalog.proto) defines catalog requests,
+responses, and enums. HTTP uses protobuf JSON with snake_case field names.
+
+Catalog creation requires `catalog.manage`, which the default administrator
+role grants. Add this permission to the equivalent role when using a custom
+policy. Catalog reads require unscoped `rollouts.status`. Deployment permissions
+can be scoped to the target or environment. The server identifies the caller
+from the bearer token. Requests do not include an actor.
+
+## Deploy a release
+
+1. Create a project and environment under `/v1/projects`. Register the artifact
+   with its digest, then create the release with its source revision and artifact
+   references. The current deployment adapter supports a single Kubernetes
+   workload with a rolling strategy and a pinned OCI image.
+2. Send `POST /v1/environments/{id}/deployments:plan` with `release_id` and
+   `strategy: STRATEGY_ROLLING`. Planning reads the target and records the
+   proposal and policy decision.
+3. When policy requires approval, a permitted reviewer sends
+   `POST /v1/deployment-plans/{id}:review` with the exact `plan_hash` and a
+   `granted` boolean. Denials also require a `reason`.
+4. Send `POST /v1/deployment-plans/{id}:apply` with `plan_hash`. HTTP returns
+   202 once the deployment is recorded. An admitted deployment continues
+   after the request disconnects. The daemon marks interrupted applies as
+   failed after the target lease clears. Inspect the target after a failure
+   before planning again.
+5. Poll `GET /v1/deployments/{id}` and inspect
+   `GET /v1/deployments/{id}/events`. Apply completion moves the deployment to
+   verification. Use `:verify` to run the checks and obtain a verification
+   run ID. Use `:promote` to run the promotion gates and finish the deployment.
+6. Use `:rollback` to restore the previous distinct, promoted deployment for
+   the same environment when the existing rollback safety checks allow it.
+   Use `:cancel` to stop further work on an eligible deployment. Cancellation
+   leaves changes that already reached the target in place.
+
+## Retries and errors
+
+Pass `Idempotency-Key` in HTTP or `idempotency_key` in the gRPC request. The
+same caller can retry an operation over either transport. An identical request
+reuses the recorded resource. A key with different inputs, or an unfinished
+receipt whose outcome is uncertain, returns `CONFLICT`. Read the resource or
+timeline to inspect an uncertain outcome. Artifact registration uses its
+digest for replay.
+
+HTTP errors include `code` and `message`. The equivalent gRPC status includes
+the same code in `google.rpc.ErrorInfo.reason`. An expired plan, changed
+target state, or hash mismatch returns `PLAN_STALE`. Create and review a new
+plan in that case. An unmet review requirement returns `APPROVAL_REQUIRED`.
+
+List endpoints accept `page_size` and an opaque `page_token`. Use the
+response's `next_page_token` to continue. Environment reads return target
+configuration and variable keys only. Keep command reasons free of credentials
+and other secrets because reasons appear in the deployment timeline.
+
+## MCP
+
+Set `ROLLOPS_MCP_ADDR` to enable the daemon's MCP listener. MCP callers send
+a bearer token configured in `ROLLOPS_MCP_TOKENS_FILE`, a JSON object mapping
+tokens to agent names. `ROLLOPS_MCP_TOKENS` accepts the same JSON when no file
+is configured. Each token authenticates as `agent:<name>`. The listener
+requires TLS on external addresses and requires a client certificate when a
+client CA is configured.
+
+The typed tools share the HTTP and gRPC rollout service and policy. Default
+agents can inspect and plan. Grant `catalog.manage` to agents allowed to
+create releases. Grant `rollouts.apply`, `rollouts.promote`, or
+`rollouts.rollback` to agents allowed to perform those actions, scoped to
+the appropriate targets. Verify uses `rollouts.promote` and cancel uses
+`rollouts.apply`. A permitted reviewer records plan approvals via HTTP or
+gRPC.
+
+| Workflow | Tools |
+| --- | --- |
+| Catalog | `rollops.inspect_environment`, `rollops.list_releases`, `rollops.create_release` |
+| Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
+| Inspect | `rollops.get_deployment`, `rollops.get_timeline` |
+| Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment` |
+
+Tool results include a structured `data` object using the catalog field names.
+Plan results include `approval_required`, which describes the stored policy
+requirement. Pass the exact `plan_id` and `plan_hash` to apply, then poll
+using the returned deployment ID. Tool failures expose `error.code` and
+`error.message`. Approval and stale-plan failures also include
+`next_actions`. List tools use the same pagination fields as HTTP and gRPC.
+Pass `idempotency_key` to retry a mutation with the same authenticated
+principal. Legacy tools remain available under `rollouts.*`.
+
+## Release CLI
+
+The same commands run in-process with `ROLLOPS_DB` or against the daemon
+with `ROLLOPS_DAEMON` and `ROLLOPS_TOKEN`. In-process commands use the OS
+user as the principal. With `ROLLOPS_POLICY_FILE`, that user needs the
+appropriate role bindings. Without a policy file, the local user has the
+built-in admin role. Engine guardrails apply in both modes.
+
+Create a project with `rollops project create checkout --output json`.
+Use the returned `id` as `project_id` in the input files for these commands.
+
+| Command | Catalog JSON request |
+| --- | --- |
+| `rollops environment create environment.json` | `CreateEnvironmentRequest` with `project_id`, `name`, `kind`, and deployment targets |
+| `rollops artifact register artifact.json` | `RegisterArtifactRequest` with `project_id`, an immutable `digest` and `locator`, and `kind` |
+| `rollops release create release.json` | `CreateReleaseRequest` with `project_id`, `version`, `source`, and artifact IDs |
+
+Use the [protobuf schema](../proto/rollops/v1/catalog.proto) for the JSON field
+names and enum values. For the currently supported rolling Kubernetes
+deployment, use a single target with driver `kubernetes`. Set `ref`,
+`namespace`, `resource`, and the inline single-container Deployment
+`manifest` in its `config`. Each setting is an object containing a
+`literal` string. Register a pinned OCI image and use its artifact ID with the
+role `app` in the release. Save the environment and release IDs from the CLI
+output.
+
+```sh
+rollops plan "$env_id" --release "$release_id" --strategy rolling --output json
+rollops plan show "$plan_id"
+# If required, a separate authorized reviewer runs this command.
+rollops review "$plan_id" --plan-hash "$plan_hash" --decision grant
+rollops deploy "$env_id" --plan-id "$plan_id" --plan-hash "$plan_hash"
+rollops status "$deployment_id"
+rollops verify "$deployment_id"
+rollops promote "$deployment_id"
+rollops history "$env_id" --output json
+rollops timeline "$deployment_id" --output json
+```
+
+Set `plan_id` and `plan_hash` from the plan's `id` and `hash`. The
+`deploy` command waits through apply, then prints the deployment and its ID.
+Verification and promotion are explicit steps. Waiting requires deployment
+read permission in addition to apply permission. A daemon continues an
+admitted deployment if the CLI disconnects. Use `diff` with the same arguments
+as `plan` to preview and record a proposal. Environment rollback uses the
+latest visible deployment and applies the service's rollback checks.
+
+Use `get <id>` or `list <project-id>` with `environment`, `artifact`, and
+`release`. `project list` needs no project ID. List commands and timeline
+accept `--page-size` and `--page-token`. Pass `--idempotency-key` to replay
+a mutation with the same principal and inputs. For file-based mutations, put
+`idempotency_key` in the JSON request where the schema supports it.
+
+`--output json` writes one JSON result to stdout. A success returns a catalog
+resource or page. A failure returns an `error` object with `code` and
+`message`, and can also include `resource_id`. Diagnostic messages go to
+stderr.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Connection, interruption, or system failure |
+| 2 | Invalid input, missing resource, unsupported configuration, stale plan, or state conflict |
+| 3 | Authentication, authorization, or policy block |
+| 4 | Plan approval required |
+| 5 | Verification failed |
+| 6 | Deployment execution failed |
+
+Run existing RolloutConfig operations with `rollops rollout <operation>`.
+For example, migrate `rollops plan rollout.yaml` to
+`rollops rollout plan rollout.yaml`. The `apply` command also remains
+available at the top level.
+
+## Preview a legacy config migration
+
+```sh
+rollops migrate config rollops.yaml \
+  --version 1.2.0 \
+  --source-repository https://github.com/example/checkout \
+  --source-revision "$build_commit" > migration.json
+```
+
+The command reads a `RolloutConfig` or `RolloutSet` and prints a JSON
+`MigrationBundle` to stdout. All three document kinds use
+`apiVersion: rollops.klarlabs.de/v1`. The bundle's `kind` identifies it
+as a preview. Each `items[]` entry represents one rollout.
+Cluster-generated sets use the local registry in `ROLLOPS_CLUSTERS`.
+The command runs without a database, daemon, cluster, or image registry
+connection. Continue to use the rollout file with `rollops rollout`
+and GitOps.
+
+A deployable item requires a rolling Kubernetes rollout, an explicit
+target environment that preserves its RBAC scope (use `prod` for
+production), a namespace and a matching inline single-container
+Deployment. The container image, or the effective `spec.target.spec.image`
+override, must name a repository and carry a full SHA-256 digest. Supply the HTTPS repository
+without credentials and the full Git commit that **built the image**.
+Use `--version` when `metadata.labels.rollops.version` is absent.
+
+Review `items[].losses` before migrating. An item with losses contains
+project and environment names for review. Deployment bindings, artifact
+and release are emitted only for an item with no losses. The report
+covers settings such as cluster overrides, Helm and external manifest
+sources, progressive strategy or promotion, risk and rollback settings,
+verification overrides, hooks, and legacy metadata labels. Keep using the
+v1 path for behavior that requires those settings. For a `RolloutSet`,
+apply source and version flags to the set only if those build facts are
+shared across its members.
+
+For a loss-free item, create the project using `project.name`, then add
+the returned `projectId` to the environment, artifact, and release request
+templates. Register the artifact and put its returned ID in
+`release.artifacts[0].artifactId`. The resulting JSON files work with the
+catalog commands above. Run a typed plan to review the resulting operations.
+The rendered Deployment is preserved for supported inputs. The typed plan
+has its own hash, and its normalized spec can yield a different checksum
+than a legacy plan.

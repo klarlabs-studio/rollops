@@ -13,7 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"gopkg.in/yaml.v3"
 
-	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/migrate"
 	"go.klarlabs.de/rollops/internal/config"
 )

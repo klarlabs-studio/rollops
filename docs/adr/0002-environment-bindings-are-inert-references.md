@@ -26,7 +26,7 @@ while it is still cheap.
 
 But the subsystems they name are both unbuilt and both explicitly deferred:
 
-- The **Target SDK v2** interface (§9.2) is pending decision #4, which gates
+- The **Target SDK v1** interface (§9.2) is pending decision #4, which gates
   R6 and Phase D.
 - The **Policy Engine** (§12) has a contract but no expression evaluation,
   no risk model wiring, and no decision on how CEL is embedded.

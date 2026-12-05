@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // sshTransport is the real SSH implementation of Transport. File moves use the
@@ -49,7 +49,7 @@ func dialSSH(s spec) (Transport, error) {
 	addr := net.JoinHostPort(host, port)
 	client, err := ssh.Dial("tcp", addr, cfg)
 	if err != nil {
-		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "SSH connection failed; check the endpoint, authentication and spec.hostKey")
+		return nil, targetv1.Failf(targetv1.KindOf(err), "connect", err, "SSH connection failed; check the endpoint, authentication and spec.hostKey")
 	}
 	return &sshTransport{client: client}, nil
 }
@@ -61,11 +61,11 @@ func authMethods(s spec) ([]ssh.AuthMethod, error) {
 	}
 	pem, err := os.ReadFile(keyPath)
 	if err != nil {
-		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "SSH private key could not be read")
+		return nil, targetv1.Failf(targetv1.KindOf(err), "connect", err, "SSH private key could not be read")
 	}
 	signer, err := ssh.ParsePrivateKey(pem)
 	if err != nil {
-		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "SSH private key could not be parsed")
+		return nil, targetv1.Failf(targetv1.KindOf(err), "connect", err, "SSH private key could not be parsed")
 	}
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 }

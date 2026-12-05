@@ -12,8 +12,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
-	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/rollout"
 )
 
@@ -40,7 +40,7 @@ func invoke[Q, R proto.Message](ctx context.Context, ops *TypedOperations, reque
 	remote func(pb.RollOpsClient, context.Context, Q, ...grpc.CallOption) (R, error),
 ) (R, error) {
 	if ops.local != nil {
-		return local(ops.local, apiv2.WithCaller(ctx, ops.actor), request)
+		return local(ops.local, catalogapi.WithCaller(ctx, ops.actor), request)
 	}
 	return remote(ops.remote, ctx, request)
 }
@@ -124,7 +124,7 @@ func readRequest(path string, msg proto.Message) error {
 		return invalid("could not read the request file")
 	}
 	if err := protojson.Unmarshal(body, msg); err != nil {
-		return invalid("request file does not match the v2 JSON schema")
+		return invalid("request file does not match the catalog JSON schema")
 	}
 	return nil
 }

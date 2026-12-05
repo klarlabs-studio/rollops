@@ -21,7 +21,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/security"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // ChecksumAnnotation is where the deployed checksum is recorded on the resource.
@@ -64,7 +64,7 @@ type Cluster interface {
 	// Diff returns the difference between the manifest and live state.
 	Diff(ctx context.Context, manifest []byte) (string, error)
 	// Resources lists the live managed resources.
-	Resources(ctx context.Context) ([]targetv2.Resource, error)
+	Resources(ctx context.Context) ([]targetv1.Resource, error)
 	// ReapTarget removes resources carrying this target's marker. Invoked only
 	// when a RolloutConfig was deleted and the instance set reapOnDelete.
 	ReapTarget(ctx context.Context) (removed int, err error)
@@ -76,7 +76,7 @@ type Target struct {
 	cl          Cluster
 	run         cmdRunner // helm/kubectl renderer; injectable for tests
 	ignore      []string  // json-pointers / field paths ignored in Observe/Diff
-	meta        targetv2.Metadata
+	meta        targetv1.Metadata
 	reapEnabled bool
 }
 
@@ -84,12 +84,12 @@ type Target struct {
 // multi-tenant confinement policy resolved from the daemon environment. It is
 // a target.Factory: the binding carries the capabilities, and this target
 // knows them without asking anything, so there is nothing to fail.
-func New(cfg config.Target) (*targetv2.Bound, error) {
+func New(cfg config.Target) (*targetv1.Bound, error) {
 	t, err := newTarget(cfg, security.ConfinementFromEnv(os.Getenv))
 	if err != nil {
 		return nil, err
 	}
-	return targetv2.NewBound(t, t.capabilities()), nil
+	return targetv1.NewBound(t, t.capabilities()), nil
 }
 
 // newTarget is the test seam: it takes an explicit confinement policy so the
@@ -111,12 +111,12 @@ func newWith(cl Cluster) *Target {
 	return &Target{cl: cl, run: execRunner, meta: meta("kubernetes/test"), reapEnabled: true}
 }
 
-func meta(name string) targetv2.Metadata {
-	return targetv2.Metadata{Kind: "kubernetes", Name: name, Version: "v2"}
+func meta(name string) targetv1.Metadata {
+	return targetv1.Metadata{Kind: "kubernetes", Name: name, Version: "v1"}
 }
 
 // Metadata identifies this target.
-func (t *Target) Metadata() targetv2.Metadata { return t.meta }
+func (t *Target) Metadata() targetv1.Metadata { return t.meta }
 
 // capabilities is what this target can do, and it is the same answer for every
 // instance: the substrate is kubectl, not configuration.
@@ -126,8 +126,8 @@ func (t *Target) Metadata() targetv2.Metadata { return t.meta }
 // ReplicaSet, which is not the same thing as returning a target to the
 // previous desired state, and the engine already does the latter correctly.
 // Saying false is what keeps it doing so.
-func (t *Target) capabilities() targetv2.Capabilities {
-	return targetv2.Capabilities{
+func (t *Target) capabilities() targetv1.Capabilities {
+	return targetv1.Capabilities{
 		DriftDetection:    true,
 		Prune:             t.reapEnabled,
 		HealthObservation: true,
@@ -135,67 +135,67 @@ func (t *Target) capabilities() targetv2.Capabilities {
 }
 
 // Capabilities reports what this target can do.
-func (t *Target) Capabilities(ctx context.Context) (targetv2.Capabilities, error) {
-	if err := targetv2.Abandoned(ctx, "Capabilities"); err != nil {
-		return targetv2.Capabilities{}, err
+func (t *Target) Capabilities(ctx context.Context) (targetv1.Capabilities, error) {
+	if err := targetv1.Abandoned(ctx, "Capabilities"); err != nil {
+		return targetv1.Capabilities{}, err
 	}
 	return t.capabilities(), nil
 }
 
 // Inspect lists what is live, with the stamped checksum as the fingerprint.
-func (t *Target) Inspect(ctx context.Context, req targetv2.InspectRequest) (targetv2.ObservedState, error) {
-	if err := targetv2.Abandoned(ctx, "Inspect"); err != nil {
-		return targetv2.ObservedState{}, err
+func (t *Target) Inspect(ctx context.Context, req targetv1.InspectRequest) (targetv1.ObservedState, error) {
+	if err := targetv1.Abandoned(ctx, "Inspect"); err != nil {
+		return targetv1.ObservedState{}, err
 	}
 	cur, err := t.cl.LiveChecksum(ctx)
 	if err != nil {
-		return targetv2.ObservedState{}, clusterFailure("Inspect", "live checksum", err)
+		return targetv1.ObservedState{}, clusterFailure("Inspect", "live checksum", err)
 	}
 	if req.FingerprintOnly {
-		return targetv2.ObservedState{Fingerprint: cur}, nil
+		return targetv1.ObservedState{Fingerprint: cur}, nil
 	}
 	rs, err := t.cl.Resources(ctx)
 	if err != nil {
-		return targetv2.ObservedState{}, clusterFailure("Inspect", "resources", err)
+		return targetv1.ObservedState{}, clusterFailure("Inspect", "resources", err)
 	}
-	return targetv2.ObservedState{Fingerprint: cur, Resources: rs}, nil
+	return targetv1.ObservedState{Fingerprint: cur, Resources: rs}, nil
 }
 
 // Plan resolves the target manifest and performs the requested read-only checks.
-func (t *Target) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.PlanResult, error) {
-	if err := targetv2.Abandoned(ctx, "Plan"); err != nil {
-		return targetv2.PlanResult{}, err
+func (t *Target) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.PlanResult, error) {
+	if err := targetv1.Abandoned(ctx, "Plan"); err != nil {
+		return targetv1.PlanResult{}, err
 	}
 	if err := req.Validate(); err != nil {
-		return targetv2.PlanResult{}, err
+		return targetv1.PlanResult{}, err
 	}
 	manifest, err := t.desired(ctx, "Plan", req.Desired)
 	if err != nil {
-		return targetv2.PlanResult{}, err
+		return targetv1.PlanResult{}, err
 	}
-	res := targetv2.PlanResult{Rendered: manifest}
+	res := targetv1.PlanResult{Rendered: manifest}
 	if specReferencesSource(req.Desired.Spec) {
 		sum := sha256.Sum256(manifest)
 		res.RenderedChecksum = hex.EncodeToString(sum[:])
 	}
-	if req.Mode == targetv2.PlanRenderOnly {
+	if req.Mode == targetv1.PlanRenderOnly {
 		return res, nil
 	}
-	if req.Mode == targetv2.PlanFull {
+	if req.Mode == targetv1.PlanFull {
 		diff, err := t.diff(ctx, manifest)
 		if err != nil {
-			return targetv2.PlanResult{}, clusterFailure("Plan", "diff", err)
+			return targetv1.PlanResult{}, clusterFailure("Plan", "diff", err)
 		}
 		res.Diff, res.Changes = diff, strings.TrimSpace(diff) != ""
 	}
 	if err := t.cl.Preflight(ctx, manifest); err != nil {
 		failure := clusterFailure("Plan", "preflight", err)
-		switch targetv2.KindOf(failure) {
-		case targetv2.KindCanceled, targetv2.KindTimeout, targetv2.KindUnavailable:
-			return targetv2.PlanResult{}, failure
+		switch targetv1.KindOf(failure) {
+		case targetv1.KindCanceled, targetv1.KindTimeout, targetv1.KindUnavailable:
+			return targetv1.PlanResult{}, failure
 		}
-		if req.Mode == targetv2.PlanPreflight {
-			return targetv2.PlanResult{}, failure
+		if req.Mode == targetv1.PlanPreflight {
+			return targetv1.PlanResult{}, failure
 		}
 		res.Blockers = append(res.Blockers, failure.Error())
 	}
@@ -215,134 +215,134 @@ func (t *Target) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.P
 // worse than refusing. A no-op leaves no stamp, which is right: there is
 // nothing for a repeat to replay, and repeating the check reaches the same
 // answer by looking rather than by remembering.
-func (t *Target) Apply(ctx context.Context, req targetv2.ApplyRequest) (targetv2.ApplyResult, error) {
-	if err := targetv2.Abandoned(ctx, "Apply"); err != nil {
-		return targetv2.ApplyResult{}, err
+func (t *Target) Apply(ctx context.Context, req targetv1.ApplyRequest) (targetv1.ApplyResult, error) {
+	if err := targetv1.Abandoned(ctx, "Apply"); err != nil {
+		return targetv1.ApplyResult{}, err
 	}
 	if err := req.Validate(); err != nil {
-		return targetv2.ApplyResult{}, err
+		return targetv1.ApplyResult{}, err
 	}
 	manifest, err := t.desired(ctx, "Apply", req.Desired)
 	if err != nil {
-		return targetv2.ApplyResult{}, err
+		return targetv1.ApplyResult{}, err
 	}
 
 	boundRequest := req.Desired
 	boundRequest.Rendered = manifest
 	encoded, err := json.Marshal(boundRequest)
 	if err != nil {
-		return targetv2.ApplyResult{}, clusterFailure("Apply", "encode request", err)
+		return targetv1.ApplyResult{}, clusterFailure("Apply", "encode request", err)
 	}
 	sum := sha256.Sum256(encoded)
 	digest := hex.EncodeToString(sum[:])
 	stamp, err := t.cl.LiveStamp(ctx)
 	if err != nil {
-		return targetv2.ApplyResult{}, clusterFailure("Apply", "read apply stamp", err)
+		return targetv1.ApplyResult{}, clusterFailure("Apply", "read apply stamp", err)
 	}
 	if stamp.key == req.IdempotencyKey {
 		if stamp.requestDigest != digest {
-			return targetv2.ApplyResult{}, targetv2.IdempotencyConflict("Apply", req.IdempotencyKey)
+			return targetv1.ApplyResult{}, targetv1.IdempotencyConflict("Apply", req.IdempotencyKey)
 		}
-		return targetv2.ApplyResult{Changed: true, Detail: "replayed: this key already converged the cluster"}, nil
+		return targetv1.ApplyResult{Changed: true, Detail: "replayed: this key already converged the cluster"}, nil
 	}
 
 	if stamp.checksum == req.Desired.Checksum && req.Desired.Checksum != "" {
 		// Stamp matches; confirm live really equals desired before skipping.
 		if diff, derr := t.cl.Diff(ctx, manifest); derr == nil && strings.TrimSpace(diff) == "" {
-			return targetv2.ApplyResult{Changed: false, Detail: "cluster already at desired checksum"}, nil
+			return targetv1.ApplyResult{Changed: false, Detail: "cluster already at desired checksum"}, nil
 		}
 		// Non-empty diff (or diff unavailable): live drifted — fall through and
 		// re-apply to correct it.
 	}
 	if err := t.cl.Apply(ctx, manifest, applyStamp{checksum: req.Desired.Checksum, key: req.IdempotencyKey, requestDigest: digest}); err != nil {
-		return targetv2.ApplyResult{}, clusterFailure("Apply", "apply", err)
+		return targetv1.ApplyResult{}, clusterFailure("Apply", "apply", err)
 	}
-	return targetv2.ApplyResult{Changed: true, Detail: "applied to cluster"}, nil
+	return targetv1.ApplyResult{Changed: true, Detail: "applied to cluster"}, nil
 }
 
 // Observe reports rollout readiness and, when requested, the live fingerprint.
-func (t *Target) Observe(ctx context.Context, req targetv2.ObserveRequest) (targetv2.Observation, error) {
-	if err := targetv2.Abandoned(ctx, "Observe"); err != nil {
-		return targetv2.Observation{}, err
+func (t *Target) Observe(ctx context.Context, req targetv1.ObserveRequest) (targetv1.Observation, error) {
+	if err := targetv1.Abandoned(ctx, "Observe"); err != nil {
+		return targetv1.Observation{}, err
 	}
-	var observation targetv2.Observation
+	var observation targetv1.Observation
 	if !req.HealthOnly {
 		cur, err := t.cl.LiveChecksum(ctx)
 		if err != nil {
-			return targetv2.Observation{}, clusterFailure("Observe", "live checksum", err)
+			return targetv1.Observation{}, clusterFailure("Observe", "live checksum", err)
 		}
 		observation.Fingerprint = cur
 	}
 	healthy, reason, err := t.cl.Healthy(ctx)
 	if err != nil {
-		return targetv2.Observation{}, clusterFailure("Observe", "rollout readiness", err)
+		return targetv1.Observation{}, clusterFailure("Observe", "rollout readiness", err)
 	}
-	observation.Health = targetv2.HealthStatus{State: targetv2.HealthHealthy}
+	observation.Health = targetv1.HealthStatus{State: targetv1.HealthHealthy}
 	if !healthy {
-		observation.Health = targetv2.HealthStatus{State: targetv2.HealthUnhealthy, Reason: reason}
+		observation.Health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: reason}
 	}
 	return observation, nil
 }
 
 // Rollback is not supported: see capabilities.
-func (t *Target) Rollback(ctx context.Context, _ targetv2.RollbackRequest) (targetv2.RollbackResult, error) {
-	if err := targetv2.Abandoned(ctx, "Rollback"); err != nil {
-		return targetv2.RollbackResult{}, err
+func (t *Target) Rollback(ctx context.Context, _ targetv1.RollbackRequest) (targetv1.RollbackResult, error) {
+	if err := targetv1.Abandoned(ctx, "Rollback"); err != nil {
+		return targetv1.RollbackResult{}, err
 	}
-	return targetv2.RollbackResult{}, targetv2.Unsupported("Rollback", targetv2.CapabilityNativeRollback)
+	return targetv1.RollbackResult{}, targetv1.Unsupported("Rollback", targetv1.CapabilityNativeRollback)
 }
 
 // DetectDrift reports whether the live cluster has moved away from desired.
-func (t *Target) DetectDrift(ctx context.Context, req targetv2.DriftRequest) (targetv2.DriftResult, error) {
-	if err := targetv2.Abandoned(ctx, "DetectDrift"); err != nil {
-		return targetv2.DriftResult{}, err
+func (t *Target) DetectDrift(ctx context.Context, req targetv1.DriftRequest) (targetv1.DriftResult, error) {
+	if err := targetv1.Abandoned(ctx, "DetectDrift"); err != nil {
+		return targetv1.DriftResult{}, err
 	}
 	manifest, err := t.desired(ctx, "DetectDrift", req.Desired)
 	if err != nil {
-		return targetv2.DriftResult{}, err
+		return targetv1.DriftResult{}, err
 	}
 	diff, err := t.diff(ctx, manifest)
 	if err != nil {
-		return targetv2.DriftResult{}, clusterFailure("DetectDrift", "diff", err)
+		return targetv1.DriftResult{}, clusterFailure("DetectDrift", "diff", err)
 	}
-	return targetv2.DriftResult{Drifted: diff != "", Detail: diff}, nil
+	return targetv1.DriftResult{Drifted: diff != "", Detail: diff}, nil
 }
 
 // Prune removes resources this target marked as its own after the
 // RolloutConfig itself was deleted (#154). Forwards to the cluster backend;
 // kubectlCluster refuses unless reapOnDelete was set.
-func (t *Target) Prune(ctx context.Context, _ targetv2.PruneRequest) (targetv2.PruneResult, error) {
-	if err := targetv2.Abandoned(ctx, "Prune"); err != nil {
-		return targetv2.PruneResult{}, err
+func (t *Target) Prune(ctx context.Context, _ targetv1.PruneRequest) (targetv1.PruneResult, error) {
+	if err := targetv1.Abandoned(ctx, "Prune"); err != nil {
+		return targetv1.PruneResult{}, err
 	}
 	if !t.reapEnabled {
-		return targetv2.PruneResult{}, targetv2.Unsupported("Prune", targetv2.CapabilityPrune)
+		return targetv1.PruneResult{}, targetv1.Unsupported("Prune", targetv1.CapabilityPrune)
 	}
 	removed, err := t.cl.ReapTarget(ctx)
 	if err != nil {
-		return targetv2.PruneResult{}, clusterFailure("Prune", "reap", err)
+		return targetv1.PruneResult{}, clusterFailure("Prune", "reap", err)
 	}
-	return targetv2.PruneResult{Removed: removed}, nil
+	return targetv1.PruneResult{Removed: removed}, nil
 }
 
 // clusterFailure keeps provider diagnostics in the error chain and uses a safe
 // message for callers, including audit and logs.
 func clusterFailure(op, action string, err error) error {
-	kind := targetv2.KindOf(err)
-	if kind == targetv2.KindInternal {
+	kind := targetv1.KindOf(err)
+	if kind == targetv1.KindInternal {
 		detail := strings.ToLower(err.Error())
 		switch {
 		case isUnreachable(err):
-			kind = targetv2.KindUnavailable
+			kind = targetv1.KindUnavailable
 		case isReadDenied(err):
-			return targetv2.Failf(targetv2.KindDenied, op, err, "%s forbidden", action)
+			return targetv1.Failf(targetv1.KindDenied, op, err, "%s forbidden", action)
 		case strings.Contains(detail, "no matches for kind"), strings.Contains(detail, "the server could not find the requested resource"):
-			kind = targetv2.KindNotFound
+			kind = targetv1.KindNotFound
 		case strings.Contains(detail, "(invalid)"):
-			kind = targetv2.KindInvalid
+			kind = targetv1.KindInvalid
 		}
 	}
-	return targetv2.Failf(kind, op, err, "%s failed (%s)", action, kind)
+	return targetv1.Failf(kind, op, err, "%s failed (%s)", action, kind)
 }
 
 // diff is the live difference, with spec.ignoreDifferences applied. Fields
@@ -371,16 +371,16 @@ func (t *Target) diff(ctx context.Context, manifest []byte) (string, error) {
 // A spec this target cannot render is malformed input, not an internal
 // failure, and says so: the host retries what is unavailable and does not
 // retry what is invalid.
-func (t *Target) desired(ctx context.Context, op string, d targetv2.DesiredState) ([]byte, error) {
+func (t *Target) desired(ctx context.Context, op string, d targetv1.DesiredState) ([]byte, error) {
 	if len(d.Rendered) > 0 {
 		return d.Rendered, nil
 	}
-	out, err := manifestFromSpec(ctx, d.Spec, targetv2.LocalRoot(ctx), t.run)
+	out, err := manifestFromSpec(ctx, d.Spec, targetv1.LocalRoot(ctx), t.run)
 	if err != nil {
-		if abandoned := targetv2.Abandoned(ctx, op); abandoned != nil {
+		if abandoned := targetv1.Abandoned(ctx, op); abandoned != nil {
 			return nil, abandoned
 		}
-		return nil, targetv2.Failf(targetv2.KindInvalid, op, err, "render desired manifest failed")
+		return nil, targetv1.Failf(targetv1.KindInvalid, op, err, "render desired manifest failed")
 	}
 	return out, nil
 }

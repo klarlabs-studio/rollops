@@ -8,8 +8,8 @@ import (
 	"testing/synctest"
 
 	v1 "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	"go.klarlabs.de/rollops/pkg/target/v1adapter"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 type replayTarget struct {
@@ -38,7 +38,7 @@ func TestConcurrentApplyReplaysOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		inner := &replayTarget{started: make(chan struct{}, 1), release: make(chan struct{}), calls: make(chan struct{}, 2)}
 		a := v1adapter.New(inner, meta())
-		req := targetv2.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
+		req := targetv1.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
 
 		results := make(chan error, 2)
 		for range 2 {
@@ -67,15 +67,15 @@ func TestConcurrentApplyReplaysOnce(t *testing.T) {
 func TestSameChecksumWithDifferentRenderedBytesConflicts(t *testing.T) {
 	inner := &bare{}
 	a := v1adapter.New(inner, meta())
-	req := targetv2.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
+	req := targetv1.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
 	req.Desired.Rendered = []byte("first manifest")
 	if _, err := a.Apply(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	req.Desired.Rendered = []byte("second manifest")
 	_, err := a.Apply(t.Context(), req)
-	var typed *targetv2.Error
-	if !errors.As(err, &typed) || typed.Kind != targetv2.KindConflict || typed.IdempotencyKey != req.IdempotencyKey {
+	var typed *targetv1.Error
+	if !errors.As(err, &typed) || typed.Kind != targetv1.KindConflict || typed.IdempotencyKey != req.IdempotencyKey {
 		t.Fatalf("Apply returned %v, want a typed replay conflict", err)
 	}
 	if inner.applies != 1 {
@@ -88,13 +88,13 @@ func TestFailedApplyQuarantinesReplayAndKeepsCause(t *testing.T) {
 	inner := &replayTarget{release: make(chan struct{}), calls: make(chan struct{}, 2), err: cause}
 	close(inner.release)
 	a := v1adapter.New(inner, meta())
-	req := targetv2.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
+	req := targetv1.ApplyRequest{Desired: desired("same"), IdempotencyKey: "dep/op"}
 	_, err := a.Apply(t.Context(), req)
 	if !errors.Is(err, cause) || strings.Contains(err.Error(), "private-value") {
 		t.Fatalf("want wrapped cause and safe message, got %v", err)
 	}
 	_, err = a.Apply(t.Context(), req)
-	if targetv2.KindOf(err) != targetv2.KindConflict || len(inner.calls) != 1 {
+	if targetv1.KindOf(err) != targetv1.KindConflict || len(inner.calls) != 1 {
 		t.Fatalf("replayed failed apply: error %v, provider calls %d", err, len(inner.calls))
 	}
 }

@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"go.klarlabs.de/rollops/internal/security"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // kubectlCluster drives a cluster through the external kubectl binary. No
@@ -440,7 +440,7 @@ func (k *kubectlCluster) Diff(ctx context.Context, manifest []byte) (string, err
 
 // Resources lists the managed workload and its child pods as an ownership tree
 // (Deployment → Pods), each with a ready summary.
-func (k *kubectlCluster) Resources(ctx context.Context) ([]targetv2.Resource, error) {
+func (k *kubectlCluster) Resources(ctx context.Context) ([]targetv1.Resource, error) {
 	out, err := k.run(ctx, nil, "get", k.resource,
 		"-o", "jsonpath={.kind}|{.metadata.name}|{.metadata.namespace}|{.status.readyReplicas}/{.status.replicas}|{.spec.selector.matchLabels}")
 	if err != nil {
@@ -454,8 +454,8 @@ func (k *kubectlCluster) Resources(ctx context.Context) ([]targetv2.Resource, er
 	if ns == "" {
 		ns = k.namespace
 	}
-	root := targetv2.Resource{Kind: parts[0], Name: parts[1], Namespace: ns, Status: "ready " + parts[3]}
-	tree := []targetv2.Resource{root}
+	root := targetv1.Resource{Kind: parts[0], Name: parts[1], Namespace: ns, Status: "ready " + parts[3]}
+	tree := []targetv1.Resource{root}
 
 	// Child pods, selected by the workload's matchLabels.
 	if len(parts) == 5 {
@@ -466,13 +466,13 @@ func (k *kubectlCluster) Resources(ctx context.Context) ([]targetv2.Resource, er
 	return tree, nil
 }
 
-func (k *kubectlCluster) pods(ctx context.Context, ns, selector, parent string) []targetv2.Resource {
+func (k *kubectlCluster) pods(ctx context.Context, ns, selector, parent string) []targetv1.Resource {
 	out, err := k.run(ctx, nil, "get", "pods", "-n", ns, "-l", selector,
 		"-o", `jsonpath={range .items[*]}{.metadata.name}|{.status.phase}|{.status.containerStatuses[0].ready}{"\n"}{end}`)
 	if err != nil {
 		return nil
 	}
-	var pods []targetv2.Resource
+	var pods []targetv1.Resource
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, "|")
 		if len(f) < 2 || f[0] == "" {
@@ -482,7 +482,7 @@ func (k *kubectlCluster) pods(ctx context.Context, ns, selector, parent string) 
 		if len(f) > 2 && f[2] == "true" {
 			status += " · ready"
 		}
-		pods = append(pods, targetv2.Resource{Kind: "Pod", Name: f[0], Namespace: ns, Status: status, Parent: parent})
+		pods = append(pods, targetv1.Resource{Kind: "Pod", Name: f[0], Namespace: ns, Status: status, Parent: parent})
 	}
 	return pods
 }

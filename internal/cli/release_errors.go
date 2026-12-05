@@ -9,7 +9,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/status"
 
-	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 )
 
 type commandError struct {
@@ -32,13 +32,13 @@ func publicError(err error) *commandError {
 	}
 	if remote, ok := status.FromError(err); ok {
 		for _, detail := range remote.Details() {
-			if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == "rollops.v2" {
+			if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == "rollops.v1" {
 				return &commandError{Code: info.GetReason(), Message: remote.Message()}
 			}
 		}
 		return &commandError{Code: "DAEMON_ERROR", Message: "the daemon request failed"}
 	}
-	code, message := apiv2.ErrorDetails(err)
+	code, message := catalogapi.ErrorDetails(err)
 	return &commandError{Code: code, Message: message}
 }
 

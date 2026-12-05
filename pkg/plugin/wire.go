@@ -10,6 +10,9 @@ package plugin
 // same name, and the host reaches the two through different wires.
 const ContractTarget = "target"
 
+// ContractTargetVersion is the version of the typed target gRPC contract.
+const ContractTargetVersion = 1
+
 // Capability names.
 const (
 	CapabilityTarget         = "target"

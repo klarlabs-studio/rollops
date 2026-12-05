@@ -7,7 +7,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	pt "go.klarlabs.de/rollops/pkg/target"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // 2026-10-24: 14 vorhut rollouts were recorded as rolled-back with empty
@@ -15,7 +15,7 @@ import (
 // container log, which rotated away within hours. The rollout row is the
 // durable record, so it must carry the reason.
 func TestApply_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
-	fake := &fakeTarget{applyErr: targetv2.Failf(targetv2.KindUnavailable, "Apply", nil, "connection refused")}
+	fake := &fakeTarget{applyErr: targetv1.Failf(targetv1.KindUnavailable, "Apply", nil, "connection refused")}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 
@@ -38,7 +38,7 @@ func TestApply_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
 }
 
 func TestApplyScheduled_TargetFailure_KeepsTheReasonOnTheRollout(t *testing.T) {
-	fake := &fakeTarget{applyErr: targetv2.Failf(targetv2.KindUnavailable, "Apply", nil, "connection refused")}
+	fake := &fakeTarget{applyErr: targetv1.Failf(targetv1.KindUnavailable, "Apply", nil, "connection refused")}
 	e, db := newEngine(t, fake)
 	ctx := context.Background()
 

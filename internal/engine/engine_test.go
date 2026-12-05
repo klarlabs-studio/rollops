@@ -51,7 +51,7 @@ type fakeTarget struct {
 	referenced bool
 	rendered   []byte
 
-	// renders and diffs count what a plan costs. v2 answers "what would change"
+	// renders and diffs count what a plan costs. the typed contract answers "what would change"
 	// and "what would be sent" in one verb, so a caller that wants both is cheap
 	// to write and expensive to run if it asks twice.
 	renders int

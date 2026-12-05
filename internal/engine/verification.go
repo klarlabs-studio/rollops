@@ -12,7 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/verification"
 	"go.klarlabs.de/rollops/internal/rollout"
 	pt "go.klarlabs.de/rollops/pkg/target"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
@@ -181,7 +181,7 @@ func (e *Engine) verifyHealth(ctx context.Context, ref string, desired pt.Manife
 		return verificationResult(verifyv1.VerdictError, "health gate unavailable"), nil
 	}
 	defer closeTarget(tgt)
-	if !tgt.Can(targetv2.CapabilityHealthObservation) {
+	if !tgt.Can(targetv1.CapabilityHealthObservation) {
 		return verificationResult(verifyv1.VerdictInconclusive, "target does not provide health observations"), nil
 	}
 	status, err := e.healthWithRetry(ctx, tgt)
@@ -189,11 +189,11 @@ func (e *Engine) verifyHealth(ctx context.Context, ref string, desired pt.Manife
 		return verifyv1.VerificationResult{}, err
 	}
 	switch status.State {
-	case targetv2.HealthHealthy:
+	case targetv1.HealthHealthy:
 		return verificationResult(verifyv1.VerdictPass, "healthy"), nil
-	case targetv2.HealthDegraded:
+	case targetv1.HealthDegraded:
 		return verificationResult(verifyv1.VerdictPass, "degraded"), nil
-	case targetv2.HealthUnhealthy:
+	case targetv1.HealthUnhealthy:
 		return verificationResult(verifyv1.VerdictFail, "health check failed: target is unhealthy"), nil
 	default:
 		return verificationResult(verifyv1.VerdictInconclusive, "target health is unknown"), nil
@@ -207,23 +207,23 @@ const healthAttempts = 3
 // error (it could not get a verdict, e.g. the API server did not answer).
 // An unhealthy verdict is returned at once. A transient error used to fail
 // the gate, and a failed gate auto-rolls-back.
-func (e *Engine) healthWithRetry(ctx context.Context, tgt *targetv2.Bound) (targetv2.HealthStatus, error) {
-	if !tgt.Can(targetv2.CapabilityHealthObservation) {
-		return targetv2.HealthStatus{}, targetv2.Unsupported("Observe", targetv2.CapabilityHealthObservation)
+func (e *Engine) healthWithRetry(ctx context.Context, tgt *targetv1.Bound) (targetv1.HealthStatus, error) {
+	if !tgt.Can(targetv1.CapabilityHealthObservation) {
+		return targetv1.HealthStatus{}, targetv1.Unsupported("Observe", targetv1.CapabilityHealthObservation)
 	}
 	var (
-		hs  targetv2.HealthStatus
+		hs  targetv1.HealthStatus
 		err error
 	)
 	for attempt := range healthAttempts {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return targetv2.HealthStatus{}, ctx.Err()
+				return targetv1.HealthStatus{}, ctx.Err()
 			case <-time.After(e.healthRetryDelay):
 			}
 		}
-		observation, observeErr := tgt.Observe(ctx, targetv2.ObserveRequest{HealthOnly: true})
+		observation, observeErr := tgt.Observe(ctx, targetv1.ObserveRequest{HealthOnly: true})
 		hs, err = observation.Health, observeErr
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return hs, err

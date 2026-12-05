@@ -1,17 +1,17 @@
 // Package v1adapter presents a pkg/target (v1) implementation as a
-// pkg/target/v2 one, so that v2 can be introduced without every target
+// pkg/target/v1 one, so that the typed contract can be introduced without every target
 // migrating in the same release (§9.6, ADR-0006).
 //
-// It derives capabilities by asserting the v1 optional subinterfaces. That is
+// It derives capabilities by asserting the legacy optional subinterfaces. That is
 // the one place a type assertion on a target is still correct, and it is
 // correct because both sides are in this process, on a value this code holds
 // — which is exactly what stops being true once the target is a subprocess.
 //
-// Failures keep the kind their cause carried. A v1 target that returns a plain
+// Failures keep the kind their cause carried. A legacy target that returns a plain
 // error still reads as KindInternal, which is what KindOf says of anything it
-// does not recognise; one that already speaks v2's vocabulary, or that returns
+// does not recognise; one that already speaks the typed contract's vocabulary, or that returns
 // a context error, is not flattened on the way through. The adapter cannot
-// classify a v1 error itself, and a kind that callers branch on is not
+// classify a legacy error itself, and a kind that callers branch on is not
 // something to put behind a heuristic.
 package v1adapter
 
@@ -25,13 +25,13 @@ import (
 	"sync"
 
 	v1 "go.klarlabs.de/rollops/pkg/target"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
-// Adapter wraps one bound v1 target.
+// Adapter wraps one bound legacy target.
 type Adapter struct {
 	inner v1.Target
-	meta  targetv2.Metadata
+	meta  targetv1.Metadata
 
 	mu      sync.Mutex
 	applied map[string]*memo
@@ -41,26 +41,26 @@ type Adapter struct {
 type memo struct {
 	signature [sha256.Size]byte
 	done      chan struct{}
-	result    targetv2.ApplyResult
+	result    targetv1.ApplyResult
 	failed    bool
 }
 
-// New adapts t. The metadata is supplied by the host because v1 targets carry
-// none: a v1 target knows how to act on its substrate and nothing about how it
+// New adapts t. The metadata is supplied by the host because legacy targets carry
+// none: a legacy target knows how to act on its substrate and nothing about how it
 // was named in configuration.
-func New(t v1.Target, meta targetv2.Metadata) *Adapter {
+func New(t v1.Target, meta targetv1.Metadata) *Adapter {
 	return &Adapter{inner: t, meta: meta, applied: map[string]*memo{}}
 }
 
 // Metadata identifies the target.
-func (a *Adapter) Metadata() targetv2.Metadata { return a.meta }
+func (a *Adapter) Metadata() targetv1.Metadata { return a.meta }
 
 func targetFailure(op, phase string, cause error) error {
-	failure := &targetv2.Error{
-		Kind: targetv2.KindOf(cause), Op: op, Message: phase + " failed", Err: cause,
+	failure := &targetv1.Error{
+		Kind: targetv1.KindOf(cause), Op: op, Message: phase + " failed", Err: cause,
 	}
-	var typed *targetv2.Error
-	if failure.Kind != targetv2.KindInternal {
+	var typed *targetv1.Error
+	if failure.Kind != targetv1.KindInternal {
 		failure.Message += " (" + string(failure.Kind) + ")"
 	}
 	if errors.As(cause, &typed) {
@@ -70,15 +70,15 @@ func targetFailure(op, phase string, cause error) error {
 	return failure
 }
 
-// Capabilities reports what this v1 target can do. HealthObservation is always
-// true because Health is mandatory in v1. NativeRollback is always false
-// because v1 has no rollback at all — the engine rolls back by applying the
+// Capabilities reports what this legacy target can do. HealthObservation is always
+// true because Health is mandatory in the legacy interface. NativeRollback is always false
+// because the legacy interface has no rollback at all — the engine rolls back by applying the
 // previous desired state, and saying so is what lets it keep doing that.
-func (a *Adapter) Capabilities(ctx context.Context) (targetv2.Capabilities, error) {
-	if err := targetv2.Abandoned(ctx, "Capabilities"); err != nil {
-		return targetv2.Capabilities{}, err
+func (a *Adapter) Capabilities(ctx context.Context) (targetv1.Capabilities, error) {
+	if err := targetv1.Abandoned(ctx, "Capabilities"); err != nil {
+		return targetv1.Capabilities{}, err
 	}
-	caps := targetv2.Capabilities{HealthObservation: true}
+	caps := targetv1.Capabilities{HealthObservation: true}
 	if _, ok := a.inner.(v1.Differ); ok {
 		caps.DriftDetection = true
 	}
@@ -88,31 +88,31 @@ func (a *Adapter) Capabilities(ctx context.Context) (targetv2.Capabilities, erro
 	return caps, nil
 }
 
-// Inspect reports the live inventory. A v1 target without an Inspector still
+// Inspect reports the live inventory. A legacy target without an Inspector still
 // has a fingerprint; an empty inventory is the truthful answer rather than a
-// failure, because Inspect is mandatory in v2 and v1 targets cannot all list.
-func (a *Adapter) Inspect(ctx context.Context, req targetv2.InspectRequest) (targetv2.ObservedState, error) {
-	if err := targetv2.Abandoned(ctx, "Inspect"); err != nil {
-		return targetv2.ObservedState{}, err
+// failure, because Inspect is mandatory in the typed contract and legacy targets cannot all list.
+func (a *Adapter) Inspect(ctx context.Context, req targetv1.InspectRequest) (targetv1.ObservedState, error) {
+	if err := targetv1.Abandoned(ctx, "Inspect"); err != nil {
+		return targetv1.ObservedState{}, err
 	}
 	fp, err := a.inner.Observe(ctx)
 	if err != nil {
-		return targetv2.ObservedState{}, targetFailure("Inspect", "observe", err)
+		return targetv1.ObservedState{}, targetFailure("Inspect", "observe", err)
 	}
-	state := targetv2.ObservedState{Fingerprint: fp.Value, Meta: fp.Meta}
+	state := targetv1.ObservedState{Fingerprint: fp.Value, Meta: fp.Meta}
 	insp, ok := a.inner.(v1.Inspector)
 	if !ok || req.FingerprintOnly {
 		return state, nil
 	}
-	if err := targetv2.Abandoned(ctx, "Inspect"); err != nil {
-		return targetv2.ObservedState{}, err
+	if err := targetv1.Abandoned(ctx, "Inspect"); err != nil {
+		return targetv1.ObservedState{}, err
 	}
 	rs, err := insp.Resources(ctx)
 	if err != nil {
-		return targetv2.ObservedState{}, targetFailure("Inspect", "resources", err)
+		return targetv1.ObservedState{}, targetFailure("Inspect", "resources", err)
 	}
 	for _, r := range rs {
-		state.Resources = append(state.Resources, targetv2.Resource{
+		state.Resources = append(state.Resources, targetv1.Resource{
 			Kind:      r.Kind,
 			Name:      r.Name,
 			Namespace: r.Namespace,
@@ -123,42 +123,42 @@ func (a *Adapter) Inspect(ctx context.Context, req targetv2.InspectRequest) (tar
 	return state, nil
 }
 
-// Plan assembles v2's single plan call from the three v1 interfaces that each
+// Plan assembles the typed contract's single plan call from the three legacy interfaces that each
 // answered part of it: Differ says what would change, Renderer says what would
 // actually be sent, and Preflighter says whether it would be refused.
-func (a *Adapter) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.PlanResult, error) {
-	if err := targetv2.Abandoned(ctx, "Plan"); err != nil {
-		return targetv2.PlanResult{}, err
+func (a *Adapter) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.PlanResult, error) {
+	if err := targetv1.Abandoned(ctx, "Plan"); err != nil {
+		return targetv1.PlanResult{}, err
 	}
 	if err := req.Validate(); err != nil {
-		return targetv2.PlanResult{}, err
+		return targetv1.PlanResult{}, err
 	}
 	m := manifest(ctx, req.Desired)
 
 	// A target that cannot diff has no way to know whether anything would
 	// change. Claiming it would not skips an apply that was needed; claiming
 	// it would costs one idempotent apply.
-	res := targetv2.PlanResult{Changes: true}
+	res := targetv1.PlanResult{Changes: true}
 
-	if d, ok := a.inner.(v1.Differ); ok && req.Mode == targetv2.PlanFull {
+	if d, ok := a.inner.(v1.Differ); ok && req.Mode == targetv1.PlanFull {
 		diff, err := d.Diff(ctx, m)
 		if err != nil {
-			return targetv2.PlanResult{}, targetFailure("Plan", "diff", err)
+			return targetv1.PlanResult{}, targetFailure("Plan", "diff", err)
 		}
 		res.Diff = diff
 		res.Changes = diff != ""
 	}
-	if r, ok := a.inner.(v1.Renderer); ok && (req.Mode != targetv2.PlanPreflight || r.Referenced(m)) {
-		if err := targetv2.Abandoned(ctx, "Plan"); err != nil {
-			return targetv2.PlanResult{}, err
+	if r, ok := a.inner.(v1.Renderer); ok && (req.Mode != targetv1.PlanPreflight || r.Referenced(m)) {
+		if err := targetv1.Abandoned(ctx, "Plan"); err != nil {
+			return targetv1.PlanResult{}, err
 		}
 		rendered, err := r.Render(ctx, m)
 		if err != nil {
-			return targetv2.PlanResult{}, targetFailure("Plan", "render", err)
+			return targetv1.PlanResult{}, targetFailure("Plan", "render", err)
 		}
 		res.Rendered = rendered
 		// Referenced is v1's way of saying the desired checksum is over a
-		// pointer rather than over what the pointer resolved to. v2 says it by
+		// pointer rather than over what the pointer resolved to. The typed contract says it by
 		// carrying the second checksum instead, so the host never has to ask
 		// why the bytes are what they are.
 		if r.Referenced(m) {
@@ -168,18 +168,18 @@ func (a *Adapter) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.
 	}
 	// A refused preflight is a blocker, not an error: the plan succeeded in
 	// establishing that the apply would not.
-	if p, ok := a.inner.(v1.Preflighter); ok && req.Mode != targetv2.PlanRenderOnly {
-		if err := targetv2.Abandoned(ctx, "Plan"); err != nil {
-			return targetv2.PlanResult{}, err
+	if p, ok := a.inner.(v1.Preflighter); ok && req.Mode != targetv1.PlanRenderOnly {
+		if err := targetv1.Abandoned(ctx, "Plan"); err != nil {
+			return targetv1.PlanResult{}, err
 		}
 		if err := p.Preflight(ctx, m); err != nil {
-			if req.Mode == targetv2.PlanPreflight {
-				return targetv2.PlanResult{}, targetFailure("Plan", "preflight", err)
+			if req.Mode == targetv1.PlanPreflight {
+				return targetv1.PlanResult{}, targetFailure("Plan", "preflight", err)
 			}
-			kind := targetv2.KindOf(err)
+			kind := targetv1.KindOf(err)
 			switch kind {
-			case targetv2.KindCanceled, targetv2.KindTimeout:
-				return targetv2.PlanResult{}, targetFailure("Plan", "preflight", err)
+			case targetv1.KindCanceled, targetv1.KindTimeout:
+				return targetv1.PlanResult{}, targetFailure("Plan", "preflight", err)
 			default:
 				res.Blockers = append(res.Blockers, "preflight failed: "+string(kind))
 			}
@@ -189,25 +189,25 @@ func (a *Adapter) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.
 }
 
 // Apply reserves replay keys for the lifetime of this binding. An ambiguous
-// provider failure leaves the key reserved because v1 has no durable replay
+// provider failure leaves the key reserved because the legacy interface has no durable replay
 // protocol. A fresh binding can only rely on the provider converging.
-func (a *Adapter) Apply(ctx context.Context, req targetv2.ApplyRequest) (targetv2.ApplyResult, error) {
-	if err := targetv2.Abandoned(ctx, "Apply"); err != nil {
-		return targetv2.ApplyResult{}, err
+func (a *Adapter) Apply(ctx context.Context, req targetv1.ApplyRequest) (targetv1.ApplyResult, error) {
+	if err := targetv1.Abandoned(ctx, "Apply"); err != nil {
+		return targetv1.ApplyResult{}, err
 	}
 	if err := req.Validate(); err != nil {
-		return targetv2.ApplyResult{}, err
+		return targetv1.ApplyResult{}, err
 	}
 
 	encoded, err := json.Marshal(req.Desired)
 	if err != nil {
-		return targetv2.ApplyResult{}, targetFailure("Apply", "encode desired state", err)
+		return targetv1.ApplyResult{}, targetFailure("Apply", "encode desired state", err)
 	}
 	signature := sha256.Sum256(encoded)
 	a.mu.Lock()
-	if err := targetv2.Abandoned(ctx, "Apply"); err != nil {
+	if err := targetv1.Abandoned(ctx, "Apply"); err != nil {
 		a.mu.Unlock()
-		return targetv2.ApplyResult{}, err
+		return targetv1.ApplyResult{}, err
 	}
 	prior, seen := a.applied[req.IdempotencyKey]
 	if !seen {
@@ -223,27 +223,27 @@ func (a *Adapter) Apply(ctx context.Context, req targetv2.ApplyRequest) (targetv
 	prior.failed = true
 	out, err := a.inner.Apply(ctx, manifest(ctx, req.Desired))
 	if err != nil {
-		return targetv2.ApplyResult{}, targetFailure("Apply", "apply", err)
+		return targetv1.ApplyResult{}, targetFailure("Apply", "apply", err)
 	}
-	prior.result = targetv2.ApplyResult{Changed: out.Changed, Detail: out.Detail}
+	prior.result = targetv1.ApplyResult{Changed: out.Changed, Detail: out.Detail}
 	prior.failed = false
 	return prior.result, nil
 }
 
-func (m *memo) replay(ctx context.Context, key string, signature [sha256.Size]byte) (targetv2.ApplyResult, error) {
+func (m *memo) replay(ctx context.Context, key string, signature [sha256.Size]byte) (targetv1.ApplyResult, error) {
 	if m.signature != signature {
-		return targetv2.ApplyResult{}, targetv2.IdempotencyConflict("Apply", key)
+		return targetv1.ApplyResult{}, targetv1.IdempotencyConflict("Apply", key)
 	}
 	select {
 	case <-ctx.Done():
-		return targetv2.ApplyResult{}, targetv2.Abandoned(ctx, "Apply")
+		return targetv1.ApplyResult{}, targetv1.Abandoned(ctx, "Apply")
 	case <-m.done:
-		if err := targetv2.Abandoned(ctx, "Apply"); err != nil {
-			return targetv2.ApplyResult{}, err
+		if err := targetv1.Abandoned(ctx, "Apply"); err != nil {
+			return targetv1.ApplyResult{}, err
 		}
 		if m.failed {
-			return targetv2.ApplyResult{}, &targetv2.Error{
-				Kind: targetv2.KindConflict, Op: "Apply", IdempotencyKey: key,
+			return targetv1.ApplyResult{}, &targetv1.Error{
+				Kind: targetv1.KindConflict, Op: "Apply", IdempotencyKey: key,
 				Message: "previous apply outcome could not be established",
 			}
 		}
@@ -251,79 +251,79 @@ func (m *memo) replay(ctx context.Context, key string, signature [sha256.Size]by
 	}
 }
 
-// Observe answers in one call what v1 answers in two. That is why v2 has no
+// Observe answers in one call what the legacy interface answers in two. That is why the typed contract has no
 // Health method: a caller wanted both every time.
-func (a *Adapter) Observe(ctx context.Context, req targetv2.ObserveRequest) (targetv2.Observation, error) {
-	if err := targetv2.Abandoned(ctx, "Observe"); err != nil {
-		return targetv2.Observation{}, err
+func (a *Adapter) Observe(ctx context.Context, req targetv1.ObserveRequest) (targetv1.Observation, error) {
+	if err := targetv1.Abandoned(ctx, "Observe"); err != nil {
+		return targetv1.Observation{}, err
 	}
 	var fp v1.Fingerprint
 	if !req.HealthOnly {
 		var err error
 		fp, err = a.inner.Observe(ctx)
 		if err != nil {
-			return targetv2.Observation{}, targetFailure("Observe", "observe", err)
+			return targetv1.Observation{}, targetFailure("Observe", "observe", err)
 		}
 	}
-	if err := targetv2.Abandoned(ctx, "Observe"); err != nil {
-		return targetv2.Observation{}, err
+	if err := targetv1.Abandoned(ctx, "Observe"); err != nil {
+		return targetv1.Observation{}, err
 	}
 	hs, err := a.inner.Health(ctx)
 	if err != nil {
-		return targetv2.Observation{}, targetFailure("Observe", "health", err)
+		return targetv1.Observation{}, targetFailure("Observe", "health", err)
 	}
-	return targetv2.Observation{
+	return targetv1.Observation{
 		Fingerprint: fp.Value,
-		Health:      targetv2.HealthStatus{State: targetv2.HealthState(hs.State), Reason: hs.Reason},
+		Health:      targetv1.HealthStatus{State: targetv1.HealthState(hs.State), Reason: hs.Reason},
 		Meta:        fp.Meta,
 	}, nil
 }
 
-// Rollback is never supported: v1 has no rollback verb.
-func (a *Adapter) Rollback(context.Context, targetv2.RollbackRequest) (targetv2.RollbackResult, error) {
-	return targetv2.RollbackResult{}, targetv2.Unsupported("Rollback", targetv2.CapabilityNativeRollback)
+// Rollback is never supported because the legacy interface has no rollback verb.
+func (a *Adapter) Rollback(context.Context, targetv1.RollbackRequest) (targetv1.RollbackResult, error) {
+	return targetv1.RollbackResult{}, targetv1.Unsupported("Rollback", targetv1.CapabilityNativeRollback)
 }
 
-// Promote is never supported: v1 has no progressive-delivery verb. It is
+// Promote is never supported because the legacy interface has no progressive-delivery verb. It is
 // implemented rather than omitted so that the adapter answers the same way a
 // plugin does — by saying no, not by being absent.
-func (a *Adapter) Promote(context.Context, targetv2.PromoteRequest) (targetv2.PromoteResult, error) {
-	return targetv2.PromoteResult{}, targetv2.Unsupported("Promote", targetv2.CapabilityProgressiveDelivery)
+func (a *Adapter) Promote(context.Context, targetv1.PromoteRequest) (targetv1.PromoteResult, error) {
+	return targetv1.PromoteResult{}, targetv1.Unsupported("Promote", targetv1.CapabilityProgressiveDelivery)
 }
 
-// DetectDrift asks the v1 Differ. Drift is a diff that is not empty.
-func (a *Adapter) DetectDrift(ctx context.Context, req targetv2.DriftRequest) (targetv2.DriftResult, error) {
+// DetectDrift asks the legacy Differ. Drift is a diff that is not empty.
+func (a *Adapter) DetectDrift(ctx context.Context, req targetv1.DriftRequest) (targetv1.DriftResult, error) {
 	d, ok := a.inner.(v1.Differ)
 	if !ok {
-		return targetv2.DriftResult{}, targetv2.Unsupported("DetectDrift", targetv2.CapabilityDriftDetection)
+		return targetv1.DriftResult{}, targetv1.Unsupported("DetectDrift", targetv1.CapabilityDriftDetection)
 	}
-	if err := targetv2.Abandoned(ctx, "DetectDrift"); err != nil {
-		return targetv2.DriftResult{}, err
+	if err := targetv1.Abandoned(ctx, "DetectDrift"); err != nil {
+		return targetv1.DriftResult{}, err
 	}
 	diff, err := d.Diff(ctx, manifest(ctx, req.Desired))
 	if err != nil {
-		return targetv2.DriftResult{}, targetFailure("DetectDrift", "diff", err)
+		return targetv1.DriftResult{}, targetFailure("DetectDrift", "diff", err)
 	}
-	return targetv2.DriftResult{Drifted: diff != "", Detail: diff}, nil
+	return targetv1.DriftResult{Drifted: diff != "", Detail: diff}, nil
 }
 
-// Prune asks the v1 Reaper.
-func (a *Adapter) Prune(ctx context.Context, _ targetv2.PruneRequest) (targetv2.PruneResult, error) {
+// Prune asks the legacy Reaper.
+func (a *Adapter) Prune(ctx context.Context, _ targetv1.PruneRequest) (targetv1.PruneResult, error) {
 	r, ok := a.inner.(v1.Reaper)
 	if !ok {
-		return targetv2.PruneResult{}, targetv2.Unsupported("Prune", targetv2.CapabilityPrune)
+		return targetv1.PruneResult{}, targetv1.Unsupported("Prune", targetv1.CapabilityPrune)
 	}
-	if err := targetv2.Abandoned(ctx, "Prune"); err != nil {
-		return targetv2.PruneResult{}, err
+	if err := targetv1.Abandoned(ctx, "Prune"); err != nil {
+		return targetv1.PruneResult{}, err
 	}
 	removed, err := r.ReapTarget(ctx)
 	if err != nil {
-		return targetv2.PruneResult{}, targetFailure("Prune", "reap", err)
+		return targetv1.PruneResult{}, targetFailure("Prune", "reap", err)
 	}
-	return targetv2.PruneResult{Removed: removed}, nil
+	return targetv1.PruneResult{Removed: removed}, nil
 }
 
-// Close releases what the v1 target holds, and is a no-op for one that holds
+// Close releases what the legacy target holds, and is a no-op for one that holds
 // nothing. Without it the adapter is one more layer that forwards the contract
 // and swallows everything beside it: the binding looks for a closer and finds
 // the adapter rather than the target behind it, so whatever the target held
@@ -335,13 +335,13 @@ func (a *Adapter) Close() error {
 	return nil
 }
 
-// manifest converts desired state to v1's shape. Root does not survive: it is
-// ambient local context that v1 already excludes from the checksum and from
+// manifest converts desired state to the legacy shape. Root does not survive: it is
+// ambient local context that the legacy interface excludes from the checksum and from
 // the wire, so a target reached through this adapter resolves from Spec the
 // same way a plugin-backed one always has.
-func manifest(ctx context.Context, d targetv2.DesiredState) v1.Manifest {
+func manifest(ctx context.Context, d targetv1.DesiredState) v1.Manifest {
 	return v1.Manifest{
-		Root:     targetv2.LocalRoot(ctx),
+		Root:     targetv1.LocalRoot(ctx),
 		Kind:     d.Kind,
 		Spec:     d.Spec,
 		Labels:   d.Labels,

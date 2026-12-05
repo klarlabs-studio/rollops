@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
-var probe = targetv2.DesiredState{
+var probe = targetv1.DesiredState{
 	Kind: "kubernetes",
 	Spec: []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n"),
 }
@@ -23,7 +23,7 @@ func TestPreflightSurfacesTheClusterRefusal(t *testing.T) {
 	cl := &fakeCluster{preflightErr: want}
 	tgt := &Target{cl: cl}
 
-	res, err := tgt.Plan(context.Background(), targetv2.PlanRequest{Desired: probe})
+	res, err := tgt.Plan(context.Background(), targetv1.PlanRequest{Desired: probe})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestPreflightAppliesNothing(t *testing.T) {
 	cl := &fakeCluster{}
 	tgt := &Target{cl: cl}
 
-	if _, err := tgt.Plan(context.Background(), targetv2.PlanRequest{Desired: probe}); err != nil {
+	if _, err := tgt.Plan(context.Background(), targetv1.PlanRequest{Desired: probe}); err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
 	if len(cl.applied) != 0 {

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	v1 "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	"go.klarlabs.de/rollops/pkg/target/v1adapter"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // bare implements only the v1 mandatory contract.
@@ -64,12 +64,12 @@ func (r *rich) ReapTarget(context.Context) (int, error) {
 	return 3, nil
 }
 
-func meta() targetv2.Metadata {
-	return targetv2.Metadata{Kind: "fake", Name: "x/test/one", Version: "1"}
+func meta() targetv1.Metadata {
+	return targetv1.Metadata{Kind: "fake", Name: "x/test/one", Version: "1"}
 }
 
-func desired(checksum string) targetv2.DesiredState {
-	return targetv2.DesiredState{Kind: "fake", Spec: []byte("spec"), Checksum: checksum}
+func desired(checksum string) targetv1.DesiredState {
+	return targetv1.DesiredState{Kind: "fake", Spec: []byte("spec"), Checksum: checksum}
 }
 
 func TestCapabilitiesComeFromWhatTheV1TargetImplements(t *testing.T) {
@@ -82,7 +82,7 @@ func TestCapabilitiesComeFromWhatTheV1TargetImplements(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Capabilities: %v", err)
 	}
-	if thin != (targetv2.Capabilities{HealthObservation: true}) {
+	if thin != (targetv1.Capabilities{HealthObservation: true}) {
 		t.Errorf("a bare v1 target reports %+v, want health observation only", thin)
 	}
 
@@ -90,7 +90,7 @@ func TestCapabilitiesComeFromWhatTheV1TargetImplements(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Capabilities: %v", err)
 	}
-	want := targetv2.Capabilities{HealthObservation: true, DriftDetection: true, Prune: true}
+	want := targetv1.Capabilities{HealthObservation: true, DriftDetection: true, Prune: true}
 	if full != want {
 		t.Errorf("a rich v1 target reports %+v, want %+v", full, want)
 	}
@@ -101,9 +101,9 @@ func TestNoV1TargetRollsBackNatively(t *testing.T) {
 	// previous state. Saying so is what lets the engine keep doing that.
 	a := v1adapter.New(&rich{}, meta())
 
-	_, err := a.Rollback(context.Background(), targetv2.RollbackRequest{})
+	_, err := a.Rollback(context.Background(), targetv1.RollbackRequest{})
 
-	if !targetv2.IsUnsupported(err) {
+	if !targetv1.IsUnsupported(err) {
 		t.Fatalf("Rollback gave %v, want unsupported", err)
 	}
 }
@@ -111,14 +111,14 @@ func TestNoV1TargetRollsBackNatively(t *testing.T) {
 func TestAnAbsentCapabilityIsUnsupportedRatherThanBroken(t *testing.T) {
 	a := v1adapter.New(&bare{}, meta())
 
-	_, err := a.DetectDrift(context.Background(), targetv2.DriftRequest{Desired: desired("abc")})
+	_, err := a.DetectDrift(context.Background(), targetv1.DriftRequest{Desired: desired("abc")})
 
-	if !targetv2.IsUnsupported(err) {
+	if !targetv1.IsUnsupported(err) {
 		t.Fatalf("DetectDrift on a target that cannot diff gave %v, want unsupported", err)
 	}
 }
 
-// closingBare is a v1 target that holds a resource, the way a plugin-backed one
+// closingBare is a legacy target that holds a resource, the way a plugin-backed one
 // holds a subprocess.
 type closingBare struct {
 	bare
@@ -143,7 +143,7 @@ func TestTheAdapterClosesThroughToTheV1TargetExactlyOnce(t *testing.T) {
 		t.Errorf("the v1 target was closed %d times, want 1", inner.closed)
 	}
 
-	// A v1 target with nothing to release is the common case and must not be an
+	// A legacy target with nothing to release is the common case and must not be an
 	// error: the caller closes unconditionally and cannot tell the two apart.
 	if err := v1adapter.New(&bare{}, meta()).Close(); err != nil {
 		t.Errorf("closing a target that holds nothing failed: %v", err)
@@ -160,7 +160,7 @@ func TestResolvedBytesReachTheV1Target(t *testing.T) {
 	d := desired("abc")
 	d.Rendered = []byte("kind: Deployment\n")
 
-	if _, err := a.Apply(context.Background(), targetv2.ApplyRequest{Desired: d, IdempotencyKey: "dep-1/op-1"}); err != nil {
+	if _, err := a.Apply(context.Background(), targetv1.ApplyRequest{Desired: d, IdempotencyKey: "dep-1/op-1"}); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 
@@ -175,7 +175,7 @@ func TestTheSameKeyReplaysRatherThanApplyingTwice(t *testing.T) {
 	// second apply the caller never asked for.
 	tgt := &bare{}
 	a := v1adapter.New(tgt, meta())
-	req := targetv2.ApplyRequest{Desired: desired("abc"), IdempotencyKey: "dep-1/op-1"}
+	req := targetv1.ApplyRequest{Desired: desired("abc"), IdempotencyKey: "dep-1/op-1"}
 
 	first, err := a.Apply(context.Background(), req)
 	if err != nil {
@@ -201,20 +201,20 @@ func TestTheSameKeyWithADifferentRequestIsAConflict(t *testing.T) {
 	tgt := &bare{}
 	a := v1adapter.New(tgt, meta())
 
-	if _, err := a.Apply(context.Background(), targetv2.ApplyRequest{
+	if _, err := a.Apply(context.Background(), targetv1.ApplyRequest{
 		Desired: desired("abc"), IdempotencyKey: "dep-1/op-1",
 	}); err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
 
-	_, err := a.Apply(context.Background(), targetv2.ApplyRequest{
+	_, err := a.Apply(context.Background(), targetv1.ApplyRequest{
 		Desired: desired("def"), IdempotencyKey: "dep-1/op-1",
 	})
 
-	if got := targetv2.KindOf(err); got != targetv2.KindConflict {
-		t.Fatalf("reusing a key gave kind %q, want %q", got, targetv2.KindConflict)
+	if got := targetv1.KindOf(err); got != targetv1.KindConflict {
+		t.Fatalf("reusing a key gave kind %q, want %q", got, targetv1.KindConflict)
 	}
-	var te *targetv2.Error
+	var te *targetv1.Error
 	if errors.As(err, &te) && te.IdempotencyKey != "dep-1/op-1" {
 		t.Errorf("the conflict names key %q, want dep-1/op-1", te.IdempotencyKey)
 	}
@@ -229,7 +229,7 @@ func TestPlanLooksWithoutTouching(t *testing.T) {
 	tgt := &rich{diff: "- replicas: 3\n+ replicas: 5"}
 	a := v1adapter.New(tgt, meta())
 
-	res, err := a.Plan(context.Background(), targetv2.PlanRequest{Desired: desired("abc")})
+	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestPlanLooksWithoutTouching(t *testing.T) {
 // bytes the pointer actually resolved to.
 func TestAPointerSpecGetsAChecksumOverWhatItRenderedTo(t *testing.T) {
 	a := v1adapter.New(&rich{}, meta())
-	res, err := a.Plan(context.Background(), targetv2.PlanRequest{Desired: desired("abc")})
+	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestAPointerSpecGetsAChecksumOverWhatItRenderedTo(t *testing.T) {
 // one would be the engine re-keying a manifest that never moved.
 func TestAnInlineSpecKeepsItsOwnChecksum(t *testing.T) {
 	a := v1adapter.New(&rich{inline: true}, meta())
-	res, err := a.Plan(context.Background(), targetv2.PlanRequest{Desired: desired("abc")})
+	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestAFailedPreflightBecomesABlocker(t *testing.T) {
 	tgt := &rich{preflightErr: errors.New("rbac: cannot create middlewares")}
 	a := v1adapter.New(tgt, meta())
 
-	res, err := a.Plan(context.Background(), targetv2.PlanRequest{Desired: desired("abc")})
+	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
@@ -296,11 +296,11 @@ func TestAFailedPreflightBecomesABlocker(t *testing.T) {
 }
 
 func TestAPlanThatCannotTellAssumesAChange(t *testing.T) {
-	// A bare v1 target has no way to know. Reporting "no change" would skip
+	// A bare legacy target has no way to know. Reporting "no change" would skip
 	// an apply that was needed; reporting a change costs an idempotent apply.
 	a := v1adapter.New(&bare{}, meta())
 
-	res, err := a.Plan(context.Background(), targetv2.PlanRequest{Desired: desired("abc")})
+	res, err := a.Plan(context.Background(), targetv1.PlanRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
@@ -310,19 +310,19 @@ func TestAPlanThatCannotTellAssumesAChange(t *testing.T) {
 }
 
 func TestObserveCarriesFingerprintAndHealthTogether(t *testing.T) {
-	// v1 answers them in two calls; v2 asks once, which is why Health is not
+	// The legacy interface answers them in two calls; the typed contract asks once, which is why Health is not
 	// a method of its own (ADR-0006).
 	tgt := &bare{live: "abc"}
 	a := v1adapter.New(tgt, meta())
 
-	obs, err := a.Observe(context.Background(), targetv2.ObserveRequest{})
+	obs, err := a.Observe(context.Background(), targetv1.ObserveRequest{})
 	if err != nil {
 		t.Fatalf("Observe: %v", err)
 	}
 	if obs.Fingerprint != "abc" {
 		t.Errorf("fingerprint is %q, want abc", obs.Fingerprint)
 	}
-	if obs.Health.State != targetv2.HealthHealthy || obs.Health.Reason != "all ready" {
+	if obs.Health.State != targetv1.HealthHealthy || obs.Health.Reason != "all ready" {
 		t.Errorf("health is %+v, want the v1 verdict", obs.Health)
 	}
 }
@@ -330,7 +330,7 @@ func TestObserveCarriesFingerprintAndHealthTogether(t *testing.T) {
 func TestInspectReportsTheLiveInventory(t *testing.T) {
 	a := v1adapter.New(&rich{bare: bare{live: "abc"}}, meta())
 
-	state, err := a.Inspect(context.Background(), targetv2.InspectRequest{})
+	state, err := a.Inspect(context.Background(), targetv1.InspectRequest{})
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -343,12 +343,12 @@ func TestInspectReportsTheLiveInventory(t *testing.T) {
 }
 
 func TestInspectStillWorksWithoutAnInspector(t *testing.T) {
-	// Inspect is mandatory in v2. A v1 target that cannot list resources
+	// Inspect is mandatory in the typed contract. A legacy target that cannot list resources
 	// still has a fingerprint, and an empty inventory is the truthful answer
 	// rather than a failure.
 	a := v1adapter.New(&bare{live: "abc"}, meta())
 
-	state, err := a.Inspect(context.Background(), targetv2.InspectRequest{})
+	state, err := a.Inspect(context.Background(), targetv1.InspectRequest{})
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestInspectStillWorksWithoutAnInspector(t *testing.T) {
 func TestDriftIsADiffThatIsNotEmpty(t *testing.T) {
 	a := v1adapter.New(&rich{diff: "- replicas: 3"}, meta())
 
-	res, err := a.DetectDrift(context.Background(), targetv2.DriftRequest{Desired: desired("abc")})
+	res, err := a.DetectDrift(context.Background(), targetv1.DriftRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("DetectDrift: %v", err)
 	}
@@ -369,7 +369,7 @@ func TestDriftIsADiffThatIsNotEmpty(t *testing.T) {
 	}
 
 	clean := v1adapter.New(&rich{diff: ""}, meta())
-	res, err = clean.DetectDrift(context.Background(), targetv2.DriftRequest{Desired: desired("abc")})
+	res, err = clean.DetectDrift(context.Background(), targetv1.DriftRequest{Desired: desired("abc")})
 	if err != nil {
 		t.Fatalf("DetectDrift: %v", err)
 	}
@@ -382,7 +382,7 @@ func TestPruneReachesTheV1Reaper(t *testing.T) {
 	tgt := &rich{}
 	a := v1adapter.New(tgt, meta())
 
-	res, err := a.Prune(context.Background(), targetv2.PruneRequest{})
+	res, err := a.Prune(context.Background(), targetv1.PruneRequest{})
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -391,9 +391,9 @@ func TestPruneReachesTheV1Reaper(t *testing.T) {
 	}
 }
 
-// TestADeadContextStopsAtTheAdapter covers the v1 targets that never learned
+// TestADeadContextStopsAtTheAdapter covers the legacy targets that never learned
 // to check one. bare ignores its context entirely — which is legal in v1 and
-// not in v2 — so if the refusal did not happen here it would not happen.
+// not in the typed contract — so if the refusal did not happen here it would not happen.
 func TestADeadContextStopsAtTheAdapter(t *testing.T) {
 	cancelled := func() context.Context {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -406,27 +406,27 @@ func TestADeadContextStopsAtTheAdapter(t *testing.T) {
 
 	calls := map[string]func(context.Context) error{
 		"Inspect": func(ctx context.Context) error {
-			_, err := a.Inspect(ctx, targetv2.InspectRequest{})
+			_, err := a.Inspect(ctx, targetv1.InspectRequest{})
 			return err
 		},
 		"Plan": func(ctx context.Context) error {
-			_, err := a.Plan(ctx, targetv2.PlanRequest{Desired: desired("abc")})
+			_, err := a.Plan(ctx, targetv1.PlanRequest{Desired: desired("abc")})
 			return err
 		},
 		"Apply": func(ctx context.Context) error {
-			_, err := a.Apply(ctx, targetv2.ApplyRequest{Desired: desired("abc"), IdempotencyKey: "k"})
+			_, err := a.Apply(ctx, targetv1.ApplyRequest{Desired: desired("abc"), IdempotencyKey: "k"})
 			return err
 		},
 		"Observe": func(ctx context.Context) error {
-			_, err := a.Observe(ctx, targetv2.ObserveRequest{})
+			_, err := a.Observe(ctx, targetv1.ObserveRequest{})
 			return err
 		},
 		"DetectDrift": func(ctx context.Context) error {
-			_, err := a.DetectDrift(ctx, targetv2.DriftRequest{Desired: desired("abc")})
+			_, err := a.DetectDrift(ctx, targetv1.DriftRequest{Desired: desired("abc")})
 			return err
 		},
 		"Prune": func(ctx context.Context) error {
-			_, err := a.Prune(ctx, targetv2.PruneRequest{})
+			_, err := a.Prune(ctx, targetv1.PruneRequest{})
 			return err
 		},
 	}
@@ -437,8 +437,8 @@ func TestADeadContextStopsAtTheAdapter(t *testing.T) {
 			if err == nil {
 				t.Fatalf("%s ran on a cancelled context", name)
 			}
-			if got := targetv2.KindOf(err); got != targetv2.KindCanceled {
-				t.Errorf("%s failed with kind %q, want %q", name, got, targetv2.KindCanceled)
+			if got := targetv1.KindOf(err); got != targetv1.KindCanceled {
+				t.Errorf("%s failed with kind %q, want %q", name, got, targetv1.KindCanceled)
 			}
 		})
 	}
@@ -449,8 +449,8 @@ func TestADeadContextStopsAtTheAdapter(t *testing.T) {
 }
 
 func TestTheAdapterSatisfiesTheV2Contract(t *testing.T) {
-	var _ targetv2.Target = v1adapter.New(&bare{}, meta())
-	var _ targetv2.Drifter = v1adapter.New(&bare{}, meta())
-	var _ targetv2.Pruner = v1adapter.New(&bare{}, meta())
-	var _ targetv2.Promoter = v1adapter.New(&bare{}, meta())
+	var _ targetv1.Target = v1adapter.New(&bare{}, meta())
+	var _ targetv1.Drifter = v1adapter.New(&bare{}, meta())
+	var _ targetv1.Pruner = v1adapter.New(&bare{}, meta())
+	var _ targetv1.Promoter = v1adapter.New(&bare{}, meta())
 }

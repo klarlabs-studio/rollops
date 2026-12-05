@@ -22,7 +22,7 @@ import (
 	"go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/target/kubernetes"
 	pt "go.klarlabs.de/rollops/pkg/target"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func TestMigrationPlanParity(t *testing.T) {
@@ -110,8 +110,8 @@ func renderDeployment(t *testing.T, cfg config.Target) map[string]any {
 	t.Cleanup(func() { _ = bound.Close() })
 	spec, err := json.Marshal(cfg.Spec)
 	requireOK(t, err)
-	result, err := bound.Plan(t.Context(), targetv2.PlanRequest{
-		Mode: targetv2.PlanRenderOnly, Desired: targetv2.DesiredState{Kind: cfg.Kind, Spec: spec},
+	result, err := bound.Plan(t.Context(), targetv1.PlanRequest{
+		Mode: targetv1.PlanRenderOnly, Desired: targetv1.DesiredState{Kind: cfg.Kind, Spec: spec},
 	})
 	requireOK(t, err)
 	var rendered map[string]any
