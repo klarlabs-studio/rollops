@@ -27,6 +27,9 @@ func TestTranslateReferencedHelmArchive(t *testing.T) {
 		chart     string
 		namespace string
 		values    []any
+		archive   string
+		repo      string
+		inline    bool
 		blocked   bool
 	}{
 		{name: "local chart", chart: "./payments.tgz", namespace: "payments"},
@@ -34,6 +37,13 @@ func TestTranslateReferencedHelmArchive(t *testing.T) {
 		{name: "release namespace unspecified", chart: "./payments.tgz", blocked: true},
 		{name: "external values", chart: "./payments.tgz", namespace: "payments", values: []any{"prod.yaml"}, blocked: true},
 		{name: "remote chart", chart: "oci://registry.example/payments", namespace: "payments", blocked: true},
+		{name: "reviewed replacement for external values", chart: "./payments", namespace: "payments", values: []any{"private-values.yaml"}, archive: "./payments.tgz"},
+		{name: "reviewed replacement for remote chart", chart: "payments", namespace: "payments", repo: "https://unreachable.invalid/charts", archive: "payments.tgz"},
+		{name: "invalid reviewed replacement beside valid source", chart: "./payments.tgz", namespace: "payments", archive: "invalid.tgz", blocked: true},
+		{name: "reviewed replacement escapes the root", chart: "./payments.tgz", namespace: "payments", archive: "../payments.tgz", blocked: true},
+		{name: "reviewed replacement retains the namespace requirement", chart: "./payments.tgz", namespace: "other", archive: "payments.tgz", blocked: true},
+		{name: "reviewed replacement for inline values", chart: "payments", namespace: "payments", repo: "https://unreachable.invalid/charts", archive: "payments.tgz", inline: true},
+		{name: "inline values without reviewed package", chart: "payments", namespace: "payments", inline: true, blocked: true},
 		{name: "package missing", chart: "missing.tgz", namespace: "payments", blocked: true},
 		{name: "package invalid", chart: "invalid.tgz", namespace: "payments", blocked: true},
 	} {
@@ -46,10 +56,20 @@ func TestTranslateReferencedHelmArchive(t *testing.T) {
 			if tc.values != nil {
 				h["values"] = tc.values
 			}
+			if tc.repo != "" {
+				h["repo"] = tc.repo
+				h["version"] = "1.2.3"
+			}
 			delete(cfg.Spec.Target.Spec, "manifest")
-			cfg.Spec.Target.Spec["manifestFrom"] = map[string]any{"helm": h}
+			if tc.inline {
+				h["values"] = map[string]any{"image": map[string]any{"tag": "reviewed"}}
+				cfg.Spec.Target.Spec["helm"] = h
+			} else {
+				cfg.Spec.Target.Spec["manifestFrom"] = map[string]any{"helm": h}
+			}
 			opts := options()
 			opts.ConfigRoot = root
+			opts.HelmArtifactPath = tc.archive
 			got, err := migrate.TranslateRolloutConfig(cfg, opts)
 			if err != nil {
 				t.Fatal(err)

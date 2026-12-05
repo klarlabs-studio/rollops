@@ -73,10 +73,16 @@ func TestVersionsAndReplay(t *testing.T) {
 		return w
 	}
 	t.Run("emergency freeze", func(t *testing.T) {
+		if err := conn.Invoke(ctx, "/rollops.v1.RolloutService/Freeze", new(pb.SetFreezeRequest), new(pb.FreezeState)); status.Code(err) != codes.Unimplemented {
+			t.Fatalf("superseded freeze RPC is still callable: %v", err)
+		}
 		viewer := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer agent")
 		unfreeze := false
 		if _, err := client.SetFreeze(viewer, &pb.SetFreezeRequest{Active: &unfreeze}); status.Code(err) != codes.PermissionDenied {
 			t.Fatalf("viewer freeze RPC: %v", err)
+		}
+		if w := request("POST", "/v1/freeze", "agent", "", `{"active":true}`); w.Code != http.StatusForbidden {
+			t.Fatalf("viewer freeze over HTTP: %d %s", w.Code, w.Body)
 		}
 		if w := request("POST", "/v1/freeze", "admin", "", `{"active":true,"reason":"incident"}`); w.Code != http.StatusOK {
 			t.Fatalf("engage over HTTP: %d %s", w.Code, w.Body)

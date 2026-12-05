@@ -11,7 +11,6 @@ import (
 	mcpserver "go.klarlabs.de/mcp"
 
 	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
-	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -519,42 +518,6 @@ func (t *Tools) Verify(ctx context.Context, in ActionInput) (VerifyOutput, error
 	}, nil
 }
 
-// FreezeInput toggles the emergency kill-switch.
-type FreezeInput struct {
-	Active bool   `json:"active" jsonschema:"true engages the freeze (blocks all applies), false lifts it"`
-	Reason string `json:"reason,omitempty" jsonschema:"recorded when engaging"`
-}
-
-// FreezeOutput is the resulting freeze state.
-type FreezeOutput struct {
-	Active bool   `json:"active"`
-	Reason string `json:"reason,omitempty"`
-}
-
-// Freeze implements rollouts.freeze.
-func (t *Tools) Freeze(ctx context.Context, in FreezeInput) (FreezeOutput, error) {
-	id, err := t.caller(ctx)
-	if err != nil {
-		return FreezeOutput{}, err
-	}
-	if t.catalog != nil {
-		state, err := t.catalog.SetFreeze(catalogapi.WithCaller(ctx, id),
-			&pb.SetFreezeRequest{Active: &in.Active, Reason: in.Reason})
-		if err != nil {
-			return FreezeOutput{}, err
-		}
-		return FreezeOutput{Active: state.GetActive(), Reason: state.GetReason()}, nil
-	}
-	if err := t.policy.Authorize(id, security.PermFreeze, security.Scope{}); err != nil {
-		return FreezeOutput{}, err
-	}
-	active, reason, err := t.eng.Freeze(ctx, in.Active, id, in.Reason)
-	if err != nil {
-		return FreezeOutput{}, err
-	}
-	return FreezeOutput{Active: active, Reason: reason}, nil
-}
-
 // action is the shared approve/reject/promote flow: resolve the caller
 // (fail-closed), scope authorization to the rollout's target, run the engine op
 // as that caller, return its outcome.
@@ -601,7 +564,6 @@ func Register(srv *mcpserver.Server, t *Tools) {
 	srv.Tool("rollouts.resume").Description("Continue an operator-paused canary. Authorized as rollouts.apply").Handler(t.Resume)
 	srv.Tool("rollouts.abort").Description("Stop an in-flight canary and roll it back. Authorized as rollouts.apply").Handler(t.Abort)
 	srv.Tool("rollouts.verify").Description("Dry-run a rollout's post-deploy gate (health, smoke, metric analysis) and report each one. Changes nothing — use before rollouts.promote").Handler(t.Verify)
-	srv.Tool("rollouts.freeze").Description("Engage or lift the emergency freeze that blocks all applies").Handler(t.Freeze)
 	srv.Tool("rollouts.status").Description("Get the current state of a rollout by id").Handler(t.Status)
 	srv.Tool("rollouts.list").Description("List recent rollouts, newest first").Handler(t.List)
 	srv.Tool("rollouts.history").Description("Read rollout history for a target").Handler(t.History)

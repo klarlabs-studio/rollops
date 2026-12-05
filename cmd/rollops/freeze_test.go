@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/cli"
@@ -23,10 +24,12 @@ func TestLocalEmergencyFreezeHonorsPolicy(t *testing.T) {
 		name, role, reason string
 		args               []string
 		active, denied     bool
+		retired            bool
 	}{
 		{name: "viewer cannot engage", role: "viewer", args: []string{"freeze", "incident"}, denied: true},
 		{name: "admin engages", role: "admin", args: []string{"freeze", "incident"}, active: true, reason: "incident"},
-		{name: "viewer cannot lift through alias", role: "viewer", args: []string{"rollout", "unfreeze"}, active: true, denied: true, reason: "incident"},
+		{name: "viewer cannot lift", role: "viewer", args: []string{"unfreeze"}, active: true, denied: true, reason: "incident"},
+		{name: "retired alias cannot lift", role: "admin", args: []string{"rollout", "unfreeze"}, active: true, retired: true, reason: "incident"},
 		{name: "admin lifts", role: "admin", args: []string{"unfreeze"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,7 +38,11 @@ func TestLocalEmergencyFreezeHonorsPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := run(t.Context(), tc.args)
-			if tc.denied && (err == nil || cli.ReportError(io.Discard, io.Discard, err) != 3) || !tc.denied && err != nil {
+			if tc.retired {
+				if err == nil || !strings.Contains(err.Error(), `unknown command "unfreeze"`) {
+					t.Fatalf("run(%v): %v, want unknown command", tc.args, err)
+				}
+			} else if tc.denied && (err == nil || cli.ReportError(io.Discard, io.Discard, err) != 3) || !tc.denied && err != nil {
 				t.Fatalf("run(%v): %v, want denied = %v", tc.args, err, tc.denied)
 			}
 			db, err := sqlite.Open(path)

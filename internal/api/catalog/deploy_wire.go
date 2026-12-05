@@ -101,7 +101,13 @@ func approvalView(a policy.Approval) *pb.Approval {
 		Principal: principalView(a.Principal), Granted: a.Decision == policy.ApprovalGranted, CreatedAt: stamp(a.CreatedAt)}
 }
 
-func deploymentView(p plan.DeploymentPlan, r rollout.Rollout, createdAt time.Time) *pb.Deployment {
+type deploymentSource struct {
+	trigger  pb.TriggerType
+	queuedAt time.Time
+}
+
+func deploymentView(p plan.DeploymentPlan, r rollout.Rollout, source deploymentSource) *pb.Deployment {
+	createdAt := source.queuedAt
 	if createdAt.IsZero() {
 		createdAt = r.CreatedAt
 	}
@@ -110,10 +116,7 @@ func deploymentView(p plan.DeploymentPlan, r rollout.Rollout, createdAt time.Tim
 		EnvironmentId: string(p.EnvironmentID), ReleaseId: string(p.ReleaseID), Strategy: enumOf(strategies, p.Strategy),
 		Status: phases[r.Phase], Actor: principalView(principal(r.Initiator)),
 		CreatedAt: stamp(createdAt), StartedAt: stamp(r.CreatedAt),
-		Trigger: &pb.Trigger{Type: pb.TriggerType_TRIGGER_TYPE_API},
-	}
-	if !p.ScheduledFor.IsZero() {
-		out.Trigger.Type = pb.TriggerType_TRIGGER_TYPE_SCHEDULE
+		Trigger: &pb.Trigger{Type: source.trigger},
 	}
 	switch r.Phase {
 	case rollout.PhasePromoted, rollout.PhaseRolledBack, rollout.PhaseCancelled, rollout.PhaseFailed:

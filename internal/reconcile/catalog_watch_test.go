@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/catalog"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -169,6 +171,23 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	}
 	if started != 1 || completed != 1 {
 		t.Fatalf("incident contains %d started and %d completed reconcile events", started, completed)
+	}
+
+	reader := catalogapi.WithCaller(ctx, rollout.Identity{Kind: "system", Name: "gitops:catalog"})
+	api := catalogapi.New(ctx, eng, db, policy)
+	t.Cleanup(api.Wait)
+	history, err := api.ListDeployments(reader, &pb.ListDeploymentsRequest{EnvironmentId: string(env.ID)})
+	mustWatch(t, err)
+	if len(history.GetDeployments()) != 1 {
+		t.Fatalf("repair history = %v", history.GetDeployments())
+	}
+	listed := history.GetDeployments()[0]
+	fetched, err := api.GetDeployment(reader, &pb.GetDeploymentRequest{Id: listed.GetId()})
+	mustWatch(t, err)
+	for _, d := range []*pb.Deployment{listed, fetched} {
+		if d.GetTrigger().GetType() != pb.TriggerType_TRIGGER_TYPE_GIT || d.GetActor().GetId() != "gitops:catalog" {
+			t.Fatalf("repair was not attributed to Git: %v", d)
+		}
 	}
 
 	userPayload := []byte("a newer candidate from an operator")

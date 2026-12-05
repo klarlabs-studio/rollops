@@ -36,8 +36,6 @@ service RolloutService {
   // no rollback. The gates themselves do run — a configured smoke test executes
   // its command on the daemon host.
   rpc Verify(RolloutActionRequest) returns (VerifyResponse);
-  // Freeze engages or lifts the emergency kill-switch that blocks all applies.
-  rpc Freeze(FreezeRequest) returns (FreezeResponse);
   // FleetStatus aggregates the latest phase per target matching a RolloutSet-style
   // prefix (e.g. "web" or "web@" → web@east, web@west). Authorized as status.
   rpc FleetStatus(FleetStatusRequest) returns (FleetStatusResponse);
@@ -149,16 +147,6 @@ message VerifyResponse {
   // reason is the first failing gate's detail; empty when ok.
   string reason = 5;
   repeated GateResult gates = 6;
-}
-
-message FreezeRequest {
-  bool active = 1;   // true engages the freeze, false lifts it
-  string reason = 2; // recorded when engaging
-}
-
-message FreezeResponse {
-  bool active = 1;
-  string reason = 2;
 }
 
 message FleetStatusRequest {

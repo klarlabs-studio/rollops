@@ -32,14 +32,14 @@ func (s *Service) applyScheduledPlan(ctx context.Context, p plan.DeploymentPlan,
 		return nil, err
 	}
 	if r, err := s.engine.Status(ctx, string(p.ID)); !errors.Is(err, store.ErrNotFound) {
-		return deploymentView(p, r, queued.QueuedAt), err
+		return scheduledDeploymentView(p, r, queued.QueuedAt), err
 	}
 	if now := time.Now(); !p.ScheduledFor.After(now) && queued.FinishedAt.IsZero() {
 		if err := s.fireScheduledPlan(ctx, p, queued, now); err != nil {
 			return nil, err
 		}
 		if r, err := s.engine.Status(ctx, string(p.ID)); !errors.Is(err, store.ErrNotFound) {
-			return deploymentView(p, r, queued.QueuedAt), err
+			return scheduledDeploymentView(p, r, queued.QueuedAt), err
 		}
 		queued, err = s.repos.PlanSchedules().Get(ctx, p.ID)
 		if err != nil {
@@ -147,8 +147,12 @@ func (s *Service) scheduleQueuedAt(ctx context.Context, p plan.DeploymentPlan) (
 	return queued.QueuedAt, err
 }
 
+func scheduledDeploymentView(p plan.DeploymentPlan, r rollout.Rollout, queuedAt time.Time) *pb.Deployment {
+	return deploymentView(p, r, deploymentSource{trigger: pb.TriggerType_TRIGGER_TYPE_SCHEDULE, queuedAt: queuedAt})
+}
+
 func queuedDeploymentView(p plan.DeploymentPlan, queued plan.Schedule) *pb.Deployment {
-	view := deploymentView(p, rollout.Rollout{Initiator: rollout.Identity{Kind: queued.ActorKind, Name: queued.ActorID}}, queued.QueuedAt)
+	view := scheduledDeploymentView(p, rollout.Rollout{Initiator: rollout.Identity{Kind: queued.ActorKind, Name: queued.ActorID}}, queued.QueuedAt)
 	view.Status = pb.DeploymentStatus_DEPLOYMENT_STATUS_QUEUED
 	if !queued.FinishedAt.IsZero() {
 		view.Status = pb.DeploymentStatus_DEPLOYMENT_STATUS_FAILED

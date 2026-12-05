@@ -30,6 +30,7 @@ type Options struct {
 	SourceRevision       string
 	ConfigRoot           string              // resolves local artifact paths beside the configuration file
 	FileArtifactPath     string              // explicitly supplied release payload for a file target
+	HelmArtifactPath     string              // explicitly supplied package with the effective chart values
 	ManifestArtifactPath string              // explicitly supplied render of a Kustomize overlay
 	PrometheusEndpoint   string              // operator-configured endpoint for catalog verification
 	HTTPProbeEndpoints   map[string]string   // operator-configured, validated HTTP probe URLs
@@ -105,6 +106,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	var targetLosses []Loss
 	_, referenced := t.Spec["manifestFrom"]
 	kustomize := kustomizeSource(t)
+	chart, chartSource := helmSource(t)
 	switch {
 	case t.Kind == "plugin":
 		binding, releaseArtifact, targetLosses = pluginBinding(t, opts)
@@ -112,13 +114,10 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		binding, releaseArtifact, targetLosses = fileBinding(t, opts)
 	case kustomize != "" && opts.ConfigRoot != "":
 		binding, releaseArtifact, targetLosses = kustomizeBinding(t, opts, kustomize)
+	case chartSource != "" && opts.ConfigRoot != "":
+		binding, releaseArtifact, targetLosses = helmArchiveBinding(t, opts, chart, chartSource)
 	case t.Kind == "kubernetes" && referenced && opts.ConfigRoot != "":
-		sources, _ := t.Spec["manifestFrom"].(map[string]any)
-		if chart, ok := sources["helm"].(map[string]any); ok && len(sources) == 1 {
-			binding, releaseArtifact, targetLosses = helmArchiveBinding(t, opts.ConfigRoot, chart)
-		} else {
-			binding, releaseArtifact, targetLosses = manifestBinding(t, opts.ConfigRoot)
-		}
+		binding, releaseArtifact, targetLosses = manifestBinding(t, opts.ConfigRoot)
 	default:
 		binding, releaseArtifact, targetLosses = targetBinding(t)
 	}

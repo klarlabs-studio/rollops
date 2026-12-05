@@ -221,15 +221,6 @@ func (c *Client) Abort(ctx context.Context, id string) (rollout.Rollout, error) 
 	return c.rolloutAction(ctx, c.rpc.Abort, id)
 }
 
-// Freeze toggles the emergency kill-switch over gRPC.
-func (c *Client) Freeze(ctx context.Context, on bool, reason string) (bool, string, error) {
-	r, err := c.rpc.Freeze(c.ctx(ctx), &rollopsv1.FreezeRequest{Active: on, Reason: reason})
-	if err != nil {
-		return false, "", err
-	}
-	return r.GetActive(), r.GetReason(), nil
-}
-
 // FleetStatus aggregates latest-per-target phases for a RolloutSet-style prefix.
 func (c *Client) FleetStatus(ctx context.Context, filter string) (engine.FleetReport, error) {
 	r, err := c.rpc.FleetStatus(c.ctx(ctx), &rollopsv1.FleetStatusRequest{Filter: filter})

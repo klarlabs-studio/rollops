@@ -77,6 +77,10 @@ func TestTypedTools(t *testing.T) {
 		t.Fatal("legacy MCP planning tool is missing")
 	}
 
+	if _, ok := srv.GetTool("rollouts.freeze"); ok {
+		t.Fatal("superseded freeze tool is still registered")
+	}
+
 	admin := rollout.Identity{Kind: "human", Name: "admin"}
 	deployer := rollout.Identity{Kind: "agent", Name: "deployer"}
 	readOnly := rollout.Identity{Kind: "agent", Name: "reader"}

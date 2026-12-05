@@ -550,13 +550,16 @@ the rendered bytes and the same scope, image pin, and staging requirements
 as a local manifest bundle. Publish a new artifact and release whenever
 the overlay changes. The preview does not fetch the overlay or run Kustomize.
 
-A rollout using `spec.target.spec.manifestFrom.helm` can migrate when it
-references a local packaged chart (`.tgz`) with its Helm namespace explicitly
-set to the target namespace. The preview retains the Helm release name and
-registers the archive digest, byte size, and `file:` locator. Package any
-required values into the chart and remove external values references before
-previewing the migration. Stage the same archive and review the rendered
-workload in the resulting deployment plan.
+For a single Helm rollout, set the Helm namespace explicitly to the target
+namespace. A local `.tgz` referenced by `manifestFrom.helm` can migrate
+as-is when it requires no external values, repository, or version override.
+For a chart directory, a remote chart, or a chart with values overrides, resolve
+the source and package the effective values into a reviewed `.tgz` in your
+build. Compare the render of the package against the original render using the
+same release name and namespace. Pass `--helm-artifact path/to/reviewed.tgz` to
+preview migration of `manifestFrom.helm` or `helm`. The preview keeps the
+release name and registers only the local archive digest, byte size, and
+`file:` locator. Stage those exact bytes and review the resulting plan.
 
 For a rolling SSH, FTP, or file-artifact plugin deployment, add `--file-artifact path/to/payload`
 when previewing a single rollout. Supply the reviewed bytes you intend to

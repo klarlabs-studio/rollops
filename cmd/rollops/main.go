@@ -103,10 +103,6 @@ func run(ctx context.Context, args []string) error {
 	eng := engine.New(db, target.Builtin(), opts...)
 	deployments := deploy.New(eng, db)
 	app.Ops = cli.EngineOps{Engine: eng, Actor: app.Actor, Deployments: &deployments}
-	// The rollout namespace previously exposed these same controls.
-	if len(args) > 1 && args[0] == "rollout" && (args[1] == "freeze" || args[1] == "unfreeze") {
-		args = args[1:]
-	}
 	if len(args) > 0 && cli.IsTypedCommand(args[0]) {
 		policy := security.LocalRBACPolicy()
 		if path := os.Getenv("ROLLOPS_POLICY_FILE"); path != "" {
