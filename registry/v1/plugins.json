@@ -1,0 +1,70 @@
+{
+  "plugins": [
+    {
+      "name": "cloudwatch",
+      "description": "Metric provider backed by AWS CloudWatch — resolves a CloudWatch metric query to a scalar for rollout analysis.",
+      "homepage": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch",
+      "capabilities": [
+        "metricprovider"
+      ],
+      "latest": "v0.1.0",
+      "versions": {
+        "v0.1.0": {
+          "artifacts": [
+            {
+              "os": "darwin",
+              "arch": "arm64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v0.1.0/rollops-plugin-cloudwatch_v0.1.0_darwin_arm64",
+              "sha256": "c72590823e835d6f9a9b024a45b728f7f06a56718a982517cbb5d8b47170d4a1"
+            },
+            {
+              "os": "linux",
+              "arch": "amd64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v0.1.0/rollops-plugin-cloudwatch_v0.1.0_linux_amd64",
+              "sha256": "003ba5378cb78bc6fecb2bb2c5c3478598487a1e80e4711aeea6f9b5d67c023e"
+            },
+            {
+              "os": "linux",
+              "arch": "arm64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v0.1.0/rollops-plugin-cloudwatch_v0.1.0_linux_arm64",
+              "sha256": "62a54fe584157df00ed2799c6f2f1a1396eac78c780f0990ce4e9cbf5b6df1ba"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "datadog",
+      "description": "Metric provider backed by Datadog — resolves a Datadog metrics query to a scalar for rollout analysis.",
+      "homepage": "https://github.com/klarlabs-studio/rollops-plugin-datadog",
+      "capabilities": [
+        "metricprovider"
+      ],
+      "latest": "v0.1.0",
+      "versions": {
+        "v0.1.0": {
+          "artifacts": [
+            {
+              "os": "darwin",
+              "arch": "arm64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v0.1.0/rollops-plugin-datadog_v0.1.0_darwin_arm64",
+              "sha256": "55bd1c7977728b8bd6c766b31a3a412e2b685fc2ecca3095f981ae1d0bf9280e"
+            },
+            {
+              "os": "linux",
+              "arch": "amd64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v0.1.0/rollops-plugin-datadog_v0.1.0_linux_amd64",
+              "sha256": "1d320e2338add02f7a59454a84730de3d9584e306ebc76d28ddd55a14fef7cb0"
+            },
+            {
+              "os": "linux",
+              "arch": "arm64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v0.1.0/rollops-plugin-datadog_v0.1.0_linux_arm64",
+              "sha256": "4e84deaeb1ea62634ff152281d744413b38157f5e2b0537f63797a293b1c7b7d"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

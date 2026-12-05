@@ -2,8 +2,12 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -167,5 +171,37 @@ func TestURLEnvOverride(t *testing.T) {
 	t.Setenv("ROLLOPS_PLUGIN_REGISTRY", "")
 	if got := URL(); got != DefaultURL {
 		t.Errorf("want default, got %s", got)
+	}
+}
+
+func TestDefaultRegistryExcludesOriginalDeliveryPlugins(t *testing.T) {
+	const repositoryURL = "https://raw.githubusercontent.com/klarlabs-studio/rollops/main/"
+	path, ok := strings.CutPrefix(DefaultURL, repositoryURL)
+	if !ok {
+		t.Fatalf("default registry is outside the curated repository: %s", DefaultURL)
+	}
+	file, err := os.Open(filepath.Join("..", "..", filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	var index Index
+	if err := json.NewDecoder(file).Decode(&index); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"cloudwatch", "datadog"} {
+		if _, ok := index.Find(name); !ok {
+			t.Errorf("v1 registry is missing supported metric plugin %q", name)
+		}
+	}
+	for _, name := range []string{
+		"flagsmith", "gatewayapi", "growthbook", "launchdarkly", "openfeature", "posthog", "split", "unleash",
+	} {
+		if entry, ok := index.Find(name); ok {
+			if _, published := entry.Versions["v0.1.0"]; published {
+				t.Errorf("v1 registry still offers %s v0.1.0", name)
+			}
+		}
 	}
 }

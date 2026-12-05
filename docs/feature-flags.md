@@ -40,8 +40,9 @@ func TestProviderContract(t *testing.T) {
 
 ## Upgrade a RolloutConfig deployment
 
-The [published Flagsmith plugin](https://github.com/klarlabs-studio/rollops-plugin-flagsmith)
-serves `apply_flag` for RolloutConfig deployments. When moving a configuration
-to v1, register a provider that advertises both reviewed tools and pass its
-name with `rollops migrate config --feature-flag-provider`. The migration
-preview checks the existing flag coordinates and provider pin.
+The published v0.1.0 releases for Flagsmith, GrowthBook, LaunchDarkly,
+OpenFeature, PostHog, Split, and Unleash serve the original `apply_flag` tool.
+The v1 marketplace omits those versions. To migrate a configuration with a
+flag, supply a provider that advertises both reviewed tools and pass its name
+with `rollops migrate config --feature-flag-provider`. The migration preview
+checks the existing flag coordinates and provider pin.
