@@ -32,7 +32,9 @@ type FleetReport struct {
 // set name ("web") or explicit prefix ("web@"). Empty filter is an error.
 // Denominator is store-observed targets only (never-deployed clusters are
 // invisible until first apply).
-func (e *Engine) FleetStatus(ctx context.Context, filter string) (FleetReport, error) {
+// A visibility check runs before choosing the latest member for each target
+// and counting fleet phases. A nil visibility check admits all rows.
+func (e *Engine) FleetStatus(ctx context.Context, filter string, visible func(rollout.Rollout) (bool, error)) (FleetReport, error) {
 	filter = strings.TrimSpace(filter)
 	if filter == "" {
 		return FleetReport{}, fmt.Errorf("engine: fleet filter required")
@@ -47,6 +49,15 @@ func (e *Engine) FleetStatus(ctx context.Context, filter string) (FleetReport, e
 	for _, r := range rs { // newest first
 		if seen[r.TargetRef] || !fleetMatch(r.TargetRef, filter) {
 			continue
+		}
+		if visible != nil {
+			allowed, err := visible(r)
+			if err != nil {
+				return FleetReport{}, err
+			}
+			if !allowed {
+				continue
+			}
 		}
 		seen[r.TargetRef] = true
 		members = append(members, FleetMember{ID: r.ID, Target: r.TargetRef, Phase: r.Phase})

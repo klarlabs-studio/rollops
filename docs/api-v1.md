@@ -58,6 +58,15 @@ from the bearer token. Requests do not include an actor.
    use `:resume` to recheck the deployed release without reapplying it.
    Both actions record the caller and accept a reason.
 
+## Read fleet status
+
+Use `rollops fleet <group>` to see the latest visible rollout per observed target
+and the totals for its phases. Use `GET /v1/target-groups?filter=<group>`,
+`rollops.v1.RollOps/GetFleetStatus` over gRPC, or `rollops.get_fleet_status`
+over MCP for the same report. The member list is paginated. An entry carries
+either a v1 deployment ID or the retained rollout ID. Totals respect the
+caller's status permissions.
+
 ## Engage or lift an emergency freeze
 
 Use `rollops freeze [reason...]` and `rollops unfreeze` to set the global
@@ -423,6 +432,11 @@ exact plan hash. Approval or rejection records the authenticated reviewer's
 answer through the same catalog operation as the CLI. Rejection requires a
 reason, and applying remains a separate operation.
 
+The target detail shows the same `dep_` ID as the deployment API and CLI.
+Choose **Verify deployment** to run the catalog checks and see the verdict
+and verification run ID. Verification uses the deployment's scoped promotion
+permission. **Promote** is a separate action.
+
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and
 `message`, and can also include `resource_id`. Diagnostic messages go to
@@ -552,6 +566,13 @@ The watch waits for verified promotion before observing or repairing the
 target, including after a daemon restart. When Git declares a different
 release, remove the old activation ID or replace it with the ID of the new
 release's scheduled deployment.
+
+Use `dependsOn` to list prerequisite target refs in a `DesiredRelease`.
+The watch waits until each target's current v1 deployment is promoted.
+Grant the watch's system principal status access to each prerequisite.
+A newer unverified deployment pauses dependent watches until it is promoted.
+The watcher holds the prerequisite target leases during the dependent check
+and repair. Keep the dependency graph acyclic.
 
 Reconciliation creates one plan for a drift incident. It uses the same
 plan, admission, approval, and verification checks as an interactive
@@ -694,7 +715,9 @@ service using its scoped system identity and the usual approval policy.
 The desired release template includes the deployment strategy. If the
 preview reports `gitops.requiresScheduledDeployment`, review and queue the
 returned plan with its scheduled start, then put the resulting deployment ID
-in `desiredRelease.activateAfterDeployment` before enabling the watch.
+in `desiredRelease.activateAfterDeployment` before enabling the watch. A RolloutConfig's
+`spec.dependsOn` is carried into `desiredRelease.dependsOn`. Move the
+prerequisite targets to v1 and promote them before enabling dependents.
 
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact

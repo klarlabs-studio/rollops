@@ -19,18 +19,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	RolloutService_Plan_FullMethodName        = "/rollops.v1.RolloutService/Plan"
-	RolloutService_Apply_FullMethodName       = "/rollops.v1.RolloutService/Apply"
-	RolloutService_Status_FullMethodName      = "/rollops.v1.RolloutService/Status"
-	RolloutService_Rollback_FullMethodName    = "/rollops.v1.RolloutService/Rollback"
-	RolloutService_Approve_FullMethodName     = "/rollops.v1.RolloutService/Approve"
-	RolloutService_Reject_FullMethodName      = "/rollops.v1.RolloutService/Reject"
-	RolloutService_Promote_FullMethodName     = "/rollops.v1.RolloutService/Promote"
-	RolloutService_Pause_FullMethodName       = "/rollops.v1.RolloutService/Pause"
-	RolloutService_Resume_FullMethodName      = "/rollops.v1.RolloutService/Resume"
-	RolloutService_Abort_FullMethodName       = "/rollops.v1.RolloutService/Abort"
-	RolloutService_Verify_FullMethodName      = "/rollops.v1.RolloutService/Verify"
-	RolloutService_FleetStatus_FullMethodName = "/rollops.v1.RolloutService/FleetStatus"
+	RolloutService_Plan_FullMethodName     = "/rollops.v1.RolloutService/Plan"
+	RolloutService_Apply_FullMethodName    = "/rollops.v1.RolloutService/Apply"
+	RolloutService_Status_FullMethodName   = "/rollops.v1.RolloutService/Status"
+	RolloutService_Rollback_FullMethodName = "/rollops.v1.RolloutService/Rollback"
+	RolloutService_Approve_FullMethodName  = "/rollops.v1.RolloutService/Approve"
+	RolloutService_Reject_FullMethodName   = "/rollops.v1.RolloutService/Reject"
+	RolloutService_Promote_FullMethodName  = "/rollops.v1.RolloutService/Promote"
+	RolloutService_Pause_FullMethodName    = "/rollops.v1.RolloutService/Pause"
+	RolloutService_Resume_FullMethodName   = "/rollops.v1.RolloutService/Resume"
+	RolloutService_Abort_FullMethodName    = "/rollops.v1.RolloutService/Abort"
+	RolloutService_Verify_FullMethodName   = "/rollops.v1.RolloutService/Verify"
 )
 
 // RolloutServiceClient is the client API for RolloutService service.
@@ -69,9 +68,6 @@ type RolloutServiceClient interface {
 	// no rollback. The gates themselves do run — a configured smoke test executes
 	// its command on the daemon host.
 	Verify(ctx context.Context, in *RolloutActionRequest, opts ...grpc.CallOption) (*VerifyResponse, error)
-	// FleetStatus aggregates the latest phase per target matching a RolloutSet-style
-	// prefix (e.g. "web" or "web@" → web@east, web@west). Authorized as status.
-	FleetStatus(ctx context.Context, in *FleetStatusRequest, opts ...grpc.CallOption) (*FleetStatusResponse, error)
 }
 
 type rolloutServiceClient struct {
@@ -192,16 +188,6 @@ func (c *rolloutServiceClient) Verify(ctx context.Context, in *RolloutActionRequ
 	return out, nil
 }
 
-func (c *rolloutServiceClient) FleetStatus(ctx context.Context, in *FleetStatusRequest, opts ...grpc.CallOption) (*FleetStatusResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(FleetStatusResponse)
-	err := c.cc.Invoke(ctx, RolloutService_FleetStatus_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // RolloutServiceServer is the server API for RolloutService service.
 // All implementations must embed UnimplementedRolloutServiceServer
 // for forward compatibility.
@@ -238,9 +224,6 @@ type RolloutServiceServer interface {
 	// no rollback. The gates themselves do run — a configured smoke test executes
 	// its command on the daemon host.
 	Verify(context.Context, *RolloutActionRequest) (*VerifyResponse, error)
-	// FleetStatus aggregates the latest phase per target matching a RolloutSet-style
-	// prefix (e.g. "web" or "web@" → web@east, web@west). Authorized as status.
-	FleetStatus(context.Context, *FleetStatusRequest) (*FleetStatusResponse, error)
 	mustEmbedUnimplementedRolloutServiceServer()
 }
 
@@ -283,9 +266,6 @@ func (UnimplementedRolloutServiceServer) Abort(context.Context, *RolloutActionRe
 }
 func (UnimplementedRolloutServiceServer) Verify(context.Context, *RolloutActionRequest) (*VerifyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Verify not implemented")
-}
-func (UnimplementedRolloutServiceServer) FleetStatus(context.Context, *FleetStatusRequest) (*FleetStatusResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method FleetStatus not implemented")
 }
 func (UnimplementedRolloutServiceServer) mustEmbedUnimplementedRolloutServiceServer() {}
 func (UnimplementedRolloutServiceServer) testEmbeddedByValue()                        {}
@@ -506,24 +486,6 @@ func _RolloutService_Verify_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
-func _RolloutService_FleetStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(FleetStatusRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(RolloutServiceServer).FleetStatus(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: RolloutService_FleetStatus_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(RolloutServiceServer).FleetStatus(ctx, req.(*FleetStatusRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // RolloutService_ServiceDesc is the grpc.ServiceDesc for RolloutService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -574,10 +536,6 @@ var RolloutService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Verify",
 			Handler:    _RolloutService_Verify_Handler,
-		},
-		{
-			MethodName: "FleetStatus",
-			Handler:    _RolloutService_FleetStatus_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

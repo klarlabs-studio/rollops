@@ -247,6 +247,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 				RequiresScheduledDeployment: bundle.GitOpsMode == config.CatalogReconcile && !bundle.ScheduledFor.IsZero(),
 				DesiredRelease: config.DesiredRelease{
 					APIVersion: config.SchemaVersion, Kind: config.KindDesiredRelease, Strategy: bundle.Strategy,
+					DependsOn: bundle.GitOpsDependsOn,
 				},
 			}
 		}
