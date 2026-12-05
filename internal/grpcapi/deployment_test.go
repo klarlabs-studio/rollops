@@ -45,6 +45,7 @@ type recordingDeploymentTarget struct {
 	applied                 []pt.Manifest
 	fingerprint             string
 	trackAppliedFingerprint bool
+	unhealthy               bool
 }
 
 func (f *recordingDeploymentTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
@@ -57,6 +58,13 @@ func (f *recordingDeploymentTarget) Apply(_ context.Context, m pt.Manifest) (pt.
 
 func (f *recordingDeploymentTarget) Observe(context.Context) (pt.Fingerprint, error) {
 	return pt.Fingerprint{Value: f.fingerprint}, nil
+}
+
+func (f *recordingDeploymentTarget) Health(ctx context.Context) (pt.HealthStatus, error) {
+	if f.unhealthy {
+		return pt.HealthStatus{State: pt.HealthUnhealthy}, nil
+	}
+	return f.fakeTarget.Health(ctx)
 }
 
 func TestStoredDeploymentPlanThroughCLI(t *testing.T) {

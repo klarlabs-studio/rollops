@@ -31,7 +31,10 @@ func (s DeploymentService) RollbackDeployment(ctx context.Context, id identity.P
 	}
 	op := current.Operations[0]
 	deployedChecksum := op.Diff.Changes[0].To
-	return s.Engine.RollbackAdmitted(ctx, id, deployedChecksum, actor, reason, func(previous identity.PlanID, checksum string) error {
+	return s.Engine.RollbackAdmitted(ctx, id, deployedChecksum, actor, reason, func(phase rollout.Phase, previous identity.PlanID, checksum string) error {
+		if phase == rollout.PhaseFailed && current.Rollback.ToRelease == "" {
+			return engine.ErrDeploymentState
+		}
 		baseline, err := s.reviewedBaseline(ctx, previous, current.ProjectID, current.EnvironmentID, checksum)
 		if err != nil {
 			return err

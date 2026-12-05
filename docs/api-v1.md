@@ -43,6 +43,9 @@ from the bearer token. Requests do not include an actor.
    drift when the target supports it. If verification fails, retry
    `:rollback` after inspecting the target. An already-applied snapshot
    can be verified without another write.
+   A failed deployment can be rolled back when its plan pinned a baseline
+   and the live fingerprint matches the failed release or the reviewed
+   baseline. A different fingerprint returns a conflict.
    Use `:cancel` with a `reason` to stop further work on an eligible deployment.
    The timeline records the caller and reason. Cancellation leaves changes that
    already reached the target in place.

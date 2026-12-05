@@ -37,7 +37,7 @@ const (
 	EventReject        = "REJECT"         // awaiting-approval -> rolled-back
 	EventDeployed      = "DEPLOYED"       // deploying -> verifying
 	EventVerifyOK      = "VERIFY_OK"      // verifying -> promoted
-	EventBeginRollback = "BEGIN_ROLLBACK" // promoted|verifying -> rolling-back
+	EventBeginRollback = "BEGIN_ROLLBACK" // promoted|verifying|failed -> rolling-back
 	EventRollback      = "ROLLBACK"       // deploying|verifying|awaiting-approval|paused -> rolled-back
 	EventError         = "ERROR"          // validating|deploying -> rolled-back
 	EventPause         = "PAUSE"          // deploying -> paused (hold an in-flight canary)
@@ -94,6 +94,8 @@ func buildMachine(initial Phase) (*statekit.Interpreter[LifeContext], error) {
 		State(statekit.StateID(PhasePromoted)).
 		On(EventBeginRollback).Target(statekit.StateID(PhaseRollingBack)).
 		On(EventRollback).Target(statekit.StateID(PhaseRolledBack)).Done().
+		State(statekit.StateID(PhaseFailed)).
+		On(EventBeginRollback).Target(statekit.StateID(PhaseRollingBack)).Done().
 		State(statekit.StateID(PhaseRollingBack)).
 		On(EventRollback).Target(statekit.StateID(PhaseRolledBack)).Done().
 		State(statekit.StateID(PhaseRolledBack)).Final().Done().

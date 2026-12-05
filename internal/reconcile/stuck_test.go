@@ -9,6 +9,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
@@ -82,5 +83,39 @@ func TestReconcile_InFlightRolloutIsSteppedWhenThePlanFails(t *testing.T) {
 	got, _ := db.LoadRollout(ctx, "ro-inflight")
 	if got.Phase == rollout.PhaseDeploying {
 		t.Fatal("the in-flight rollout was not stepped because the plan failed")
+	}
+}
+
+func TestReconcile_LeavesAdmittedDeploymentToStoredWorkflow(t *testing.T) {
+	for _, phase := range []rollout.Phase{rollout.PhaseDeploying, rollout.PhaseVerifying} {
+		t.Run(string(phase), func(t *testing.T) {
+			ctx := t.Context()
+			fake := &fakeTarget{}
+			r, db, c := setupWithStore(t, fake)
+			p, err := r.eng.Plan(ctx, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake.fp = pt.Fingerprint{Value: p.Desired.Checksum}
+			id, err := identity.NewPlanID(identity.NewSequenceGenerator())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := time.Date(2026, 6, 8, 11, 0, 0, 0, time.UTC)
+			if err := db.SaveRollout(ctx, rollout.Rollout{
+				ID: string(id), TargetRef: c.Spec.Target.Ref, Phase: phase,
+				Strategy: rollout.StrategyCanary, Desired: p.Desired, CreatedAt: at, UpdatedAt: at,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			outcome, err := r.Reconcile(ctx, c, actor)
+			if err != nil || outcome.Reconciled || len(fake.applied) != 0 {
+				t.Fatalf("config reconcile touched the admitted deployment: %+v, %v", outcome, err)
+			}
+			got, err := db.LoadRollout(ctx, string(id))
+			if err != nil || got.Phase != phase {
+				t.Fatalf("admitted deployment phase = %s, error = %v; want %s", got.Phase, err, phase)
+			}
+		})
 	}
 }
