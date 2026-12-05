@@ -305,6 +305,9 @@ func (e *Engine) buildResolved(t config.Target) (*targetv1.Bound, error) {
 // pointer already resolved to, and it is the only way a rollback restores the
 // bytes that were deployed rather than whatever the source says today.
 func desiredOf(m pt.Manifest) targetv1.DesiredState {
+	if m.FileArtifact {
+		return targetv1.DesiredState{Kind: m.Kind, Spec: m.Rendered, Checksum: m.Checksum, Labels: m.Labels}
+	}
 	return targetv1.DesiredState{
 		Kind:     m.Kind,
 		Spec:     m.Spec,
@@ -452,7 +455,12 @@ func (e *Engine) WarnDanglingMiddlewares(ctx context.Context, cs []RootedConfig)
 }
 
 func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
-	m, err := manifestFromConfig(c, rootFromContext(ctx))
+	return e.PlanWithFile(ctx, c, nil)
+}
+
+// PlanWithFile inspects a release target using a digest-verified file when supplied.
+func (e *Engine) PlanWithFile(ctx context.Context, c *config.Config, file *FileArtifact) (*Plan, error) {
+	m, err := e.releaseManifest(c, rootFromContext(ctx), file)
 	if err != nil {
 		return nil, err
 	}
@@ -500,10 +508,12 @@ func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
 			driftAlert = err == nil && drift.Drifted
 		}
 	}
+	// Only referenced configuration manifests are suitable as a preview.
+	// A file snapshot belongs to an admitted deployment, not its plan.
+	if m.FileArtifact {
+		m.Rendered = nil
+	}
 	p := newPlan(c.Spec.Target.Ref, m, cur, deepDrift)
-	// The preview is the bytes the rollout will carry, which the stamp sets only
-	// when the desired checksum was keyed over a pointer. An inline manifest is
-	// its own preview and has nothing to show here.
 	p.Rendered = m.Rendered
 	p.StrategyNote = c.HonestStrategy()
 	p.Summary = p.render()
@@ -818,6 +828,8 @@ var ErrStoredPlanApproval = errors.New("engine: stored plan requires plan-bound 
 type ApplyRequest struct {
 	Config    *config.Config
 	Initiator rollout.Identity
+	// FileArtifact holds the file content to verify against its release digest.
+	FileArtifact *FileArtifact
 	// Root is the config-file directory that relative referenced manifest
 	// sources (manifestFrom) resolve against. In-process callers set it (the
 	// reconcile watcher, the one-shot CLI); when empty Apply falls back to the
@@ -909,7 +921,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	if root == "" {
 		root = rootFromContext(ctx)
 	}
-	m, err := manifestFromConfig(cfg, root)
+	m, err := e.releaseManifest(cfg, root, req.FileArtifact)
 	if err != nil {
 		return nil, err
 	}
@@ -1512,6 +1524,9 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 	if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, *r, actor); err != nil {
 		return *r, err
 	}
+	if err := validateFileRollback(r.Desired, prior); err != nil {
+		return *r, err
+	}
 	tgt, err := e.buildTarget(ctx, r.TargetRef, prior)
 	if err != nil {
 		return *r, err
@@ -2023,6 +2038,9 @@ func rootFromContext(ctx context.Context) string { return targetv1.LocalRoot(ctx
 // that carries its own bytes reports no second checksum and keeps the one it
 // has.
 func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Bound, m *pt.Manifest) error {
+	if m.FileArtifact {
+		return nil
+	}
 	res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desiredOf(*m), Mode: targetv1.PlanRenderOnly})
 	if err != nil || res.RenderedChecksum == "" {
 		return err
@@ -2040,6 +2058,9 @@ func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Boun
 // will not build is not reported here: it fails louder a few lines later, from
 // the caller that needed it for more than a checksum.
 func (e *Engine) stampVia(ctx context.Context, ref string, m *pt.Manifest) error {
+	if m.FileArtifact {
+		return nil
+	}
 	raw, err := e.rawTarget(ctx, ref, *m)
 	if err != nil {
 		return nil

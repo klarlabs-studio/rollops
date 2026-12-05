@@ -13,10 +13,11 @@ import (
 // DeploymentService is the application boundary for the existing rollout
 // engine. Callers authorize their request before entering this boundary.
 type DeploymentService struct {
-	Engine *engine.Engine
-	repos  Repositories
-	clock  identity.Clock
-	ids    identity.Generator
+	Engine       *engine.Engine
+	repos        Repositories
+	clock        identity.Clock
+	ids          identity.Generator
+	artifactRoot string
 }
 
 // Plan inspects a legacy rollout config without applying it.
@@ -29,7 +30,7 @@ func (s DeploymentService) Plan(ctx context.Context, cfg *config.Config) (*engin
 func (s DeploymentService) ApplyConfig(ctx context.Context, req engine.ApplyRequest) (*rollout.Rollout, error) {
 	ctx = engine.WithRoot(ctx, req.Root)
 	if req.ExpectedPlan == nil {
-		p, err := s.Plan(ctx, req.Config)
+		p, err := s.Engine.PlanWithFile(ctx, req.Config, req.FileArtifact)
 		if err != nil {
 			return nil, err
 		}

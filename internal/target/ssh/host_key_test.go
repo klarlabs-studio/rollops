@@ -1,14 +1,23 @@
 package ssh
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
-// hostKeyCallback decides whether Rollops will talk to a host it cannot verify, and was
+// hostKeySettings decides whether Rollops will talk to a host it cannot verify, and was
 // entirely untested. The design is sound — a pinned key verifies, an explicit opt-in
 // skips, and the default refuses rather than trusting on first use — but one path
 // undermined it: a pinned key that failed to parse fell through, and combined with a
@@ -26,6 +35,11 @@ func fakeHostKey(t *testing.T) ssh.PublicKey {
 		t.Fatalf("parsing the test host key: %v", err)
 	}
 	return pk
+}
+
+func hostKeyCallback(s spec) ssh.HostKeyCallback {
+	callback, _ := hostKeySettings(s)
+	return callback
 }
 
 func addr(t *testing.T) net.Addr {
@@ -116,5 +130,78 @@ func TestAnUnparseablePinIsRefusedOnItsOwn(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unparseable") {
 		t.Errorf("error = %q, want it to name the parse failure", err)
+	}
+}
+
+func TestDialNegotiatesPinnedHostKey(t *testing.T) {
+	_, pinnedKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := ssh.NewSignerFromKey(pinnedKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ssh.NewSignerFromKey(otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, clientKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(clientKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "client-key")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(block), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := &ssh.ServerConfig{NoClientAuth: true}
+	server.AddHostKey(other)
+	server.AddHostKey(pinned)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	serverResult := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverResult <- err
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			serverResult <- err
+			return
+		}
+		session, _, _, err := ssh.NewServerConn(conn, server)
+		serverResult <- err
+		if err == nil {
+			_ = session.Close()
+		}
+	}()
+
+	host, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, err := dialSSH(spec{
+		"host": host, "port": port, "privateKeyPath": keyPath,
+		"hostKey": string(ssh.MarshalAuthorizedKey(pinned.PublicKey())),
+	})
+	if err != nil {
+		t.Fatalf("dial with pinned key: %v, cause: %v", err, errors.Unwrap(err))
+	}
+	_ = transport.(*sshTransport).Close()
+	if err := <-serverResult; err != nil {
+		t.Fatalf("server handshake: %v", err)
 	}
 }

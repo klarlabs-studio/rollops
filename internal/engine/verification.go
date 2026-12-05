@@ -184,6 +184,15 @@ func (e *Engine) verifyHealth(ctx context.Context, ref string, desired pt.Manife
 	if !tgt.Can(targetv1.CapabilityHealthObservation) {
 		return verificationResult(verifyv1.VerdictInconclusive, "target does not provide health observations"), nil
 	}
+	if desired.FileArtifact {
+		observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
+		if err != nil {
+			return verifyv1.VerificationResult{}, err
+		}
+		if observed.Fingerprint != desired.Checksum {
+			return verificationResult(verifyv1.VerdictFail, "target stamp does not match the release artifact digest"), nil
+		}
+	}
 	status, err := e.healthWithRetry(ctx, tgt)
 	if err != nil {
 		return verifyv1.VerificationResult{}, err

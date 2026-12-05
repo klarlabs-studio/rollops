@@ -61,7 +61,7 @@ func ReportError(stdout, stderr io.Writer, err error) int {
 		_, _ = fmt.Fprintln(stderr, "rollops:", problem.Message)
 	}
 	switch problem.Code {
-	case "INVALID_ARGUMENT", "NOT_FOUND", "CAPABILITY_UNSUPPORTED", "PLAN_STALE", "CONFLICT":
+	case "INVALID_ARGUMENT", "ARTIFACT_UNAVAILABLE", "NOT_FOUND", "CAPABILITY_UNSUPPORTED", "PLAN_STALE", "CONFLICT":
 		return 2
 	case "FORBIDDEN", "UNAUTHORIZED", "POLICY_DENIED":
 		return 3

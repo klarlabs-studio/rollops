@@ -3,10 +3,13 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/event"
@@ -42,7 +45,7 @@ type Repositories interface {
 
 // New wires both typed and legacy plans to the same engine.
 func New(eng *engine.Engine, repos Repositories) DeploymentService {
-	return DeploymentService{Engine: eng, repos: repos, clock: identity.NewSystemClock(), ids: identity.NewGenerator()}
+	return DeploymentService{Engine: eng, repos: repos, clock: identity.NewSystemClock(), ids: identity.NewGenerator(), artifactRoot: os.Getenv("ROLLOPS_ARTIFACT_ROOT")}
 }
 
 // PlanCommand asks what would happen if a release were deployed.
@@ -65,7 +68,7 @@ type PolicyRequest struct {
 
 // PlanDeployment observes the target and stores the proposal with the shared
 // policy decision. An optional evaluator can add requirements or deny the
-// proposal. The plan includes portable fingerprints and the image digest.
+// proposal. The plan includes portable fingerprints and the release artifact digest.
 func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, evaluate func(context.Context, PolicyRequest) (policy.Decision, error)) (plan.DeploymentPlan, error) {
 	return s.PlanDeploymentAuthorized(ctx, cmd, nil, evaluate)
 }
@@ -84,7 +87,7 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	cfg, imageDigest, err := s.legacyConfig(ctx, env, rel, cmd.Strategy)
+	cfg, a, err := s.releaseConfig(ctx, env, rel, cmd.Strategy)
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -93,18 +96,18 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 			return plan.DeploymentPlan{}, err
 		}
 	}
-	observed, err := s.Plan(ctx, cfg)
+	file, err := s.loadFile(ctx, a)
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	operations := []plan.PlannedOperation{{
-		ID: "legacy-image", Target: env.Targets[0].Name, Kind: plan.OperationApply,
-		Summary: "Deploy the pinned release image",
-		Diff: plan.Diff{Changes: []plan.Change{
-			{Path: "manifest.checksum", From: observed.ObservedDigest(), To: observed.Desired.Checksum},
-			{Path: "image.digest", To: imageDigest},
-		}},
-	}}
+	observed, err := s.Engine.PlanWithFile(ctx, cfg, file)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	operation := deploymentOperation(env.Targets[0].Name, a)
+	operation.Diff.Changes[0].From = observed.ObservedDigest()
+	operation.Diff.Changes[0].To = observed.Desired.Checksum
+	operations := []plan.PlannedOperation{operation}
 	input := engine.RiskFromConfig(cfg)
 	input.ChangeType = "code"
 	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: input})
@@ -175,7 +178,7 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 	if err != nil {
 		return nil, err
 	}
-	cfg, imageDigest, err := s.legacyConfig(ctx, env, rel, p.Strategy)
+	cfg, a, err := s.releaseConfig(ctx, env, rel, p.Strategy)
 	if err != nil {
 		return nil, err
 	}
@@ -207,14 +210,22 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 	}
 	op := p.Operations[0]
 	changes := op.Diff.Changes
-	if op.ID != "legacy-image" || op.Target != env.Targets[0].Name || op.Kind != plan.OperationApply ||
-		len(changes) != 2 || changes[0].Path != "manifest.checksum" || changes[0].Sensitive ||
-		changes[1] != (plan.Change{Path: "image.digest", To: imageDigest}) {
+	want := deploymentOperation(env.Targets[0].Name, a)
+	if op.ID != want.ID || op.Target != want.Target || op.Kind != want.Kind ||
+		len(changes) != 2 || changes[0].Path != want.Diff.Changes[0].Path || changes[0].Sensitive ||
+		changes[1] != want.Diff.Changes[1] {
 		return nil, ErrUnsupportedPlan
+	}
+	file, err := s.loadFile(ctx, a)
+	if err != nil {
+		if errors.Is(err, ErrArtifactContent) {
+			return nil, fmt.Errorf("%w: %w", engine.ErrPlanChanged, err)
+		}
+		return nil, err
 	}
 
 	return s.ApplyConfig(ctx, engine.ApplyRequest{
-		Config: cfg, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
+		Config: cfg, FileArtifact: file, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
 		ExpectedPlan: &engine.Plan{
 			TargetRef: cfg.Spec.Target.Ref,
 			Desired:   pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
@@ -231,4 +242,18 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 			return p.CheckApplicable(s.clock.Now(), current.Revision)
 		},
 	})
+}
+
+// Image operation IDs and paths are part of the persisted v1 plan shape.
+func deploymentOperation(target string, a artifact.Artifact) plan.PlannedOperation {
+	id, summary, digestPath := plan.OperationID("legacy-image"), "Deploy the pinned release image", "image.digest"
+	if a.Kind == artifact.KindFile {
+		id, summary, digestPath = "release-file", "Deploy the verified release file", "artifact.digest"
+	}
+	return plan.PlannedOperation{
+		ID: id, Target: target, Kind: plan.OperationApply, Summary: summary,
+		Diff: plan.Diff{Changes: []plan.Change{
+			{Path: "manifest.checksum"}, {Path: digestPath, To: a.Digest.String()},
+		}},
+	}
 }
