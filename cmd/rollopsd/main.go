@@ -391,11 +391,7 @@ func scheduleLoop(ctx context.Context, eng *engine.Engine, deployments deploy.De
 			if err := catalog.FireDueSchedules(ctx, now.UTC()); err != nil {
 				fmt.Fprintln(os.Stderr, "rollopsd: processing reviewed deployment schedules failed")
 			}
-			// Surface fire failures: a schedule that silently fails to fire is an
-			// invisible missed deployment.
-			if fired, err := eng.FireDueSchedules(ctx, now.UTC()); err != nil {
-				fmt.Fprintf(os.Stderr, "rollopsd: fire due schedules failed (fired %d before error): %v\n", len(fired), err)
-			}
+
 		}
 	}
 }

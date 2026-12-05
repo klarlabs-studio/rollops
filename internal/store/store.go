@@ -47,16 +47,6 @@ type Store interface {
 	// per-target round trip.
 	ObservedFingerprints(ctx context.Context) (map[string]string, error)
 
-	// Schedule queues a rollout for a future time.
-	Schedule(ctx context.Context, s rollout.ScheduledRollout) error
-
-	// DueSchedules returns schedules whose DueAt has passed, fired on each
-	// reconcile tick.
-	DueSchedules(ctx context.Context, now time.Time) ([]rollout.ScheduledRollout, error)
-
-	// DeleteSchedule removes a schedule once fired, so it does not re-fire.
-	DeleteSchedule(ctx context.Context, id string) error
-
 	// History returns the audit/history records for a target, newest first.
 	History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error)
 

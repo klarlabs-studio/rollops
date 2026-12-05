@@ -140,15 +140,6 @@ type TargetState struct {
 	ObservedAt time.Time
 }
 
-// ScheduledRollout queues a rollout for a specific future time.
-type ScheduledRollout struct {
-	ID        string
-	TargetRef string
-	DueAt     time.Time
-	Desired   Manifest
-	Initiator Identity
-}
-
 // RolloutRecord is an audit/history entry — believed-vs-actual over time.
 type RolloutRecord struct {
 	Sequence  int64 `json:"-"`

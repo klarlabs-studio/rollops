@@ -74,16 +74,25 @@ type Store struct {
 // Open opens (creating if needed) the database at path and applies migrations.
 // It is safe to call on an existing database; migrations are idempotent.
 func Open(path string) (*Store, error) {
-	return open(context.Background(), path, false)
+	return open(context.Background(), path, nil)
 }
 
 // OpenChecked checks the existing database before applying migrations. A
 // failed check leaves the database at its original path for operator recovery.
 func OpenChecked(ctx context.Context, path string) (*Store, error) {
-	return open(ctx, path, true)
+	return open(ctx, path, checkStartupIntegrity)
 }
 
-func open(ctx context.Context, path string, verify bool) (*Store, error) {
+// OpenForV1 checks for queued original work before applying any migrations.
+func OpenForV1(ctx context.Context, path string) (*Store, error) {
+	return open(ctx, path, checkV1Startup)
+}
+
+func checkStartupIntegrity(ctx context.Context, db *sql.DB) error {
+	return checkIntegrity(db.QueryRowContext(ctx, "PRAGMA integrity_check(1)"), "integrity_check")
+}
+
+func open(ctx context.Context, path string, check func(context.Context, *sql.DB) error) (*Store, error) {
 	// Busy timeout + WAL keep the single-writer daemon and one-shot CLI from
 	// tripping over each other on the same file.
 	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(on)", path)
@@ -95,8 +104,8 @@ func open(ctx context.Context, path string, verify bool) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: ping: %w", classifyCorruption(err))
 	}
-	if verify {
-		if err := checkIntegrity(db.QueryRowContext(ctx, "PRAGMA integrity_check(1)"), "integrity_check"); err != nil {
+	if check != nil {
+		if err := check(ctx, db); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
@@ -460,64 +469,6 @@ func (s *Store) ObservedFingerprints(ctx context.Context) (map[string]string, er
 			return nil, fmt.Errorf("sqlite: scan observed fingerprint: %w", err)
 		}
 		out[ref] = fp
-	}
-	return out, rows.Err()
-}
-
-// Schedule queues a rollout for a future time.
-func (s *Store) Schedule(ctx context.Context, sc rollout.ScheduledRollout) error {
-	manifest, err := json.Marshal(sc.Desired)
-	if err != nil {
-		return fmt.Errorf("sqlite: marshal manifest: %w", err)
-	}
-	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO schedules (id, target_ref, due_at, manifest, initiator_kind, initiator_name)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			target_ref=excluded.target_ref, due_at=excluded.due_at, manifest=excluded.manifest,
-			initiator_kind=excluded.initiator_kind, initiator_name=excluded.initiator_name`,
-		sc.ID, sc.TargetRef, sc.DueAt.Format(timeFormat), manifest, sc.Initiator.Kind, sc.Initiator.Name)
-	if err != nil {
-		return fmt.Errorf("sqlite: schedule: %w", err)
-	}
-	return nil
-}
-
-// DeleteSchedule removes a schedule by id (no error if it is already gone).
-func (s *Store) DeleteSchedule(ctx context.Context, id string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM schedules WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("sqlite: delete schedule: %w", err)
-	}
-	return nil
-}
-
-// DueSchedules returns schedules whose DueAt is at or before now, oldest first.
-func (s *Store) DueSchedules(ctx context.Context, now time.Time) ([]rollout.ScheduledRollout, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, target_ref, due_at, manifest, initiator_kind, initiator_name
-		FROM schedules WHERE due_at <= ? ORDER BY due_at ASC`, now.Format(timeFormat))
-	if err != nil {
-		return nil, fmt.Errorf("sqlite: due schedules: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []rollout.ScheduledRollout
-	for rows.Next() {
-		var (
-			sc       rollout.ScheduledRollout
-			due      string
-			manifest []byte
-		)
-		if err := rows.Scan(&sc.ID, &sc.TargetRef, &due, &manifest, &sc.Initiator.Kind, &sc.Initiator.Name); err != nil {
-			return nil, fmt.Errorf("sqlite: scan schedule: %w", err)
-		}
-		if sc.DueAt, err = time.Parse(timeFormat, due); err != nil {
-			return nil, fmt.Errorf("sqlite: parse due_at: %w", err)
-		}
-		if err := json.Unmarshal(manifest, &sc.Desired); err != nil {
-			return nil, fmt.Errorf("sqlite: unmarshal manifest: %w", err)
-		}
-		out = append(out, sc)
 	}
 	return out, rows.Err()
 }

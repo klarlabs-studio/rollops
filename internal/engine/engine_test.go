@@ -150,6 +150,20 @@ func TestApply_DeploysAndPersists(t *testing.T) {
 	}
 }
 
+func TestApplyDoesNotDeployAnOriginalScheduledConfigImmediately(t *testing.T) {
+	fake := &fakeTarget{}
+	e, _ := newEngine(t, fake)
+	cfg := loadConfig(t)
+	cfg.Spec.Schedule = "2027-01-02T03:04:05Z"
+
+	_, err := e.Apply(t.Context(), ApplyRequest{
+		Config: cfg, Initiator: rollout.Identity{Kind: "human", Name: "felix"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "rollops migrate config") || len(fake.applied) != 0 {
+		t.Fatalf("apply = %v, target writes = %d, want the schedule migration diagnostic and no writes", err, len(fake.applied))
+	}
+}
+
 func TestApply_PersistsStepProgress(t *testing.T) {
 	fake := &fakeTarget{}
 	e, db := newEngine(t, fake)
@@ -606,24 +620,6 @@ func TestDriftReport_AssertsRolledBackBaseline(t *testing.T) {
 	}
 	if len(items) != 1 || !items[0].Drifted {
 		t.Fatalf("out-of-band change after rollback must drift: %+v", items)
-	}
-}
-
-func TestSchedule_AssignsIDAndFires(t *testing.T) {
-	fake := &fakeTarget{}
-	e, db := newEngine(t, fake)
-	ctx := context.Background()
-	due := time.Date(2026, 6, 8, 11, 0, 0, 0, time.UTC) // already past relative to query
-
-	if err := e.Schedule(ctx, rollout.ScheduledRollout{TargetRef: "demo/prod/app", DueAt: due, Desired: rollout.Manifest{Kind: "fake"}}); err != nil {
-		t.Fatalf("Schedule: %v", err)
-	}
-	got, err := db.DueSchedules(ctx, time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].ID == "" {
-		t.Fatalf("DueSchedules = %+v, want one with assigned id", got)
 	}
 }
 

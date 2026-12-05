@@ -11,7 +11,7 @@ import (
 )
 
 func openStartupStore(ctx context.Context, path string, stageRecovery bool) (*sqlite.Store, error) {
-	db, err := sqlite.OpenChecked(ctx, path)
+	db, err := sqlite.OpenForV1(ctx, path)
 	if !stageRecovery || !errors.Is(err, sqlite.ErrCorruptStore) {
 		return db, err
 	}

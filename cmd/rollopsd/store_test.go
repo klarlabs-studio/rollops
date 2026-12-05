@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -63,5 +64,37 @@ func TestRunBackupDoesNotStartDaemon(t *testing.T) {
 	}
 	if _, err := os.Stat(destination); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRunRequiresOriginalScheduleDrain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollops.db")
+	t.Setenv("ROLLOPS_DB", path)
+	t.Setenv("ROLLOPS_ADDR", "invalid")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err := raw.ExecContext(t.Context(), `PRAGMA journal_mode=WAL;
+		CREATE TABLE rollouts (id TEXT, target_ref TEXT, phase TEXT);
+		CREATE TABLE schedules (id TEXT, target_ref TEXT, due_at TEXT, manifest TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(t.Context(), `INSERT INTO schedules (id, target_ref, due_at, manifest)
+		VALUES ('sch-upgrade', 'project/prod/app', '2027-01-02T03:04:05Z', 'saved manifest')`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run(nil); err == nil || !strings.Contains(err.Error(), "rollops migrate state") {
+		t.Fatalf("run = %v, want the v1 schedule migration diagnostic", err)
+	}
+	var migrated bool
+	if err := raw.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'schema_migrations')`).Scan(&migrated); err != nil || migrated {
+		t.Fatalf("startup migrated the blocked database: %t, %v", migrated, err)
+	}
+	inventory, err := sqlite.InspectV1Cutover(t.Context(), path)
+	if err != nil || len(inventory.QueuedSchedules) != 1 || inventory.QueuedSchedules[0].ID != "sch-upgrade" {
+		t.Fatalf("startup changed original queue: %+v, %v", inventory, err)
 	}
 }

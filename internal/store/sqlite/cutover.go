@@ -118,3 +118,24 @@ func readOriginalSchedules(ctx context.Context, tx *sql.Tx) ([]OriginalSchedule,
 	}
 	return result, rows.Err()
 }
+
+func checkV1Startup(ctx context.Context, db *sql.DB) error {
+	if err := checkStartupIntegrity(ctx, db); err != nil {
+		return err
+	}
+	var hasSchedules bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'schedules' AND type = 'table')`).Scan(&hasSchedules); err != nil {
+		return fmt.Errorf("check original schedule table: %w", err)
+	}
+	if !hasSchedules {
+		return nil
+	}
+	var queued bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM schedules)`).Scan(&queued); err != nil {
+		return fmt.Errorf("check original rollout schedules: %w", err)
+	}
+	if queued {
+		return errors.New("resolve original rollout schedules before v1 startup using rollops migrate state")
+	}
+	return nil
+}

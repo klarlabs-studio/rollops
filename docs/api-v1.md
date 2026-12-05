@@ -122,11 +122,14 @@ with `rollouts.status` for the target. Callers with `rollouts.apply` can
 withdraw them from the console.
 
 `rollops migrate config` carries a future `spec.schedule` into the v1 plan
-request. A past timestamp needs a new reviewed start time.
+request. A past timestamp needs a new reviewed start time. Applying the
+original scheduled config directly returns the migration command.
 
-A schedule queued before cutover stops at the ownership check once the
-target has an admitted v1 deployment. The original queue entry is retained.
-Use a newly reviewed v1 plan to schedule the release for that target.
+Before starting the v1 daemon on a database with original schedules, inspect
+the queue with `rollops migrate state` and resolve those schedules using the
+previous version. Back up the database before the switch. The v1 daemon
+reports pending original schedules at startup so they remain visible during
+the upgrade. Use a newly reviewed v1 plan for future schedules.
 
 ## Retries and errors
 

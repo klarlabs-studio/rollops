@@ -935,6 +935,9 @@ type ApplyRequest struct {
 // approval the rollout halts at awaiting-approval and the target is not touched.
 func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout, error) {
 	cfg := req.Config
+	if cfg.Spec.Schedule != "" {
+		return nil, fmt.Errorf("schedule a reviewed v1 deployment using rollops migrate config")
+	}
 	ref := cfg.Spec.Target.Ref
 	if req.Initiator.Kind == "agent" && !req.Planned {
 		return nil, fmt.Errorf("engine: apply: agent-driven rollout requires a produced plan first")
@@ -2088,112 +2091,6 @@ func (e *Engine) List(ctx context.Context, limit int) ([]rollout.Rollout, error)
 // History returns the audit/history records for a target, newest first.
 func (e *Engine) History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error) {
 	return e.store.History(ctx, targetRef)
-}
-
-// Schedule queues a rollout for a future time. A blank id is assigned.
-func (e *Engine) Schedule(ctx context.Context, s rollout.ScheduledRollout) error {
-	if s.ID == "" {
-		s.ID = "sch-" + e.newID()
-	}
-	return e.store.Schedule(ctx, s)
-}
-
-// FireDueSchedules deploys every schedule due at now and removes it from the
-// queue. Called on each reconcile tick. Per-schedule failures are collected and
-// do not stop the others; the returned rollouts are those that were fired.
-func (e *Engine) FireDueSchedules(ctx context.Context, now time.Time) ([]rollout.Rollout, error) {
-	due, err := e.store.DueSchedules(ctx, now)
-	if err != nil {
-		return nil, err
-	}
-	var fired []rollout.Rollout
-	var errs []error
-	for _, s := range due {
-		r, err := e.applyScheduled(ctx, s)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("schedule %s: %w", s.ID, err))
-			continue
-		}
-		if err := e.store.DeleteSchedule(ctx, s.ID); err != nil {
-			errs = append(errs, err)
-		}
-		fired = append(fired, r)
-	}
-	return fired, errors.Join(errs...)
-}
-
-// applyScheduled deploys a pre-decided scheduled manifest (the gate decision was
-// made when it was queued).
-func (e *Engine) applyScheduled(ctx context.Context, s rollout.ScheduledRollout) (rollout.Rollout, error) {
-	release, ok, err := e.acquireTarget(ctx, s.TargetRef)
-	if err != nil {
-		return rollout.Rollout{}, err
-	}
-	if !ok {
-		return rollout.Rollout{}, ErrTargetBusy
-	}
-	defer release()
-
-	if err := e.checkConfigTarget(ctx, s.TargetRef); err != nil {
-		return rollout.Rollout{}, err
-	}
-
-	// A scheduled apply must still clear the guardrails at FIRE time, not only at
-	// queue time: an emergency freeze engaged after queuing must block it, and a
-	// policy floor that demands human approval cannot be self-approved by a
-	// scheduler. Without this the queue is a freeze/gate bypass.
-	if e.guardrails != nil {
-		force, gErr := e.guardrails.CheckApply(ctx, s.Initiator, security.FloorInput{TargetRef: s.TargetRef})
-		if gErr != nil {
-			e.record(audit.Entry{Action: audit.ActionApply, TargetRef: s.TargetRef, Actor: s.Initiator, Detail: "scheduled apply blocked: " + gErr.Error()})
-			return rollout.Rollout{}, gErr
-		}
-		if force {
-			e.record(audit.Entry{Action: audit.ActionApply, TargetRef: s.TargetRef, Actor: s.Initiator, Detail: "scheduled apply blocked: policy floor requires approval"})
-			return rollout.Rollout{}, fmt.Errorf("engine: scheduled apply for %q requires approval and cannot self-approve", s.TargetRef)
-		}
-	}
-
-	if err := e.checkGovernance(ctx, governance.Request{
-		Action: string(audit.ActionApply), TargetRef: s.TargetRef, Actor: s.Initiator,
-	}, audit.Entry{Action: audit.ActionApply, TargetRef: s.TargetRef, Actor: s.Initiator}); err != nil {
-		return rollout.Rollout{}, err
-	}
-	tgt, err := e.buildTarget(ctx, s.TargetRef, s.Desired)
-	if err != nil {
-		return rollout.Rollout{}, err
-	}
-	defer closeTarget(tgt)
-	now := e.now()
-	r := rollout.Rollout{
-		ID:        e.newID(),
-		TargetRef: s.TargetRef,
-		Phase:     rollout.PhaseDeploying,
-		Strategy:  rollout.StrategyRolling,
-		Desired:   s.Desired,
-		Initiator: s.Initiator,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	if err := e.store.SaveRollout(ctx, r); err != nil {
-		return rollout.Rollout{}, err
-	}
-	// The key is derived from the scheduled row rather than from r, whose ID is
-	// minted a few lines above: a retry that re-enters this function mints a new
-	// one, which is exactly the self-defeating key §9.4 exists to avoid.
-	if _, err := tgt.Apply(WithRoot(ctx, s.Desired.Root), applyOf(s.ID, s.Desired)); err != nil {
-		r.Phase = rollout.PhaseRolledBack
-		r.UpdatedAt = e.now()
-		r.Note = "scheduled apply failed: " + err.Error()
-		_ = e.store.SaveRollout(ctx, r)
-		return r, fmt.Errorf("apply: %w", err)
-	}
-	r.Phase = rollout.PhaseVerifying
-	r.UpdatedAt = e.now()
-	if err := e.store.SaveRollout(ctx, r); err != nil {
-		return rollout.Rollout{}, err
-	}
-	return r, nil
 }
 
 // buildTarget reconstructs a bound Target from a persisted manifest.
