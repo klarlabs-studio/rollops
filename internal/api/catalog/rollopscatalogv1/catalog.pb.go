@@ -6245,11 +6245,13 @@ func (x *ListDeploymentEventsResponse) GetNextPageToken() string {
 	return ""
 }
 
-// ListTargetHistoryRequest scopes the query to one original target ref.
+// ListTargetHistoryRequest selects a target or one original rollout.
 type ListTargetHistoryRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TargetRef     string                 `protobuf:"bytes,1,opt,name=target_ref,json=targetRef,proto3" json:"target_ref,omitempty"`
-	Page          *PageRequest           `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// When rollout_id is also set, the stored target must match this ref.
+	TargetRef     string       `protobuf:"bytes,1,opt,name=target_ref,json=targetRef,proto3" json:"target_ref,omitempty"`
+	Page          *PageRequest `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	RolloutId     string       `protobuf:"bytes,3,opt,name=rollout_id,json=rolloutId,proto3" json:"rollout_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6296,6 +6298,13 @@ func (x *ListTargetHistoryRequest) GetPage() *PageRequest {
 		return x.Page
 	}
 	return nil
+}
+
+func (x *ListTargetHistoryRequest) GetRolloutId() string {
+	if x != nil {
+		return x.RolloutId
+	}
+	return ""
 }
 
 type ListTargetHistoryResponse struct {
@@ -6358,6 +6367,7 @@ type TargetHistoryRecord struct {
 	Actor         *Principal             `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
 	At            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
 	DeploymentId  string                 `protobuf:"bytes,5,opt,name=deployment_id,json=deploymentId,proto3" json:"deployment_id,omitempty"`
+	TargetRef     string                 `protobuf:"bytes,6,opt,name=target_ref,json=targetRef,proto3" json:"target_ref,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6423,6 +6433,13 @@ func (x *TargetHistoryRecord) GetAt() *timestamppb.Timestamp {
 func (x *TargetHistoryRecord) GetDeploymentId() string {
 	if x != nil {
 		return x.DeploymentId
+	}
+	return ""
+}
+
+func (x *TargetHistoryRecord) GetTargetRef() string {
+	if x != nil {
+		return x.TargetRef
 	}
 	return ""
 }
@@ -7245,21 +7262,25 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\aplan_id\x18\x03 \x01(\tR\x06planId\"q\n" +
 	"\x1cListDeploymentEventsResponse\x12)\n" +
 	"\x06events\x18\x01 \x03(\v2\x11.rollops.v1.EventR\x06events\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"f\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x85\x01\n" +
 	"\x18ListTargetHistoryRequest\x12\x1d\n" +
 	"\n" +
 	"target_ref\x18\x01 \x01(\tR\ttargetRef\x12+\n" +
-	"\x04page\x18\x02 \x01(\v2\x17.rollops.v1.PageRequestR\x04page\"~\n" +
+	"\x04page\x18\x02 \x01(\v2\x17.rollops.v1.PageRequestR\x04page\x12\x1d\n" +
+	"\n" +
+	"rollout_id\x18\x03 \x01(\tR\trolloutId\"~\n" +
 	"\x19ListTargetHistoryResponse\x129\n" +
 	"\arecords\x18\x01 \x03(\v2\x1f.rollops.v1.TargetHistoryRecordR\arecords\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xc8\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xe7\x01\n" +
 	"\x13TargetHistoryRecord\x12\x1d\n" +
 	"\n" +
 	"rollout_id\x18\x01 \x01(\tR\trolloutId\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12+\n" +
 	"\x05actor\x18\x03 \x01(\v2\x15.rollops.v1.PrincipalR\x05actor\x12*\n" +
 	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12#\n" +
-	"\rdeployment_id\x18\x05 \x01(\tR\fdeploymentId\"d\n" +
+	"\rdeployment_id\x18\x05 \x01(\tR\fdeploymentId\x12\x1d\n" +
+	"\n" +
+	"target_ref\x18\x06 \x01(\tR\ttargetRef\"d\n" +
 	"\vRiskHistory\x12\x1a\n" +
 	"\blookback\x18\x01 \x01(\x05R\blookback\x12\x16\n" +
 	"\x06weight\x18\x02 \x01(\x01R\x06weight\x12!\n" +

@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,17 +12,54 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store"
 )
 
-// ListTargetHistory reads authorized deployment transitions for a target.
+// ListTargetHistory reads authorized transitions for a target or original rollout.
 func (s *Service) ListTargetHistory(ctx context.Context, req *pb.ListTargetHistoryRequest) (*pb.ListTargetHistoryResponse, error) {
-	history, err := s.targetHistory(ctx, req.GetTargetRef())
+	history, err := s.historySelection(ctx, req.GetTargetRef(), req.GetRolloutId())
 	if err != nil {
 		return nil, err
 	}
 	records, next, err := listPage(history, req.GetPage(),
 		func(record rollout.RolloutRecord) string { return strconv.FormatInt(record.Sequence, 10) }, targetHistoryView)
 	return &pb.ListTargetHistoryResponse{Records: records, NextPageToken: next}, err
+}
+
+func (s *Service) historySelection(ctx context.Context, ref, id string) ([]rollout.RolloutRecord, error) {
+	if id == "" {
+		return s.targetHistory(ctx, ref)
+	}
+	if len(id) > 256 || strings.TrimSpace(id) != id {
+		return nil, errInvalid
+	}
+	if _, err := identity.ParsePlanID(id); err == nil {
+		return nil, errInvalid
+	}
+	if _, err := identity.ParseDeploymentID(id); err == nil {
+		return nil, errInvalid
+	}
+	if principal(caller(ctx)).Validate() != nil {
+		return nil, ErrUnauthenticated
+	}
+	current, err := s.engine.Status(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if ref != "" && ref != current.TargetRef {
+		return nil, store.ErrNotFound
+	}
+	if err := s.permit(ctx, security.PermStatus, security.Scope{TargetRef: current.TargetRef}); err != nil {
+		// Treat access to an unknown rollout and to an inaccessible one alike.
+		return nil, store.ErrNotFound
+	}
+	history, err := s.engine.History(ctx, current.TargetRef)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(history, func(record rollout.RolloutRecord) bool {
+		return record.RolloutID != id
+	}), nil
 }
 
 // TargetActivity supplies the full dashboard timeline using the same scope and
@@ -90,7 +128,7 @@ func (s *Service) targetActivityVisible(ctx context.Context, id identity.PlanID,
 }
 
 func targetHistoryView(record rollout.RolloutRecord) *pb.TargetHistoryRecord {
-	out := &pb.TargetHistoryRecord{Phase: string(record.Phase),
+	out := &pb.TargetHistoryRecord{Phase: string(record.Phase), TargetRef: record.TargetRef,
 		Actor: principalView(principal(record.Initiator)), At: stamp(record.At)}
 	deployment, err := identity.DeploymentIDForPlan(identity.PlanID(record.RolloutID))
 	if err == nil {

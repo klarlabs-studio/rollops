@@ -190,10 +190,10 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 }
 
 func (ops *TypedOperations) history(ctx context.Context, command string, a commandArgs) (proto.Message, error) {
-	object := "<environment-id>"
 	if command == "target-history" {
-		object = "<target-ref>"
+		return ops.targetHistory(ctx, a)
 	}
+	object := "<environment-id>"
 	if command == "fleet" {
 		object = "<group>"
 	}
@@ -216,15 +216,31 @@ func (ops *TypedOperations) history(ctx context.Context, command string, a comma
 		return invoke(ctx, ops, req,
 			pb.RollOpsServer.ListDeploymentEvents, pb.RollOpsClient.ListDeploymentEvents)
 	}
-	if command == "target-history" {
-		return invoke(ctx, ops, &pb.ListTargetHistoryRequest{TargetRef: a.position[0], Page: page},
-			pb.RollOpsServer.ListTargetHistory, pb.RollOpsClient.ListTargetHistory)
-	}
 	if command == "fleet" {
 		return invoke(ctx, ops, &pb.GetFleetStatusRequest{Filter: a.position[0], Page: page},
 			pb.RollOpsServer.GetFleetStatus, pb.RollOpsClient.GetFleetStatus)
 	}
 	return ops.listDeployments(ctx, a.position[0], page)
+}
+
+func (ops *TypedOperations) targetHistory(ctx context.Context, a commandArgs) (proto.Message, error) {
+	id := a.flags["--rollout-id"]
+	count := 1
+	if id != "" && len(a.position) == 0 {
+		count = 0
+	}
+	if err := a.check(count, "target-history <target-ref> or target-history --rollout-id <id>", "--rollout-id", "--page-size", "--page-token"); err != nil {
+		return nil, err
+	}
+	page, err := a.page()
+	if err != nil {
+		return nil, err
+	}
+	req := &pb.ListTargetHistoryRequest{RolloutId: id, Page: page}
+	if count == 1 {
+		req.TargetRef = a.position[0]
+	}
+	return invoke(ctx, ops, req, pb.RollOpsServer.ListTargetHistory, pb.RollOpsClient.ListTargetHistory)
 }
 
 func (ops *TypedOperations) listDeployments(ctx context.Context, environment string, page *pb.PageRequest) (*pb.ListDeploymentsResponse, error) {

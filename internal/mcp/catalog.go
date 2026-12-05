@@ -78,7 +78,8 @@ type fleetArgs struct {
 }
 
 type targetHistoryArgs struct {
-	TargetRef string `json:"target_ref" jsonschema:"required"`
+	TargetRef string `json:"target_ref,omitempty" jsonschema:"exact target ref"`
+	RolloutID string `json:"rollout_id,omitempty" jsonschema:"original rollout ID"`
 	PageSize  int32  `json:"page_size,omitempty" jsonschema:"min=0"`
 	PageToken string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
 }
@@ -168,9 +169,9 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		func(a fleetArgs) *pb.GetFleetStatusRequest {
 			return &pb.GetFleetStatusRequest{Filter: a.Filter, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
-	registerTypedTool(srv, "list_target_history", "Read authorized deployment transitions for an exact target ref", service.ListTargetHistory,
+	registerTypedTool(srv, "list_target_history", "Read authorized deployment transitions by target ref or original rollout ID", service.ListTargetHistory,
 		func(a targetHistoryArgs) *pb.ListTargetHistoryRequest {
-			return &pb.ListTargetHistoryRequest{TargetRef: a.TargetRef, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+			return &pb.ListTargetHistoryRequest{TargetRef: a.TargetRef, RolloutId: a.RolloutID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
 	registerTypedTool(srv, "verify_deployment", "Run checks for the current deployment and record a verification run", service.VerifyDeployment,
 		func(a verifyArgs) *pb.VerifyDeploymentRequest {

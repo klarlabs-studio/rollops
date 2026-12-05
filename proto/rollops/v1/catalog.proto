@@ -1011,10 +1011,12 @@ message ListDeploymentEventsResponse {
   string next_page_token = 2;
 }
 
-// ListTargetHistoryRequest scopes the query to one original target ref.
+// ListTargetHistoryRequest selects a target or one original rollout.
 message ListTargetHistoryRequest {
+  // When rollout_id is also set, the stored target must match this ref.
   string target_ref = 1;
   PageRequest page = 2;
+  string rollout_id = 3;
 }
 
 message ListTargetHistoryResponse {
@@ -1029,6 +1031,7 @@ message TargetHistoryRecord {
   Principal actor = 3;
   google.protobuf.Timestamp at = 4;
   string deployment_id = 5;
+  string target_ref = 6;
 }
 
 // RiskHistory adds past rollbacks on the target to the rollout risk score.

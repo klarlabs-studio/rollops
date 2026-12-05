@@ -112,6 +112,13 @@ func TestReleaseCLI(t *testing.T) {
 				history.GetRecords()[0].GetRolloutId() != original.ID {
 				t.Fatalf("target history output = %q, err = %v", out.String(), err)
 			}
+			if err := command("target-history", "--rollout-id", original.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := protojson.Unmarshal(out.Bytes(), history); err != nil || len(history.GetRecords()) != 1 ||
+				history.GetRecords()[0].GetRolloutId() != original.ID || history.GetRecords()[0].GetTargetRef() != ref {
+				t.Fatalf("exact rollout history output = %q, err = %v", out.String(), err)
+			}
 			out.Reset()
 			if err := app.Run(ctx, []string{"target-history", ref}); err != nil || !strings.Contains(out.String(), "original promoted admin") {
 				t.Fatalf("text target history output = %q, err = %v", out.String(), err)
