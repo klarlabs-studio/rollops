@@ -430,10 +430,7 @@ func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRe
 }
 
 func (s *Service) ListDeploymentEvents(ctx context.Context, req *pb.ListDeploymentEventsRequest) (*pb.ListDeploymentEventsResponse, error) {
-	p, _, err := s.getDeployment(ctx, req.GetDeploymentId(), security.PermStatus)
-	if errors.Is(err, store.ErrNotFound) && !p.ScheduledFor.IsZero() {
-		_, err = s.queuedDeployment(ctx, p, security.PermStatus)
-	}
+	p, err := s.timelinePlan(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -453,6 +450,24 @@ func (s *Service) ListDeploymentEvents(ctx context.Context, req *pb.ListDeployme
 		return string(p.ID) + ":" + strconv.FormatUint(e.Sequence, 10)
 	})
 	return &pb.ListDeploymentEventsResponse{Events: convert(paged.Items, eventView), NextPageToken: paged.Next}, nil
+}
+
+func (s *Service) timelinePlan(ctx context.Context, req *pb.ListDeploymentEventsRequest) (plan.DeploymentPlan, error) {
+	if req.GetPlanId() != "" {
+		if req.GetDeploymentId() != "" {
+			return plan.DeploymentPlan{}, errInvalid
+		}
+		id, err := parseID(req.GetPlanId(), identity.ParsePlanID)
+		if err != nil {
+			return plan.DeploymentPlan{}, err
+		}
+		return s.authorizedPlan(ctx, id, security.PermStatus)
+	}
+	p, _, err := s.getDeployment(ctx, req.GetDeploymentId(), security.PermStatus)
+	if errors.Is(err, store.ErrNotFound) && !p.ScheduledFor.IsZero() {
+		_, err = s.queuedDeployment(ctx, p, security.PermStatus)
+	}
+	return p, err
 }
 
 func eventCursor(wanted page.Request, id identity.PlanID) (uint64, error) {

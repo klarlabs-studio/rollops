@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/provenance"
 	"go.klarlabs.de/rollops/internal/domain/release"
@@ -102,6 +104,60 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 			t.Fatalf("drift outcome = %+v", o)
 		}
 	}
+	t.Run("expired repair plan is closed once", func(t *testing.T) {
+		svc := deploy.New(eng, db)
+		actor := identity.Principal{ID: "gitops:catalog", Type: identity.PrincipalSystem}
+		authorize := func(config.Target) error { return nil }
+		obs, err := svc.ObserveDesiredRelease(ctx, env.ID, rel.ID, actor, authorize)
+		mustWatch(t, err)
+		draft, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
+			EnvironmentID: env.ID, ReleaseID: rel.ID, Actor: actor, Strategy: deployment.StrategyRolling, Lifetime: time.Hour,
+		}, nil)
+		mustWatch(t, err)
+		ids := identity.NewGenerator()
+		clock := identity.ClockFunc(func() time.Time { return time.Now().UTC().Add(-time.Hour) })
+		p, err := plan.New(ids, clock, actor, 30*time.Minute, draft)
+		mustWatch(t, err)
+		created, err := event.New(ids, clock, actor, event.Event{
+			Type: event.DeploymentPlanCreated, AggregateType: event.AggregatePlan, AggregateID: string(p.ID),
+			CorrelationID: obs.Incident, CausationID: obs.Incident,
+		})
+		mustWatch(t, err)
+		started, err := event.New(ids, clock, actor, event.Event{
+			Type: event.ReconcileStarted, AggregateType: event.AggregatePlan, AggregateID: string(p.ID),
+			CorrelationID: obs.Incident, CausationID: obs.Incident,
+		})
+		mustWatch(t, err)
+		mustWatch(t, db.WithinTransaction(ctx, func(ctx context.Context) error {
+			if err := db.Plans().Create(ctx, p); err != nil {
+				return err
+			}
+			if _, err := db.Events().Append(ctx, created); err != nil {
+				return err
+			}
+			_, err := db.Events().Append(ctx, started)
+			return err
+		}))
+		if r, err := svc.ReconcileDesiredRelease(ctx, env.ID, rel.ID, actor, obs, authorize); r != nil || !errors.Is(err, plan.ErrPlanExpired) {
+			t.Fatalf("first expiry = %v, %v", r, err)
+		}
+		for range 2 {
+			svc = deploy.New(eng, db)
+			if r, err := svc.ReconcileDesiredRelease(ctx, env.ID, rel.ID, actor, obs, authorize); r != nil || err != nil {
+				t.Fatalf("repeated repair = %v, %v", r, err)
+			}
+		}
+		reader := catalogapi.WithCaller(ctx, rollout.Identity{Kind: "system", Name: actor.ID})
+		api := catalogapi.New(ctx, eng, db, policy)
+		t.Cleanup(api.Wait)
+		timeline, err := api.ListDeploymentEvents(reader, &pb.ListDeploymentEventsRequest{PlanId: string(p.ID)})
+		mustWatch(t, err)
+		chain := timeline.GetEvents()
+		if len(chain) != 4 || chain[3].GetType() != string(event.ReconcileFailed) || chain[3].GetMetadata()["reason"] != "plan_expired" ||
+			chain[3].GetAggregateId() != string(p.ID) || chain[3].GetPrincipal().GetId() != actor.ID || len(fake.applied) != 0 {
+			t.Fatalf("expired incident = %+v, target writes = %d", chain, len(fake.applied))
+		}
+	})
 	fake.fp = pt.Fingerprint{Value: d.String()}
 	fake.observeErr = errors.New("provider temporarily unavailable")
 	if o := tick(); !errors.Is(o.Err, engine.ErrTargetUnavailable) {

@@ -226,6 +226,11 @@ func runReleaseLifecycle(t *testing.T, ctx context.Context, app *App, command fu
 	invalidEnv := append([]string(nil), action...)
 	invalidEnv[1] = "other-environment"
 	failure("INVALID_ARGUMENT", 2, invalidEnv...)
+	beforeAdmission := new(pb.ListDeploymentEventsResponse)
+	run(beforeAdmission, "timeline", p.GetId())
+	if events := beforeAdmission.GetEvents(); len(events) != 1 || events[0].GetAggregateId() != p.GetId() {
+		t.Fatalf("plan timeline before admission = %v", events)
+	}
 	failure("POLICY_DENIED", 3, "review", p.GetId(), "--plan-hash", p.GetHash(), "--decision", "grant")
 	operator := app.Typed
 	app.Typed = reviewOps

@@ -82,7 +82,8 @@ type actionArgs struct {
 }
 
 type timelineArgs struct {
-	DeploymentID string `json:"deployment_id" jsonschema:"required"`
+	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"deployment ID, omit when using plan_id"`
+	PlanID       string `json:"plan_id,omitempty" jsonschema:"plan ID, omit when using deployment_id"`
 	PageSize     int32  `json:"page_size,omitempty" jsonschema:"min=0"`
 	PageToken    string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
 }
@@ -178,9 +179,9 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		func(a freezeArgs) *pb.SetFreezeRequest {
 			return &pb.SetFreezeRequest{Active: a.Active, Reason: a.Reason}
 		})
-	registerTypedTool(srv, "get_timeline", "Read the deployment's recorded events with pagination", service.ListDeploymentEvents,
+	registerTypedTool(srv, "get_timeline", "Read recorded events for one deployment or plan with pagination", service.ListDeploymentEvents,
 		func(a timelineArgs) *pb.ListDeploymentEventsRequest {
-			return &pb.ListDeploymentEventsRequest{DeploymentId: a.DeploymentID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+			return &pb.ListDeploymentEventsRequest{DeploymentId: a.DeploymentID, PlanId: a.PlanID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
 }
 

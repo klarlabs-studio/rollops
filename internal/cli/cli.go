@@ -873,7 +873,7 @@ Delivery:
   status|verify|promote|cancel|pause|resume <deployment-id>
   rollback <deployment-id|environment-id>
   history <environment-id>               list deployments
-  timeline <deployment-id>               list deployment events
+  timeline <deployment-id|plan-id>       list deployment or plan events
 
 Pass --output json for machine output, or --help to see command usage.
 Use rollops rollout <operation> for RolloutConfig commands, including

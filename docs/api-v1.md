@@ -508,8 +508,13 @@ plan, admission, approval, and verification checks as an interactive
 deployment. A repair waits while another deployment owns the target or
 is awaiting verification. The incident timeline includes
 `reconcile.started` and the repair's outcome. A repeat poll or daemon restart
-uses the existing plan. If that plan expires or becomes stale while drift
-persists, review a fresh v1 plan to repair the release.
+uses the existing plan. If it expires before admission, the daemon records one
+`reconcile.failed` event with reason `plan_expired` and leaves the drift
+incident open. Use `rollops timeline <plan-id>` or
+`GET /v1/deployment-plans/{id}/events` to inspect the failed plan. Pass the
+plan ID in `plan_id` when using `ListDeploymentEvents` over gRPC or
+`rollops.get_timeline` over MCP. If drift persists after expiry or a stale plan,
+review a fresh v1 plan to repair the release.
 
 ## Preview a legacy config migration
 

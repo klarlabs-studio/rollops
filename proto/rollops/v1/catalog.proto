@@ -943,14 +943,12 @@ message Event {
   map<string, string> metadata = 12;
 }
 
-// ListDeploymentEventsRequest names the deployment whose log to read.
-//
-// An id nobody deployed is a not-found rather than an empty page: the log
-// cannot tell the two apart, and a client polling a mistyped id would wait
-// forever for a deployment that was never going to report anything.
+// ListDeploymentEventsRequest names a deployment or a plan. Set exactly one
+// ID. Use a plan ID to follow its timeline before deployment admission.
 message ListDeploymentEventsRequest {
   string deployment_id = 1;
   PageRequest page = 2;
+  string plan_id = 3;
 }
 
 message ListDeploymentEventsResponse {

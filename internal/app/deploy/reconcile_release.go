@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -86,7 +87,7 @@ func (s DeploymentService) planReconciliation(ctx context.Context, env identity.
 			if id != "" {
 				return errReconcileExists
 			}
-			return s.appendReconcileEvent(ctx, by, p.ID, observation.Incident, event.ReconcileStarted)
+			return s.appendReconcileEvent(ctx, by, p.ID, observation.Incident, event.ReconcileStarted, "")
 		})
 	if errors.Is(err, errReconcileExists) {
 		return s.reconcilePlan(ctx, observation.Incident)
@@ -113,7 +114,15 @@ func (s DeploymentService) executeReconciliation(ctx context.Context, p plan.Dep
 		})
 		if err != nil {
 			if applied != nil && applied.Phase == rollout.PhaseFailed {
-				return applied, errors.Join(err, s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileFailed))
+				_, recordErr := s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileFailed, "")
+				return applied, errors.Join(err, recordErr)
+			}
+			if errors.Is(err, plan.ErrPlanExpired) {
+				recorded, recordErr := s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileFailed, "plan_expired")
+				if !recorded && recordErr == nil {
+					return nil, nil
+				}
+				return nil, errors.Join(fmt.Errorf("reconcile plan %s: %w", p.ID, err), recordErr)
 			}
 			return applied, err
 		}
@@ -137,9 +146,9 @@ func (s DeploymentService) executeReconciliation(ctx context.Context, p plan.Dep
 	}
 	switch r.Phase {
 	case rollout.PhasePromoted:
-		err = s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileDone)
+		_, err = s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileDone, "")
 	case rollout.PhaseFailed, rollout.PhaseCancelled, rollout.PhaseRolledBack:
-		err = s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileFailed)
+		_, err = s.finishReconciliation(ctx, by, p.ID, observation.Incident, event.ReconcileFailed, "")
 	}
 	return &r, err
 }
@@ -179,21 +188,31 @@ func (s DeploymentService) reconcilePlan(ctx context.Context, incident identity.
 }
 
 func (s DeploymentService) finishReconciliation(ctx context.Context, by identity.Principal,
-	id identity.PlanID, incident identity.EventID, outcome event.Type) error {
-	return s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
+	id identity.PlanID, incident identity.EventID, outcome event.Type, reason string) (bool, error) {
+	recorded := false
+	err := s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
 		tail, err := s.repos.Events().LatestForAggregate(ctx, event.AggregatePlan, string(id))
 		if err != nil || tail.Type == event.ReconcileDone || tail.Type == event.ReconcileFailed {
 			return err
 		}
-		return s.appendReconcileEvent(ctx, by, id, incident, outcome)
+		if err := s.appendReconcileEvent(ctx, by, id, incident, outcome, reason); err != nil {
+			return err
+		}
+		recorded = true
+		return nil
 	})
+	return recorded && err == nil, err
 }
 
 func (s DeploymentService) appendReconcileEvent(ctx context.Context, by identity.Principal,
-	id identity.PlanID, incident identity.EventID, kind event.Type) error {
+	id identity.PlanID, incident identity.EventID, kind event.Type, reason string) error {
+	var metadata map[string]string
+	if reason != "" {
+		metadata = map[string]string{"reason": reason}
+	}
 	entry, err := event.New(s.ids, s.clock, by, event.Event{
 		Type: kind, AggregateType: event.AggregatePlan, AggregateID: string(id),
-		CorrelationID: incident, CausationID: incident,
+		CorrelationID: incident, CausationID: incident, Metadata: metadata,
 	})
 	if err != nil {
 		return err

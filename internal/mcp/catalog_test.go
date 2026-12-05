@@ -217,6 +217,11 @@ func TestTypedTools(t *testing.T) {
 	if explained["hash"] != hash || explained["approval_required"] != true {
 		t.Fatalf("explanation = %v", explained)
 	}
+	planTimeline := testCall("reader", "get_timeline", map[string]any{"plan_id": planID}, http.StatusOK, "")
+	if events, ok := planTimeline["events"].([]any); !ok || len(events) != 1 {
+		t.Fatalf("plan timeline before admission = %v", planTimeline)
+	}
+	testCall("reader", "get_timeline", map[string]any{"plan_id": planID, "deployment_id": "another"}, http.StatusOK, "INVALID_ARGUMENT")
 	apply := map[string]any{"plan_id": planID, "plan_hash": hash, "idempotency_key": "apply"}
 	testCall("reader", "apply_plan", apply, http.StatusOK, "FORBIDDEN")
 	pending := testCall("deployer", "apply_plan", apply, http.StatusOK, "APPROVAL_REQUIRED")

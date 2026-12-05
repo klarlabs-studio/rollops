@@ -192,7 +192,7 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 func (ops *TypedOperations) history(ctx context.Context, command string, a commandArgs) (proto.Message, error) {
 	object := "<environment-id>"
 	if command == "timeline" {
-		object = "<deployment-id>"
+		object = "<deployment-id|plan-id>"
 	}
 	if err := a.check(1, command+" "+object, "--page-size", "--page-token"); err != nil {
 		return nil, err
@@ -202,7 +202,12 @@ func (ops *TypedOperations) history(ctx context.Context, command string, a comma
 		return nil, err
 	}
 	if command == "timeline" {
-		return invoke(ctx, ops, &pb.ListDeploymentEventsRequest{DeploymentId: a.position[0], Page: page},
+		id := a.position[0]
+		req := &pb.ListDeploymentEventsRequest{DeploymentId: id, Page: page}
+		if _, err := identity.ParsePlanID(id); err == nil {
+			req.PlanId, req.DeploymentId = id, ""
+		}
+		return invoke(ctx, ops, req,
 			pb.RollOpsServer.ListDeploymentEvents, pb.RollOpsClient.ListDeploymentEvents)
 	}
 	return ops.listDeployments(ctx, a.position[0], page)
