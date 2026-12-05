@@ -22,7 +22,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 )
 
-const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>]"
+const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>] [--automatic-rollback true|false]"
 
 func (a *App) migrate(raw []string) error {
 	if len(raw) > 0 && (raw[len(raw)-1] == "--help" || raw[len(raw)-1] == "-h") {
@@ -43,11 +43,15 @@ func (a *App) migrationPreview(raw []string) error {
 	if err != nil {
 		return err
 	}
-	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact", "--helm-artifact"); err != nil {
+	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact", "--helm-artifact", "--automatic-rollback"); err != nil {
 		return err
 	}
 	if args.position[0] != "config" {
 		return invalid("usage: rollops " + migrationUsage)
+	}
+	automatic := args.flags["--automatic-rollback"]
+	if automatic != "" && automatic != "true" && automatic != "false" {
+		return invalid("--automatic-rollback must be true or false")
 	}
 	docs, err := migrationInput(args.position[1])
 	if err != nil {
@@ -69,7 +73,8 @@ func (a *App) migrationPreview(raw []string) error {
 	tcpEndpoints, _ := config.TCPProbeEndpoints(os.Getenv(config.TCPProbeEnv))
 	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
 	opts := migrate.Options{
-		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
+		AutomaticRollback: automatic == "true",
+		Version:           args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
 		FileArtifactPath: file, ManifestArtifactPath: manifest, HelmArtifactPath: helm,
 		PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, TCPProbeEndpoints: tcpEndpoints, SmokeCommands: smokeCommands,
@@ -224,7 +229,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 			req.Artifacts = append(req.Artifacts, &pb.ReleaseArtifact{Role: a.Role})
 		}
 		item.Release = &catalogRequest{req}
-		proposal := &pb.CreatePlanRequest{Strategy: catalogStrategy(string(bundle.Strategy))}
+		proposal := &pb.CreatePlanRequest{Strategy: catalogStrategy(string(bundle.Strategy)), AutomaticRollback: bundle.AutomaticRollback}
 		if !bundle.ScheduledFor.IsZero() {
 			proposal.ScheduledFor = timestamppb.New(bundle.ScheduledFor)
 		}

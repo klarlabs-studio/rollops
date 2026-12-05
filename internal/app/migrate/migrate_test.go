@@ -115,6 +115,40 @@ func TestTranslateRegisteredHealthCommand(t *testing.T) {
 	}
 }
 
+func TestTranslateReviewedAutomaticRollback(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		auto         bool
+		verification string
+		trigger      string
+		wantLoss     bool
+	}{
+		{name: "full GitOps verification retains the loss", auto: true, verification: "full", wantLoss: true},
+		{name: "custom trigger retains the loss", auto: true, trigger: "failed", wantLoss: true},
+		{name: "default stays manual"},
+		{name: "reviewed rolling restore", auto: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, opts := minimal(), options()
+			cfg.Spec.Verification = tc.verification
+			cfg.Spec.Rollback = config.Rollback{Auto: tc.auto, Trigger: tc.trigger}
+			opts.AutomaticRollback = true
+			bundle, err := migrate.TranslateRolloutConfig(cfg, opts)
+			requireOK(t, err)
+			if tc.wantLoss {
+				if len(bundle.Losses) != 1 || bundle.Losses[0].Field != "spec.rollback" || bundle.Release != nil {
+					t.Fatalf("expected a blocking rollback loss: %+v", bundle)
+				}
+				return
+			}
+			if len(bundle.Losses) != 0 || bundle.Release == nil || bundle.AutomaticRollback != tc.auto {
+				t.Fatalf("unexpected automatic rollback migration: %+v", bundle)
+			}
+		})
+	}
+}
+
 func TestTranslateGitOpsDriftRepair(t *testing.T) {
 	t.Parallel()
 	for _, check := range []struct {
