@@ -68,7 +68,7 @@ service RollOps {
   rpc CancelDeployment(CancelDeploymentRequest) returns (Deployment);
   // PauseDeployment holds a running canary at its current step.
   rpc PauseDeployment(PauseDeploymentRequest) returns (Deployment);
-  // ResumeDeployment restarts the held canary's current bake interval.
+  // ResumeDeployment continues a held deployment and restarts any current bake.
   rpc ResumeDeployment(ResumeDeploymentRequest) returns (Deployment);
   // PromoteDeployment widens a deployment that is serving.
   rpc PromoteDeployment(PromoteDeploymentRequest) returns (Deployment);
@@ -672,7 +672,7 @@ message CreatePlanRequest {
   string idempotency_key = 4;
 
   // automatic_rollback authorizes the reviewed restore after a definitive
-  // canary health failure. It requires a distinct promoted baseline.
+  // rolling or canary verification failure. It requires a distinct promoted baseline.
   bool automatic_rollback = 5;
 
   // Review an exact future start time as part of this plan.

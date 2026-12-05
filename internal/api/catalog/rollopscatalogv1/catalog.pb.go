@@ -3902,7 +3902,7 @@ type CreatePlanRequest struct {
 	// of building a second one against a world that has since moved.
 	IdempotencyKey string `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	// automatic_rollback authorizes the reviewed restore after a definitive
-	// canary health failure. It requires a distinct promoted baseline.
+	// rolling or canary verification failure. It requires a distinct promoted baseline.
 	AutomaticRollback bool `protobuf:"varint,5,opt,name=automatic_rollback,json=automaticRollback,proto3" json:"automatic_rollback,omitempty"`
 	// Review an exact future start time as part of this plan.
 	ScheduledFor  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=scheduled_for,json=scheduledFor,proto3" json:"scheduled_for,omitempty"`

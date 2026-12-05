@@ -54,7 +54,9 @@ from the bearer token. Requests do not include an actor.
    The timeline records the caller and reason. Cancellation leaves changes that
    already reached the target in place.
    Use `:pause` to hold a canary at its current step and `:resume` to restart
-   that step's bake. Both actions record the caller and accept a reason.
+   that step's bake. After inconclusive health holds a rolling deployment,
+   use `:resume` to recheck the deployed release without reapplying it.
+   Both actions record the caller and accept a reason.
 
 ## Schedule a reviewed deployment
 
@@ -251,13 +253,14 @@ the reason on the deployment timeline. Use `rollops resume "$deployment_id"`
 after restoring health observation. Resume starts a fresh bake for the
 current step.
 
-To opt in to automatic rollback, create a canary plan with
+To opt in to automatic rollback, create a canary or rolling plan with
 `--automatic-rollback true` (HTTP `automaticRollback`, gRPC and MCP
 `automatic_rollback`). The caller needs `rollouts.plan` and
 `rollouts.rollback`. The plan must include a distinct, previously promoted
 release. Its hash binds the automatic rollback setting and the exact restore
-operation. Grant the worker `rollouts.rollback` for the intended target in
-`ROLLOPS_POLICY_FILE`:
+operation. Grant its strategy worker `rollouts.rollback` for the intended
+target in `ROLLOPS_POLICY_FILE`. Bind `system:rolling-rollback` for rolling
+plans or `system:canary-rollback` for canary plans. For example:
 
 ```yaml
 roles:
@@ -272,11 +275,15 @@ bindings:
 ```
 
 A definitive failure in target health, a named HTTP or smoke command check, or
-Prometheus analysis can start the restore. The worker checks the current
-environment revision, target state, policy, and reviewed baseline
-before writing. The timeline attributes the rollback to the worker. Rollops
-verifies the restored release before marking it rolled back. If the daemon
-stops after the canary failure, it reevaluates that failure on restart.
+Prometheus analysis can start the restore. Rolling plans run these checks
+after apply. The daemon retries an inconclusive observation. A passing result
+awaits explicit promotion, which checks the release again. Use the deployment
+status and timeline to check the outcome after apply.
+
+The worker checks the environment revision, target state, policy, and reviewed
+baseline before writing. Rollops verifies the restored release before marking
+it rolled back. The daemon resumes a pending rolling check or a recorded
+failure on restart.
 
 ### HTTP verification
 

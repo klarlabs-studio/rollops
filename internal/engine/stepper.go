@@ -137,7 +137,7 @@ func (e *Engine) tickLocked(ctx context.Context, r rollout.Rollout, cfg *config.
 					return e.failProgressive(ctx, lc, &r, cfg, r.Desired, healthErr, r.Initiator)
 				case verifyv1.VerdictInconclusive:
 					defer s.Stop()
-					return e.holdCanaryForHealth(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt)
+					return e.holdForInconclusiveHealth(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt)
 				}
 			}
 			if baking {
@@ -219,7 +219,7 @@ func checkCanaryHealthCapability(cfg *config.Config, tgt *targetv1.Bound) error 
 }
 
 var (
-	errCanaryUnhealthy = errors.New("target is unhealthy")
+	errTargetUnhealthy = errors.New("target is unhealthy")
 	errCanaryAnalysis  = errors.New("canary metrics exceeded the reviewed failure limit")
 	errCanaryHTTP      = errors.New("canary HTTP probe returned an unexpected status")
 	errCanaryCommand   = errors.New("canary smoke command returned an unexpected exit code")
@@ -239,7 +239,7 @@ func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted b
 		case targetv1.HealthHealthy, targetv1.HealthDegraded:
 			return verifyv1.VerdictPass
 		case targetv1.HealthUnhealthy:
-			*healthErr = errCanaryUnhealthy
+			*healthErr = errTargetUnhealthy
 			if !admitted {
 				*healthErr = fmt.Errorf("unhealthy: %s", hs.Reason)
 			}
@@ -314,7 +314,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
 	}
 	if s.Context().Inconclusive {
-		return e.holdCanaryForHealth(ctx, r, lc, s, plan, enteredAt)
+		return e.holdForInconclusiveHealth(ctx, r, lc, s, plan, enteredAt)
 	}
 	if err := recordStep(); err != nil {
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
@@ -356,7 +356,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 					reason = "canary smoke command is inconclusive"
 				}
 				worker := rollout.Identity{Kind: "system", Name: "rollops"}
-				paused, err := e.saveCanaryPause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason)
+				paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason)
 				return &paused, err
 			}
 		}
@@ -378,7 +378,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 			return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
 		}
 		if s.Context().Inconclusive {
-			return e.holdCanaryForHealth(ctx, r, lc, s, plan, e.now())
+			return e.holdForInconclusiveHealth(ctx, r, lc, s, plan, e.now())
 		}
 		if s.Complete() || s.Context().Index != idx {
 			enteredAt = e.now()
@@ -492,7 +492,7 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 		r.Phase = rollout.PhaseFailed
 		if r.Strategy == rollout.StrategyCanary {
 			switch {
-			case errors.Is(runErr, errCanaryUnhealthy):
+			case errors.Is(runErr, errTargetUnhealthy):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryHealth)
 			case errors.Is(runErr, errCanaryAnalysis):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryAnalysis)
@@ -501,6 +501,8 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 			case errors.Is(runErr, errCanaryCommand):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryCommand)
 			}
+		} else if r.Strategy == rollout.StrategyRolling && errors.Is(runErr, errTargetUnhealthy) {
+			ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseRollingVerification)
 		}
 	}
 	r.UpdatedAt = e.now()
@@ -540,22 +542,22 @@ func (e *Engine) pauseCanary(ctx context.Context, r rollout.Rollout, by rollout.
 	if err != nil {
 		return r, err
 	}
-	return e.saveCanaryPause(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, "paused")
+	return e.saveProgressivePause(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, "paused")
 }
 
-func (e *Engine) holdCanaryForHealth(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (*rollout.Rollout, error) {
+func (e *Engine) holdForInconclusiveHealth(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (*rollout.Rollout, error) {
 	if err := ctx.Err(); err != nil {
 		return r, err
 	}
-	const reason = "canary health is inconclusive"
+	reason := string(r.Strategy) + " health is inconclusive"
 	cur := s.Context()
 	r.StepIndex, r.StepTotal, r.StepWeight = cur.Index+1, len(plan.Steps), cur.Weight
 	actor := rollout.Identity{Kind: "system", Name: "rollops"}
-	paused, err := e.saveCanaryPause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, actor, reason)
+	paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, actor, reason)
 	return &paused, err
 }
 
-func (e *Engine) saveCanaryPause(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+func (e *Engine) saveProgressivePause(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, actor rollout.Identity, reason string) (rollout.Rollout, error) {
 	s.Pause()
 	if _, err := lc.Send(rollout.EventPause); err != nil {
 		return *r, err
@@ -574,10 +576,10 @@ func (e *Engine) Resume(ctx context.Context, rolloutID string, by rollout.Identi
 		return r, err
 	}
 	defer release()
-	return e.resumeCanary(ctx, r, by)
+	return e.resumeProgressive(ctx, r, by)
 }
 
-func (e *Engine) resumeCanary(ctx context.Context, r rollout.Rollout, by rollout.Identity) (rollout.Rollout, error) {
+func (e *Engine) resumeProgressive(ctx context.Context, r rollout.Rollout, by rollout.Identity) (rollout.Rollout, error) {
 	if r.Phase != rollout.PhasePaused {
 		return r, fmt.Errorf("engine: resume: rollout %s is %s, want paused", r.ID, r.Phase)
 	}

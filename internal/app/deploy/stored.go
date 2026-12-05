@@ -93,7 +93,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	if !cmd.ScheduledFor.IsZero() && !cmd.ScheduledFor.After(s.clock.Now()) {
 		return plan.DeploymentPlan{}, plan.ErrInvalidSchedule
 	}
-	if cmd.AutomaticRollback && cmd.Strategy != deployment.StrategyCanary {
+	if cmd.AutomaticRollback && !supportsAutomaticRollback(cmd.Strategy) {
 		return plan.DeploymentPlan{}, ErrUnsupportedPlan
 	}
 	env, err := s.repos.Environments().Get(ctx, cmd.EnvironmentID)
@@ -253,7 +253,7 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	}
 	// The engine adapter executes exactly this operation shape.
 	if p.ProjectID != env.ProjectID || len(p.Operations) != 1 ||
-		p.Rollback.Automatic && (p.Strategy != deployment.StrategyCanary || p.Rollback.ToRelease == "") {
+		p.Rollback.Automatic && (!supportsAutomaticRollback(p.Strategy) || p.Rollback.ToRelease == "") {
 		return nil, ErrUnsupportedPlan
 	}
 	op := p.Operations[0]

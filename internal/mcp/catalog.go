@@ -148,7 +148,7 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		func(a actionArgs) *pb.PauseDeploymentRequest {
 			return &pb.PauseDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
 		})
-	registerTypedTool(srv, "resume_deployment", "Resume a held canary and restart the current bake interval", service.ResumeDeployment,
+	registerTypedTool(srv, "resume_deployment", "Resume a held deployment and restart any current bake interval", service.ResumeDeployment,
 		func(a actionArgs) *pb.ResumeDeploymentRequest {
 			return &pb.ResumeDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
 		})

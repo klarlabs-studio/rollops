@@ -107,7 +107,7 @@ type RollOpsClient interface {
 	CancelDeployment(ctx context.Context, in *CancelDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
 	// PauseDeployment holds a running canary at its current step.
 	PauseDeployment(ctx context.Context, in *PauseDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
-	// ResumeDeployment restarts the held canary's current bake interval.
+	// ResumeDeployment continues a held deployment and restarts any current bake.
 	ResumeDeployment(ctx context.Context, in *ResumeDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
 	// PromoteDeployment widens a deployment that is serving.
 	PromoteDeployment(ctx context.Context, in *PromoteDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
@@ -448,7 +448,7 @@ type RollOpsServer interface {
 	CancelDeployment(context.Context, *CancelDeploymentRequest) (*Deployment, error)
 	// PauseDeployment holds a running canary at its current step.
 	PauseDeployment(context.Context, *PauseDeploymentRequest) (*Deployment, error)
-	// ResumeDeployment restarts the held canary's current bake interval.
+	// ResumeDeployment continues a held deployment and restarts any current bake.
 	ResumeDeployment(context.Context, *ResumeDeploymentRequest) (*Deployment, error)
 	// PromoteDeployment widens a deployment that is serving.
 	PromoteDeployment(context.Context, *PromoteDeploymentRequest) (*Deployment, error)

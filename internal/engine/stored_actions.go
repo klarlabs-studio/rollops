@@ -78,19 +78,20 @@ func (e *Engine) CancelAdmitted(ctx context.Context, id identity.PlanID, actor r
 
 // PauseAdmitted holds a canary at its currently applied step.
 func (e *Engine) PauseAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
-	return e.controlCanary(ctx, id, actor, reason, "pause", rollout.PhaseDeploying, rollout.PhasePaused, e.pauseCanary)
+	return e.controlProgressive(ctx, id, actor, reason, "pause", rollout.PhaseDeploying, rollout.PhasePaused, e.pauseCanary)
 }
 
-// ResumeAdmitted restarts the held canary's current bake interval.
+// ResumeAdmitted resumes a held deployment and restarts any current bake.
 func (e *Engine) ResumeAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
-	return e.controlCanary(ctx, id, actor, reason, "resume", rollout.PhasePaused, rollout.PhaseDeploying, e.resumeCanary)
+	return e.controlProgressive(ctx, id, actor, reason, "resume", rollout.PhasePaused, rollout.PhaseDeploying, e.resumeProgressive)
 }
 
-func (e *Engine) controlCanary(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
+func (e *Engine) controlProgressive(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
 	action audit.Action, before, after rollout.Phase, run func(context.Context, rollout.Rollout, rollout.Identity) (rollout.Rollout, error)) (rollout.Rollout, error) {
 	ctx = withCommandReason(ctx, reason)
 	return e.ControlCurrentStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
-		if r.Strategy != rollout.StrategyCanary || len(r.StepperSnap) == 0 {
+		supported := r.Strategy == rollout.StrategyCanary || action == "resume" && r.Strategy == rollout.StrategyRolling
+		if !supported || len(r.StepperSnap) == 0 {
 			return r, ErrDeploymentState
 		}
 		if r.Phase == after {
@@ -146,12 +147,15 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 		})
 }
 
-// AutoRollbackAdmitted restores a reviewed baseline only after a recorded
-// canary verification failure. Authorization and evidence are checked under the lease.
+// AutoRollbackAdmitted restores a reviewed baseline after a definitive
+// verification failure. Authorization and evidence are checked under the lease.
 func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, deployedChecksum string, actor rollout.Identity,
 	authorize func(rollout.Rollout) error, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
 		func(r rollout.Rollout, prior rollout.Rollout) (rollout.Rollout, error) {
+			if r.Strategy == rollout.StrategyRolling {
+				return e.observeAndRestoreRolling(ctx, id, r, prior, deployedChecksum, actor, authorize)
+			}
 			if r.Phase != rollout.PhaseFailed || r.Strategy != rollout.StrategyCanary {
 				return r, nil
 			}
@@ -302,7 +306,7 @@ func (e *Engine) targetHistory(ctx context.Context, ref string) ([]rollout.Rollo
 	return rs, nil
 }
 
-// RecoverStoredDeployments resumes an admitted canary's saved health gates.
+// RecoverStoredDeployments resumes an admitted deployment's saved health gates.
 // An interrupted deployment with no progress snapshot has unknown target
 // state and fails without replaying target apply.
 func (e *Engine) RecoverStoredDeployments(ctx context.Context) error {
@@ -324,15 +328,16 @@ func (e *Engine) RecoverStoredDeployments(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// WaitStoredCanary drives the bake for the in-process and daemon catalog
-// workers. The persisted plan lets daemon recovery continue after shutdown.
-func (e *Engine) WaitStoredCanary(ctx context.Context, id identity.PlanID) error {
+// WaitStoredDeployment drives saved progress for the catalog worker. The
+// persisted plan lets daemon recovery continue after shutdown.
+func (e *Engine) WaitStoredDeployment(ctx context.Context, id identity.PlanID) error {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		r, err := e.advanceStoredDeployment(ctx, id)
 		if !errors.Is(err, ErrTargetBusy) {
-			if err != nil || r.Phase != rollout.PhaseDeploying && r.Phase != rollout.PhasePaused {
+			canaryHeld := r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhasePaused
+			if err != nil || r.Phase != rollout.PhaseDeploying && !canaryHeld {
 				return err
 			}
 		}
@@ -349,7 +354,7 @@ func (e *Engine) advanceStoredDeployment(ctx context.Context, id identity.PlanID
 		if current.Phase != rollout.PhaseDeploying {
 			return current, nil
 		}
-		if current.Strategy == rollout.StrategyCanary && len(current.StepperSnap) > 0 {
+		if len(current.StepperSnap) > 0 {
 			next, err := e.tickLocked(ctx, current, nil)
 			return *next, err
 		}
