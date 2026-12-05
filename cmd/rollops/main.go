@@ -61,8 +61,8 @@ func run(ctx context.Context, args []string) error {
 	app.Doctor.Governor = governance.FromEnv(os.Getenv)
 	app.Doctor.GovernorURL = os.Getenv("ROLLOPS_GOVERNANCE_URL")
 
-	// doctor and plugin need no engine/daemon — dispatch them directly.
-	if len(args) > 0 && (args[0] == "doctor" || args[0] == "plugin") {
+	// Offline commands need no engine or daemon.
+	if len(args) > 0 && (args[0] == "doctor" || args[0] == "plugin" || args[0] == "migrate") {
 		return app.Run(ctx, args)
 	}
 

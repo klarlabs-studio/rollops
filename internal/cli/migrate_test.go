@@ -1,0 +1,108 @@
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/encoding/protojson"
+
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	"go.klarlabs.de/rollops/internal/cli"
+)
+
+func TestMigrationPreview(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollops.yaml")
+	input, err := os.ReadFile("../../examples/kubernetes-rollout.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := string(input)
+	cfg = strings.ReplaceAll(cfg, "      context: minikube\n", "")
+	cfg = strings.Replace(cfg, "    criticality: medium", "    criticality: medium\n    env: prod", 1)
+	cfg = strings.Replace(cfg, "registry.k8s.io/pause:3.9", "registry.k8s.io/pause@sha256:"+strings.Repeat("a", 64), 1)
+	cfg = strings.Replace(cfg, "        kind: Deployment", "        kind: Deployment # private-comment", 1)
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	app := &cli.App{Out: &out}
+	args := []string{"migrate", "config", path, "--version", "1.0", "--source-repository",
+		"https://github.com/example/pause", "--source-revision", strings.Repeat("b", 40)}
+	if err := app.Run(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	raw := out.String()
+	if strings.Contains(raw, "private-comment") {
+		t.Fatal("manifest comments surfaced in the output")
+	}
+	var document struct {
+		APIVersion string
+		Kind       string
+		Items      []struct {
+			Project      json.RawMessage
+			Environments []json.RawMessage
+			Artifact     json.RawMessage
+			Release      json.RawMessage
+			Losses       []json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	if document.APIVersion != "rollops.klarlabs.de/v2" || document.Kind != "MigrationBundle" || len(document.Items) != 1 {
+		t.Fatalf("unexpected document: %s", raw)
+	}
+	item := document.Items[0]
+	if len(item.Environments) != 1 || len(item.Losses) > 0 {
+		t.Fatalf("unexpected translation: %s", raw)
+	}
+	project := new(pb.CreateProjectRequest)
+	env := new(pb.CreateEnvironmentRequest)
+	artifact := new(pb.RegisterArtifactRequest)
+	release := new(pb.CreateReleaseRequest)
+	for _, err := range []error{
+		protojson.Unmarshal(item.Project, project), protojson.Unmarshal(item.Environments[0], env),
+		protojson.Unmarshal(item.Artifact, artifact), protojson.Unmarshal(item.Release, release),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if project.GetName() == "" || env.GetKind() != pb.EnvironmentKind_ENVIRONMENT_KIND_PRODUCTION ||
+		len(env.GetTargets()) != 1 || artifact.GetKind() != pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE ||
+		release.GetVersion() != "1.0" || release.GetSource().GetRevision() != strings.Repeat("b", 40) ||
+		len(release.GetArtifacts()) != 1 || release.GetArtifacts()[0].GetRole() != "app" {
+		t.Fatalf("unexpected templates: %s", raw)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != cfg {
+		t.Fatalf("input changed: %v", err)
+	}
+
+	out.Reset()
+	if err := os.WriteFile(path, []byte(cfg+"---\n"+cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Run(t.Context(), args); err == nil || out.Len() != 0 {
+		t.Fatal("migration accepted a file containing two documents")
+	}
+}
+
+func TestMigrationPreviewReportsLossWithoutCopyingValues(t *testing.T) {
+	var out bytes.Buffer
+	app := &cli.App{Out: &out}
+	err := app.Run(t.Context(), []string{"migrate", "config", "../../examples/rolloutset-list.example.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if strings.Count(text, "spec.target.kind") != 2 || strings.Contains(text, "us-west") || strings.Contains(text, "\"targets\"") {
+		t.Fatalf("unexpected RolloutSet preview: %s", text)
+	}
+}

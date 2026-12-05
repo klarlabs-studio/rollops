@@ -1,0 +1,189 @@
+package migrate_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.klarlabs.de/rollops/internal/app/migrate"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/environment"
+)
+
+const image = "registry.example.com/payments/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const manifest = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: payments
+spec:
+  selector:
+    matchLabels: {app: api}
+  template:
+    metadata:
+      labels: {app: api}
+    spec:
+      containers:
+        - name: app
+          image: ` + image + `
+`
+
+func minimal() config.Config {
+	return config.Config{
+		APIVersion: config.SchemaVersion, Kind: config.Kind,
+		Metadata: config.Metadata{Name: "payments-api", Labels: map[string]string{"rollops.version": "1.2.0"}},
+		Spec: config.Spec{
+			Target: config.Target{Kind: "kubernetes", Ref: "payments/prod/api", Env: "prod", Criticality: "high",
+				Spec: map[string]any{"namespace": "payments", "resource": "deployment/api", "manifest": manifest}},
+			Strategy: config.Strategy{Type: "rolling"},
+		},
+	}
+}
+
+func options() migrate.Options {
+	return migrate.Options{SourceRepository: "https://github.com/example/payments", SourceRevision: strings.Repeat("a", 40)}
+}
+
+func TestTranslatePinnedImage(t *testing.T) {
+	t.Parallel()
+	for _, override := range []bool{false, true} {
+		cfg := minimal()
+		if override {
+			cfg.Spec.Target.Spec["image"] = image
+			cfg.Spec.Target.Spec["manifest"] = strings.ReplaceAll(manifest, image, "registry.example.com/payments/api:old")
+		}
+		b, err := migrate.TranslateRolloutConfig(cfg, options())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b.Losses) != 0 || !b.Environments[0].CanDeploy() || b.Artifact == nil || b.Release == nil {
+			t.Fatalf("expected deployable project, environment and release: %+v", b)
+		}
+		if b.Artifact.Kind != artifact.KindOCIImage || b.Artifact.Locator != "oci://"+image ||
+			b.Release.Version != "1.2.0" || b.Release.Source.Revision != options().SourceRevision ||
+			len(b.Release.Artifacts) != 1 || b.Release.Artifacts[0].Role != "app" {
+			t.Fatalf("artifact or release differs: %+v %+v", b.Artifact, b.Release)
+		}
+		if critical, _ := b.Environments[0].Targets[0].Config["criticality"].Resolve(nil); critical != "high" {
+			t.Fatalf("lost criticality: %q", critical)
+		}
+	}
+}
+
+func TestLossesPreventDeployment(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		field  string
+		change func(*config.Config, *migrate.Options)
+	}{
+		{"spec.target.spec.image", func(c *config.Config, _ *migrate.Options) { c.Spec.Target.Spec["image"] = "example.com/app:latest" }},
+		{"spec.target.spec.image", func(c *config.Config, _ *migrate.Options) {
+			c.Spec.Target.Spec["image"] = "https://secret@example.com/app@" + strings.SplitN(image, "@", 2)[1]
+		}},
+		{"spec.target.spec.manifest", func(c *config.Config, _ *migrate.Options) {
+			c.Spec.Target.Spec["manifest"] = manifest + "---\nkind: Secret\n"
+		}},
+		{"spec.target.spec.image", func(c *config.Config, _ *migrate.Options) {
+			c.Spec.Target.Spec["image"] = "api@" + strings.SplitN(image, "@", 2)[1]
+		}},
+		{"spec.target.spec.manifest", func(c *config.Config, _ *migrate.Options) {
+			c.Spec.Target.Spec["manifest"] = strings.ReplaceAll(manifest, "labels: {app: api}", "labels: {app: api, token: dont-copy}")
+		}},
+		{"spec.target.spec.manifest", func(c *config.Config, _ *migrate.Options) {
+			c.Spec.Target.Spec["manifest"] = strings.ReplaceAll(manifest, "          image: "+image, "")
+			c.Spec.Target.Spec["image"] = image
+		}},
+		{"spec.target.spec.context", func(c *config.Config, _ *migrate.Options) { c.Spec.Target.Spec["context"] = "private-cluster" }},
+		{"spec.target.spec", func(c *config.Config, _ *migrate.Options) { c.Spec.Target.Spec["password"] = "supersecret" }},
+		{"spec.target.env", func(c *config.Config, _ *migrate.Options) { c.Spec.Target.Env = "production" }},
+		{"spec.environments", func(c *config.Config, _ *migrate.Options) {
+			c.Spec.Environments = []config.Environment{{Name: "dev"}, {Name: "prod", Promote: true}}
+		}},
+		{"spec.continueOnFailure", func(c *config.Config, _ *migrate.Options) { c.Spec.ContinueOnFailure = true }},
+		{"spec.rollback", func(c *config.Config, _ *migrate.Options) { c.Spec.Rollback.Auto = true }},
+		{"spec.risk", func(c *config.Config, _ *migrate.Options) { c.Spec.Risk.Threshold = 0.1 }},
+		{"release.source", func(_ *config.Config, o *migrate.Options) { o.SourceRevision = "main" }},
+		{"release.source", func(_ *config.Config, o *migrate.Options) {
+			o.SourceRepository = "https://user:secret@example.com/org/repo"
+		}},
+		{"release.version", func(c *config.Config, _ *migrate.Options) { delete(c.Metadata.Labels, "rollops.version") }},
+	} {
+		t.Run(tt.field, func(t *testing.T) {
+			cfg, opts := minimal(), options()
+			tt.change(&cfg, &opts)
+			b, err := migrate.TranslateRolloutConfig(cfg, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(b.Losses, func(l migrate.Loss) bool { return l.Field == tt.field }) {
+				t.Fatalf("missing loss %q in %+v", tt.field, b.Losses)
+			}
+			if b.Artifact != nil || b.Release != nil || slices.ContainsFunc(b.Environments, func(e environment.Environment) bool { return e.CanDeploy() }) {
+				t.Fatalf("lossy config produced deployable output: %+v", b)
+			}
+		})
+	}
+}
+
+func TestShippedExamples(t *testing.T) {
+	t.Parallel()
+	want := map[string]string{
+		"canary-with-analysis.example.yaml":      "spec.analysis",
+		"canary-with-feature-flags.example.yaml": "spec.featureFlags",
+		"helm-rollout.example.yaml":              "spec.target.spec.helm",
+		"hetero/kubernetes.yaml":                 "spec.risk",
+		"hetero/ssh.yaml":                        "spec.target.kind",
+		"kubernetes-rollout.example.yaml":        "spec.target.spec.context",
+		"manifest-from.example.yaml":             "spec.target.spec.manifestFrom",
+		"rollout-config.example.yaml":            "spec.strategy.steps",
+		"rolloutset-list.example.yaml":           "spec.target.kind",
+	}
+	const root = "../../../examples"
+	seen := map[string]bool{}
+	if err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(data), "apiVersion: "+config.SchemaVersion) {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		seen[relative] = true
+		t.Run(relative, func(t *testing.T) {
+			expected, ok := want[relative]
+			if !ok {
+				t.Fatal("missing example expectation")
+			}
+			docs, err := config.LoadDocuments(data, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, doc := range docs {
+				b, err := migrate.TranslateRolloutConfig(*doc.Config, migrate.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if b.Project.Name != doc.Config.Metadata.Name || len(b.Environments) == 0 || b.Release != nil ||
+					!slices.ContainsFunc(b.Losses, func(l migrate.Loss) bool { return l.Field == expected }) {
+					t.Fatalf("unexpected translation for %s: %+v", doc.Config.Metadata.Name, b)
+				}
+			}
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("saw %v, want %v", seen, want)
+	}
+}

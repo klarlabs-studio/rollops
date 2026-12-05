@@ -46,8 +46,7 @@ func (s DeploymentService) legacyConfig(ctx context.Context, env environment.Env
 		}
 		options[key] = literal
 	}
-	if options["namespace"] == "" || strings.TrimSpace(options["ref"]) == "" ||
-		!singleImageDeployment(options["manifest"], options["namespace"], options["resource"]) {
+	if _, ok := SingleDeploymentImage(options["manifest"], options["namespace"], options["resource"]); !ok || options["namespace"] == "" || strings.TrimSpace(options["ref"]) == "" {
 		return nil, "", fmt.Errorf("%w: expected an inline, single-container Deployment matching the binding", ErrUnsupportedPlan)
 	}
 	criticality := options["criticality"]
@@ -93,7 +92,10 @@ func (s DeploymentService) legacyConfig(ctx context.Context, env environment.Env
 	}, a.Digest.String(), nil
 }
 
-func singleImageDeployment(manifest, namespace, resource string) bool {
+// SingleDeploymentImage checks the inline Kubernetes contract shared by the
+// typed planner and the legacy migration preview. The image may be empty
+// when the caller provides a separate override.
+func SingleDeploymentImage(manifest, namespace, resource string) (string, bool) {
 	var doc struct {
 		APIVersion string `yaml:"apiVersion"`
 		Kind       string
@@ -124,17 +126,20 @@ func singleImageDeployment(manifest, namespace, resource string) bool {
 	dec := yaml.NewDecoder(strings.NewReader(manifest))
 	dec.KnownFields(true)
 	if err := dec.Decode(&doc); err != nil {
-		return false
+		return "", false
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return false
+		return "", false
 	}
 	pod := doc.Spec.Template.Spec
-	return doc.APIVersion == "apps/v1" && doc.Kind == "Deployment" &&
-		doc.Metadata.Namespace == namespace && doc.Metadata.Name != "" &&
-		"deployment/"+doc.Metadata.Name == resource && len(pod.Containers) == 1 &&
-		pod.Containers[0].Name != ""
+	if doc.APIVersion != "apps/v1" || doc.Kind != "Deployment" ||
+		doc.Metadata.Namespace != namespace || doc.Metadata.Name == "" ||
+		"deployment/"+doc.Metadata.Name != resource || len(pod.Containers) != 1 ||
+		pod.Containers[0].Name == "" {
+		return "", false
+	}
+	return pod.Containers[0].Image, true
 }
 
 // EnvironmentStage is the engine and RBAC stage for a typed environment.
