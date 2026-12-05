@@ -86,6 +86,21 @@ export const template = `
     </table>
     <div v-else class="empty">{{ apps.length ? 'No applications match the filter.' : 'No applications yet.' }}</div>
 
+    <template v-if="dash.schedules.length">
+      <h2>Scheduled deployments</h2>
+      <table class="activity-table">
+        <thead><tr><th>Deployment</th><th>Target</th><th>Reviewed start</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="deployment in dash.schedules" :key="deployment.id">
+            <td class="mono">{{ deployment.id }}</td>
+            <td>{{ deployment.target }}</td>
+            <td><time :datetime="deployment.scheduledFor" :title="deployment.scheduledFor">{{ absTime(deployment.scheduledFor) }}</time></td>
+            <td><button v-if="deployment.canCancel" class="bad" :disabled="busy" @click="cancel(deployment.id)">Cancel deployment</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
+
     <h2>Activity</h2>
     <table v-if="filteredRollouts.length" class="activity-table">
       <thead><tr><th>Rollout</th><th>Target</th><th>Phase</th><th>Strategy</th><th>By</th><th>When</th><th></th></tr></thead>

@@ -50,6 +50,7 @@ type Backend interface {
 }
 
 type deploymentCommands interface {
+	ListPendingSchedules(context.Context) ([]catalog.PendingSchedule, error)
 	RollbackDeployment(context.Context, *pb.RollbackDeploymentRequest) (*pb.Deployment, error)
 	PromoteDeployment(context.Context, *pb.PromoteDeploymentRequest) (*pb.Deployment, error)
 	CancelDeployment(context.Context, *pb.CancelDeploymentRequest) (*pb.Deployment, error)
@@ -87,7 +88,7 @@ func WithPolicy(p *security.Policy) Option {
 	return func(s *Server) { s.policy = p }
 }
 
-// WithCatalog routes typed deployment mutations through the catalog service.
+// WithCatalog uses the catalog for reviewed schedules and typed deployment commands.
 func WithCatalog(service deploymentCommands) Option {
 	return func(s *Server) { s.catalog = service }
 }
@@ -220,13 +221,21 @@ type rolloutJSON struct {
 	StepWeight int     `json:"stepWeight"` // traffic % of the current step
 }
 
+type pendingScheduleJSON struct {
+	ID           string `json:"id"`
+	Target       string `json:"target"`
+	ScheduledFor string `json:"scheduledFor"`
+	CanCancel    bool   `json:"canCancel"`
+}
+
 type dashboardJSON struct {
-	Counts       map[string]int `json:"counts"`
-	Drift        []driftJSON    `json:"drift"`
-	Rollouts     []rolloutJSON  `json:"rollouts"`
-	CanSync      bool           `json:"canSync"`
-	Frozen       bool           `json:"frozen"`
-	FreezeReason string         `json:"freezeReason,omitempty"`
+	Schedules    []pendingScheduleJSON `json:"schedules"`
+	Counts       map[string]int        `json:"counts"`
+	Drift        []driftJSON           `json:"drift"`
+	Rollouts     []rolloutJSON         `json:"rollouts"`
+	CanSync      bool                  `json:"canSync"`
+	Frozen       bool                  `json:"frozen"`
+	FreezeReason string                `json:"freezeReason,omitempty"`
 }
 
 func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
@@ -251,8 +260,32 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 	for _, d := range drift {
 		dj = append(dj, driftJSON{Target: d.TargetRef, Phase: string(d.Phase), Desired: d.Desired, Observed: d.Observed, Drifted: d.Drifted})
 	}
+	schedules, err := s.pendingSchedules(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not load scheduled deployments")
+		return
+	}
 	frozen, freezeReason := s.be.FreezeStatus()
-	writeJSON(w, http.StatusOK, dashboardJSON{Counts: counts, Drift: dj, Rollouts: rs, CanSync: s.sync != nil, Frozen: frozen, FreezeReason: freezeReason})
+	writeJSON(w, http.StatusOK, dashboardJSON{Schedules: schedules, Counts: counts, Drift: dj, Rollouts: rs, CanSync: s.sync != nil, Frozen: frozen, FreezeReason: freezeReason})
+}
+
+func (s *Server) pendingSchedules(ctx context.Context) ([]pendingScheduleJSON, error) {
+	out := []pendingScheduleJSON{}
+	actor, ok := identityFrom(ctx)
+	if !ok || s.catalog == nil {
+		return out, nil
+	}
+	schedules, err := s.catalog.ListPendingSchedules(catalog.WithCaller(ctx, actor))
+	if err != nil {
+		return nil, err
+	}
+	for _, queued := range schedules {
+		out = append(out, pendingScheduleJSON{
+			ID: string(queued.DeploymentID), Target: queued.TargetRef,
+			ScheduledFor: queued.ScheduledFor.UTC().Format(time.RFC3339Nano), CanCancel: queued.CanCancel,
+		})
+	}
+	return out, nil
 }
 
 // apiFreeze toggles the emergency kill-switch from the console.
@@ -444,11 +477,17 @@ func (s *Server) actByID(w http.ResponseWriter, r *http.Request, perm security.P
 		writeErr(w, http.StatusBadRequest, "id required")
 		return
 	}
-	if planID, err := identity.ParsePlanID(body.ID); err == nil && typed != nil {
-		s.runDeploymentCommand(w, r, planID, id, func(ctx context.Context, id string) error {
-			return typed(ctx, id, body.Reason)
-		})
-		return
+	if typed != nil {
+		planID, err := identity.ParsePlanID(body.ID)
+		if err != nil {
+			planID, err = identity.PlanIDForDeployment(identity.DeploymentID(body.ID))
+		}
+		if err == nil {
+			s.runDeploymentCommand(w, r, planID, id, func(ctx context.Context, id string) error {
+				return typed(ctx, id, body.Reason)
+			})
+			return
+		}
 	}
 	if fn == nil {
 		writeErr(w, http.StatusBadRequest, "deployment id required")
