@@ -35,7 +35,7 @@ func (s *Service) RecoverAutomaticRollbacks(ctx context.Context) {
 // automaticRollbackActor identifies runnable work by stage and strategy.
 func automaticRollbackActor(r rollout.Rollout) string {
 	switch {
-	case r.Strategy == rollout.StrategyRolling && (r.Phase == rollout.PhaseVerifying || r.Phase == rollout.PhaseFailed):
+	case (r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect) && (r.Phase == rollout.PhaseVerifying || r.Phase == rollout.PhaseFailed):
 		return "rolling-rollback"
 	case r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseFailed:
 		return "canary-rollback"

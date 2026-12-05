@@ -17,6 +17,7 @@ import (
 
 var strategies = map[pb.Strategy]deployment.Strategy{
 	pb.Strategy_STRATEGY_RECREATE:   deployment.StrategyRecreate,
+	pb.Strategy_STRATEGY_DIRECT:     deployment.StrategyDirect,
 	pb.Strategy_STRATEGY_ROLLING:    deployment.StrategyRolling,
 	pb.Strategy_STRATEGY_CANARY:     deployment.StrategyCanary,
 	pb.Strategy_STRATEGY_BLUE_GREEN: deployment.StrategyBlueGreen,

@@ -63,6 +63,7 @@ const (
 	StrategyRolling   Strategy = "rolling"
 	StrategyCanary    Strategy = "canary"
 	StrategyBlueGreen Strategy = "blue-green"
+	StrategyDirect    Strategy = "direct"
 )
 
 // Rollout is a single in-flight or completed deployment of one target.

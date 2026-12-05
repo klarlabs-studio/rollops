@@ -118,6 +118,7 @@ const (
 	Strategy_STRATEGY_ROLLING     Strategy = 2
 	Strategy_STRATEGY_CANARY      Strategy = 3
 	Strategy_STRATEGY_BLUE_GREEN  Strategy = 4
+	Strategy_STRATEGY_DIRECT      Strategy = 5
 )
 
 // Enum value maps for Strategy.
@@ -128,6 +129,7 @@ var (
 		2: "STRATEGY_ROLLING",
 		3: "STRATEGY_CANARY",
 		4: "STRATEGY_BLUE_GREEN",
+		5: "STRATEGY_DIRECT",
 	}
 	Strategy_value = map[string]int32{
 		"STRATEGY_UNSPECIFIED": 0,
@@ -135,6 +137,7 @@ var (
 		"STRATEGY_ROLLING":     2,
 		"STRATEGY_CANARY":      3,
 		"STRATEGY_BLUE_GREEN":  4,
+		"STRATEGY_DIRECT":      5,
 	}
 )
 
@@ -7145,13 +7148,14 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\x1eDEPLOYMENT_STATUS_ROLLING_BACK\x10\n" +
 	"\x12!\n" +
 	"\x1dDEPLOYMENT_STATUS_ROLLED_BACK\x10\v\x12\x1f\n" +
-	"\x1bDEPLOYMENT_STATUS_CANCELLED\x10\f*\x7f\n" +
+	"\x1bDEPLOYMENT_STATUS_CANCELLED\x10\f*\x94\x01\n" +
 	"\bStrategy\x12\x18\n" +
 	"\x14STRATEGY_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11STRATEGY_RECREATE\x10\x01\x12\x14\n" +
 	"\x10STRATEGY_ROLLING\x10\x02\x12\x13\n" +
 	"\x0fSTRATEGY_CANARY\x10\x03\x12\x17\n" +
-	"\x13STRATEGY_BLUE_GREEN\x10\x04*\xc2\x01\n" +
+	"\x13STRATEGY_BLUE_GREEN\x10\x04\x12\x13\n" +
+	"\x0fSTRATEGY_DIRECT\x10\x05*\xc2\x01\n" +
 	"\vTriggerType\x12\x1c\n" +
 	"\x18TRIGGER_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13TRIGGER_TYPE_MANUAL\x10\x01\x12\x14\n" +

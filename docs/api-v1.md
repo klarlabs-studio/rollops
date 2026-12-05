@@ -259,6 +259,12 @@ rollops history "$env_id" --output json
 rollops timeline "$deployment_id" --output json
 ```
 
+Choose `--strategy direct` for a single full cutover through the selected
+Target v1 driver. Rollops plans, applies, and verifies the immutable release
+through the same policy gates. The target still controls how the artifact is
+installed. The migration preview maps a v0 `blue-green` declaration without
+traffic routing or steps to `direct`, retaining full-cutover risk weighting.
+
 Set `plan_id` and `plan_hash` from the plan's `id` and `hash`. The
 `deploy` command waits through apply, then prints the deployment and its ID.
 Verification and promotion are explicit steps. Waiting requires deployment
@@ -625,6 +631,7 @@ To let the daemon repair drift, set `"catalogMode": "reconcile"` on the
 watch entry. Grant its system principal `rollouts.plan`, `rollouts.apply`,
 and `rollouts.promote` for the same environment and target.
 The optional `strategy` field in the desired release defaults to `rolling`.
+Set `"strategy": "direct"` for a single full cutover.
 Set `"strategy": "canary"` to use the environment binding's reviewed
 canary steps. The daemon saves bake progress and resumes it after a restart.
 Promotion uses the same scoped gates after the final bake.

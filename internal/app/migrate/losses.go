@@ -45,7 +45,7 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 		"review a v1 DesiredRelease image policy with a pinned OCI release and a reconcile watch; keep any activation schedule separate")
 	add(s.Database != nil, "spec.database", unrepresented)
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
-		"use a rolling or canary GitOps watch")
+		"use a rolling, direct, or canary GitOps watch")
 
 	add(s.ContinueOnFailure, "spec.continueOnFailure", unrepresented)
 	return losses

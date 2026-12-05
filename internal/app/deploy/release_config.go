@@ -63,7 +63,7 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		},
 	}
 	switch strategy {
-	case deployment.StrategyRolling:
+	case deployment.StrategyRolling, deployment.StrategyDirect:
 	case deployment.StrategyCanary:
 		if err := deployment.ValidateCanarySteps(binding.CanarySteps); err != nil {
 			return nil, artifact.Artifact{}, fmt.Errorf("%w: %w", ErrUnsupportedPlan, err)

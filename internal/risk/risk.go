@@ -95,7 +95,7 @@ func changeTypeScore(s string) float64 {
 // strategyScore: full cutover is riskier than a small canary.
 func strategyScore(s string) float64 {
 	switch s {
-	case "blue-green":
+	case "blue-green", "direct":
 		return 1
 	case "rolling":
 		return 0.5

@@ -150,6 +150,7 @@ enum Strategy {
   STRATEGY_ROLLING = 2;
   STRATEGY_CANARY = 3;
   STRATEGY_BLUE_GREEN = 4;
+  STRATEGY_DIRECT = 5;
 }
 
 // TriggerType is what set a deployment going. It is separate from the actor

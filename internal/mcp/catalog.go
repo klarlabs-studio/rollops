@@ -43,7 +43,7 @@ type createReleaseArgs struct {
 type planArgs struct {
 	EnvironmentID     string     `json:"environment_id" jsonschema:"required"`
 	ReleaseID         string     `json:"release_id" jsonschema:"required"`
-	Strategy          string     `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN"`
+	Strategy          string     `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN|STRATEGY_DIRECT"`
 	IdempotencyKey    string     `json:"idempotency_key,omitempty"`
 	AutomaticRollback bool       `json:"automatic_rollback,omitempty"`
 	ScheduledFor      *time.Time `json:"scheduled_for,omitempty" jsonschema:"RFC3339 future start time"`

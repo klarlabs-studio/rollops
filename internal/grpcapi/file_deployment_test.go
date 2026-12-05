@@ -31,8 +31,13 @@ import (
 )
 
 func TestStoredFileArtifactDeployment(t *testing.T) {
-	for _, driver := range []string{"ssh", "ftp"} {
-		t.Run(driver, func(t *testing.T) {
+	for _, tc := range []struct{ driver, strategy string }{{"ssh", "rolling"}, {"ftp", "rolling"}, {"ftp", "direct"}} {
+		t.Run(tc.driver+"/"+tc.strategy, func(t *testing.T) {
+			driver := tc.driver
+			oldStrategy := tc.strategy
+			if oldStrategy == "direct" {
+				oldStrategy = "blue-green"
+			}
 			ctx := t.Context()
 			root := t.TempDir()
 			t.Setenv("ROLLOPS_ARTIFACT_ROOT", root)
@@ -47,7 +52,7 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 						Kind: driver, Ref: "checkout/dev/app", Env: "dev",
 						Spec: map[string]any{"host": "deploy.example", "deployPath": "payload"},
 					},
-					Strategy: config.Strategy{Type: "rolling"},
+					Strategy: config.Strategy{Type: oldStrategy},
 				},
 			}
 			if driver == "ssh" {
@@ -72,7 +77,7 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 					SourceRevision: strings.Repeat("a", 40), ConfigRoot: projectRoot, FileArtifactPath: name,
 				})
 				mustDeploy(t, err)
-				if len(bundle.Losses) > 0 {
+				if len(bundle.Losses) > 0 || bundle.Strategy != deployment.Strategy(tc.strategy) {
 					t.Fatalf("migration losses: %v", bundle.Losses)
 				}
 				return bundle, path
@@ -122,7 +127,7 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 			authorize := func(config.Target) error { return nil }
 			planFile := func(rel release.Release) (plan.DeploymentPlan, error) {
 				return svc.PlanDeploymentAuthorized(ctx, deploy.PlanCommand{
-					EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyRolling,
+					EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.Strategy(tc.strategy),
 					Actor: principal, Lifetime: time.Hour,
 				}, authorize, nil)
 			}
@@ -158,8 +163,11 @@ func TestStoredFileArtifactDeployment(t *testing.T) {
 			mustDeploy(t, os.WriteFile(firstPath, first, 0600))
 			r, err := svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)
 			mustDeploy(t, err)
-			if !bytes.Equal(files["payload"], first) || r.Phase != rollout.PhaseVerifying {
+			if !bytes.Equal(files["payload"], first) || r.Phase != rollout.PhaseVerifying || string(r.Strategy) != tc.strategy {
 				t.Fatalf("first apply payload=%q phase=%s", files["payload"], r.Phase)
+			}
+			if tc.strategy == "direct" && (r.StepTotal != 1 || r.StepWeight != 100) {
+				t.Fatalf("direct apply used %d steps at weight %d", r.StepTotal, r.StepWeight)
 			}
 			stamp := files["stamp"]
 			delete(files, "stamp")
