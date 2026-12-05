@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"slices"
+	"strconv"
 
 	"google.golang.org/protobuf/proto"
 
@@ -42,6 +43,9 @@ func (s *Service) CreateEnvironment(ctx context.Context, req *pb.CreateEnvironme
 	}
 	parts := []string{string(p), req.GetName()}
 	for _, target := range req.GetTargets() {
+		if threshold := target.GetApprovalRiskThreshold(); threshold != 0 {
+			parts = append(parts, target.GetName(), "approvalRiskThreshold", strconv.FormatFloat(threshold, 'g', -1, 64))
+		}
 		if check := target.GetPrometheus(); check != nil {
 			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(check)
 			if err != nil {

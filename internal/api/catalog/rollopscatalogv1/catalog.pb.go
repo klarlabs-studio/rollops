@@ -1650,18 +1650,21 @@ func (x *CommandCheck) GetTimeout() *durationpb.Duration {
 // through a registry, and an enum here would make this file the list of every
 // plugin that will ever exist (ADR-0002).
 type TargetSpec struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Driver        string                 `protobuf:"bytes,2,opt,name=driver,proto3" json:"driver,omitempty"`
-	Config        map[string]*Value      `protobuf:"bytes,3,rep,name=config,proto3" json:"config,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Labels        map[string]string      `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	CanarySteps   []*CanaryStep          `protobuf:"bytes,5,rep,name=canary_steps,json=canarySteps,proto3" json:"canary_steps,omitempty"`
-	Prometheus    *PrometheusCheck       `protobuf:"bytes,6,opt,name=prometheus,proto3" json:"prometheus,omitempty"`
-	HttpProbe     *HTTPProbe             `protobuf:"bytes,7,opt,name=http_probe,json=httpProbe,proto3" json:"http_probe,omitempty"`
-	CommandCheck  *CommandCheck          `protobuf:"bytes,8,opt,name=command_check,json=commandCheck,proto3" json:"command_check,omitempty"`
-	TcpProbe      *TCPProbe              `protobuf:"bytes,9,opt,name=tcp_probe,json=tcpProbe,proto3" json:"tcp_probe,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Name         string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Driver       string                 `protobuf:"bytes,2,opt,name=driver,proto3" json:"driver,omitempty"`
+	Config       map[string]*Value      `protobuf:"bytes,3,rep,name=config,proto3" json:"config,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Labels       map[string]string      `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	CanarySteps  []*CanaryStep          `protobuf:"bytes,5,rep,name=canary_steps,json=canarySteps,proto3" json:"canary_steps,omitempty"`
+	Prometheus   *PrometheusCheck       `protobuf:"bytes,6,opt,name=prometheus,proto3" json:"prometheus,omitempty"`
+	HttpProbe    *HTTPProbe             `protobuf:"bytes,7,opt,name=http_probe,json=httpProbe,proto3" json:"http_probe,omitempty"`
+	CommandCheck *CommandCheck          `protobuf:"bytes,8,opt,name=command_check,json=commandCheck,proto3" json:"command_check,omitempty"`
+	TcpProbe     *TCPProbe              `protobuf:"bytes,9,opt,name=tcp_probe,json=tcpProbe,proto3" json:"tcp_probe,omitempty"`
+	// A score at or above this threshold requires human approval. Set a value
+	// greater than zero and at most one to enable this additional policy.
+	ApprovalRiskThreshold float64 `protobuf:"fixed64,10,opt,name=approval_risk_threshold,json=approvalRiskThreshold,proto3" json:"approval_risk_threshold,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *TargetSpec) Reset() {
@@ -1757,6 +1760,13 @@ func (x *TargetSpec) GetTcpProbe() *TCPProbe {
 	return nil
 }
 
+func (x *TargetSpec) GetApprovalRiskThreshold() float64 {
+	if x != nil {
+		return x.ApprovalRiskThreshold
+	}
+	return 0
+}
+
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
 // binding sets, and never what they resolve to.
 type TargetBinding struct {
@@ -1773,6 +1783,7 @@ type TargetBinding struct {
 	HttpProbeConfigured    bool              `protobuf:"varint,7,opt,name=http_probe_configured,json=httpProbeConfigured,proto3" json:"http_probe_configured,omitempty"`
 	CommandCheckConfigured bool              `protobuf:"varint,8,opt,name=command_check_configured,json=commandCheckConfigured,proto3" json:"command_check_configured,omitempty"`
 	TcpProbeConfigured     bool              `protobuf:"varint,9,opt,name=tcp_probe_configured,json=tcpProbeConfigured,proto3" json:"tcp_probe_configured,omitempty"`
+	ApprovalRiskThreshold  float64           `protobuf:"fixed64,10,opt,name=approval_risk_threshold,json=approvalRiskThreshold,proto3" json:"approval_risk_threshold,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -1868,6 +1879,13 @@ func (x *TargetBinding) GetTcpProbeConfigured() bool {
 		return x.TcpProbeConfigured
 	}
 	return false
+}
+
+func (x *TargetBinding) GetApprovalRiskThreshold() float64 {
+	if x != nil {
+		return x.ApprovalRiskThreshold
+	}
+	return 0
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is
@@ -5968,7 +5986,7 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12\x1f\n" +
 	"\vexpect_exit\x18\x02 \x01(\x05R\n" +
 	"expectExit\x123\n" +
-	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\xd9\x04\n" +
+	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\x91\x05\n" +
 	"\n" +
 	"TargetSpec\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
@@ -5982,13 +6000,15 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\n" +
 	"http_probe\x18\a \x01(\v2\x15.rollops.v1.HTTPProbeR\thttpProbe\x12=\n" +
 	"\rcommand_check\x18\b \x01(\v2\x18.rollops.v1.CommandCheckR\fcommandCheck\x121\n" +
-	"\ttcp_probe\x18\t \x01(\v2\x14.rollops.v1.TCPProbeR\btcpProbe\x1aL\n" +
+	"\ttcp_probe\x18\t \x01(\v2\x14.rollops.v1.TCPProbeR\btcpProbe\x126\n" +
+	"\x17approval_risk_threshold\x18\n" +
+	" \x01(\x01R\x15approvalRiskThreshold\x1aL\n" +
 	"\vConfigEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
 	"\x05value\x18\x02 \x01(\v2\x11.rollops.v1.ValueR\x05value:\x028\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe6\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9e\x04\n" +
 	"\rTargetBinding\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06driver\x18\x02 \x01(\tR\x06driver\x12\x1f\n" +
@@ -5999,7 +6019,9 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\x15prometheus_configured\x18\x06 \x01(\bR\x14prometheusConfigured\x122\n" +
 	"\x15http_probe_configured\x18\a \x01(\bR\x13httpProbeConfigured\x128\n" +
 	"\x18command_check_configured\x18\b \x01(\bR\x16commandCheckConfigured\x120\n" +
-	"\x14tcp_probe_configured\x18\t \x01(\bR\x12tcpProbeConfigured\x1a9\n" +
+	"\x14tcp_probe_configured\x18\t \x01(\bR\x12tcpProbeConfigured\x126\n" +
+	"\x17approval_risk_threshold\x18\n" +
+	" \x01(\x01R\x15approvalRiskThreshold\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"a\n" +

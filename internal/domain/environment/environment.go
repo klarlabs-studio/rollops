@@ -9,6 +9,7 @@ package environment
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -72,6 +73,8 @@ type TargetBinding struct {
 	HTTPProbe    *verification.HTTPProbe
 	TCPProbe     *verification.TCPProbe
 	CommandCheck *verification.CommandCheck
+	// ApprovalRiskThreshold requires approval at or above the configured score. Zero disables it.
+	ApprovalRiskThreshold float64
 }
 
 // Validate reports whether the binding can be resolved to a target.
@@ -109,6 +112,9 @@ func (b TargetBinding) Validate() error {
 		if err := b.TCPProbe.Validate(); err != nil {
 			return err
 		}
+	}
+	if threshold := b.ApprovalRiskThreshold; math.IsNaN(threshold) || threshold < 0 || threshold > 1 {
+		return fmt.Errorf("environment: approval risk threshold must be between zero and one")
 	}
 	if b.CommandCheck != nil {
 		return b.CommandCheck.Validate()

@@ -516,7 +516,21 @@ plan ID in `plan_id` when using `ListDeploymentEvents` over gRPC or
 `rollops.get_timeline` over MCP. If drift persists after expiry or a stale plan,
 review a fresh v1 plan to repair the release.
 
+## Risk-based approval
+
+Set `approvalRiskThreshold` on a v1 environment target to require human
+approval when the plan's risk score reaches the threshold. Use a value greater
+than zero and at most one. A plan records `rollout_risk` as a policy reason
+and binds the approval requirement to the plan hash. Apply also evaluates the
+live policy. Existing approval rules still apply.
+
 ## Preview a legacy config migration
+
+The preview carries a threshold-only `spec.risk` policy into
+`approvalRiskThreshold`. V1 release plans score the artifact rollout as a code
+change, so the same threshold can require approval more often. Review the
+policy in the first v1 plan. Sensitive CEL rules and risk history weighting
+continue to require a migration decision.
 
 ```sh
 rollops migrate config rollops.yaml \

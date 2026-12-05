@@ -176,7 +176,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 				}
 				options[k] = &pb.Value{Value: &pb.Value_Literal{Literal: literal}}
 			}
-			target := &pb.TargetSpec{Name: t.Name, Driver: t.Driver, Config: options}
+			target := &pb.TargetSpec{Name: t.Name, Driver: t.Driver, Config: options, ApprovalRiskThreshold: t.ApprovalRiskThreshold}
 			for _, step := range t.CanarySteps {
 				target.CanarySteps = append(target.CanarySteps, &pb.CanaryStep{
 					Weight: int32(step.Weight), Pause: durationpb.New(step.Pause),
