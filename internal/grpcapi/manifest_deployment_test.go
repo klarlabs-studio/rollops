@@ -2,6 +2,7 @@ package grpcapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -18,15 +19,61 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
+	itarget "go.klarlabs.de/rollops/internal/target"
+	pt "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
-func TestStoredKubernetesManifestArtifact(t *testing.T) {
+func TestStoredKubernetesArtifact(t *testing.T) {
+	for _, kind := range []artifact.Kind{artifact.KindManifestBundle, artifact.KindHelmChart} {
+		t.Run(string(kind), func(t *testing.T) {
+			testStoredKubernetesArtifact(t, kind)
+		})
+	}
+}
+
+type chartRenderer struct {
+	targetv1.Target
+	outOfDate *bool
+}
+
+const chartFixturePrefix = "packaged chart fixture:"
+
+func (t chartRenderer) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.PlanResult, error) {
+	rendered, chart := bytes.CutPrefix(req.Desired.Spec, []byte(chartFixturePrefix))
+	if req.Mode != targetv1.PlanRenderOnly || !chart {
+		return t.Target.Plan(ctx, req)
+	}
+	if *t.outOfDate {
+		rendered = append(bytes.Clone(rendered), []byte("# Helm output changed\n")...)
+	}
+	return targetv1.PlanResult{Rendered: rendered}, nil
+}
+
+func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	ctx := t.Context()
 	root := t.TempDir()
 	t.Setenv("ROLLOPS_ARTIFACT_ROOT", root)
 	actor := rollout.Identity{Kind: "human", Name: "release-operator"}
 	principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
 	db, target, eng := deploymentEngine(t)
+	var renderChanged bool
+	if kind == artifact.KindHelmChart {
+		reg := itarget.NewRegistry()
+		bind := itarget.FromV1("kubernetes", func(config.Target) (pt.Target, error) { return target, nil })
+		reg.Register("kubernetes", func(cfg config.Target) (*targetv1.Bound, error) {
+			bound, err := bind(cfg)
+			if err != nil {
+				return nil, err
+			}
+			caps, err := bound.Capabilities(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return targetv1.NewBound(chartRenderer{Target: bound.Unwrap(), outOfDate: &renderChanged}, caps), nil
+		})
+		eng = engine.New(db, reg)
+	}
 	env, template, _ := seedDeployment(t, db, principal)
 	delete(env.Targets[0].Config, "manifest")
 	_, err := db.Environments().Update(ctx, env)
@@ -37,13 +84,20 @@ func TestStoredKubernetesManifestArtifact(t *testing.T) {
 	content := []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: app, namespace: checkout}\nspec:\n  template:\n    spec:\n      containers:\n        - image: example.com/app@" +
 		digest.Of([]byte("original image")).String() + "\n")
 	ids, clock := identity.NewGenerator(), identity.NewSystemClock()
+	packageArtifact := func(data []byte) []byte {
+		if kind == artifact.KindHelmChart {
+			return append([]byte(chartFixturePrefix), data...)
+		}
+		return data
+	}
 	stage := func(version string, data []byte) (release.Release, string) {
 		t.Helper()
-		name := version + ".yaml"
+		data = packageArtifact(data)
+		name := version + ".artifact"
 		path := filepath.Join(dir, name)
 		mustDeploy(t, os.WriteFile(path, data, 0600))
 		a, err := artifact.New(ids, clock, artifact.Artifact{
-			ProjectID: env.ProjectID, Kind: artifact.KindManifestBundle,
+			ProjectID: env.ProjectID, Kind: kind,
 			Digest: digest.Of(data), Locator: "file:" + name, Size: int64(len(data)),
 		})
 		mustDeploy(t, err)
@@ -62,7 +116,8 @@ func TestStoredKubernetesManifestArtifact(t *testing.T) {
 	authorize := func(config.Target) error { return nil }
 	p, err := svc.PlanDeploymentAuthorized(ctx, cmd, authorize, nil)
 	mustDeploy(t, err)
-	if len(target.applied) != 0 || p.Operations[0].Diff.Changes[1].To != digest.Of(content).String() {
+	if len(target.applied) != 0 || p.Operations[0].Diff.Changes[0].To != digest.Of(content).String() ||
+		p.Operations[0].Diff.Changes[1].To != digest.Of(packageArtifact(content)).String() {
 		t.Fatalf("plan mutated target or lost the digest: %+v", p.Operations)
 	}
 	wire, err := json.Marshal(p)
@@ -70,13 +125,23 @@ func TestStoredKubernetesManifestArtifact(t *testing.T) {
 	if bytes.Contains(wire, []byte(path)) || bytes.Contains(wire, []byte("apiVersion")) {
 		t.Fatal("plan exposed staged path or manifest content")
 	}
-	tampered := bytes.Clone(content)
+	tampered := bytes.Clone(packageArtifact(content))
 	tampered[0] ^= 1
 	mustDeploy(t, os.WriteFile(path, tampered, 0600))
 	if _, err := svc.ApplyStoredPlan(ctx, p.ID, actor, authorize); !errors.Is(err, engine.ErrPlanChanged) {
 		t.Fatalf("tampered apply = %v, want stale plan", err)
 	}
-	mustDeploy(t, os.WriteFile(path, content, 0600))
+	mustDeploy(t, os.WriteFile(path, packageArtifact(content), 0600))
+	if kind == artifact.KindHelmChart {
+		renderChanged = true
+		if _, err := svc.ApplyStoredPlan(ctx, p.ID, actor, authorize); !errors.Is(err, engine.ErrPlanChanged) {
+			t.Fatalf("changed render apply = %v, want stale plan", err)
+		}
+		renderChanged = false
+		if len(target.applied) != 0 {
+			t.Fatal("apply wrote to target after render drift")
+		}
+	}
 	_, err = svc.ApplyStoredPlan(ctx, p.ID, actor, authorize)
 	mustDeploy(t, err)
 	if len(target.applied) != 1 || !bytes.Equal(target.applied[0].Rendered, content) {

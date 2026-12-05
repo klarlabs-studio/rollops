@@ -18,6 +18,10 @@ type StagedArtifact struct {
 	Content []byte
 }
 
+func (a *StagedArtifact) isChart() bool {
+	return a != nil && a.Kind == artifact.KindHelmChart
+}
+
 func (e *Engine) releaseManifest(cfg *config.Config, root string, staged *StagedArtifact) (pt.Manifest, error) {
 	m, err := manifestFromConfig(cfg, root)
 	if err != nil || staged == nil {
@@ -33,7 +37,7 @@ func (e *Engine) releaseManifest(cfg *config.Config, root string, staged *Staged
 	switch staged.Kind {
 	case artifact.KindFile:
 		m.FileArtifact = true
-	case artifact.KindManifestBundle:
+	case artifact.KindManifestBundle, artifact.KindHelmChart:
 		m.ManifestArtifact = true
 	default:
 		return pt.Manifest{}, ErrUnsupported

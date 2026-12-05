@@ -27,6 +27,7 @@ import (
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/depgraph"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/policy"
@@ -473,7 +474,7 @@ func (e *Engine) PlanWithArtifact(ctx context.Context, c *config.Config, staged 
 	// edit to a referenced file is detected even under shallow verification. The
 	// rendered bytes double as the plan preview, and the same plan answers the
 	// live-diff question below.
-	if err := e.stampReferencedChecksum(ctx, tgt, &m); err != nil {
+	if err := e.stampReferencedChecksum(ctx, tgt, &m, staged.isChart()); err != nil {
 		return nil, err
 	}
 	obs, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
@@ -928,7 +929,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	// Referenced sources (manifestFrom) stamp the drift checksum over the rendered
 	// output — the annotation the target records and Observe reads back — so it
 	// must be computed before the manifest is applied.
-	if err := e.stampVia(ctx, ref, &m); err != nil {
+	if err := e.stampVia(ctx, ref, &m, req.StagedArtifact.isChart()); err != nil {
 		return nil, err
 	}
 
@@ -2036,17 +2037,31 @@ func rootFromContext(ctx context.Context) string { return targetv1.LocalRoot(ctx
 // checksum untouched and the drift check sees nothing; keying off the plan's
 // own checksum makes the edit surface even under shallow verification. A spec
 // that carries its own bytes reports no second checksum and keeps the one it
-// has.
-func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Bound, m *pt.Manifest) error {
+// has. A verified chart uses the digest of its rendered manifest as the desired
+// checksum and retains the archive digest as the release artifact identity.
+func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Bound, m *pt.Manifest, renderChart bool) error {
 	if m.FileArtifact {
 		return nil
 	}
-	res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desiredOf(*m), Mode: targetv1.PlanRenderOnly})
+	desired := desiredOf(*m)
+	if renderChart {
+		// The driver receives the verified chart for rendering only.
+		desired.Spec, desired.Rendered = m.Rendered, nil
+	}
+	res, err := tgt.Plan(WithRoot(ctx, m.Root), targetv1.PlanRequest{Desired: desired, Mode: targetv1.PlanRenderOnly})
 	if err != nil {
 		if m.ManifestArtifact && targetv1.KindOf(err) == targetv1.KindInvalid {
 			return fmt.Errorf("%w: %w", ErrUnsupported, err)
 		}
 		return err
+	}
+	if renderChart {
+		if len(res.Rendered) == 0 {
+			return ErrUnsupported
+		}
+		m.Rendered = res.Rendered
+		m.Checksum = digest.Of(res.Rendered).String()
+		return nil
 	}
 	if m.ManifestArtifact || res.RenderedChecksum == "" {
 		return nil
@@ -2060,19 +2075,22 @@ func (e *Engine) stampReferencedChecksum(ctx context.Context, tgt *targetv1.Boun
 	return nil
 }
 
-// stampVia does the same for a caller that has no target in hand. A target that
-// will not build is not reported here: it fails louder a few lines later, from
-// the caller that needed it for more than a checksum.
-func (e *Engine) stampVia(ctx context.Context, ref string, m *pt.Manifest) error {
+// stampVia does the same for a caller that has no target in hand. Charts need
+// the renderer before admission. Other manifests can defer a build error to
+// the caller that needs the target for apply.
+func (e *Engine) stampVia(ctx context.Context, ref string, m *pt.Manifest, renderChart bool) error {
 	if m.FileArtifact {
 		return nil
 	}
 	raw, err := e.rawTarget(ctx, ref, *m)
 	if err != nil {
+		if renderChart {
+			return err
+		}
 		return nil
 	}
 	defer closeTarget(raw)
-	return e.stampReferencedChecksum(ctx, raw, m)
+	return e.stampReferencedChecksum(ctx, raw, m, renderChart)
 }
 
 func strategyFrom(c *config.Config) rollout.Strategy {

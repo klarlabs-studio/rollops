@@ -21,7 +21,9 @@ var ErrArtifactContent = errors.New("deploy: staged artifact is unavailable or i
 const maxArtifactSize = 16 << 20
 
 func (s DeploymentService) loadStagedArtifact(ctx context.Context, a artifact.Artifact) (*engine.StagedArtifact, error) {
-	if a.Kind != artifact.KindFile && a.Kind != artifact.KindManifestBundle {
+	switch a.Kind {
+	case artifact.KindFile, artifact.KindManifestBundle, artifact.KindHelmChart:
+	default:
 		return nil, nil
 	}
 	if err := ctx.Err(); err != nil {

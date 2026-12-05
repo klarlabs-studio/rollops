@@ -61,8 +61,8 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 	}
 	switch binding.Driver {
 	case "kubernetes":
-		if a.Kind == artifact.KindManifestBundle {
-			err = manifestConfig(cfg, binding)
+		if a.Kind == artifact.KindManifestBundle || a.Kind == artifact.KindHelmChart {
+			err = manifestConfig(cfg, binding, a.Kind)
 		} else {
 			err = imageConfig(cfg, binding, a)
 		}
