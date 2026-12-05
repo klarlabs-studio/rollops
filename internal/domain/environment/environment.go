@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/name"
 	"go.klarlabs.de/rollops/internal/domain/value"
@@ -61,10 +62,11 @@ const (
 // enum here would make the domain the list of every plugin that will ever
 // exist (ADR-0002).
 type TargetBinding struct {
-	Name   string
-	Driver string
-	Config map[string]value.Ref
-	Labels map[string]string
+	Name        string
+	Driver      string
+	Config      map[string]value.Ref
+	Labels      map[string]string
+	CanarySteps []deployment.CanaryStep
 }
 
 // Validate reports whether the binding can be resolved to a target.
@@ -82,6 +84,9 @@ func (b TargetBinding) Validate() error {
 		if err := ref.Validate(); err != nil {
 			return fmt.Errorf("environment: target binding %q: config %q: %w", b.Name, key, err)
 		}
+	}
+	if len(b.CanarySteps) > 0 {
+		return deployment.ValidateCanarySteps(b.CanarySteps)
 	}
 	return nil
 }

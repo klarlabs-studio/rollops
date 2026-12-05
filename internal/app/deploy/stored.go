@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -104,7 +105,7 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	operation := deploymentOperation(env.Targets[0].Name, a)
+	operation := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy)
 	operation.Diff.Changes[0].From = observed.ObservedDigest()
 	operation.Diff.Changes[0].To = observed.Desired.Checksum
 	operations := []plan.PlannedOperation{operation}
@@ -210,10 +211,10 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 	}
 	op := p.Operations[0]
 	changes := op.Diff.Changes
-	want := deploymentOperation(env.Targets[0].Name, a)
+	want := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy)
 	if op.ID != want.ID || op.Target != want.Target || op.Kind != want.Kind ||
-		len(changes) != 2 || changes[0].Path != want.Diff.Changes[0].Path || changes[0].Sensitive ||
-		changes[1] != want.Diff.Changes[1] {
+		len(changes) != len(want.Diff.Changes) || changes[0].Path != want.Diff.Changes[0].Path || changes[0].Sensitive ||
+		!slices.Equal(changes[1:], want.Diff.Changes[1:]) {
 		return nil, ErrUnsupportedPlan
 	}
 	staged, err := s.loadStagedArtifact(ctx, a)
@@ -245,7 +246,7 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 }
 
 // Image operation IDs and paths are part of the persisted v1 plan shape.
-func deploymentOperation(target string, a artifact.Artifact) plan.PlannedOperation {
+func deploymentOperation(target string, a artifact.Artifact, strategy config.Strategy) plan.PlannedOperation {
 	id, summary, digestPath := plan.OperationID("legacy-image"), "Deploy the pinned release image", "image.digest"
 	switch a.Kind {
 	case artifact.KindFile:
@@ -255,10 +256,24 @@ func deploymentOperation(target string, a artifact.Artifact) plan.PlannedOperati
 	case artifact.KindHelmChart:
 		id, summary, digestPath = "release-chart", "Deploy the verified Helm chart", "artifact.digest"
 	}
+	changes := []plan.Change{
+		{Path: "manifest.checksum"},
+		{Path: digestPath, To: a.Digest.String()},
+	}
+	if strategy.Type == string(deployment.StrategyCanary) {
+		summary += " with a health-gated bake"
+		for i, step := range strategy.Steps {
+			changes = append(changes, plan.Change{
+				Path: fmt.Sprintf("strategy.canary.steps[%d].weight", i),
+				To:   fmt.Sprintf("%d", step.Weight),
+			}, plan.Change{
+				Path: fmt.Sprintf("strategy.canary.steps[%d].pause", i),
+				To:   step.Pause,
+			})
+		}
+	}
 	return plan.PlannedOperation{
 		ID: id, Target: target, Kind: plan.OperationApply, Summary: summary,
-		Diff: plan.Diff{Changes: []plan.Change{
-			{Path: "manifest.checksum"}, {Path: digestPath, To: a.Digest.String()},
-		}},
+		Diff: plan.Diff{Changes: changes},
 	}
 }

@@ -7,11 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/project"
@@ -85,7 +87,11 @@ func environmentView(e environment.Environment) *pb.Environment {
 		Revision: uint64(e.Revision), Labels: identity.RedactSecrets(e.Labels), VariableNames: slices.Sorted(maps.Keys(e.Variables)),
 		Targets: convert(e.Targets, func(t environment.TargetBinding) *pb.TargetBinding {
 			return &pb.TargetBinding{Name: t.Name, Driver: t.Driver, ConfigKeys: slices.Sorted(maps.Keys(t.Config)),
-				Labels: identity.RedactSecrets(t.Labels)}
+				Labels: identity.RedactSecrets(t.Labels),
+				CanarySteps: convert(t.CanarySteps, func(step deployment.CanaryStep) *pb.CanaryStep {
+					return &pb.CanaryStep{Weight: int32(step.Weight), Pause: durationpb.New(step.Pause)}
+				}),
+			}
 		}),
 		Policies: convert(e.Policies, func(p environment.PolicyBinding) *pb.PolicyBinding {
 			return &pb.PolicyBinding{Name: p.Name, Ref: safeView(p.Ref), Mode: enumOf(policyModes, p.Mode)}
@@ -117,10 +123,18 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 		if err != nil {
 			return environment.Environment{}, err
 		}
-		input.Targets = append(input.Targets, environment.TargetBinding{
+		binding := environment.TargetBinding{
 			Name: target.GetName(), Driver: target.GetDriver(), Config: config,
 			Labels: identity.RedactSecrets(target.GetLabels()),
-		})
+		}
+		for _, step := range target.GetCanarySteps() {
+			pause := step.GetPause()
+			if pause != nil && (pause.CheckValid() != nil || !proto.Equal(pause, durationpb.New(pause.AsDuration()))) {
+				return environment.Environment{}, errInvalid
+			}
+			binding.CanarySteps = append(binding.CanarySteps, deployment.CanaryStep{Weight: int(step.GetWeight()), Pause: pause.AsDuration()})
+		}
+		input.Targets = append(input.Targets, binding)
 	}
 	var err error
 	input.Variables, err = valueInputs(req.GetVariables())

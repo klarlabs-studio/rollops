@@ -60,11 +60,31 @@ func (e *Engine) Tick(ctx context.Context, rolloutID string, cfg *config.Config)
 	}
 	defer release()
 
+	r, err = e.store.LoadRollout(ctx, rolloutID)
+	if err != nil {
+		return nil, err
+	}
+	return e.tickLocked(ctx, r, cfg)
+}
+
+// tickLocked advances an existing lease holder's rollout. Stored deployments
+// resume against the admitted target in the manifest snapshot.
+func (e *Engine) tickLocked(ctx context.Context, r rollout.Rollout, cfg *config.Config) (*rollout.Rollout, error) {
+	if r.Phase != rollout.PhaseDeploying {
+		return &r, nil
+	}
 	if len(r.StepperSnap) == 0 {
 		return e.recoverInterrupted(ctx, r, "the rollout was interrupted before it recorded progress")
 	}
 
-	tgt, err := e.build(ctx, cfg.Spec.Target)
+	var tgt *targetv1.Bound
+	var err error
+	if cfg == nil {
+		tgt, err = e.buildTarget(ctx, r.TargetRef, r.Desired)
+		cfg = &config.Config{}
+	} else {
+		tgt, err = e.build(ctx, cfg.Spec.Target)
+	}
 	if err != nil {
 		return &r, err
 	}
@@ -135,6 +155,13 @@ func (e *Engine) Tick(ctx context.Context, rolloutID string, cfg *config.Config)
 // The caller MUST hold the target lease. why says how progress was lost: no
 // snapshot, or one that could not be decoded or restored.
 func (e *Engine) recoverInterrupted(ctx context.Context, r rollout.Rollout, why string) (*rollout.Rollout, error) {
+	if _, err := identity.ParsePlanID(r.ID); err == nil {
+		r.Phase = rollout.PhaseFailed
+		r.StepperSnap = nil
+		r.UpdatedAt = e.now()
+		r.Note = "deployment execution was interrupted; target state is unknown"
+		return &r, e.saveTransition(ctx, r, r.Initiator, event.DeploymentFailed)
+	}
 	r.Phase = rollout.PhaseVerifying
 	if r.RollbackBlocked == "" {
 		r.RollbackBlocked = why + ": what reached the target is unknown, so the recorded prior state is not a verified baseline"
@@ -165,6 +192,13 @@ func (e *Engine) InFlight(ctx context.Context, targetRef string) (rollout.Rollou
 		}
 	}
 	return rollout.Rollout{}, false, nil
+}
+
+func checkCanaryHealthCapability(cfg *config.Config, tgt *targetv1.Bound) error {
+	if cfg.Spec.Strategy.Type == "canary" && !tgt.Can(targetv1.CapabilityHealthObservation) {
+		return fmt.Errorf("%w: canary requires target health observations", ErrUnsupported)
+	}
+	return nil
 }
 
 func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, healthErr *error) progressive.StepHealth {

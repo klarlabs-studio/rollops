@@ -18,7 +18,7 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 	if env.ProjectID != rel.ProjectID {
 		return nil, artifact.Artifact{}, ErrCrossProject
 	}
-	if len(env.Targets) != 1 || strategy != deployment.StrategyRolling || len(rel.Artifacts) != 1 {
+	if len(env.Targets) != 1 || len(rel.Artifacts) != 1 {
 		return nil, artifact.Artifact{}, ErrUnsupportedPlan
 	}
 	binding := env.Targets[0]
@@ -58,6 +58,18 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 			Target:   config.Target{Kind: binding.Driver, Ref: ref, Env: EnvironmentStage(env), Criticality: criticality},
 			Strategy: config.Strategy{Type: string(strategy)},
 		},
+	}
+	switch strategy {
+	case deployment.StrategyRolling:
+	case deployment.StrategyCanary:
+		if err := deployment.ValidateCanarySteps(binding.CanarySteps); err != nil {
+			return nil, artifact.Artifact{}, fmt.Errorf("%w: %w", ErrUnsupportedPlan, err)
+		}
+		for _, step := range binding.CanarySteps {
+			cfg.Spec.Strategy.Steps = append(cfg.Spec.Strategy.Steps, config.StrategyStep{Weight: step.Weight, Pause: step.Pause.String()})
+		}
+	default:
+		return nil, artifact.Artifact{}, ErrUnsupportedPlan
 	}
 	switch binding.Driver {
 	case "kubernetes":

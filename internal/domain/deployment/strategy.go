@@ -1,6 +1,11 @@
 // Package deployment defines rollout strategies for deployment records and plans.
 package deployment
 
+import (
+	"fmt"
+	"time"
+)
+
 // Strategy names how a release is rolled out. Its parameters — step weights,
 // bake times, traffic splits — belong to the environment's target binding, not
 // here: two deployments run under one strategy differ in what they deploy, not
@@ -23,4 +28,26 @@ func (s Strategy) Valid() bool {
 		return true
 	}
 	return false
+}
+
+// CanaryStep holds delivery at a configured weight while health is checked.
+type CanaryStep struct {
+	Weight int
+	Pause  time.Duration
+}
+
+// ValidateCanarySteps requires strictly increasing weights and an explicit
+// final step so the reviewed steps match the steps the engine executes.
+func ValidateCanarySteps(steps []CanaryStep) error {
+	previous := 0
+	for i, step := range steps {
+		if step.Weight <= previous || step.Weight > 100 || step.Pause < 0 {
+			return fmt.Errorf("deployment: invalid canary step %d", i+1)
+		}
+		previous = step.Weight
+	}
+	if previous != 100 {
+		return fmt.Errorf("deployment: canary must end at weight 100")
+	}
+	return nil
 }
