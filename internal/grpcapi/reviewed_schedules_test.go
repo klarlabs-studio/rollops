@@ -79,7 +79,7 @@ func TestReviewedScheduleQueuesWithoutWritingTarget(t *testing.T) {
 		Perm: security.PermStatus, Scope: security.Scope{TargetRef: targetRef},
 	}}})
 	policy.Bind("human:"+reader.Name, "schedule-read")
-	console := ui.New(eng, actor, ui.WithCatalog(api), ui.WithPolicy(policy)).Handler()
+	console := ui.New(eng, ui.WithCatalog(api), ui.WithPolicy(policy)).Handler()
 	consoleCall := func(as rollout.Identity, method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()

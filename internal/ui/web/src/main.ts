@@ -1,7 +1,7 @@
 // Rollops web console — Vue 3 SPA in TypeScript over the JSON API. Every
 // response is validated with Zod (schemas.ts). Interactive, no page reloads:
 // drill into a target, explore the ArgoCD-style resource DAG (zoom/pan), run
-// approve/reject/pause/resume/abort/rollback/sync, with live 4s polling.
+// plan review and deployment controls, with live 4s polling.
 import { createApp, defineComponent } from 'vue';
 import { stratify, tree, type HierarchyNode } from 'd3-hierarchy';
 import { linkHorizontal } from 'd3-shape';
@@ -135,7 +135,7 @@ interface State {
   busy: boolean;
   confirmTarget: string; // rollback confirmation modal ('' = closed)
   confirmRolloutID: string;
-  confirmForce: boolean; // force rollback past the backward-compatibility gate
+
   failures: number; // consecutive refresh failures → stale banner
   authFailed: boolean; // last refresh got 401/403 → unauthorized banner
   loadedOnce: boolean; // any successful load yet — picks the stale message
@@ -174,7 +174,7 @@ const App = defineComponent({
       busy: false,
       confirmTarget: '',
       confirmRolloutID: '',
-      confirmForce: false,
+
       failures: 0,
       authFailed: false,
       loadedOnce: false,
@@ -335,12 +335,6 @@ const App = defineComponent({
       void this.refresh();
       return success;
     },
-    approve(id: string): void {
-      void this.act('/ui/api/approve', { id }, 'approved').then(() => this.burst());
-    },
-    reject(id: string): void {
-      void this.act('/ui/api/reject', { id }, 'rejected').then(() => this.burst());
-    },
     async verify(id: string): Promise<void> {
       if (this.busy) return;
       this.busy = true;
@@ -368,9 +362,6 @@ const App = defineComponent({
     resume(id: string): void {
       void this.act('/ui/api/resume', { id }, 'resumed').then(() => this.burst());
     },
-    abort(id: string): void {
-      void this.act('/ui/api/abort', { id }, 'aborted').then(() => this.burst());
-    },
     cancel(id: string): void {
       const reason = window.prompt('Why are you cancelling this deployment?')?.trim();
       if (reason) void this.act('/ui/api/cancel', { id, reason }, 'cancelled').then(() => this.burst());
@@ -378,17 +369,14 @@ const App = defineComponent({
     rollback(t: string, id: string): void {
       this.confirmTarget = t;
       this.confirmRolloutID = id;
-      this.confirmForce = false;
     },
     confirmRollback(): void {
       const t = this.confirmTarget;
-      const force = this.confirmForce;
       const id = this.confirmRolloutID;
       this.confirmTarget = '';
       this.confirmRolloutID = '';
-      this.confirmForce = false;
       if (t)
-        void this.act('/ui/api/rollback', { target: t, id, force }, 'rolled back').then(() => this.burst());
+        void this.act('/ui/api/rollback', { target: t, id }, 'rolled back').then(() => this.burst());
     },
     sync(): void {
       // The server kicks off an async reconcile; burst-refresh so the UI visibly

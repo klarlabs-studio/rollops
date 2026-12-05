@@ -178,7 +178,7 @@ func run(args []string) error {
 	// The console enforces the same RBAC policy as the REST API (WithPolicy), and
 	// acts as the real per-request identity injected by uiAuth — never a static
 	// admin. The actor arg is legacy and unused for authorization.
-	uiHandler := uiAuth(ui.New(eng, rollout.Identity{Kind: "human", Name: "admin"},
+	uiHandler := uiAuth(ui.New(eng,
 		ui.WithPolicy(policy),
 		ui.WithCatalog(catalog),
 		ui.WithSync(func(ctx context.Context) error {

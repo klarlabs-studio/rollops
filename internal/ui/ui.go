@@ -38,13 +38,6 @@ type Backend interface {
 	DriftReport(ctx context.Context) ([]engine.DriftItem, error)
 	Diff(ctx context.Context, rolloutID string) (string, error)
 	Resources(ctx context.Context, rolloutID string) ([]targetv1.Resource, error)
-	Approve(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
-	Reject(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
-	Promote(ctx context.Context, id string, by rollout.Identity, force bool) (rollout.Rollout, error)
-	Pause(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
-	Resume(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
-	Abort(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
-	RollbackLastBy(ctx context.Context, targetRef string, force bool, actor rollout.Identity) (rollout.Rollout, error)
 	FreezeStatus(context.Context) (active bool, reason string, err error)
 }
 
@@ -65,12 +58,7 @@ type deploymentCommands interface {
 
 // Server serves the SPA and the JSON API.
 type Server struct {
-	be Backend
-	// actor is retained only for backward compatibility with New's signature; it
-	// is NOT used for authorization or audit attribution. Every mutating handler
-	// acts as the per-request authenticated identity (see WithIdentity) so the
-	// audit trail records the real principal, not a static "admin".
-	actor   rollout.Identity
+	be      Backend
 	policy  *security.Policy
 	catalog deploymentCommands
 	sync    func(context.Context) error
@@ -99,9 +87,9 @@ func WithCatalog(service deploymentCommands) Option {
 }
 
 // New builds the console server.
-func New(be Backend, actor rollout.Identity, opts ...Option) *Server {
+func New(be Backend, opts ...Option) *Server {
 	sub, _ := fs.Sub(assetsFS, "assets")
-	s := &Server{be: be, actor: actor, static: http.StripPrefix("/ui/", http.FileServerFS(sub))}
+	s := &Server{be: be, static: http.StripPrefix("/ui/", http.FileServerFS(sub))}
 	for _, o := range opts {
 		o(s)
 	}
@@ -134,21 +122,6 @@ func (s *Server) authorize(id rollout.Identity, perm security.Permission, scope 
 	return s.policy.Authorize(id, perm, scope)
 }
 
-// rolloutByID resolves a rollout's current target from its ID so an action can
-// be scoped to that target, mirroring the REST API's per-target authorization.
-func (s *Server) rolloutByID(ctx context.Context, id string) (rollout.Rollout, bool) {
-	rollouts, err := s.be.List(ctx, 200)
-	if err != nil {
-		return rollout.Rollout{}, false
-	}
-	for i := range rollouts {
-		if rollouts[i].ID == id {
-			return rollouts[i], true
-		}
-	}
-	return rollout.Rollout{}, false
-}
-
 // Handler returns the routed console handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -160,12 +133,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /ui/api/plans/{id}", s.apiPlan)
 	mux.HandleFunc("POST /ui/api/plans/{id}/review", s.apiPlanReview)
 	mux.HandleFunc("POST /ui/api/deployments/{id}/verify", s.apiVerifyDeployment)
-	mux.HandleFunc("POST /ui/api/approve", s.apiApprove)
-	mux.HandleFunc("POST /ui/api/reject", s.apiReject)
 	mux.HandleFunc("POST /ui/api/promote", s.apiPromote)
 	mux.HandleFunc("POST /ui/api/pause", s.apiPause)
 	mux.HandleFunc("POST /ui/api/resume", s.apiResume)
-	mux.HandleFunc("POST /ui/api/abort", s.apiAbort)
 	mux.HandleFunc("POST /ui/api/cancel", s.apiCancel)
 	mux.HandleFunc("POST /ui/api/freeze", s.apiFreeze)
 	mux.HandleFunc("POST /ui/api/rollback", s.apiRollback)
@@ -515,48 +485,33 @@ func (s *Server) authorizeDeploymentStatus(ctx context.Context, actor rollout.Id
 	return s.authorize(actor, security.PermStatus, security.Scope{TargetRef: ref})
 }
 
-func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermApprove, s.be.Approve, nil)
-}
-func (s *Server) apiReject(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermApprove, s.be.Reject, nil)
-}
-
 func (s *Server) apiPromote(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermPromote, func(ctx context.Context, id string, actor rollout.Identity) (rollout.Rollout, error) {
-		return s.be.Promote(ctx, id, actor, false)
-	}, func(ctx context.Context, id, reason string) error {
+	s.actByID(w, r, func(ctx context.Context, id, reason string) error {
 		_, err := s.catalog.PromoteDeployment(ctx, &pb.PromoteDeploymentRequest{DeploymentId: id, Reason: reason})
 		return err
 	})
 }
 
 func (s *Server) apiPause(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermApply, s.be.Pause, func(ctx context.Context, id, reason string) error {
+	s.actByID(w, r, func(ctx context.Context, id, reason string) error {
 		_, err := s.catalog.PauseDeployment(ctx, &pb.PauseDeploymentRequest{DeploymentId: id, Reason: reason})
 		return err
 	})
 }
 func (s *Server) apiResume(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermApply, s.be.Resume, func(ctx context.Context, id, reason string) error {
+	s.actByID(w, r, func(ctx context.Context, id, reason string) error {
 		_, err := s.catalog.ResumeDeployment(ctx, &pb.ResumeDeploymentRequest{DeploymentId: id, Reason: reason})
 		return err
 	})
 }
-func (s *Server) apiAbort(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermApply, s.be.Abort, nil)
-}
 func (s *Server) apiCancel(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermApply, nil, func(ctx context.Context, id, reason string) error {
+	s.actByID(w, r, func(ctx context.Context, id, reason string) error {
 		_, err := s.catalog.CancelDeployment(ctx, &pb.CancelDeploymentRequest{DeploymentId: id, Reason: reason})
 		return err
 	})
 }
 
-// actByID routes typed deployment commands to the catalog before looking up
-// rollout-level scope for older commands.
-func (s *Server) actByID(w http.ResponseWriter, r *http.Request, perm security.Permission,
-	fn func(context.Context, string, rollout.Identity) (rollout.Rollout, error), typed func(context.Context, string, string) error) {
+func (s *Server) actByID(w http.ResponseWriter, r *http.Request, run func(context.Context, string, string) error) {
 	id, ok := identityFrom(r.Context())
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
@@ -570,36 +525,14 @@ func (s *Server) actByID(w http.ResponseWriter, r *http.Request, perm security.P
 		writeErr(w, http.StatusBadRequest, "id required")
 		return
 	}
-	if typed != nil {
-		planID, err := identity.ParsePlanID(body.ID)
-		if err != nil {
-			planID, err = identity.PlanIDForDeployment(identity.DeploymentID(body.ID))
-		}
-		if err == nil {
-			s.runDeploymentCommand(w, r, planID, id, func(ctx context.Context, id string) error {
-				return typed(ctx, id, body.Reason)
-			})
-			return
-		}
-	}
-	if fn == nil {
+	planID, err := identity.PlanIDForDeployment(identity.DeploymentID(body.ID))
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, "deployment id required")
 		return
 	}
-	rl, found := s.rolloutByID(r.Context(), body.ID)
-	if !found {
-		writeErr(w, http.StatusNotFound, "rollout not found")
-		return
-	}
-	if err := s.authorize(id, perm, security.Scope{TargetRef: rl.TargetRef}); err != nil {
-		writeErr(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	if _, err := fn(r.Context(), body.ID, id); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	s.runDeploymentCommand(w, r, planID, id, func(ctx context.Context, id string) error {
+		return run(ctx, id, body.Reason)
+	})
 }
 
 func (s *Server) apiRollback(w http.ResponseWriter, r *http.Request) {
@@ -617,6 +550,15 @@ func (s *Server) apiRollback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "target required")
 		return
 	}
+	planID, err := identity.PlanIDForDeployment(identity.DeploymentID(body.ID))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "deployment id required")
+		return
+	}
+	if body.Force {
+		writeErr(w, http.StatusBadRequest, "force is unavailable for deployment rollback")
+		return
+	}
 	rows, err := s.be.List(r.Context(), 0)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not find the current rollout")
@@ -629,30 +571,14 @@ func (s *Server) apiRollback(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if body.ID != "" && currentID != body.ID && deploymentDisplayID(currentID) != body.ID {
-		writeErr(w, http.StatusConflict, "the current rollout changed before confirmation")
+	if currentID != string(planID) {
+		writeErr(w, http.StatusConflict, "the current deployment changed before confirmation")
 		return
 	}
-	if planID, err := identity.ParsePlanID(currentID); err == nil {
-		if body.Force {
-			writeErr(w, http.StatusBadRequest, "force is unavailable for deployment rollback")
-			return
-		}
-		s.runDeploymentCommand(w, r, planID, id, func(ctx context.Context, id string) error {
-			_, err := s.catalog.RollbackDeployment(ctx, &pb.RollbackDeploymentRequest{DeploymentId: id})
-			return err
-		})
-		return
-	}
-	if err := s.authorize(id, security.PermRollback, security.Scope{TargetRef: body.Target}); err != nil {
-		writeErr(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	if _, err := s.be.RollbackLastBy(r.Context(), body.Target, body.Force, id); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	s.runDeploymentCommand(w, r, planID, id, func(ctx context.Context, id string) error {
+		_, err := s.catalog.RollbackDeployment(ctx, &pb.RollbackDeploymentRequest{DeploymentId: id})
+		return err
+	})
 }
 
 func (s *Server) runDeploymentCommand(w http.ResponseWriter, r *http.Request, planID identity.PlanID,
