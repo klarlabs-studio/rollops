@@ -102,6 +102,7 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 			return r, err
 		}
 		r.Phase, r.Desired = lc.Phase(), prior
+		r.StepperSnap = nil
 	}
 	if recordIntent {
 		r.UpdatedAt = e.now()

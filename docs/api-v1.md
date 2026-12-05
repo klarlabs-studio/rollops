@@ -38,7 +38,9 @@ from the bearer token. Requests do not include an actor.
    environment, a new plan for a distinct release includes a rollback
    operation with the reviewed release and snapshot checksum. Apply rejects
    the plan if that baseline changes. Use `:rollback` to restore the reviewed
-   snapshot after deployment. If the admitted plan has no rollback operation,
+   snapshot after deployment or once an active or paused canary has recorded
+   a step. Rollback stops the canary and restores the reviewed release and any
+   configured delivery controls. If the admitted plan has no rollback operation,
    plan and deploy the previous release as a new deployment. A restore remains
    in `ROLLING_BACK` until the target fingerprint and health pass verification.
    Rollops also checks live
