@@ -152,6 +152,34 @@ func TestTranslateGitOpsDriftRepair(t *testing.T) {
 	}
 }
 
+func TestTranslateImagePolicy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		mode     string
+		wantLoss bool
+	}{
+		{mode: "none"},
+		{mode: "digest", wantLoss: true},
+		{mode: "patch", wantLoss: true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			cfg := minimal()
+			cfg.Spec.ImagePolicy = &config.ImagePolicy{Mode: tc.mode}
+			bundle, err := migrate.TranslateRolloutConfig(cfg, options())
+			requireOK(t, err)
+			if tc.wantLoss {
+				if len(bundle.Losses) != 1 || bundle.Losses[0].Field != "spec.imagePolicy" || bundle.Release != nil {
+					t.Fatalf("expected active image automation to require review: %+v", bundle)
+				}
+				return
+			}
+			if len(bundle.Losses) != 0 || bundle.Release == nil || bundle.Artifact == nil || bundle.Artifact.Locator != "oci://"+image {
+				t.Fatalf("expected migration with the exact image and no registry automation: %+v", bundle)
+			}
+		})
+	}
+}
+
 func TestLossesPreventDeployment(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

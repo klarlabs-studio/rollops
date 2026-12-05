@@ -36,7 +36,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
 	add(s.FeatureFlags != nil, "spec.featureFlags", unrepresented)
 	add(s.TrafficRouting != nil, "spec.trafficRouting", unrepresented)
-	add(s.ImagePolicy != nil, "spec.imagePolicy",
+	add(s.ImagePolicy != nil && s.ImagePolicy.Mode != "none", "spec.imagePolicy",
 		"image automation resolves what to deploy, which the release model settles "+
 			"by registering an artifact instead")
 	add(s.Database != nil, "spec.database", unrepresented)
