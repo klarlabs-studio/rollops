@@ -58,7 +58,7 @@ func (e *Engine) CancelAdmitted(ctx context.Context, id identity.PlanID, actor r
 		switch r.Phase {
 		case rollout.PhaseCancelled:
 			return r, nil
-		case rollout.PhaseDeploying, rollout.PhasePaused, rollout.PhaseVerifying:
+		case rollout.PhaseDeploying, rollout.PhasePaused, rollout.PhaseVerifying, rollout.PhaseRollingBack:
 		default:
 			return r, ErrDeploymentState
 		}
@@ -123,14 +123,20 @@ func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor 
 
 // RollbackAdmitted restores the previous distinct, promoted deployment on the
 // target. The caller validates the baseline's plan and checksum under the lease.
-func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
+func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deployedChecksum string, actor rollout.Identity, reason string,
 	validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	ctx = withCommandReason(ctx, reason)
 	return e.ControlStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
 		if r.Phase == rollout.PhaseRolledBack {
 			return r, nil
 		}
-		if r.Phase != rollout.PhasePromoted && r.Phase != rollout.PhaseVerifying || r.RollbackBlocked != "" {
+		switch r.Phase {
+		case rollout.PhasePromoted, rollout.PhaseVerifying:
+			if r.Desired.Checksum != deployedChecksum || r.RollbackBlocked != "" {
+				return r, ErrDeploymentState
+			}
+		case rollout.PhaseRollingBack:
+		default:
 			return r, ErrDeploymentState
 		}
 		history, err := e.targetHistory(ctx, r.TargetRef)
@@ -140,14 +146,14 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, actor
 		if len(history) == 0 || history[0].ID != r.ID {
 			return r, ErrDeploymentState
 		}
-		prior, ok := previousStoredBaseline(history[1:], r.Desired.Checksum)
+		prior, ok := previousStoredBaseline(history[1:], deployedChecksum)
 		if !ok {
 			return r, ErrDeploymentState
 		}
 		if err := validate(identity.PlanID(prior.ID), prior.Desired.Checksum); err != nil {
 			return r, err
 		}
-		return e.applyRollback(ctx, &r, prior.Desired, "", nil, false, actor)
+		return e.restoreReviewed(ctx, r, prior.Desired, actor)
 	})
 }
 

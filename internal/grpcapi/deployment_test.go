@@ -42,12 +42,16 @@ import (
 
 type recordingDeploymentTarget struct {
 	fakeTarget
-	applied     []pt.Manifest
-	fingerprint string
+	applied                 []pt.Manifest
+	fingerprint             string
+	trackAppliedFingerprint bool
 }
 
 func (f *recordingDeploymentTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
 	f.applied = append(f.applied, m)
+	if f.trackAppliedFingerprint {
+		f.fingerprint = m.Checksum
+	}
 	return pt.Result{Changed: true}, nil
 }
 

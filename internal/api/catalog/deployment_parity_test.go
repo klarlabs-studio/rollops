@@ -34,9 +34,10 @@ import (
 )
 
 type blockedTarget struct {
-	calls    atomic.Int32
-	release  chan struct{}
-	checksum atomic.Value
+	calls     atomic.Int32
+	release   chan struct{}
+	checksum  atomic.Value
+	unhealthy atomic.Bool
 }
 
 func (f *blockedTarget) Apply(ctx context.Context, manifest pt.Manifest) (pt.Result, error) {
@@ -53,7 +54,10 @@ func (f *blockedTarget) Observe(context.Context) (pt.Fingerprint, error) {
 	checksum, _ := f.checksum.Load().(string)
 	return pt.Fingerprint{Value: checksum}, nil
 }
-func (*blockedTarget) Health(context.Context) (pt.HealthStatus, error) {
+func (f *blockedTarget) Health(context.Context) (pt.HealthStatus, error) {
+	if f.unhealthy.Load() {
+		return pt.HealthStatus{State: pt.HealthUnhealthy}, nil
+	}
 	return pt.HealthStatus{State: pt.HealthHealthy}, nil
 }
 
@@ -335,12 +339,36 @@ func TestDeploymentParity(t *testing.T) {
 	}
 	httpCall("POST", path+":verify", "admin", "", nil, nil, http.StatusConflict, "CONFLICT")
 	consoleCall("rollback", "outsider", `{"target":"`+ref+`"}`, http.StatusForbidden, 2)
+	rollbackPath := "/v1/deployments/" + replacement.GetId() + ":rollback"
+	rollbackRequest := &pb.RollbackDeploymentRequest{Reason: "restore verified release"}
+	target.unhealthy.Store(true)
+	httpCall("POST", rollbackPath, "admin", "rollback", rollbackRequest, nil, http.StatusPreconditionFailed, "VERIFICATION_FAILED")
+	pendingRestore, err := rpc.GetDeployment(admin, &pb.GetDeploymentRequest{Id: replacement.GetId()})
+	must(t, err)
+	if pendingRestore.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLING_BACK ||
+		target.checksum.Load() != originalChecksum || target.calls.Load() != 3 {
+		t.Fatalf("unverified restore = %v, target writes = %d", pendingRestore, target.calls.Load())
+	}
+	target.unhealthy.Store(false)
 	rolledBack := new(pb.Deployment)
-	httpCall("POST", "/v1/deployments/"+replacement.GetId()+":rollback", "admin", "rollback",
-		&pb.RollbackDeploymentRequest{Reason: "restore verified release"}, rolledBack, http.StatusOK, "")
+	httpCall("POST", rollbackPath, "admin", "rollback", rollbackRequest, rolledBack, http.StatusOK, "")
 	if rolledBack.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLED_BACK ||
 		target.checksum.Load() != originalChecksum || target.calls.Load() != 3 {
 		t.Fatalf("rollback = %v, target writes = %d", rolledBack, target.calls.Load())
+	}
+	restoreEvents, err := rpc.ListDeploymentEvents(admin, &pb.ListDeploymentEventsRequest{DeploymentId: replacement.GetId()})
+	must(t, err)
+	var restoreTimeline []string
+	for _, entry := range restoreEvents.GetEvents() {
+		if strings.HasPrefix(entry.GetType(), "rollback.") {
+			if entry.GetMetadata()["reason"] != rollbackRequest.GetReason() {
+				t.Fatalf("rollback reason missing from %v", entry)
+			}
+			restoreTimeline = append(restoreTimeline, entry.GetType())
+		}
+	}
+	if got := strings.Join(restoreTimeline, ","); got != "rollback.started,rollback.failed,rollback.completed" {
+		t.Fatalf("rollback timeline = %s", got)
 	}
 	consoleCall("rollback", "admin", `{"target":"`+ref+`"}`, http.StatusOK, 3)
 

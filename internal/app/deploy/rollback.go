@@ -26,17 +26,18 @@ func (s DeploymentService) RollbackDeployment(ctx context.Context, id identity.P
 	if err := current.VerifyHash(); err != nil {
 		return rollout.Rollout{}, err
 	}
-	return s.Engine.RollbackAdmitted(ctx, id, actor, reason, func(previous identity.PlanID, checksum string) error {
+	if len(current.Operations) != 1 || len(current.Operations[0].Diff.Changes) == 0 {
+		return rollout.Rollout{}, engine.ErrDeploymentState
+	}
+	op := current.Operations[0]
+	deployedChecksum := op.Diff.Changes[0].To
+	return s.Engine.RollbackAdmitted(ctx, id, deployedChecksum, actor, reason, func(previous identity.PlanID, checksum string) error {
 		baseline, err := s.reviewedBaseline(ctx, previous, current.ProjectID, current.EnvironmentID, checksum)
 		if err != nil {
 			return err
 		}
 		if current.Rollback.ToRelease != "" {
-			if len(current.Operations) != 1 || len(current.Operations[0].Diff.Changes) == 0 {
-				return engine.ErrDeploymentState
-			}
-			op := current.Operations[0]
-			expected := restorePlan(current.ReleaseID, baseline, op.Target, op.Diff.Changes[0].To, checksum)
+			expected := restorePlan(current.ReleaseID, baseline, op.Target, deployedChecksum, checksum)
 			if !sameRollbackPlan(current.Rollback, expected) {
 				return engine.ErrDeploymentState
 			}

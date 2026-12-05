@@ -90,7 +90,7 @@ function actorIcon(kind: string): string {
 // progress bar, facets) agrees. `paused` is in-flight: a held canary must stay
 // visible as Progressing and in the attention queue, never fall through to
 // Unknown. Keep these aligned with the engine's rollout.Phase values.
-const ACTIVE_PHASES = /^(pending|validating|deploying|paused|verifying)$/;
+const ACTIVE_PHASES = /^(pending|validating|deploying|paused|verifying|rolling-back)$/;
 const DEGRADED_PHASES = /^(rolled-back|failed|rejected)$/;
 const isActive = (p: string): boolean => ACTIVE_PHASES.test(p);
 const isDegraded = (p: string): boolean => DEGRADED_PHASES.test(p);
@@ -306,7 +306,7 @@ const App = defineComponent({
       this.confirmRolloutID = '';
       this.confirmForce = false;
       if (t)
-        void this.act('/ui/api/rollback', { target: t, id, force }, 'rollback started').then(() => this.burst());
+        void this.act('/ui/api/rollback', { target: t, id, force }, 'rolled back').then(() => this.burst());
     },
     sync(): void {
       // The server kicks off an async reconcile; burst-refresh so the UI visibly

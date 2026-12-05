@@ -1570,8 +1570,8 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 		return *r, err
 	}
 	defer closeTarget(tgt)
-	if _, err := tgt.Apply(WithRoot(ctx, prior.Root), applyOf(r.ID, prior)); err != nil {
-		return *r, fmt.Errorf("engine: rollback: re-apply: %w: %w", ErrExecutionFailed, err)
+	if err := applyRollbackTarget(ctx, tgt, r.ID, prior); err != nil {
+		return *r, err
 	}
 	r.Phase = lc.Phase()
 	r.Desired = prior
@@ -1595,6 +1595,13 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior pt
 		return rollout.Rollout{}, err
 	}
 	return *r, nil
+}
+
+func applyRollbackTarget(ctx context.Context, tgt *targetv1.Bound, rolloutID string, prior pt.Manifest) error {
+	if _, err := tgt.Apply(WithRoot(ctx, prior.Root), applyOf(rolloutID, prior)); err != nil {
+		return fmt.Errorf("engine: rollback: re-apply: %w: %w", ErrExecutionFailed, err)
+	}
+	return nil
 }
 
 // resetDelivery reverts the progressive-delivery side effects of a rollout after
@@ -1801,13 +1808,17 @@ func (e *Engine) compareRollbackBaseline(ctx context.Context, ref string, desire
 		return "the live state could not be compared with the recorded rollback target: " + err.Error()
 	}
 	defer closeTarget(raw)
-	if !raw.Can(targetv1.CapabilityDriftDetection) {
+	return compareBaseline(ctx, raw, prior)
+}
+
+func compareBaseline(ctx context.Context, tgt *targetv1.Bound, prior pt.Manifest) string {
+	if !tgt.Can(targetv1.CapabilityDriftDetection) {
 		return ""
 	}
 	if prior.Root == "" {
 		prior.Root = rootFromContext(ctx)
 	}
-	diff, err := raw.DetectDrift(WithRoot(ctx, prior.Root), targetv1.DriftRequest{Desired: desiredOf(prior)})
+	diff, err := tgt.DetectDrift(WithRoot(ctx, prior.Root), targetv1.DriftRequest{Desired: desiredOf(prior)})
 	if err != nil {
 		return "the live state could not be compared with the recorded rollback target: " + err.Error()
 	}

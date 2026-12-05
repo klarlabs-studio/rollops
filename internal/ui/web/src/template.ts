@@ -128,9 +128,9 @@ export const template = `
           <button v-if="detail.rollout.phase==='verifying'" class="ok" :disabled="busy" @click="promote(detail.rollout.id)">✓ Promote</button>
           <button v-if="detail.rollout.phase==='deploying'" :disabled="busy" @click="pause(detail.rollout.id)">Pause canary</button>
           <button v-if="detail.rollout.phase==='paused'" :disabled="busy" @click="resume(detail.rollout.id)">Resume canary</button>
-          <button v-if="detail.rollout.id.startsWith('pln_') && /^(deploying|paused|verifying)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="cancel(detail.rollout.id)">Cancel deployment</button>
+          <button v-if="detail.rollout.id.startsWith('pln_') && /^(deploying|paused|verifying|rolling-back)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="cancel(detail.rollout.id)">Cancel deployment</button>
           <button v-if="!detail.rollout.id.startsWith('pln_') && /^(deploying|paused)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="abort(detail.rollout.id)">Abort canary</button>
-          <button class="bad" :disabled="busy" @click="rollback(ref, detail.rollout.id)">↩ Rollback</button>
+          <button class="bad" :disabled="busy" @click="rollback(ref, detail.rollout.id)">{{ detail.rollout.phase === 'rolling-back' ? 'Retry rollback' : '↩ Rollback' }}</button>
           <span class="vsplit"></span>
           <button :class="{active:mode==='graph'}" @click="mode='graph'" title="Tree view">⤳</button>
           <button :class="{active:mode==='list'}" @click="mode='list'" title="List view">≣</button>
@@ -161,7 +161,7 @@ export const template = `
         </div>
         <div class="summary-card">
           <div class="sl">Operator action</div>
-          <div class="sv">{{ detail.awaiting ? 'Approval required' : (/^(deploying|paused|verifying)$/.test(detail.rollout.phase) && detail.rollout.id.startsWith('pln_') ? 'Deployment in progress' : (detail.rollout.phase==='deploying' ? 'Pause or abort canary' : (detail.rollout.phase==='paused' ? 'Resume or abort canary' : (synced ? 'No action' : 'Sync or rollback')))) }}</div>
+          <div class="sv">{{ detail.awaiting ? 'Approval required' : (/^(deploying|paused|verifying|rolling-back)$/.test(detail.rollout.phase) && detail.rollout.id.startsWith('pln_') ? 'Deployment in progress' : (detail.rollout.phase==='deploying' ? 'Pause or abort canary' : (detail.rollout.phase==='paused' ? 'Resume or abort canary' : (synced ? 'No action' : 'Sync or rollback')))) }}</div>
           <div class="hint">RBAC-checked operation surface</div>
         </div>
       </div>
