@@ -57,7 +57,7 @@ func (a *App) migrationPreview(raw []string) error {
 		APIVersion string          `json:"apiVersion"`
 		Kind       string          `json:"kind"`
 		Items      []migrationItem `json:"items"`
-	}{APIVersion: "rollops.klarlabs.de/v2", Kind: "MigrationBundle"}
+	}{APIVersion: "rollops.klarlabs.de/v1", Kind: "MigrationBundle"}
 	document.Items = make([]migrationItem, 0, len(docs))
 	projectNames := make(map[string]bool, len(docs))
 	for i, doc := range docs {

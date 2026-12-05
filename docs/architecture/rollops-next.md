@@ -2623,8 +2623,9 @@ Eventually:
 rollops migrate config rollops.yaml
 ```
 
-Output new config to stdout by default; never overwrite without explicit
-flag.
+Print a JSON `MigrationBundle` with `apiVersion: rollops.klarlabs.de/v1`
+to stdout. The `kind` field identifies the preview alongside v1
+`RolloutConfig` and `RolloutSet` documents. Keep the input file intact.
 
 ────────
 
