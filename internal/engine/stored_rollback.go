@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"go.klarlabs.de/rollops/internal/audit"
+	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/domain/event"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
 	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
@@ -15,10 +16,7 @@ import (
 
 // restoreReviewed checkpoints the restore before changing the target. A retry
 // inspects the same reviewed snapshot and can finish without repeating Apply.
-func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deployedChecksum string, prior pt.Manifest, actor rollout.Identity) (rollout.Rollout, error) {
-	if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, r, actor); err != nil {
-		return r, err
-	}
+func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deployedChecksum string, prior pt.Manifest, actor rollout.Identity, recordIntent bool) (rollout.Rollout, error) {
 	if err := validateStoredRollback(r.Desired, prior); err != nil {
 		return r, err
 	}
@@ -53,6 +51,8 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 			return r, err
 		}
 		r.Phase, r.Desired = lc.Phase(), prior
+	}
+	if recordIntent {
 		r.UpdatedAt = e.now()
 		r.Note = "restore the reviewed release; verification pending"
 		if err := e.saveTransition(ctx, r, actor, event.RollbackStarted); err != nil {
@@ -110,4 +110,16 @@ func (e *Engine) restoreAndVerify(ctx context.Context, tgt *targetv1.Bound, id s
 		return errors.Join(ErrVerificationFailed, err)
 	}
 	return nil
+}
+
+func (e *Engine) latestDeploymentEvent(ctx context.Context, id identity.PlanID) (event.Event, error) {
+	deploymentID, err := identity.DeploymentIDForPlan(id)
+	if err != nil {
+		return event.Event{}, err
+	}
+	db, ok := e.store.(interface{ Events() port.EventLog })
+	if !ok {
+		return event.Event{}, ErrDeploymentState
+	}
+	return db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))
 }

@@ -19,6 +19,13 @@ func (s DeploymentService) RollbackDeployment(ctx context.Context, id identity.P
 	if actor.Kind == "" || actor.Name == "" {
 		return rollout.Rollout{}, identity.ErrInvalidPrincipal
 	}
+	return s.executeReviewedRollback(ctx, id, func(checksum string, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
+		return s.Engine.RollbackAdmitted(ctx, id, checksum, actor, reason, validate)
+	})
+}
+
+func (s DeploymentService) executeReviewedRollback(ctx context.Context, id identity.PlanID,
+	execute func(string, func(identity.PlanID, string) error) (rollout.Rollout, error)) (rollout.Rollout, error) {
 	current, err := s.repos.Plans().Get(ctx, id)
 	if err != nil {
 		return rollout.Rollout{}, err
@@ -32,7 +39,7 @@ func (s DeploymentService) RollbackDeployment(ctx context.Context, id identity.P
 	}
 	op := current.Operations[0]
 	deployedChecksum := op.Diff.Changes[0].To
-	return s.Engine.RollbackAdmitted(ctx, id, deployedChecksum, actor, reason, func(previous identity.PlanID, checksum string) error {
+	return execute(deployedChecksum, func(previous identity.PlanID, checksum string) error {
 		baseline, err := s.reviewedBaseline(ctx, previous, current.ProjectID, current.EnvironmentID, checksum)
 		if err != nil {
 			return err

@@ -381,7 +381,7 @@ func TestDeploymentParity(t *testing.T) {
 			restoreTimeline = append(restoreTimeline, entry.GetType())
 		}
 	}
-	if got := strings.Join(restoreTimeline, ","); got != "rollback.started,rollback.failed,rollback.completed" {
+	if got := strings.Join(restoreTimeline, ","); got != "rollback.started,rollback.failed,rollback.started,rollback.completed" {
 		t.Fatalf("rollback timeline = %s", got)
 	}
 	consoleCall("rollback", "admin", `{"target":"`+ref+`"}`, http.StatusOK, 3)

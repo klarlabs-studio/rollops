@@ -216,7 +216,10 @@ as `plan` to preview and record a proposal. Environment rollback uses the
 latest visible deployment and applies the service's rollback checks. A
 reviewed restore can proceed when the live fingerprint matches the deployment
 being rolled back or its reviewed baseline. A different live fingerprint
-returns a conflict.
+returns a conflict. The daemon resumes a rollback interrupted before an
+outcome was recorded and finishes verification if the reviewed baseline is
+already live. A recorded rollback failure waits for an explicit retry.
+
 If target health is inconclusive during a canary, Rollops pauses and records
 the reason on the deployment timeline. Use `rollops resume "$deployment_id"`
 after restoring health observation. Resume starts a fresh bake for the

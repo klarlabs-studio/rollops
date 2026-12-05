@@ -125,7 +125,38 @@ func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor 
 // target. The caller validates the baseline's plan and checksum under the lease.
 func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deployedChecksum string, actor rollout.Identity, reason string,
 	validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
-	ctx = withCommandReason(ctx, reason)
+	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
+		func(r rollout.Rollout, prior rollout.Rollout) (rollout.Rollout, error) {
+			if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, r, actor); err != nil {
+				return r, err
+			}
+			return e.restoreReviewed(withCommandReason(ctx, reason), r, deployedChecksum, prior.Desired, actor, true)
+		})
+}
+
+// ResumeInterruptedRollback continues a checkpointed restore with its original
+// principal and reason. Admission and recovery share the target lease.
+func (e *Engine) ResumeInterruptedRollback(ctx context.Context, id identity.PlanID, deployedChecksum string,
+	validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
+	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
+		func(r rollout.Rollout, prior rollout.Rollout) (rollout.Rollout, error) {
+			if r.Phase != rollout.PhaseRollingBack {
+				return r, nil
+			}
+			intent, err := e.latestDeploymentEvent(ctx, id)
+			if err != nil {
+				return r, err
+			}
+			if intent.Type != event.RollbackStarted {
+				return r, nil
+			}
+			actor := rollout.Identity{Kind: string(intent.Principal.Type), Name: intent.Principal.ID}
+			return e.restoreReviewed(withCommandReason(ctx, intent.Metadata["reason"]), r, deployedChecksum, prior.Desired, actor, false)
+		})
+}
+
+func (e *Engine) controlAdmittedRollback(ctx context.Context, id identity.PlanID, deployedChecksum string,
+	validate func(identity.PlanID, string) error, execute func(rollout.Rollout, rollout.Rollout) (rollout.Rollout, error)) (rollout.Rollout, error) {
 	return e.ControlStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
 		if r.Phase == rollout.PhaseRolledBack {
 			return r, nil
@@ -153,7 +184,7 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 		if err := validate(identity.PlanID(prior.ID), prior.Desired.Checksum); err != nil {
 			return r, err
 		}
-		return e.restoreReviewed(ctx, r, deployedChecksum, prior.Desired, actor)
+		return execute(r, prior)
 	})
 }
 
