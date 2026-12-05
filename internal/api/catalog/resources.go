@@ -50,6 +50,9 @@ func (s *Service) CreateEnvironment(ctx context.Context, req *pb.CreateEnvironme
 			parts = append(parts, target.GetName(), "approvalRiskHistory", strconv.Itoa(int(history.GetLookback())),
 				strconv.FormatFloat(history.GetWeight(), 'g', -1, 64), strconv.Itoa(int(history.GetMaxFailures())))
 		}
+		if condition := target.GetApprovalRiskCondition(); condition != "" {
+			parts = append(parts, target.GetName(), "approvalRiskCondition", condition)
+		}
 		if check := target.GetPrometheus(); check != nil {
 			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(check)
 			if err != nil {

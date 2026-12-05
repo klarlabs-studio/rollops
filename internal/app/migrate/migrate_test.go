@@ -381,3 +381,43 @@ func TestTranslatePrometheusCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestTranslatePortableRiskCondition(t *testing.T) {
+	const portable = `environment == "prod" || recentFailures > 0`
+	for _, tc := range []struct {
+		name     string
+		expr     string
+		rules    map[string]string
+		wantRule string
+	}{
+		{"registered", portable, map[string]string{"production-risk": portable}, "production-risk"},
+		{"unregistered", portable, nil, ""},
+		{"ambiguous", portable, map[string]string{"one": portable, "two": portable}, ""},
+		{"changed input", `changeType == "config"`, map[string]string{"one": `changeType == "config"`}, ""},
+		{"computed score", `score < 0.3`, map[string]string{"one": `score < 0.3`}, ""},
+		{"dependency count", `blastRadius == 0`, map[string]string{"one": `blastRadius == 0`}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := minimal()
+			cfg.Spec.Risk.Sensitive = tc.expr
+			opts := options()
+			opts.RiskConditions = tc.rules
+			bundle, err := migrate.TranslateRolloutConfig(cfg, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantRule == "" {
+				if bundle.Environments[0].CanDeploy() || !slices.ContainsFunc(bundle.Losses, func(loss migrate.Loss) bool {
+					return loss.Field == "spec.risk" && !strings.Contains(loss.Reason, tc.expr)
+				}) {
+					t.Fatalf("unsafe migration bundle: %+v", bundle)
+				}
+				return
+			}
+			if len(bundle.Losses) != 0 || !bundle.Environments[0].CanDeploy() ||
+				bundle.Environments[0].Targets[0].ApprovalRiskCondition != tc.wantRule {
+				t.Fatalf("missing registered approval rule: %+v", bundle)
+			}
+		})
+	}
+}

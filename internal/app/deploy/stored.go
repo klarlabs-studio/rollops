@@ -112,7 +112,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 			return plan.DeploymentPlan{}, err
 		}
 	}
-	checks, err := bindVerificationChecks(cfg, env.Targets[0])
+	checks, err := bindPlanChecks(cfg, env.Targets[0])
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -257,11 +257,11 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	}
 	op := p.Operations[0]
 	changes := op.Diff.Changes
-	checks, err := bindVerificationChecks(cfg, env.Targets[0])
+	checks, err := bindPlanChecks(cfg, env.Targets[0])
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", plan.ErrPlanStale, err)
 	}
-	if !verificationChecksMatch(changes, checks) {
+	if !planChecksMatch(changes, checks) {
 		return nil, plan.ErrPlanStale
 	}
 	want := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checks)

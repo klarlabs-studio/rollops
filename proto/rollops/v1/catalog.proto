@@ -364,6 +364,7 @@ message TargetSpec {
   // greater than zero and at most one to enable this additional policy.
   double approval_risk_threshold = 10;
   RiskHistory approval_risk_history = 11;
+  string approval_risk_condition = 12;
 }
 
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
@@ -385,6 +386,7 @@ message TargetBinding {
   bool tcp_probe_configured = 9;
   double approval_risk_threshold = 10;
   RiskHistory approval_risk_history = 11;
+  string approval_risk_condition = 12;
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is

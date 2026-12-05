@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/condition"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
@@ -37,6 +38,7 @@ type Options struct {
 	HTTPProbeEndpoints   map[string]string   // operator-configured, validated HTTP probe URLs
 	TCPProbeEndpoints    map[string]string   // operator-configured TCP service addresses
 	SmokeCommands        map[string][]string // operator-configured, validated smoke commands
+	RiskConditions       map[string]string   // operator-configured, validated CEL approval rules
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -136,9 +138,12 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	binding.TCPProbe = translateTCPProbe(cfg.Spec.Rollback.HealthCheck, opts.TCPProbeEndpoints)
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
-	if risk := remaining.Risk; risk.Threshold >= 0 && risk.Threshold <= 1 && risk.Sensitive == "" && risk.History.Validate() == nil {
+	rule := translateRiskCondition(remaining.Risk.Sensitive, opts.RiskConditions)
+	if risk := remaining.Risk; risk.Threshold >= 0 && risk.Threshold <= 1 &&
+		(risk.Sensitive == "" || rule != "") && risk.History.Validate() == nil {
 		binding.ApprovalRiskThreshold = risk.Threshold
 		binding.ApprovalRiskHistory = risk.History
+		binding.ApprovalRiskCondition = rule
 		remaining.Risk = config.Risk{}
 	}
 	if binding.HTTPProbe != nil || binding.TCPProbe != nil {
@@ -275,4 +280,23 @@ func credentialFreeRepository(repo string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
 		u.Path != "" && u.Path != "/" && u.Opaque == "" && u.RawQuery == "" && !u.ForceQuery &&
 		u.Fragment == "" && !strings.ContainsAny(repo, "?#")
+}
+
+// Matching the exact expression prevents a similar-looking rule from changing
+// the approval condition. Signals computed differently in v1 need review.
+func translateRiskCondition(expr string, rules map[string]string) string {
+	if len(rules) == 0 || !condition.PortableRiskExpression(expr) {
+		return ""
+	}
+	var match string
+	for key, candidate := range rules {
+		if candidate != expr || name.Validate("risk condition", key) != nil {
+			continue
+		}
+		if match != "" {
+			return ""
+		}
+		match = key
+	}
+	return match
 }
