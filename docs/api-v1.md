@@ -67,6 +67,16 @@ over MCP for the same report. The member list is paginated. An entry carries
 either a v1 deployment ID or the retained rollout ID. Totals respect the
 caller's status permissions.
 
+## Read recent target activity
+
+Use `rollops recent-target-activity --output json`, `GET /v1/recent-target-activity`,
+`rollops.v1.RollOps/ListRecentTargetActivity`, or `rollops.list_recent_target_activity`
+over MCP. This query requires unscoped `rollouts.status` and pages saved records
+from the most recent update onward. Each entry carries the target, phase, risk
+score, initiator, and a v1 deployment ID or retained rollout ID. Use `target-history`
+for individual transitions. The report excludes operator notes and makes no live
+calls to targets.
+
 ## Read recorded fleet drift
 
 Use `rollops target-drift --output json`, `GET /v1/target-drift`,
@@ -157,15 +167,17 @@ gRPC.
 | Workflow | Tools |
 | --- | --- |
 | Catalog | `rollops.list_projects`, `rollops.list_environments`, `rollops.inspect_environment`, `rollops.list_artifacts`, `rollops.list_releases`, `rollops.create_release` |
-| Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
+| Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.review_plan`, `rollops.apply_plan` |
 | Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline`, `rollops.list_target_history` |
 | Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |
 | Emergency controls | `rollops.set_freeze` |
 
 Tool results include a structured `data` object using the catalog field names.
 Plan results include `approval_required`, which describes the stored policy
-requirement. Pass the exact `plan_id` and `plan_hash` to apply, then poll
-using the returned deployment ID. Tool failures expose `error.code` and
+requirement. An authorized reviewer can call `rollops.review_plan` with the
+exact `plan_id`, `plan_hash`, and an explicit `granted` boolean. Set `reason`
+when denying. Review records the decision. Pass the same plan ID and hash to
+`rollops.apply_plan`, then poll using the returned deployment ID. Tool failures expose `error.code` and
 `error.message`. Approval and stale-plan failures also include
 `next_actions`. List tools use the same pagination fields as HTTP and gRPC.
 Pass `idempotency_key` to retry a mutation with the same authenticated
@@ -850,6 +862,17 @@ threshold. With a rule and no positive threshold, every rollout requires
 approval, matching the original sensitivity-only policy. Plans bind the exact
 registered rule by digest. An altered or missing registration requires a new
 plan. The expression stays in operator configuration.
+
+## Inspect state before upgrading to v1
+
+Run `rollops migrate state /path/to/rollops.db` with a local database or its
+SQLite backup. The command reads the original schema and committed WAL data
+without applying migrations. It reports unfinished original rollout IDs,
+including those awaiting approval, and queued original schedules. It omits
+saved manifests and notes. `execution_ready` is true once both lists are empty.
+Check the inventory against a final snapshot after the previous daemon has
+stopped admitting work. Then use the translated configuration to review fresh
+v1 plans. Existing transitions remain available through `target-history`.
 
 ## Preview a legacy config migration
 

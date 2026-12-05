@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,22 +23,51 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
 )
 
 const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>] [--automatic-rollback true|false] [--feature-flag-provider <name>]"
 
-func (a *App) migrate(raw []string) error {
+const migrationStateUsage = "migrate state <database>"
+
+func (a *App) migrate(ctx context.Context, raw []string) error {
 	if len(raw) > 0 && (raw[len(raw)-1] == "--help" || raw[len(raw)-1] == "-h") {
-		_, err := fmt.Fprintln(a.Out, "rollops "+migrationUsage)
+		if raw[0] == "state" {
+			_, err := fmt.Fprintln(a.Out, "rollops "+migrationStateUsage)
+			return err
+		}
+		_, err := fmt.Fprintln(a.Out, "rollops "+migrationUsage+"\nrollops "+migrationStateUsage)
 		return err
 	}
-	err := a.migrationPreview(raw)
+	var err error
+	if len(raw) > 0 && raw[0] == "state" {
+		err = a.migrationState(ctx, raw)
+	} else {
+		err = a.migrationPreview(raw)
+	}
 	if err != nil {
 		problem := publicError(err)
 		problem.machine = requestsJSON(raw)
 		return problem
 	}
 	return nil
+}
+
+func (a *App) migrationState(ctx context.Context, raw []string) error {
+	args, err := parseCommandArgs(raw)
+	if err != nil {
+		return err
+	}
+	if err := args.check(2, migrationStateUsage); err != nil {
+		return err
+	}
+	report, err := sqlite.InspectV1Cutover(ctx, args.position[1])
+	if err != nil {
+		return &commandError{Code: "STATE_INSPECTION_FAILED", Message: "could not read original rollout state from the supplied SQLite database"}
+	}
+	enc := json.NewEncoder(a.Out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(report)
 }
 
 func (a *App) migrationPreview(raw []string) error {

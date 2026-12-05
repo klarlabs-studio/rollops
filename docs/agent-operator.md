@@ -103,7 +103,8 @@ own terminal.
    record the proposal and its policy decision.
 2. Read the stored proposal with `rollops.explain_plan`. When
    `data.approval_required` is true, give the reviewer the plan ID and hash.
-   An authorized reviewer approves the exact plan through the v1 API or dashboard.
+   An authorized reviewer can record the decision through `rollops.review_plan`,
+   the v1 API, or the dashboard.
 3. Use `rollops.apply_plan` with the stored plan ID and hash. Poll
    `rollops.get_deployment` with the returned deployment ID. For actions that
    change state, reuse the same `idempotency_key` when retrying the same request.

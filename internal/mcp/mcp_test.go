@@ -211,9 +211,6 @@ func TestTools_FailClosedWithoutIdentity(t *testing.T) {
 	if _, err := tl.Promote(ctx, PromoteInput{RolloutID: "ro-mcp-1"}); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("Promote without identity = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := tl.List(ctx, ListInput{}); !errors.Is(err, ErrUnauthenticated) {
-		t.Errorf("List without identity = %v, want ErrUnauthenticated", err)
-	}
 
 }
 
@@ -267,38 +264,10 @@ func TestNewServer_RegistersTools(t *testing.T) {
 	}
 	for _, name := range []string{
 		"rollouts.plan", "rollouts.apply", "rollouts.rollback",
-		"rollouts.list",
 	} {
 		if _, ok := srv.GetTool(name); !ok {
 			t.Errorf("tool %q not registered", name)
 		}
-	}
-}
-
-func TestTools_List(t *testing.T) {
-	tl := newTools(t)
-	ctx := asAgent("nomi")
-	if _, err := tl.Apply(ctx, ApplyInput{Config: cfgYAML}); err != nil {
-		t.Fatal(err)
-	}
-	listed, err := tl.List(ctx, ListInput{Limit: 10})
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(listed.Rollouts) != 1 || listed.Rollouts[0].RolloutID != "ro-mcp-1" || listed.Rollouts[0].Target != "demo/staging/app" {
-		t.Errorf("list = %+v", listed)
-	}
-
-}
-
-func TestTools_ListDeniedWithoutStatus(t *testing.T) {
-	tl := newTools(t)
-	pol := security.NewPolicy()
-	pol.DefineRole(security.Role{Name: "planner", Grants: []security.Grant{{Perm: security.PermPlan}}})
-	pol.Bind("agent:planner", "planner")
-	tl.policy = pol
-	if _, err := tl.List(asAgent("planner"), ListInput{}); err == nil {
-		t.Fatal("plan-only agent must not list")
 	}
 }
 

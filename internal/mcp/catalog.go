@@ -61,6 +61,14 @@ type applyArgs struct {
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
+type reviewPlanArgs struct {
+	PlanID         string `json:"plan_id" jsonschema:"required"`
+	PlanHash       string `json:"plan_hash" jsonschema:"required"`
+	Granted        *bool  `json:"granted" jsonschema:"required"`
+	Reason         string `json:"reason,omitempty" jsonschema:"required when denying a plan"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
 type deploymentArgs struct {
 	DeploymentID string `json:"deployment_id" jsonschema:"required"`
 }
@@ -159,6 +167,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		func(a applyArgs) *pb.ApplyPlanRequest {
 			return &pb.ApplyPlanRequest{PlanId: a.PlanID, PlanHash: a.PlanHash, Detail: a.Detail, IdempotencyKey: a.IdempotencyKey}
 		})
+	registerTypedTool(srv, "review_plan", "Record an authorized review decision for the exact saved plan and hash", service.ReviewPlan,
+		func(a reviewPlanArgs) *pb.ReviewPlanRequest {
+			return &pb.ReviewPlanRequest{PlanId: a.PlanID, PlanHash: a.PlanHash, Granted: a.Granted, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
 	registerTypedTool(srv, "get_deployment", "Read the current deployment status", service.GetDeployment,
 		func(a deploymentArgs) *pb.GetDeploymentRequest { return &pb.GetDeploymentRequest{Id: a.DeploymentID} })
 	registerTypedTool(srv, "list_deployments", "List deployment history for one environment with pagination", service.ListDeployments,
@@ -172,6 +184,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "list_target_drift", "Read the recorded desired-versus-observed status for the fleet", service.ListTargetDrift,
 		func(a pageArgs) *pb.ListTargetDriftRequest {
 			return &pb.ListTargetDriftRequest{Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
+	registerTypedTool(srv, "list_recent_target_activity", "List recent saved deployment and rollout records across targets", service.ListRecentTargetActivity,
+		func(a pageArgs) *pb.ListRecentTargetActivityRequest {
+			return &pb.ListRecentTargetActivityRequest{Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
 	registerTypedTool(srv, "list_target_history", "Read authorized deployment transitions by target ref or original rollout ID", service.ListTargetHistory,
 		func(a targetHistoryArgs) *pb.ListTargetHistoryRequest {

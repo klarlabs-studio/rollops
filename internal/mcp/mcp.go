@@ -75,17 +75,6 @@ type ApplyOutput struct {
 	RiskScore float64 `json:"risk_score,omitempty"`
 }
 
-// StatusOutput is one rollout in a list response.
-type StatusOutput struct {
-	RolloutID string  `json:"rollout_id"`
-	Phase     string  `json:"phase"`
-	Target    string  `json:"target"`
-	Note      string  `json:"note,omitempty"`
-	RiskScore float64 `json:"risk_score,omitempty"`
-	ActorKind string  `json:"actor_kind,omitempty"`
-	ActorName string  `json:"actor_name,omitempty"`
-}
-
 // RollbackInput is the input to rollouts.rollback.
 type RollbackInput struct {
 	TargetRef string `json:"target_ref" jsonschema:"the target to roll back to its previous desired state"`
@@ -187,39 +176,6 @@ func (t *Tools) Apply(ctx context.Context, in ApplyInput) (ApplyOutput, error) {
 		return ApplyOutput{}, err
 	}
 	return ApplyOutput{RolloutID: r.ID, Phase: string(r.Phase), Target: r.TargetRef, RiskScore: r.RiskScore}, nil
-}
-
-// ListInput is the input to rollouts.list.
-type ListInput struct {
-	Limit int `json:"limit,omitempty" jsonschema:"max rollouts to return, newest first; 0 means all"`
-}
-
-// ListOutput is the result of rollouts.list.
-type ListOutput struct {
-	Rollouts []StatusOutput `json:"rollouts"`
-}
-
-// List implements rollouts.list. Authorized as status.
-func (t *Tools) List(ctx context.Context, in ListInput) (ListOutput, error) {
-	id, err := t.caller(ctx)
-	if err != nil {
-		return ListOutput{}, err
-	}
-	if err := t.policy.Authorize(id, security.PermStatus, security.Scope{}); err != nil {
-		return ListOutput{}, err
-	}
-	rs, err := t.eng.List(ctx, in.Limit)
-	if err != nil {
-		return ListOutput{}, err
-	}
-	out := make([]StatusOutput, 0, len(rs))
-	for _, r := range rs {
-		out = append(out, StatusOutput{
-			RolloutID: r.ID, Phase: string(r.Phase), Target: r.TargetRef, Note: r.Note,
-			RiskScore: r.RiskScore, ActorKind: r.Initiator.Kind, ActorName: r.Initiator.Name,
-		})
-	}
-	return ListOutput{Rollouts: out}, nil
 }
 
 // Rollback implements rollouts.rollback.
@@ -401,7 +357,6 @@ func Register(srv *mcpserver.Server, t *Tools) {
 	srv.Tool("rollouts.resume").Description("Continue an operator-paused canary. Authorized as rollouts.apply").Handler(t.Resume)
 	srv.Tool("rollouts.abort").Description("Stop an in-flight canary and roll it back. Authorized as rollouts.apply").Handler(t.Abort)
 	srv.Tool("rollouts.verify").Description("Dry-run a rollout's post-deploy gate (health, smoke, metric analysis) and report each one. Changes nothing — use before rollouts.promote").Handler(t.Verify)
-	srv.Tool("rollouts.list").Description("List recent rollouts, newest first").Handler(t.List)
 	if t.catalog != nil {
 		registerCatalog(srv, t.catalog)
 	}

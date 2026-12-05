@@ -86,6 +86,9 @@ func (s *Service) HTTP(fallback http.Handler, identify func(*http.Request) (roll
 		p.RolloutId = r.URL.Query().Get("rollout_id")
 		return queryPage(r, &p.Page)
 	}))
+	routes.add("GET", "/v1/recent-target-activity", "", endpoint(http.StatusOK, s.ListRecentTargetActivity, func(r *http.Request, p *pb.ListRecentTargetActivityRequest) error {
+		return queryPage(r, &p.Page)
+	}))
 	routes.add("GET", "/v1/target-history", "", endpoint(http.StatusOK, s.ListTargetHistory, func(r *http.Request, p *pb.ListTargetHistoryRequest) error {
 		p.TargetRef = r.URL.Query().Get("target_ref")
 		p.RolloutId = r.URL.Query().Get("rollout_id")

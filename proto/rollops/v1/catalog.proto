@@ -93,6 +93,10 @@ service RollOps {
   // exact target ref. These transitions may predate projects and releases.
   rpc ListTargetHistory(ListTargetHistoryRequest) returns (ListTargetHistoryResponse);
 
+  // ListRecentTargetActivity returns the latest saved state of each rollout
+  // record, ordered most recently updated first.
+  rpc ListRecentTargetActivity(ListRecentTargetActivityRequest) returns (ListRecentTargetActivityResponse);
+
   // GetFleetStatus summarizes the latest visible rollout for each observed
   // target matching a rollout group, including retained pre-catalog targets.
   rpc GetFleetStatus(GetFleetStatusRequest) returns (GetFleetStatusResponse);
@@ -1097,4 +1101,26 @@ message TargetDrift {
   string desired_fingerprint_digest = 5;
   string observed_fingerprint_digest = 6;
   bool drifted = 7;
+}
+
+// ListRecentTargetActivityRequest selects a page of fleet-wide saved rollout state.
+message ListRecentTargetActivityRequest {
+  PageRequest page = 1;
+}
+
+message ListRecentTargetActivityResponse {
+  repeated RecentTargetActivity records = 1;
+  string next_page_token = 2;
+}
+
+// RecentTargetActivity describes one deployment or retained rollout record.
+message RecentTargetActivity {
+  string target_ref = 1;
+  // Exactly one of deployment_id or rollout_id is populated.
+  string deployment_id = 2;
+  string rollout_id = 3;
+  string phase = 4;
+  Principal initiator = 5;
+  google.protobuf.Timestamp updated_at = 6;
+  double risk_score = 7;
 }
