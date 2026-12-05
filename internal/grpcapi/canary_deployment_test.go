@@ -17,6 +17,7 @@ import (
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -169,5 +170,79 @@ func TestCatalogResumesPausedCanaryAfterRestart(t *testing.T) {
 	}
 	if d.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING || len(target.applied) != 1 {
 		t.Fatalf("resumed canary status=%s, writes=%d", d.GetStatus(), len(target.applied))
+	}
+}
+
+func TestStoredCanaryPausesForInconclusiveHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+	}{
+		{name: "step entry"},
+		{name: "mid bake", elapsed: 30 * time.Second},
+		{name: "bake deadline", elapsed: time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			now := time.Now()
+			db, target, eng := deploymentEngine(t, engine.WithClock(func() time.Time { return now }))
+			actor := rollout.Identity{Kind: "human", Name: "release-operator"}
+			principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
+			env, rel, _ := seedDeployment(t, db, principal)
+			env.Targets[0].CanarySteps = []deployment.CanaryStep{{Weight: 25, Pause: time.Minute}, {Weight: 100}}
+			_, err := db.Environments().Update(ctx, env)
+			mustDeploy(t, err)
+			svc := deploy.New(eng, db)
+			p, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
+				EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyCanary, Actor: principal, Lifetime: time.Hour,
+			}, nil)
+			mustDeploy(t, err)
+
+			target.healthUnknown = tc.elapsed == 0
+			r, err := svc.ApplyStoredPlan(ctx, p.ID, actor, func(config.Target) error { return nil })
+			mustDeploy(t, err)
+			if tc.elapsed > 0 {
+				now = now.Add(tc.elapsed)
+				target.healthUnknown = true
+				mustDeploy(t, eng.RecoverStoredDeployments(ctx))
+			}
+			current, err := eng.Status(ctx, r.ID)
+			mustDeploy(t, err)
+			if current.Phase != rollout.PhasePaused || current.StepIndex != 1 || !strings.Contains(current.Note, "inconclusive") {
+				t.Fatalf("want health hold on first step, got %s step %d note %q", current.Phase, current.StepIndex, current.Note)
+			}
+			id, err := identity.DeploymentIDForPlan(p.ID)
+			mustDeploy(t, err)
+			hold, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(id))
+			mustDeploy(t, err)
+			if hold.Type != event.DeploymentPaused || hold.Principal.Type != identity.PrincipalSystem ||
+				hold.Metadata["reason"] != "canary health is inconclusive" {
+				t.Fatalf("unexpected health hold event: %+v", hold)
+			}
+
+			target.healthUnknown = false
+			now = now.Add(time.Minute)
+			mustDeploy(t, eng.RecoverStoredDeployments(ctx))
+			current, err = eng.Status(ctx, r.ID)
+			mustDeploy(t, err)
+			if current.Phase != rollout.PhasePaused || len(target.applied) != 1 {
+				t.Fatalf("health hold continued without operator resume: %s, writes=%d", current.Phase, len(target.applied))
+			}
+			_, err = eng.ResumeAdmitted(ctx, p.ID, actor, "health restored")
+			mustDeploy(t, err)
+			mustDeploy(t, eng.RecoverStoredDeployments(ctx))
+			current, err = eng.Status(ctx, r.ID)
+			mustDeploy(t, err)
+			if current.Phase != rollout.PhaseDeploying || current.StepIndex != 1 {
+				t.Fatalf("resume skipped the current bake: %s step %d", current.Phase, current.StepIndex)
+			}
+			now = now.Add(time.Minute)
+			mustDeploy(t, eng.RecoverStoredDeployments(ctx))
+			current, err = eng.Status(ctx, r.ID)
+			mustDeploy(t, err)
+			if current.Phase != rollout.PhaseVerifying || current.StepIndex != 2 || len(target.applied) != 1 {
+				t.Fatalf("resumed bake = %s step %d, writes=%d", current.Phase, current.StepIndex, len(target.applied))
+			}
+		})
 	}
 }

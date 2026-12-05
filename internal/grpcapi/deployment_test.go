@@ -46,6 +46,7 @@ type recordingDeploymentTarget struct {
 	fingerprint             string
 	trackAppliedFingerprint bool
 	unhealthy               bool
+	healthUnknown           bool
 }
 
 func (f *recordingDeploymentTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
@@ -61,6 +62,9 @@ func (f *recordingDeploymentTarget) Observe(context.Context) (pt.Fingerprint, er
 }
 
 func (f *recordingDeploymentTarget) Health(ctx context.Context) (pt.HealthStatus, error) {
+	if f.healthUnknown {
+		return pt.HealthStatus{State: pt.HealthUnknown}, nil
+	}
 	if f.unhealthy {
 		return pt.HealthStatus{State: pt.HealthUnhealthy}, nil
 	}

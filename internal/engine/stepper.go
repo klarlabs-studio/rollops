@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 	"go.klarlabs.de/statekit"
 )
 
@@ -99,8 +100,10 @@ func (e *Engine) tickLocked(ctx context.Context, r rollout.Rollout, cfg *config.
 	if err := json.Unmarshal(r.StepperSnap, &persisted); err != nil {
 		return e.recoverInterrupted(ctx, r, "its stepper snapshot could not be decoded ("+err.Error()+")")
 	}
+	_, planIDErr := identity.ParsePlanID(r.ID)
+	admitted := planIDErr == nil
 	var healthErr error
-	health := e.stepHealth(ctx, tgt, &healthErr)
+	health := e.stepHealth(ctx, tgt, admitted, &healthErr)
 	machine, err := progressive.BuildStepMachine(persisted.Plan, health)
 	if err != nil {
 		return e.recoverInterrupted(ctx, r, "its stepper plan could not be rebuilt ("+err.Error()+")")
@@ -122,11 +125,18 @@ func (e *Engine) tickLocked(ctx context.Context, r rollout.Rollout, cfg *config.
 		idx := s.Context().Index
 		if idx >= 0 && idx < len(persisted.Plan.Steps) {
 			pause := persisted.Plan.Steps[idx].Pause
-			if pause > 0 && e.now().Sub(persisted.EnteredAt) < pause {
-				if !health(idx, s.Context().Weight) {
+			baking := pause > 0 && e.now().Sub(persisted.EnteredAt) < pause
+			if admitted || baking {
+				switch health(idx, s.Context().Weight) {
+				case verifyv1.VerdictFail:
 					s.Stop()
 					return e.failProgressive(ctx, lc, &r, cfg, r.Desired, healthErr, r.Initiator)
+				case verifyv1.VerdictInconclusive:
+					defer s.Stop()
+					return e.holdCanaryForHealth(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt)
 				}
+			}
+			if baking {
 				s.Stop()
 				return &r, nil
 			}
@@ -204,18 +214,31 @@ func checkCanaryHealthCapability(cfg *config.Config, tgt *targetv1.Bound) error 
 	return nil
 }
 
-func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, healthErr *error) progressive.StepHealth {
-	return func(stepIndex, weight int) bool {
-		hs, herr := e.healthWithRetry(ctx, tgt)
-		if herr != nil {
-			*healthErr = herr
-			return false
+func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted bool, healthErr *error) progressive.StepHealth {
+	return func(stepIndex, weight int) verifyv1.Verdict {
+		hs, err := e.healthWithRetry(ctx, tgt)
+		if err != nil {
+			if admitted {
+				return verifyv1.VerdictInconclusive
+			}
+			*healthErr = err
+			return verifyv1.VerdictFail
 		}
-		if hs.State == targetv1.HealthUnhealthy {
-			*healthErr = fmt.Errorf("unhealthy: %s", hs.Reason)
-			return false
+		switch hs.State {
+		case targetv1.HealthHealthy, targetv1.HealthDegraded:
+			return verifyv1.VerdictPass
+		case targetv1.HealthUnhealthy:
+			*healthErr = errors.New("target is unhealthy")
+			if !admitted {
+				*healthErr = fmt.Errorf("unhealthy: %s", hs.Reason)
+			}
+			return verifyv1.VerdictFail
+		default:
+			if admitted {
+				return verifyv1.VerdictInconclusive
+			}
+			return verifyv1.VerdictPass
 		}
-		return true
 	}
 }
 
@@ -235,8 +258,9 @@ func (e *Engine) deployOnce(ctx context.Context, cfg *config.Config, tgt *target
 
 func (e *Engine) startStepper(ctx context.Context, lc *rollout.Lifecycle, r *rollout.Rollout, cfg *config.Config, tgt *targetv1.Bound, actor rollout.Identity) (*rollout.Rollout, error) {
 	plan := progressive.PlanFor(cfg.Spec.Strategy)
+	_, planIDErr := identity.ParsePlanID(r.ID)
 	var healthErr error
-	health := e.stepHealth(ctx, tgt, &healthErr)
+	health := e.stepHealth(ctx, tgt, planIDErr == nil, &healthErr)
 	machine, err := progressive.BuildStepMachine(plan, health)
 	if err != nil {
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
@@ -278,6 +302,9 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		}
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
 	}
+	if s.Context().Inconclusive {
+		return e.holdCanaryForHealth(ctx, r, lc, s, plan, enteredAt)
+	}
 	if err := recordStep(); err != nil {
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
 	}
@@ -307,6 +334,9 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 				err = fmt.Errorf("progressive: %s step %d/%d health gate failed", plan.Strategy, idx+1, len(plan.Steps))
 			}
 			return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
+		}
+		if s.Context().Inconclusive {
+			return e.holdCanaryForHealth(ctx, r, lc, s, plan, e.now())
 		}
 		if s.Complete() || s.Context().Index != idx {
 			enteredAt = e.now()
@@ -417,11 +447,27 @@ func (e *Engine) pauseCanary(ctx context.Context, r rollout.Rollout, by rollout.
 	if err != nil {
 		return r, err
 	}
-	s.Pause()
-	if _, err := lc.Send(rollout.EventPause); err != nil {
+	return e.saveCanaryPause(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, "paused")
+}
+
+func (e *Engine) holdCanaryForHealth(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (*rollout.Rollout, error) {
+	if err := ctx.Err(); err != nil {
 		return r, err
 	}
-	return e.saveControl(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, event.DeploymentPaused, "paused")
+	const reason = "canary health is inconclusive"
+	cur := s.Context()
+	r.StepIndex, r.StepTotal, r.StepWeight = cur.Index+1, len(plan.Steps), cur.Weight
+	actor := rollout.Identity{Kind: "system", Name: "rollops"}
+	paused, err := e.saveCanaryPause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, actor, reason)
+	return &paused, err
+}
+
+func (e *Engine) saveCanaryPause(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	s.Pause()
+	if _, err := lc.Send(rollout.EventPause); err != nil {
+		return *r, err
+	}
+	return e.saveControl(ctx, r, lc, s, plan, enteredAt, actor, event.DeploymentPaused, reason)
 }
 
 // Resume continues an operator-paused canary. The current-step bake restarts
