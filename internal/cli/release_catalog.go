@@ -5,7 +5,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 )
 
 func (ops *TypedOperations) catalog(ctx context.Context, group string, a commandArgs) (proto.Message, error) {

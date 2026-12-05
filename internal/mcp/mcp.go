@@ -10,7 +10,7 @@ import (
 
 	mcpserver "go.klarlabs.de/mcp"
 
-	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -24,10 +24,10 @@ import (
 // than as one fixed identity shared by every connection. Tool handlers are
 // methods on it.
 type Tools struct {
-	v2     *apiv2.Service
-	deploy deploy.DeploymentService
-	eng    *engine.Engine
-	policy *security.Policy
+	catalog *catalogapi.Service
+	deploy  deploy.DeploymentService
+	eng     *engine.Engine
+	policy  *security.Policy
 }
 
 // NewTools binds the engine and policy. Every handler derives its caller from
@@ -36,9 +36,9 @@ func NewTools(eng *engine.Engine, policy *security.Policy) *Tools {
 	return &Tools{deploy: deploy.DeploymentService{Engine: eng}, eng: eng, policy: policy}
 }
 
-// WithV2 adds typed rollout tools that share the daemon's v2 services.
-func (t *Tools) WithV2(service *apiv2.Service) *Tools {
-	t.v2 = service
+// WithCatalog adds typed rollout tools that share the daemon's catalog services.
+func (t *Tools) WithCatalog(service *catalogapi.Service) *Tools {
+	t.catalog = service
 	return t
 }
 
@@ -597,7 +597,7 @@ func Register(srv *mcpserver.Server, t *Tools) {
 	srv.Tool("rollouts.history").Description("Read rollout history for a target").Handler(t.History)
 	srv.Tool("rollouts.drift").Description("Report desired-vs-observed drift for every target").Handler(t.Drift)
 	srv.Tool("rollouts.fleet").Description("Aggregate latest phases for a RolloutSet-style prefix (e.g. web or web@)").Handler(t.Fleet)
-	if t.v2 != nil {
-		registerV2(srv, t.v2)
+	if t.catalog != nil {
+		registerCatalog(srv, t.catalog)
 	}
 }

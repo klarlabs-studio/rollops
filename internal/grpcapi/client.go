@@ -11,7 +11,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"gopkg.in/yaml.v3"
 
-	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -91,8 +91,8 @@ func Dial(addr, token string) (*Client, error) {
 	return c, nil
 }
 
-// V2 returns the typed client on the same connection and bearer identity.
-func (c *Client) V2() pb.RollOpsClient { return pb.NewRollOpsClient(c.conn) }
+// Catalog returns the typed client on the same connection and bearer identity.
+func (c *Client) Catalog() pb.RollOpsClient { return pb.NewRollOpsClient(c.conn) }
 
 // Close releases the connection.
 func (c *Client) Close() error { return c.conn.Close() }

@@ -8,7 +8,7 @@
 
 ## Context
 
-`targetv2.DesiredState` is the argument every target method takes, and §9 gives
+`targetv1.DesiredState` is the argument every target method takes, and §9 gives
 it a shape — `Kind`, `Spec`, `Checksum`, `Labels`, `Rendered` — without saying
 what goes in it. Nothing in the spec turns a `Release` into one. The planner
 (`internal/engine/planner`) therefore has a `Desired` port with no

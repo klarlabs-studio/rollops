@@ -122,7 +122,7 @@ policy:
 exclude:
   # Generated protobuf/gRPC stubs: no hand-written statements to cover, and their
   # presence in a domain only moves the number around.
-  - internal/api/v2/rollopsv2/*
+  - internal/api/catalog/rollopscatalogv1/*
   - internal/grpcapi/rollopsv1/*
   - pkg/plugin/rollopspluginv1/*
-  - pkg/target/rollopstargetv2/*
+  - pkg/target/rollopstargetv1/*

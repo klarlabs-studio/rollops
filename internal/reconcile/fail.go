@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/audit"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // failVerdict is what a consecutive identical failure means for this tick's
@@ -89,8 +89,8 @@ func isPermanentFailure(err error) bool {
 		return false
 	}
 	switch e := err.(type) {
-	case *targetv2.Error:
-		return e.Kind == targetv2.KindDenied || (e.Kind == targetv2.KindInternal && isPermanentFailure(e.Unwrap()))
+	case *targetv1.Error:
+		return e.Kind == targetv1.KindDenied || (e.Kind == targetv1.KindInternal && isPermanentFailure(e.Unwrap()))
 	case interface{ Unwrap() []error }:
 		for _, cause := range e.Unwrap() {
 			if isPermanentFailure(cause) {

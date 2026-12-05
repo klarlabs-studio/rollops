@@ -16,6 +16,6 @@ func Builtin() *Registry {
 	r.Register("ssh", FromV1("ssh", ssh.New))
 	r.Register("ftp", FromV1("ftp", ftp.New))
 	r.Register("kubernetes", kubernetes.New)
-	r.Register("plugin", plugin.BuildV2)
+	r.Register("plugin", plugin.BuildTyped)
 	return r
 }

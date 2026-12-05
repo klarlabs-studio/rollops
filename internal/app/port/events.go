@@ -76,7 +76,7 @@ type EventReader interface {
 	LatestForAggregate(ctx context.Context, a event.AggregateType, id string) (event.Event, error)
 
 	// ForAggregate returns one aggregate's events in sequence order, oldest
-	// first. This is what GET /v2/deployments/{id}/events reads.
+	// first. This is what GET /v1/deployments/{id}/events reads.
 	ForAggregate(ctx context.Context, a event.AggregateType, id string, p Page) ([]event.Event, error)
 
 	// Timeline returns events across every aggregate in sequence order. The

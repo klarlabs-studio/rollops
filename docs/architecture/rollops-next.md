@@ -205,7 +205,7 @@ The first milestone after adopting this architecture focuses on:
 • Release
 • Deployment
 • Deployment Plan
-• Target SDK v2
+• Target SDK v1
 • verification
 • promotion
 • rollback
@@ -793,7 +793,7 @@ internal/
   ui/
 
 pkg/
-  target/v2/
+  target/v1/
   executor/v1/            # phase 2
   verification/v1/
   plugin/
@@ -884,7 +884,7 @@ but the core summary/diff **MUST** remain portable.
 
 ────────
 
-## 9. Target SDK v2
+## 9. Target SDK v1
 
 ### 9.1 Intent
 
@@ -893,7 +893,7 @@ Targets answer:
 > How do I inspect, plan, apply, observe, and roll back desired software
 > state on this deployment substrate?
 
-Target SDK v2 **MUST** be deployment-oriented and capability-driven.
+Target SDK v1 **MUST** be deployment-oriented and capability-driven.
 
 ### 9.2 Public contract
 
@@ -991,28 +991,29 @@ Conformance **MUST** cover:
 • rollback behavior when declared;
 • drift behavior when declared.
 
-### 9.6 v1 compatibility
+### 9.6 Legacy target compatibility
 
 Provide an adapter:
 
 ```text
-Target v1 → targetv1adapter → Target v2
+Legacy Target → v1adapter → Typed Target v1
 ```
 
 Do not force all target implementations to migrate in one release.
 
-The Go SDK is in `pkg/target/v2`. Native targets run `pkg/conformance/v2`
-against a disposable fixture. Existing v1 targets can use `SuiteForV1` to run
+The Go SDK is in `pkg/target/v1`. Native targets run `pkg/conformance/v1`
+against a disposable fixture. Legacy targets can use `SuiteForV1` to run
 the same checks through `pkg/target/v1adapter`. The adapter serializes replay
-of a key within one binding. After a process restart, it relies on the v1
+of a key within one binding. After a process restart, it relies on the legacy
 provider's convergence behaviour.
 
-Typed plugins can register their target with `plugin.NewTargetV2Server`. The
+Typed plugins can register their target with `plugin.NewTargetV1Server`. The
 plugin manifest declares the capability ceiling, and the typed service
 reports the capabilities available at runtime. The rollout engine uses the
 resolved binding for built-in targets and plugins. Kubernetes implements the
-v2 contract directly. SSH, FTP, and v1 plugins enter through the adapter.
-SSH and FTP retain their v1 payload and checksum marker paths. Existing stamps
+typed v1 contract directly. SSH, FTP, and plugins using the generic tool
+service enter through the adapter.
+SSH and FTP retain their original payload and checksum marker paths. Existing stamps
 remain valid across bindings. New bindings use the stamp to confirm convergence
 after a restart. Connection credentials are resolved when the target is opened,
 and saved desired state keeps the original secret references.
@@ -1024,12 +1025,12 @@ a live diff. Local rendering resolves paths relative to the rollout config.
 
 Deprecation sequence:
 
-1. introduce v2 alongside v1;
-2. first-party targets implement v2;
+1. introduce typed v1 alongside the legacy interface;
+2. first-party targets implement the typed interface;
 3. conformance supports both;
 4. plugin manifest advertises contract version;
-5. warn on v1;
-6. remove v1 only at a major-version boundary.
+5. warn when using the legacy interface;
+6. remove the legacy interface only at a major-version boundary.
 
 ────────
 
@@ -1910,32 +1911,36 @@ Define service semantics first, then expose consistently through:
 
 ### 23.2 Resource endpoints
 
+Catalog routes share the `/v1` prefix with the original rollout routes. The
+corresponding gRPC service is `rollops.v1.RollOps`, alongside
+`rollops.v1.RolloutService`.
+
 Illustrative HTTP:
 
 ```text
-POST /v2/projects
-GET  /v2/projects/{id}
+POST /v1/projects
+GET  /v1/projects/{id}
 
-POST /v2/projects/{id}/artifacts
-GET  /v2/projects/{id}/artifacts
+POST /v1/projects/{id}/artifacts
+GET  /v1/projects/{id}/artifacts
 
-POST /v2/projects/{id}/releases
-GET  /v2/projects/{id}/releases
+POST /v1/projects/{id}/releases
+GET  /v1/projects/{id}/releases
 
-POST /v2/projects/{id}/environments
-GET  /v2/projects/{id}/environments
-GET  /v2/environments/{id}
+POST /v1/projects/{id}/environments
+GET  /v1/projects/{id}/environments
+GET  /v1/environments/{id}
 
-POST /v2/environments/{id}/deployments:plan
-POST /v2/deployment-plans/{id}:apply
+POST /v1/environments/{id}/deployments:plan
+POST /v1/deployment-plans/{id}:apply
 
-GET  /v2/deployments/{id}
-POST /v2/deployments/{id}:verify
-POST /v2/deployments/{id}:promote
-POST /v2/deployments/{id}:rollback
-POST /v2/deployments/{id}:cancel
+GET  /v1/deployments/{id}
+POST /v1/deployments/{id}:verify
+POST /v1/deployments/{id}:promote
+POST /v1/deployments/{id}:rollback
+POST /v1/deployments/{id}:cancel
 
-GET  /v2/deployments/{id}/events
+GET  /v1/deployments/{id}/events
 ```
 
 Artifact registration is the one mutation that takes no idempotency key.
@@ -2011,7 +2016,7 @@ whether a call created something or replayed an earlier one — deliberately,
 because a caller holding an idempotency key wants the resource either way
 (§18.3). A transport that answered 201 would have to guess, and the guess is
 visible: a retry answered 201 states that something was created when nothing
-was. `POST /v2/deployment-plans/{id}:apply` is the exception at 202, because
+was. `POST /v1/deployment-plans/{id}:apply` is the exception at 202, because
 there the distinction is real — the deployment is recorded and nothing has been
 applied yet, which is what Accepted means.
 
@@ -2026,7 +2031,7 @@ are is refused before the handler runs, including on a path nobody registered.
 Answering an anonymous request with 404-here and 401-there draws a map of the
 estate for somebody with no credential.
 
-**The verb shares the id's path segment.** `POST /v2/deployments/{id}:cancel`
+**The verb shares the id's path segment.** `POST /v1/deployments/{id}:cancel`
 is one segment, not a `{id}/cancel` sub-resource: there is no `/cancel` to
 fetch, and modelling one would invite a GET that means nothing. The transport
 cuts at the first colon — a deployment id contains none — so a verb nobody
@@ -2727,27 +2732,27 @@ Acceptance:
 • apply of stale plan fails deterministically;
 • replay of apply is safe.
 
-### Phase D — Target SDK v2
+### Phase D — Target SDK v1
 
 Deliver:
 
-• public v2 contract;
-• v1 adapter;
-• K8s v2;
-• SSH v2;
-• FTP v2;
-• conformance v2.
+• public typed v1 contract;
+• legacy adapter;
+• typed Kubernetes support;
+• typed SSH support;
+• typed FTP support;
+• typed conformance suite.
 
 Acceptance:
 
 • first-party targets pass conformance;
-• existing target plugins still function through v1 path.
+• existing target plugins still function through the generic plugin service.
 
 ### Phase E — Release/environment UX
 
 Deliver:
 
-• v2 APIs;
+• v1 catalog APIs;
 • CLI release/environment/deploy/history;
 • MCP parity;
 • config translation.
@@ -3175,13 +3180,13 @@ Preserve existing behavior while establishing application boundary.
 
 Dual-write if necessary; do not remove legacy audit yet.
 
-**R6 — Target SDK v2**
+**R6 — Target SDK v1**
 
 Contract + adapter + conformance.
 
 **R7 — Port Kubernetes target**
 
-Use it to prove the v2 contract.
+Use it to prove the typed contract.
 
 **R8 — Port SSH and FTP**
 
@@ -3196,11 +3201,11 @@ contracts.
 
 Risk becomes policy input; approvals bind to plan.
 
-**R11 — Add v2 gRPC/HTTP**
+**R11 — Add v1 catalog gRPC/HTTP**
 
-Keep v1 compatibility.
+Preserve the original rollout APIs.
 
-**R12 — Add MCP v2 tools**
+**R12 — Add MCP catalog tools**
 
 Plan/explain/apply/status/timeline with structured outputs.
 

@@ -96,7 +96,7 @@ func TestPlan_InlineSource_KeepsSpecChecksum(t *testing.T) {
 
 // TestPlan_AsksTheTargetOnce is a cost bound, not a behaviour. Plan reaches the
 // target twice for two different reasons — to re-key the checksum over the
-// rendered bytes, and to live-diff an in-sync target — and in v2 both arrive on
+// rendered bytes, and to live-diff an in-sync target — and in the typed contract both arrive on
 // the same verb. Asking for it twice is correct (§9.5 makes Plan side-effect
 // free) and it is what reconcile pays for, once per in-sync target per tick, in
 // renders and diffs against real infrastructure.

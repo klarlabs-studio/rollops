@@ -115,7 +115,7 @@ and 0014 stores deployment plans.
 - **Treating the JSON log as the event stream.** No ordering guarantee, no
   gapless sequence, no query, no redaction guarantee at the sink, and the
   default writer throws it away. It cannot serve
-  `GET /v2/deployments/{id}/events` at all.
+  `GET /v1/deployments/{id}/events` at all.
 - **Implementing §17.3 literally anyway**, reading whatever JSON lines an
   operator happened to capture. It would import unstructured text of unknown
   provenance into a log the product asks people to trust, which is worse than

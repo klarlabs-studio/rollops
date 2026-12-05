@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	conformancev2 "go.klarlabs.de/rollops/pkg/conformance/v2"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	conformancev1 "go.klarlabs.de/rollops/pkg/conformance/v1"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // fakeCluster is an in-memory cluster: it records the deployed checksum live.
@@ -53,8 +53,8 @@ func (c *fakeCluster) Diff(_ context.Context, manifest []byte) (string, error) {
 	}
 	return "", nil // in sync
 }
-func (c *fakeCluster) Resources(context.Context) ([]targetv2.Resource, error) {
-	return []targetv2.Resource{
+func (c *fakeCluster) Resources(context.Context) ([]targetv1.Resource, error) {
+	return []targetv1.Resource{
 		{Kind: "Deployment", Name: "web", Namespace: "ns", Status: "ready 2/2"},
 		{Kind: "Pod", Name: "web-abc", Namespace: "ns", Status: "Running · ready", Parent: "web"},
 		{Kind: "Pod", Name: "web-def", Namespace: "ns", Status: "Running · ready", Parent: "web"},
@@ -65,13 +65,13 @@ func (c *fakeCluster) ReapTarget(context.Context) (int, error) {
 	return c.reapN, c.reapErr
 }
 
-var sample = targetv2.DesiredState{
+var sample = targetv1.DesiredState{
 	Kind:     "kubernetes",
 	Spec:     []byte("apiVersion: apps/v1\nkind: Deployment\n"),
 	Checksum: "sum-k8s-v5",
 }
 
-func key(s string) string { return targetv2.IdempotencyKeyFor("kubernetes-test", s) }
+func key(s string) string { return targetv1.IdempotencyKeyFor("kubernetes-test", s) }
 
 // TestConformance measures this target against §9.5's ten axes directly —
 // no adapter in between, which is the point of the port.
@@ -82,10 +82,10 @@ func key(s string) string { return targetv2.IdempotencyKeyFor("kubernetes-test",
 // reach past the shared idempotency-key guard and into this target's own
 // refusals.
 func TestConformance(t *testing.T) {
-	s := conformancev2.Suite{
-		New:     func() (targetv2.Target, error) { return newWith(&fakeCluster{}), nil },
+	s := conformancev1.Suite{
+		New:     func() (targetv1.Target, error) { return newWith(&fakeCluster{}), nil },
 		Desired: sample,
-		Invalid: targetv2.DesiredState{
+		Invalid: targetv1.DesiredState{
 			Kind:     "kubernetes",
 			Spec:     []byte(`{"notASource":"anything"}`),
 			Checksum: "sum-k8s-invalid",
@@ -99,17 +99,17 @@ func TestApply_RichObserveIdempotent(t *testing.T) {
 	tgt := newWith(cl)
 	ctx := context.Background()
 
-	r1, _ := tgt.Apply(ctx, targetv2.ApplyRequest{Desired: sample, IdempotencyKey: key("one")})
+	r1, _ := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: key("one")})
 	if !r1.Changed || len(cl.applied) != 1 {
 		t.Fatalf("first apply: changed=%v applied=%d", r1.Changed, len(cl.applied))
 	}
-	obs, _ := tgt.Observe(ctx, targetv2.ObserveRequest{})
+	obs, _ := tgt.Observe(ctx, targetv1.ObserveRequest{})
 	if obs.Fingerprint != sample.Checksum {
 		t.Errorf("observed %q (from live cluster), want %q", obs.Fingerprint, sample.Checksum)
 	}
 	// A different key over the same desired state is a new operation, not a
 	// replay, so this measures convergence rather than the idempotency memo.
-	r2, _ := tgt.Apply(ctx, targetv2.ApplyRequest{Desired: sample, IdempotencyKey: key("two")})
+	r2, _ := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: key("two")})
 	if r2.Changed || len(cl.applied) != 1 {
 		t.Errorf("re-apply should be no-op: changed=%v applied=%d", r2.Changed, len(cl.applied))
 	}
@@ -124,14 +124,14 @@ func TestApply_ReferencedSource_UsesRenderedBytesWithoutRoot(t *testing.T) {
 	cl := &fakeCluster{}
 	tgt := newWith(cl)
 	rendered := []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n")
-	d := targetv2.DesiredState{
+	d := targetv1.DesiredState{
 		Kind:     "kubernetes",
 		Spec:     []byte(`{"manifestFrom":{"path":"does/not/exist.yaml"}}`),
 		Rendered: rendered,
 		Checksum: "sum-rendered",
 	}
 
-	res, err := tgt.Apply(context.Background(), targetv2.ApplyRequest{Desired: d, IdempotencyKey: key("rendered")})
+	res, err := tgt.Apply(context.Background(), targetv1.ApplyRequest{Desired: d, IdempotencyKey: key("rendered")})
 	if err != nil {
 		t.Fatalf("apply must reuse captured Rendered, not re-render: %v", err)
 	}
@@ -149,18 +149,18 @@ func TestApply_ReferencedSource_UsesRenderedBytesWithoutRoot(t *testing.T) {
 // root-independent, not a lenient renderer silently applying nothing.
 func TestApply_ReferencedSource_NoRendered_NoRoot_Errors(t *testing.T) {
 	tgt := newWith(&fakeCluster{})
-	d := targetv2.DesiredState{
+	d := targetv1.DesiredState{
 		Kind: "kubernetes",
 		Spec: []byte(`{"manifestFrom":{"path":"does/not/exist.yaml"}}`),
 	}
-	_, err := tgt.Apply(context.Background(), targetv2.ApplyRequest{Desired: d, IdempotencyKey: key("unresolvable")})
+	_, err := tgt.Apply(context.Background(), targetv1.ApplyRequest{Desired: d, IdempotencyKey: key("unresolvable")})
 	if err == nil {
 		t.Fatal("expected an error rendering an unresolvable referenced source with no captured Rendered")
 	}
 	// A source that will not resolve is malformed input, not an internal
 	// failure: the host retries what is unavailable and does not retry this.
-	if got := targetv2.KindOf(err); got != targetv2.KindInvalid {
-		t.Errorf("an unrenderable source was reported as kind %q, want %q", got, targetv2.KindInvalid)
+	if got := targetv1.KindOf(err); got != targetv1.KindInvalid {
+		t.Errorf("an unrenderable source was reported as kind %q, want %q", got, targetv1.KindInvalid)
 	}
 }
 
@@ -169,7 +169,7 @@ func TestApply_ReappliesOnDriftDespiteMatchingStamp(t *testing.T) {
 	// cluster has drifted — Apply must re-apply to correct it.
 	cl := &fakeCluster{checksum: sample.Checksum, drift: true}
 	tgt := newWith(cl)
-	r, err := tgt.Apply(context.Background(), targetv2.ApplyRequest{Desired: sample, IdempotencyKey: key("drift")})
+	r, err := tgt.Apply(context.Background(), targetv1.ApplyRequest{Desired: sample, IdempotencyKey: key("drift")})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -182,12 +182,12 @@ func TestTarget_DriftAndInspect(t *testing.T) {
 	tgt := newWith(&fakeCluster{drift: true})
 	ctx := context.Background()
 
-	dr, err := tgt.DetectDrift(ctx, targetv2.DriftRequest{Desired: sample})
+	dr, err := tgt.DetectDrift(ctx, targetv1.DriftRequest{Desired: sample})
 	if err != nil || !dr.Drifted || dr.Detail == "" {
 		t.Fatalf("DetectDrift: %+v %v", dr, err)
 	}
 
-	state, err := tgt.Inspect(ctx, targetv2.InspectRequest{})
+	state, err := tgt.Inspect(ctx, targetv1.InspectRequest{})
 	if err != nil || len(state.Resources) < 1 || state.Resources[0].Kind != "Deployment" {
 		t.Fatalf("Inspect: %+v %v", state, err)
 	}
@@ -207,11 +207,11 @@ func TestHealth_RolloutReadiness(t *testing.T) {
 	cl := &fakeCluster{}
 	tgt := newWith(cl)
 	ctx := context.Background()
-	if obs, _ := tgt.Observe(ctx, targetv2.ObserveRequest{}); obs.Health.State != targetv2.HealthHealthy {
+	if obs, _ := tgt.Observe(ctx, targetv1.ObserveRequest{}); obs.Health.State != targetv1.HealthHealthy {
 		t.Error("ready rollout should be healthy")
 	}
 	cl.unready = true
-	if obs, _ := tgt.Observe(ctx, targetv2.ObserveRequest{}); obs.Health.State != targetv2.HealthUnhealthy {
+	if obs, _ := tgt.Observe(ctx, targetv1.ObserveRequest{}); obs.Health.State != targetv1.HealthUnhealthy {
 		t.Error("progressing rollout should be unhealthy")
 	}
 }
@@ -225,7 +225,7 @@ func TestTarget_Prunes(t *testing.T) {
 	if !newWith(cl).capabilities().Prune {
 		t.Fatal("kubernetes must declare prune so orphan reclamation reaches it")
 	}
-	res, err := tgt.Prune(context.Background(), targetv2.PruneRequest{})
+	res, err := tgt.Prune(context.Background(), targetv1.PruneRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,13 +242,13 @@ func TestASpentKeyReplaysRatherThanReapplying(t *testing.T) {
 	ctx := context.Background()
 	k := key("crash")
 
-	first, err := newWith(cl).Apply(ctx, targetv2.ApplyRequest{Desired: sample, IdempotencyKey: k})
+	first, err := newWith(cl).Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: k})
 	if err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
 
 	// A fresh Target is the retry: the process that made the first call is gone.
-	replay, err := newWith(cl).Apply(ctx, targetv2.ApplyRequest{Desired: sample, IdempotencyKey: k})
+	replay, err := newWith(cl).Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: k})
 	if err != nil {
 		t.Fatalf("replay: %v", err)
 	}
@@ -267,15 +267,15 @@ func TestTheSameKeyOverADifferentStateIsAConflict(t *testing.T) {
 	ctx := context.Background()
 	k := key("reused")
 
-	if _, err := newWith(cl).Apply(ctx, targetv2.ApplyRequest{Desired: sample, IdempotencyKey: k}); err != nil {
+	if _, err := newWith(cl).Apply(ctx, targetv1.ApplyRequest{Desired: sample, IdempotencyKey: k}); err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
 
 	other := sample
 	other.Checksum = "sum-k8s-v6"
-	_, err := newWith(cl).Apply(ctx, targetv2.ApplyRequest{Desired: other, IdempotencyKey: k})
-	if got := targetv2.KindOf(err); got != targetv2.KindConflict {
-		t.Errorf("a reused key over a different desired state was reported as kind %q, want %q", got, targetv2.KindConflict)
+	_, err := newWith(cl).Apply(ctx, targetv1.ApplyRequest{Desired: other, IdempotencyKey: k})
+	if got := targetv1.KindOf(err); got != targetv1.KindConflict {
+		t.Errorf("a reused key over a different desired state was reported as kind %q, want %q", got, targetv1.KindConflict)
 	}
 	if len(cl.applied) != 1 {
 		t.Errorf("the conflicting apply reached the cluster: applied %d times, want 1", len(cl.applied))

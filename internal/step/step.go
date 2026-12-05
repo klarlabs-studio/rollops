@@ -16,8 +16,8 @@ import (
 	"go.klarlabs.de/fortify/circuitbreaker"
 	"go.klarlabs.de/fortify/retry"
 
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	"go.klarlabs.de/rollops/pkg/target/v1adapter"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
 // Policy tunes the resilience envelope around a target.
@@ -38,20 +38,20 @@ func DefaultPolicy() Policy {
 // on the binding, so a caller holding the decorated target could reach a verb
 // the operator refused.
 type guarded struct {
-	bound        *targetv2.Bound
-	inner        targetv2.Target
-	applyRetry   retry.Retry[targetv2.ApplyResult]
-	inspectRetry retry.Retry[targetv2.ObservedState]
-	planRetry    retry.Retry[targetv2.PlanResult]
-	observeRetry retry.Retry[targetv2.Observation]
-	cb           circuitbreaker.CircuitBreaker[targetv2.ApplyResult]
+	bound        *targetv1.Bound
+	inner        targetv1.Target
+	applyRetry   retry.Retry[targetv1.ApplyResult]
+	inspectRetry retry.Retry[targetv1.ObservedState]
+	planRetry    retry.Retry[targetv1.PlanResult]
+	observeRetry retry.Retry[targetv1.Observation]
+	cb           circuitbreaker.CircuitBreaker[targetv1.ApplyResult]
 }
 
 // Wrap returns a binding whose operations run inside the resilience envelope,
 // carrying over the capabilities b already resolved. Re-resolving them here
 // would ask the target a second question it has already answered, and the
 // answer that matters is the one the host narrowed.
-func Wrap(b *targetv2.Bound, p Policy) *targetv2.Bound {
+func Wrap(b *targetv1.Bound, p Policy) *targetv1.Bound {
 	rc := retry.Config{MaxAttempts: p.MaxAttempts, InitialDelay: p.InitialDelay, MaxDelay: p.MaxDelay}
 	threshold := p.FailureThreshold
 	if threshold == 0 {
@@ -64,37 +64,37 @@ func Wrap(b *targetv2.Bound, p Policy) *targetv2.Bound {
 		if legacy {
 			return false
 		}
-		kind := targetv2.KindOf(err)
-		return kind == targetv2.KindUnavailable || kind == targetv2.KindTimeout
+		kind := targetv1.KindOf(err)
+		return kind == targetv1.KindUnavailable || kind == targetv1.KindTimeout
 	}
 	g := &guarded{
 		bound:        b,
 		inner:        b.Unwrap(),
-		applyRetry:   retry.New[targetv2.ApplyResult](applyConfig),
-		inspectRetry: retry.New[targetv2.ObservedState](rc),
-		planRetry:    retry.New[targetv2.PlanResult](rc),
-		observeRetry: retry.New[targetv2.Observation](rc),
-		cb: circuitbreaker.New[targetv2.ApplyResult](circuitbreaker.Config{
+		applyRetry:   retry.New[targetv1.ApplyResult](applyConfig),
+		inspectRetry: retry.New[targetv1.ObservedState](rc),
+		planRetry:    retry.New[targetv1.PlanResult](rc),
+		observeRetry: retry.New[targetv1.Observation](rc),
+		cb: circuitbreaker.New[targetv1.ApplyResult](circuitbreaker.Config{
 			ReadyToTrip: func(c circuitbreaker.Counts) bool {
 				return c.ConsecutiveFailures >= threshold
 			},
 		}),
 	}
-	return targetv2.NewBound(g, caps)
+	return targetv1.NewBound(g, caps)
 }
 
 // Metadata identifies the target the envelope is around, not the envelope.
-func (g *guarded) Metadata() targetv2.Metadata { return g.inner.Metadata() }
+func (g *guarded) Metadata() targetv1.Metadata { return g.inner.Metadata() }
 
 // Capabilities passes through. Retrying it would delay the answer to "may this
 // target do anything at all", which no caller is waiting on.
-func (g *guarded) Capabilities(ctx context.Context) (targetv2.Capabilities, error) {
+func (g *guarded) Capabilities(ctx context.Context) (targetv1.Capabilities, error) {
 	return g.inner.Capabilities(ctx)
 }
 
 // Inspect retries transient read failures.
-func (g *guarded) Inspect(ctx context.Context, req targetv2.InspectRequest) (targetv2.ObservedState, error) {
-	return g.inspectRetry.Execute(ctx, func(ctx context.Context) (targetv2.ObservedState, error) {
+func (g *guarded) Inspect(ctx context.Context, req targetv1.InspectRequest) (targetv1.ObservedState, error) {
+	return g.inspectRetry.Execute(ctx, func(ctx context.Context) (targetv1.ObservedState, error) {
 		return g.inner.Inspect(ctx, req)
 	})
 }
@@ -102,8 +102,8 @@ func (g *guarded) Inspect(ctx context.Context, req targetv2.InspectRequest) (tar
 // Plan retries transient failures. Retrying is safe here only because Plan has
 // no side effects (§9.5); a target that breaks that axis turns this into a
 // mutation repeated up to MaxAttempts times.
-func (g *guarded) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.PlanResult, error) {
-	return g.planRetry.Execute(ctx, func(ctx context.Context) (targetv2.PlanResult, error) {
+func (g *guarded) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.PlanResult, error) {
+	return g.planRetry.Execute(ctx, func(ctx context.Context) (targetv1.PlanResult, error) {
 		return g.inner.Plan(ctx, req)
 	})
 }
@@ -112,17 +112,17 @@ func (g *guarded) Plan(ctx context.Context, req targetv2.PlanRequest) (targetv2.
 // transient failures within it. A tripped circuit returns ErrCircuitOpen
 // without touching the target. Retrying a mutation is only safe because the
 // request carries an idempotency key the target replays against (§9.4).
-func (g *guarded) Apply(ctx context.Context, req targetv2.ApplyRequest) (targetv2.ApplyResult, error) {
-	return g.cb.Execute(ctx, func(ctx context.Context) (targetv2.ApplyResult, error) {
-		return g.applyRetry.Execute(ctx, func(ctx context.Context) (targetv2.ApplyResult, error) {
+func (g *guarded) Apply(ctx context.Context, req targetv1.ApplyRequest) (targetv1.ApplyResult, error) {
+	return g.cb.Execute(ctx, func(ctx context.Context) (targetv1.ApplyResult, error) {
+		return g.applyRetry.Execute(ctx, func(ctx context.Context) (targetv1.ApplyResult, error) {
 			return g.inner.Apply(ctx, req)
 		})
 	})
 }
 
 // Observe retries transient probe failures.
-func (g *guarded) Observe(ctx context.Context, req targetv2.ObserveRequest) (targetv2.Observation, error) {
-	return g.observeRetry.Execute(ctx, func(ctx context.Context) (targetv2.Observation, error) {
+func (g *guarded) Observe(ctx context.Context, req targetv1.ObserveRequest) (targetv1.Observation, error) {
+	return g.observeRetry.Execute(ctx, func(ctx context.Context) (targetv1.Observation, error) {
 		return g.inner.Observe(ctx, req)
 	})
 }
@@ -130,7 +130,7 @@ func (g *guarded) Observe(ctx context.Context, req targetv2.ObserveRequest) (tar
 // Rollback goes straight to the target. It is the escape from a failing apply,
 // and the breaker that tripped on those applies is the one thing that must not
 // stand between an operator and the undo.
-func (g *guarded) Rollback(ctx context.Context, req targetv2.RollbackRequest) (targetv2.RollbackResult, error) {
+func (g *guarded) Rollback(ctx context.Context, req targetv1.RollbackRequest) (targetv1.RollbackResult, error) {
 	return g.inner.Rollback(ctx, req)
 }
 
@@ -139,26 +139,26 @@ func (g *guarded) Rollback(ctx context.Context, req targetv2.RollbackRequest) (t
 // binding resolves the optional verb by asserting the target it holds, and a
 // wrapper that does not satisfy the subinterface makes a target that declares
 // drift look like one that lied about it.
-func (g *guarded) Promote(ctx context.Context, req targetv2.PromoteRequest) (targetv2.PromoteResult, error) {
-	impl, err := optional[targetv2.Promoter](g, "Promote", targetv2.CapabilityProgressiveDelivery)
+func (g *guarded) Promote(ctx context.Context, req targetv1.PromoteRequest) (targetv1.PromoteResult, error) {
+	impl, err := optional[targetv1.Promoter](g, "Promote", targetv1.CapabilityProgressiveDelivery)
 	if err != nil {
-		return targetv2.PromoteResult{}, err
+		return targetv1.PromoteResult{}, err
 	}
 	return impl.Promote(ctx, req)
 }
 
-func (g *guarded) DetectDrift(ctx context.Context, req targetv2.DriftRequest) (targetv2.DriftResult, error) {
-	impl, err := optional[targetv2.Drifter](g, "DetectDrift", targetv2.CapabilityDriftDetection)
+func (g *guarded) DetectDrift(ctx context.Context, req targetv1.DriftRequest) (targetv1.DriftResult, error) {
+	impl, err := optional[targetv1.Drifter](g, "DetectDrift", targetv1.CapabilityDriftDetection)
 	if err != nil {
-		return targetv2.DriftResult{}, err
+		return targetv1.DriftResult{}, err
 	}
 	return impl.DetectDrift(ctx, req)
 }
 
-func (g *guarded) Prune(ctx context.Context, req targetv2.PruneRequest) (targetv2.PruneResult, error) {
-	impl, err := optional[targetv2.Pruner](g, "Prune", targetv2.CapabilityPrune)
+func (g *guarded) Prune(ctx context.Context, req targetv1.PruneRequest) (targetv1.PruneResult, error) {
+	impl, err := optional[targetv1.Pruner](g, "Prune", targetv1.CapabilityPrune)
 	if err != nil {
-		return targetv2.PruneResult{}, err
+		return targetv1.PruneResult{}, err
 	}
 	return impl.Prune(ctx, req)
 }
@@ -167,11 +167,11 @@ func (g *guarded) Prune(ctx context.Context, req targetv2.PruneRequest) (targetv
 // already checked the capability by the time this runs, so a miss here means
 // the target declared something it does not implement — an error rather than
 // an absence, for the same reason it is one on the binding.
-func optional[T any](g *guarded, op string, c targetv2.Capability) (T, error) {
+func optional[T any](g *guarded, op string, c targetv1.Capability) (T, error) {
 	var zero T
 	impl, ok := g.inner.(T)
 	if !ok {
-		return zero, targetv2.Failf(targetv2.KindInternal, op, nil,
+		return zero, targetv1.Failf(targetv1.KindInternal, op, nil,
 			"target %s declares %s but does not implement it", g.inner.Metadata().Name, c)
 	}
 	return impl, nil

@@ -22,7 +22,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // reaper tracks which target keys each repo declared, and how many consecutive
@@ -266,11 +266,11 @@ func (w *Watcher) reapOrphan(ctx context.Context, v verdict, cfg *config.Config,
 		return
 	}
 	defer func() { _ = tgt.Close() }()
-	if !tgt.Can(targetv2.CapabilityPrune) {
+	if !tgt.Can(targetv1.CapabilityPrune) {
 		w.logOrphanReap(v, ref, 0, fmt.Errorf("target kind %q cannot reap", cfg.Spec.Target.Kind))
 		return
 	}
-	res, err := tgt.Prune(ctx, targetv2.PruneRequest{})
+	res, err := tgt.Prune(ctx, targetv1.PruneRequest{})
 	w.logOrphanReap(v, ref, res.Removed, err)
 }
 

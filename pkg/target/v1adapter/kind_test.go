@@ -6,14 +6,14 @@ import (
 	"testing"
 
 	v1 "go.klarlabs.de/rollops/pkg/target"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 	"go.klarlabs.de/rollops/pkg/target/v1adapter"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
 )
 
-// denied is the failure a v1 target returns when it already speaks v2's
-// vocabulary — the case §9.6 asks a v1 target to write itself into, because it
+// denied is the failure a legacy target returns when it already speaks the typed contract's
+// vocabulary — the case §9.6 asks a legacy target to write itself into, because it
 // is the only one where the kind is known to anybody.
-var denied = targetv2.Failf(targetv2.KindDenied, "v1", nil, "the credentials are not allowed to do that")
+var denied = targetv1.Failf(targetv1.KindDenied, "v1", nil, "the credentials are not allowed to do that")
 
 // failing fails in exactly one v1 method and succeeds in the rest, so that a
 // verb the adapter assembles from several — Inspect from Observe and
@@ -81,7 +81,7 @@ func (f *failing) ReapTarget(ctx context.Context) (int, error) {
 	return f.rich.ReapTarget(ctx)
 }
 
-// call names one v2 verb and how to reach it, so the same set can be driven
+// call names one typed verb and how to reach it, so the same set can be driven
 // once per underlying failure.
 type call struct {
 	op   string
@@ -91,27 +91,27 @@ type call struct {
 func v2Calls() []call {
 	return []call{
 		{"Inspect", func(ctx context.Context, a *v1adapter.Adapter) error {
-			_, err := a.Inspect(ctx, targetv2.InspectRequest{})
+			_, err := a.Inspect(ctx, targetv1.InspectRequest{})
 			return err
 		}},
 		{"Plan", func(ctx context.Context, a *v1adapter.Adapter) error {
-			_, err := a.Plan(ctx, targetv2.PlanRequest{Desired: desired("sha256:one")})
+			_, err := a.Plan(ctx, targetv1.PlanRequest{Desired: desired("sha256:one")})
 			return err
 		}},
 		{"Apply", func(ctx context.Context, a *v1adapter.Adapter) error {
-			_, err := a.Apply(ctx, targetv2.ApplyRequest{Desired: desired("sha256:one"), IdempotencyKey: "k"})
+			_, err := a.Apply(ctx, targetv1.ApplyRequest{Desired: desired("sha256:one"), IdempotencyKey: "k"})
 			return err
 		}},
 		{"Observe", func(ctx context.Context, a *v1adapter.Adapter) error {
-			_, err := a.Observe(ctx, targetv2.ObserveRequest{})
+			_, err := a.Observe(ctx, targetv1.ObserveRequest{})
 			return err
 		}},
 		{"DetectDrift", func(ctx context.Context, a *v1adapter.Adapter) error {
-			_, err := a.DetectDrift(ctx, targetv2.DriftRequest{Desired: desired("sha256:one")})
+			_, err := a.DetectDrift(ctx, targetv1.DriftRequest{Desired: desired("sha256:one")})
 			return err
 		}},
 		{"Prune", func(ctx context.Context, a *v1adapter.Adapter) error {
-			_, err := a.Prune(ctx, targetv2.PruneRequest{})
+			_, err := a.Prune(ctx, targetv1.PruneRequest{})
 			return err
 		}},
 	}
@@ -132,15 +132,15 @@ func TestAFailureKeepsTheKindItsCauseCarried(t *testing.T) {
 					continue
 				}
 				reached++
-				if got := targetv2.KindOf(err); got != targetv2.KindDenied {
-					t.Errorf("%s reported a denial from v1 %s as kind %q, want %q", c.op, at, got, targetv2.KindDenied)
+				if got := targetv1.KindOf(err); got != targetv1.KindDenied {
+					t.Errorf("%s reported a denial from v1 %s as kind %q, want %q", c.op, at, got, targetv1.KindDenied)
 				}
 				if !errors.Is(err, denied) {
 					t.Errorf("%s did not keep the cause of the v1 %s failure", c.op, at)
 				}
 			}
 			if reached == 0 {
-				t.Fatalf("no v2 verb reached v1 %s, so nothing was measured", at)
+				t.Fatalf("no typed verb reached legacy %s, so nothing was measured", at)
 			}
 		})
 	}
@@ -154,9 +154,9 @@ func TestAnUntypedV1FailureIsInternal(t *testing.T) {
 	bare := errors.New("something went wrong")
 	a := v1adapter.New(&failing{at: "Observe", err: bare}, meta())
 
-	_, err := a.Observe(context.Background(), targetv2.ObserveRequest{})
-	if got := targetv2.KindOf(err); got != targetv2.KindInternal {
-		t.Errorf("a plain v1 error arrived as kind %q, want %q", got, targetv2.KindInternal)
+	_, err := a.Observe(context.Background(), targetv1.ObserveRequest{})
+	if got := targetv1.KindOf(err); got != targetv1.KindInternal {
+		t.Errorf("a plain v1 error arrived as kind %q, want %q", got, targetv1.KindInternal)
 	}
 	if !errors.Is(err, bare) {
 		t.Errorf("the plain v1 error was not kept as the cause")

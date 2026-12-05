@@ -13,7 +13,7 @@ import (
 
 	goftp "github.com/jlaffaye/ftp"
 
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // ftpConn is the real FTP implementation of Conn. Credentials are supplied at
@@ -38,7 +38,7 @@ func dialFTP(s spec) (Conn, error) {
 	var dialer net.Dialer
 	control, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "FTP endpoint could not be reached")
+		return nil, targetv1.Failf(targetv1.KindOf(err), "connect", err, "FTP endpoint could not be reached")
 	}
 	f := &ftpConn{control: control}
 	stop := context.AfterFunc(ctx, func() { _ = f.Close() })
@@ -54,7 +54,7 @@ func dialFTP(s spec) (Conn, error) {
 	}))
 	if err != nil {
 		_ = f.Close()
-		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "FTP connection could not be initialized")
+		return nil, targetv1.Failf(targetv1.KindOf(err), "connect", err, "FTP connection could not be initialized")
 	}
 	user := s.str("user")
 	if user == "" {
@@ -62,7 +62,7 @@ func dialFTP(s spec) (Conn, error) {
 	}
 	if err := c.Login(user, s.str("password")); err != nil {
 		_ = f.Close()
-		return nil, targetv2.Failf(targetv2.KindOf(err), "connect", err, "FTP login failed")
+		return nil, targetv1.Failf(targetv1.KindOf(err), "connect", err, "FTP login failed")
 	}
 	f.c = c
 	return f, nil

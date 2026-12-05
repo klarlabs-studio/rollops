@@ -42,7 +42,7 @@ type Safety struct {
 }
 
 // DeclaredContract names a typed gRPC service a plugin serves beside the
-// generic one — kind "target", version 2 for rollops.target.v2.Target.
+// generic one — kind "target", version 1 for rollops.target.v1.Target.
 //
 // It exists so that the handshake's protocol version stops doing double duty
 // (ADR-0006). That number is about whether the host and the plugin can talk at

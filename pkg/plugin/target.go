@@ -7,9 +7,9 @@ import (
 	"google.golang.org/grpc"
 
 	pt "go.klarlabs.de/rollops/pkg/target"
-	"go.klarlabs.de/rollops/pkg/target/rollopstargetv2"
-	targetv2 "go.klarlabs.de/rollops/pkg/target/v2"
-	"go.klarlabs.de/rollops/pkg/target/v2grpc"
+	"go.klarlabs.de/rollops/pkg/target/rollopstargetv1"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
+	"go.klarlabs.de/rollops/pkg/target/v1grpc"
 )
 
 // ServeTarget runs a pkg/target.Target as a Rollops target plugin. It builds the
@@ -56,19 +56,19 @@ func ServeTarget(name, version string, t pt.Target, safety Safety) error {
 	return Serve(srv)
 }
 
-// ServeTargetV2 runs a pkg/target/v2.Target as a Rollops target plugin over the
-// typed contract, so a v2 target plugin's main is one line:
+// ServeTargetV1 runs a pkg/target/v1.Target as a Rollops target plugin over the
+// typed contract, so a typed target plugin's main is one line:
 //
 //	func main() {
-//		panic(plugin.ServeTargetV2("acme/exotic", "1.0.0", newTarget(),
-//			targetv2.Capabilities{HealthObservation: true, DriftDetection: true},
+//		panic(plugin.ServeTargetV1("acme/exotic", "1.0.0", newTarget(),
+//			targetv1.Capabilities{HealthObservation: true, DriftDetection: true},
 //			plugin.Safety{RiskClass: plugin.RiskActive}))
 //	}
-func ServeTargetV2(name, version string, t targetv2.Target, caps targetv2.Capabilities, safety Safety) error {
-	return Serve(NewTargetV2Server(name, version, t, caps, safety))
+func ServeTargetV1(name, version string, t targetv1.Target, caps targetv1.Capabilities, safety Safety) error {
+	return Serve(NewTargetV1Server(name, version, t, caps, safety))
 }
 
-// NewTargetV2Server builds what ServeTargetV2 runs. It is separate so a plugin
+// NewTargetV1Server builds what ServeTargetV1 runs. It is separate so a plugin
 // that serves more than one contract, or that owns its own gRPC server, can
 // still assemble the target half the same way.
 //
@@ -81,11 +81,11 @@ func ServeTargetV2(name, version string, t targetv2.Target, caps targetv2.Capabi
 // The "target" capability is declared with no tools. The capability is what the
 // host's safety policy ranks and admits, so it still has to be there; the tools
 // are not, because listing apply would invite a host to invoke it through the
-// generic service, where for a v2 plugin nothing is listening. Which wire the
+// generic service, where for a typed plugin nothing is listening. Which wire the
 // verbs arrive on is what the declared contract says.
-func NewTargetV2Server(name, version string, t targetv2.Target, caps targetv2.Capabilities, safety Safety) *Server {
+func NewTargetV1Server(name, version string, t targetv1.Target, caps targetv1.Capabilities, safety Safety) *Server {
 	m := NewManifest(name, version).
-		Capability(CapabilityTarget, "Deployment target (contract v2)").
+		Capability(CapabilityTarget, "Deployment target (contract v1)").
 		Done().
 		Safety(safety).
 		Build()
@@ -96,9 +96,9 @@ func NewTargetV2Server(name, version string, t targetv2.Target, caps targetv2.Ca
 		declared = append(declared, string(n))
 	}
 
-	contract := DeclaredContract{Kind: ContractTarget, Version: 2, Capabilities: declared}
+	contract := DeclaredContract{Kind: ContractTarget, Version: ContractTargetVersion, Capabilities: declared}
 	return NewServer(m).ServeContract(contract, func(r grpc.ServiceRegistrar) {
-		rollopstargetv2.RegisterTargetServer(r, v2grpc.NewServer(t))
+		rollopstargetv1.RegisterTargetServer(r, v1grpc.NewServer(t))
 	})
 }
 

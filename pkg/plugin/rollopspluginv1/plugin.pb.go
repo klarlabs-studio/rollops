@@ -150,8 +150,8 @@ func (x *GetManifestResponse) GetContracts() []*DeclaredContract {
 }
 
 // DeclaredContract names a typed service this plugin serves in addition to the
-// generic Plugin service — e.g. kind "target", version 2 for
-// rollops.target.v2.Target. It exists so that the handshake's protocol version
+// generic Plugin service — e.g. kind "target", version 1 for
+// rollops.target.v1.Target. It exists so that the handshake's protocol version
 // stops doing double duty (ADR-0006): that number is about how the host and the
 // plugin talk at all, and bumping it to advertise a new contract would refuse
 // every plugin that does not serve it.
