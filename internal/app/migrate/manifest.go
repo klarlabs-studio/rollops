@@ -15,11 +15,40 @@ import (
 	"go.klarlabs.de/rollops/internal/target/kubernetes"
 )
 
-func manifestBinding(target config.Target, root string) (environment.TargetBinding, artifact.Artifact, []Loss) {
-	binding, namespace, resource, losses := referencedKubernetesBinding(target)
-	if len(losses) > 0 {
-		return environment.TargetBinding{}, artifact.Artifact{}, losses
+// UsesKustomize reports whether an existing spec identifies a Kustomize source.
+func UsesKustomize(target config.Target) bool {
+	return kustomizeSource(target) != ""
+}
+
+func kustomizeSource(target config.Target) string {
+	if target.Kind != "kubernetes" {
+		return ""
 	}
+	referenced, _ := target.Spec["manifestFrom"].(map[string]any)
+	if overlay, _ := referenced["kustomize"].(string); len(referenced) == 1 && strings.TrimSpace(overlay) != "" {
+		return "manifestFrom"
+	}
+	flat, _ := target.Spec["kustomize"].(map[string]any)
+	if path, _ := flat["path"].(string); len(flat) == 1 && strings.TrimSpace(path) != "" {
+		return "kustomize"
+	}
+	return ""
+}
+
+func kustomizeBinding(target config.Target, opts Options, sourceKey string) (environment.TargetBinding, artifact.Artifact, []Loss) {
+	field := "spec.target.spec." + sourceKey
+	if sourceKey == "manifestFrom" {
+		field += ".kustomize"
+	}
+	if opts.ManifestArtifactPath == "" {
+		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
+			{Field: field, Reason: "render the overlay and supply the reviewed manifest with --manifest-artifact"},
+		}
+	}
+	return manifestArtifactBinding(target, opts.ConfigRoot, opts.ManifestArtifactPath, sourceKey, field)
+}
+
+func manifestBinding(target config.Target, root string) (environment.TargetBinding, artifact.Artifact, []Loss) {
 	source, _ := target.Spec["manifestFrom"].(map[string]any)
 	path, _ := source["path"].(string)
 	if len(source) != 1 || path == "" {
@@ -27,22 +56,30 @@ func manifestBinding(target config.Target, root string) (environment.TargetBindi
 			{Field: "spec.target.spec.manifestFrom", Reason: "register and review a manifest bundle for sources other than a local manifest file"},
 		}
 	}
+	return manifestArtifactBinding(target, root, path, "manifestFrom", "spec.target.spec.manifestFrom.path")
+}
+
+func manifestArtifactBinding(target config.Target, root, path, sourceKey, field string) (environment.TargetBinding, artifact.Artifact, []Loss) {
+	binding, namespace, resource, losses := referencedKubernetesBinding(target, sourceKey)
+	if len(losses) > 0 {
+		return environment.TargetBinding{}, artifact.Artifact{}, losses
+	}
 	path = strings.TrimPrefix(path, "./")
 	content, ok := readLocalArtifact(root, path)
 	if !ok {
 		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
-			{Field: "spec.target.spec.manifestFrom.path", Reason: "use a regular manifest file at a relative path inside the configuration directory"},
+			{Field: field, Reason: "use a regular manifest file at a relative path inside the configuration directory"},
 		}
 	}
 	if err := kubernetes.ValidateReleaseManifest(content, namespace, resource); err != nil {
-		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{{Field: "spec.target.spec.manifestFrom.path", Reason: err.Error()}}
+		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{{Field: field, Reason: err.Error()}}
 	}
 	return binding, artifact.Artifact{
 		Kind: artifact.KindManifestBundle, Digest: digest.Of(content), Locator: "file:" + path, Size: int64(len(content)),
 	}, nil
 }
 
-func referencedKubernetesBinding(target config.Target) (environment.TargetBinding, string, string, []Loss) {
+func referencedKubernetesBinding(target config.Target, sourceKey string) (environment.TargetBinding, string, string, []Loss) {
 	var losses []Loss
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(target.Ref) {
@@ -59,7 +96,7 @@ func referencedKubernetesBinding(target config.Target) (environment.TargetBindin
 		add("spec.target.spec", "supply an explicit namespace and a named Kubernetes workload")
 	}
 	for key := range target.Spec {
-		if key != "namespace" && key != "resource" && key != "manifestFrom" {
+		if key != "namespace" && key != "resource" && key != sourceKey {
 			add("spec.target.spec", "the v1 Kubernetes binding cannot retain additional target options")
 			break
 		}

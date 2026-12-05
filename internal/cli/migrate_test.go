@@ -14,6 +14,7 @@ import (
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/cli"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 )
 
 func TestMigrationPreview(t *testing.T) {
@@ -160,6 +161,21 @@ func TestMigrationPreviewReportsLossWithoutCopyingValues(t *testing.T) {
 }
 
 func TestMigrationPreviewRegistersReferencedManifest(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, artifact string
+	}{
+		{name: "local", source: "manifestFrom: {path: deployment.yaml}"},
+		{name: "referenced Kustomize", source: "manifestFrom: {kustomize: https://unreachable.invalid/overlay}", artifact: "./deployment.yaml"},
+		{name: "flat Kustomize", source: "kustomize: {path: private/overlay}", artifact: "deployment.yaml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testMigrationPreviewManifest(t, tc.source, tc.artifact)
+		})
+	}
+}
+
+func testMigrationPreviewManifest(t *testing.T, source, artifact string) {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rollops.yaml")
 	cfg := []byte(`apiVersion: rollops.klarlabs.de/v1
@@ -174,7 +190,7 @@ spec:
     spec:
       namespace: payments
       resource: deployment/web
-      manifestFrom: {path: deployment.yaml}
+      ` + source + `
   strategy: {type: rolling}
   verification: full
 `)
@@ -197,8 +213,12 @@ spec:
 
 	var out bytes.Buffer
 	app := &cli.App{Out: &out}
-	if err := app.Run(t.Context(), []string{"migrate", "config", path, "--version", "1.0", "--source-repository",
-		"https://github.com/example/payments", "--source-revision", strings.Repeat("b", 40)}); err != nil {
+	args := []string{"migrate", "config", path, "--version", "1.0", "--source-repository",
+		"https://github.com/example/payments", "--source-revision", strings.Repeat("b", 40)}
+	if artifact != "" {
+		args = append(args, "--manifest-artifact", artifact)
+	}
+	if err := app.Run(t.Context(), args); err != nil {
 		t.Fatal(err)
 	}
 	var document struct {
@@ -220,7 +240,7 @@ spec:
 		t.Fatal(err)
 	}
 	if len(document.Items) != 1 || len(document.Items[0].Losses) != 0 ||
-		len(document.Items[0].Plan) == 0 || strings.Contains(out.String(), "internal-manifest-comment") {
+		len(document.Items[0].Plan) == 0 || strings.Contains(out.String(), "internal-manifest-comment") || strings.Contains(out.String(), source) {
 		t.Fatalf("unexpected migration preview: %s", &out)
 	}
 	gitops := document.Items[0].GitOps
@@ -233,7 +253,30 @@ spec:
 		t.Fatal(err)
 	}
 	if reg.GetKind() != pb.ArtifactKind_ARTIFACT_KIND_MANIFEST_BUNDLE ||
-		reg.GetLocator() != "file:deployment.yaml" || reg.GetSize() != int64(len(manifest)) {
+		reg.GetLocator() != "file:deployment.yaml" || reg.GetSize() != int64(len(manifest)) ||
+		reg.GetDigest() != digest.Of(manifest).String() {
 		t.Fatalf("unexpected artifact request: %v", reg)
 	}
+
+	if artifact != "" {
+		for _, badArtifact := range []string{"", "../deployment.yaml", "missing.yaml"} {
+			out.Reset()
+			previewArgs := args[:len(args)-2]
+			document.Items = nil
+			if badArtifact != "" {
+				previewArgs = append(previewArgs, "--manifest-artifact", badArtifact)
+			}
+			if err := app.Run(t.Context(), previewArgs); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(out.Bytes(), &document); err != nil {
+				t.Fatal(err)
+			}
+			if len(document.Items) != 1 || len(document.Items[0].Losses) != 1 ||
+				bytes.Contains(out.Bytes(), []byte(`"artifact":`)) || bytes.Contains(out.Bytes(), []byte(`"plan":`)) {
+				t.Fatalf("unexpected migration preview with artifact %q: %s", badArtifact, &out)
+			}
+		}
+	}
+
 }

@@ -15,7 +15,7 @@ import (
 )
 
 func helmArchiveBinding(target config.Target, root string, chart map[string]any) (environment.TargetBinding, artifact.Artifact, []Loss) {
-	binding, namespace, _, losses := referencedKubernetesBinding(target)
+	binding, namespace, _, losses := referencedKubernetesBinding(target, "manifestFrom")
 	if len(losses) > 0 {
 		return environment.TargetBinding{}, artifact.Artifact{}, losses
 	}
