@@ -158,11 +158,10 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 			remaining.Rollback.HealthCheck = nil
 		}
 	}
-	// The catalog watch repairs rolling and canary releases. Scheduled
-	// deployments still require a separately reviewed start time.
+	// The catalog watch can begin repairing after a reviewed schedule is promoted.
 	markerOnly := remaining.Verification == "shallow"
 	watchRepairs := remaining.Verification == "full" || markerOnly
-	driftRepair := watchRepairs && strategy != "" && strings.TrimSpace(remaining.Schedule) == ""
+	driftRepair := watchRepairs && strategy != ""
 	if driftRepair {
 		remaining.Verification = ""
 	}
@@ -170,7 +169,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if automaticRollback {
 		remaining.Rollback.Auto = false
 	}
-	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil)...)
+	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil, watchRepairs)...)
 
 	if raw := strings.TrimSpace(cfg.Spec.Schedule); raw != "" {
 		at, err := time.Parse(time.RFC3339, raw)
@@ -199,6 +198,9 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		if driftRepair {
 			out.GitOpsMode = config.CatalogReconcile
 			out.GitOpsMarkerOnly = markerOnly
+		} else if !watchRepairs {
+			// The v0 default and explicit detect mode both alerted without repairing.
+			out.GitOpsMode = config.CatalogAlert
 		}
 		out.Release = &release.Release{
 			Version: version, Source: source, Artifacts: []release.Artifact{{Role: "app"}},
