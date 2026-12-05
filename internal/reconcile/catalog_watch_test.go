@@ -287,6 +287,78 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	if o := tick(); o.Err != nil || len(fake.applied) != 3 || fake.fp.Value != userDigest.String() {
 		t.Fatalf("watch replaced a deployment awaiting verification: %+v, writes %d, fingerprint %s", o, len(fake.applied), fake.fp.Value)
 	}
+
+	t.Run("restore a distinct baseline once across restart", func(t *testing.T) {
+		accepted, err := eng.PromoteAdmitted(ctx, userPlan.ID, user, "establish a baseline")
+		mustWatch(t, err)
+		if accepted.Phase != rollout.PhasePromoted {
+			t.Fatalf("baseline phase = %s", accepted.Phase)
+		}
+		spec.CatalogMarkerOnly = false
+		spec.URL = makeRepo(t, fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q,"automaticRollback":true}`, rel.ID))
+		restart := func() {
+			t.Helper()
+			eng = engine.New(db, reg)
+			w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+			mustWatch(t, err)
+		}
+		restart()
+		if o := tick(); o.Err == nil || !o.Outcome.Drift || len(fake.applied) != 3 {
+			t.Fatalf("watch without rollback permission reached deployment: %+v, writes %d", o, len(fake.applied))
+		}
+		policy.DefineRole(security.Role{Name: "rollback", Grants: []security.Grant{{
+			Perm: security.PermRollback, Scope: security.Scope{Env: "prod", TargetRef: target},
+		}}})
+		policy.Bind("system:gitops:catalog", "rollback")
+		fake.unhealthyChecksum = d.String()
+		outcome := tick()
+		r := outcome.Outcome.Rollout
+		if r == nil || len(fake.applied) != 4 {
+			t.Fatalf("automatic rollback candidate = %+v, writes %d", outcome, len(fake.applied))
+		}
+		reviewed, err := db.Plans().Get(ctx, identity.PlanID(r.ID))
+		mustWatch(t, err)
+		if !reviewed.Rollback.Automatic || reviewed.Rollback.ToRelease != userRelease.ID {
+			t.Fatalf("stored rollback review = %+v", reviewed.Rollback)
+		}
+		// The driver now observes the candidate's bytes, but it has not passed verification.
+		tick()
+		unverified, err := db.Events().LatestForAggregate(ctx, event.AggregateEnvironment, string(env.ID))
+		mustWatch(t, err)
+		if unverified.Type != event.DriftDetected {
+			t.Fatalf("watch closed the incident before verification: %s", unverified.Type)
+		}
+		policy.Bind("system:rolling-rollback", "rollback")
+		api := catalogapi.New(ctx, eng, db, policy)
+		defer api.Wait()
+		api.RecoverAutomaticRollbacks(ctx)
+		restored, err := eng.Status(ctx, r.ID)
+		mustWatch(t, err)
+		if restored.Phase != rollout.PhaseRolledBack || fake.fp.Value != userDigest.String() || len(fake.applied) != 5 {
+			t.Fatalf("restore phase = %s, live fingerprint = %q, writes = %d", restored.Phase, fake.fp.Value, len(fake.applied))
+		}
+		restart()
+		for i := range 2 {
+			if i == 1 {
+				fake.fp = rollout.Fingerprint{Value: "new external drift after rollback"}
+			}
+			if o := tick(); o.Err != nil || !o.Outcome.Drift || len(fake.applied) != 5 {
+				t.Fatalf("restarted watch repeated failed intent: %+v, writes %d", o, len(fake.applied))
+			}
+		}
+		last, err := db.Events().LatestForAggregate(ctx, event.AggregatePlan, r.ID)
+		mustWatch(t, err)
+		if last.Type != event.ReconcileFailed {
+			t.Fatalf("reconcile outcome = %s", last.Type)
+		}
+
+		desired := fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q}`, userRelease.ID)
+		mustWatch(t, os.WriteFile(filepath.Join(spec.URL, "rollops.yaml"), []byte(desired), 0600))
+		gitRun(t, spec.URL, "commit", "-am", "Declare the restored release")
+		if o := tick(); o.Err != nil || len(fake.applied) != 6 || fake.fp.Value != userDigest.String() {
+			t.Fatalf("watch could not repair the newly declared release: %+v, writes %d", o, len(fake.applied))
+		}
+	})
 }
 
 func mustWatch(t *testing.T, err error) {

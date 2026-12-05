@@ -30,6 +30,67 @@ export const template = `
       <button v-if="query" @click="query=''" title="Clear filter" aria-label="Clear filter">×</button>
     </div>
 
+    <h2>Review a deployment plan</h2>
+    <form class="filter" @submit.prevent="loadPlan">
+      <label for="review-plan">Plan ID</label>
+      <input id="review-plan" v-model="planInput" placeholder="pln_…" spellcheck="false" :disabled="busy || planLoading" required>
+      <button type="submit" :disabled="busy || planLoading">{{ planLoading ? 'Loading…' : 'Load plan' }}</button>
+    </form>
+    <p v-if="planError" role="alert">{{ planError }}</p>
+    <section v-if="plan" :key="plan.id" class="review-plan" aria-label="Deployment plan">
+      <dl>
+        <dt>Plan hash</dt><dd class="mono">{{ plan.hash }}</dd>
+        <dt>Release</dt><dd class="mono">{{ plan.releaseId }}</dd>
+        <dt>Project</dt><dd class="mono">{{ plan.projectId }}</dd>
+        <dt>Environment</dt><dd class="mono">{{ plan.environmentId }} · revision {{ plan.baseRevision }}</dd>
+        <dt>Strategy</dt><dd>{{ plan.strategy.replace('STRATEGY_', '').toLowerCase() }}</dd>
+        <dt>Requested by</dt><dd>{{ plan.createdBy.id }}</dd>
+        <dt>Expires</dt><dd>{{ absTime(plan.expiresAt) }}</dd>
+        <template v-if="plan.scheduledFor"><dt>Scheduled for</dt><dd>{{ absTime(plan.scheduledFor) }}</dd></template>
+        <template v-if="plan.policy.risk">
+          <dt>Risk</dt><dd>{{ plan.policy.risk.level.replace('RISK_LEVEL_', '').toLowerCase() }} · {{ plan.policy.risk.score.toFixed(2) }}</dd>
+        </template>
+        <template v-if="plan.rollback?.toRelease">
+          <dt>Rollback</dt><dd>{{ plan.rollback.toRelease }}{{ plan.rollback.automatic ? ' · automatic' : '' }}</dd>
+        </template>
+      </dl>
+      <p v-if="!plan.policy.allowed" role="status">Policy blocked this plan.</p>
+      <ul v-if="plan.policy.reasons.length || plan.policy.requirements.length || plan.policy.risk?.factors.length">
+        <li v-for="reason in plan.policy.reasons" :key="reason.code">{{ reason.message }}</li>
+        <li v-for="(requirement, i) in plan.policy.requirements" :key="i">
+          {{ requirement.detail || requirement.type.replace('REQUIREMENT_TYPE_', '').replaceAll('_', ' ').toLowerCase() }}
+          <template v-if="requirement.role"> · {{ requirement.count }} × {{ requirement.role }}</template>
+        </li>
+        <li v-for="factor in plan.policy.risk?.factors || []" :key="factor.code">{{ factor.message }}</li>
+      </ul>
+      <template v-for="group in [{ label: 'Planned operations', items: plan.operations }, { label: 'Rollback operations', items: plan.rollback?.operations || [] }]" :key="group.label">
+        <template v-if="group.items.length">
+          <h3>{{ group.label }}</h3>
+          <details v-for="op in group.items" :key="op.id" open>
+            <summary>{{ op.target }} · {{ op.summary || op.kind }}{{ op.reversible ? ' · reversible' : '' }}</summary>
+            <p v-if="op.dependencies.length">Depends on {{ op.dependencies.join(', ') }}</p>
+            <table v-if="op.changes.length" class="activity-table">
+              <thead><tr><th>Field</th><th>Current</th><th>Planned</th></tr></thead>
+              <tbody>
+                <tr v-for="change in op.changes" :key="change.path">
+                  <td class="mono">{{ change.path }}</td>
+                  <td v-if="change.sensitive" colspan="2">Redacted</td>
+                  <template v-else><td class="mono">{{ change.from }}</td><td class="mono">{{ change.to }}</td></template>
+                </tr>
+              </tbody>
+            </table>
+          </details>
+        </template>
+      </template>
+      <p v-if="reviewDecision" role="status">{{ reviewDecision }}</p>
+      <div v-else-if="plan.policy.allowed" class="filter review-actions">
+        <label for="review-reason">Reason (required to reject)</label>
+        <input id="review-reason" v-model="reviewReason" :disabled="busy">
+        <button class="ok" :disabled="busy" @click="reviewPlan(true)">Approve this plan</button>
+        <button class="bad" :disabled="busy || !reviewReason.trim()" @click="reviewPlan(false)">Reject this plan</button>
+      </div>
+    </section>
+
     <template v-if="attention.length">
       <h2>Attention <span class="badge drift">{{ attention.length }}</span></h2>
       <div class="attention">

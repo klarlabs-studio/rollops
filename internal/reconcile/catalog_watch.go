@@ -62,6 +62,9 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 						return err
 					}
 				}
+				if desired.AutomaticRollback {
+					return w.catalog.policy.Authorize(who, security.PermRollback, scope)
+				}
 				return nil
 			})
 		if !errors.Is(err, engine.ErrTargetBusy) {
@@ -102,6 +105,11 @@ func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 	_, err = identity.ParseReleaseID(string(desired.ReleaseID))
 	if err != nil {
 		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires a catalog release ID")
+	}
+	if desired.ActivateAfterDeployment != "" {
+		if _, err := identity.ParseDeploymentID(string(desired.ActivateAfterDeployment)); err != nil {
+			return config.DesiredRelease{}, errors.New("watch: activateAfterDeployment requires a v1 deployment ID")
+		}
 	}
 	switch desired.Strategy {
 	case "", deployment.StrategyRolling, deployment.StrategyCanary:

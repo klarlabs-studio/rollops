@@ -421,6 +421,16 @@ A grant scoped to a deployment's environment can read transitions for its
 reviewed binding. Rows preserve the phase, actor, and timestamp and identify
 either the v1 deployment or the original rollout. Free-form provider notes
 stay in storage. Use `rollops timeline` for detailed events for one deployment.
+The dashboard summary applies the same status permission to deployments and
+the corresponding drift rows before calculating counts. Readers with a grant
+scoped to an environment see activity for its reviewed bindings.
+
+To review a v1 plan in the dashboard, enter its `pln_` ID under **Review a
+deployment plan**. The resulting `/ui#plan=<id>` link opens the same plan for
+another authorized operator. The dashboard shows the operations, policy, and
+exact plan hash. Approval or rejection records the authenticated reviewer's
+answer through the same catalog operation as the CLI. Rejection requires a
+reason, and applying remains a separate operation.
 
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and
@@ -533,6 +543,24 @@ The optional `strategy` field in the desired release defaults to `rolling`.
 Set `"strategy": "canary"` to use the environment binding's reviewed
 canary steps. The daemon saves bake progress and resumes it after a restart.
 Promotion uses the same scoped gates after the final bake.
+
+Set `"automaticRollback": true` in the desired release to request a reviewed
+restore if the candidate definitively fails verification. The plan must pin a
+distinct, promoted v1 release that matches live state. The watch also needs
+`rollouts.rollback`, and the matching `system:rolling-rollback` or
+`system:canary-rollback` principal needs its own scoped rollback grant.
+Any approval required by policy still applies to the complete plan. After
+rollback, the watcher keeps the failed plan attached to that desired release
+even if the observed fingerprint changes. Commit a new release to change the
+desired state, or review a manual v1 plan to recover.
+
+To start a watch only after a reviewed scheduled rollout, set
+`activateAfterDeployment` in the desired release to its v1 deployment ID.
+The scheduled plan must belong to the same environment and release.
+The watch waits for verified promotion before observing or repairing the
+target, including after a daemon restart. When Git declares a different
+release, remove the old activation ID or replace it with the ID of the new
+release's scheduled deployment.
 
 Reconciliation creates one plan for a drift incident. It uses the same
 plan, admission, approval, and verification checks as an interactive
@@ -656,20 +684,26 @@ For `spec.rollback.auto: true`, pass `--automatic-rollback true` to opt in to
 the v1 restore behavior. The generated plan request authorizes an automatic
 restore after a definitive failure. Establish a promoted v1 baseline before
 creating that plan and review the pinned rollback operations. Custom rollback
-triggers, database hooks, and automatic rollback during GitOps repair still
-require a migration decision.
+triggers and database hooks still require a migration decision. Automatic
+rollback on a GitOps watch can restore a distinct, promoted release. A
+same-release repair without a distinct baseline still requires a migration
+decision.
 
-For an unscheduled rolling or canary deployment with `spec.verification: full` or
-`shallow`, the preview also emits `items[].gitops`. A shallow watch adds
-`catalogMarkerOnly: true`. Once you register the release, put its
+The preview emits `items[].gitops` for rollouts with `spec.verification: detect`
+or the default verification setting. Their watches use `catalogMode: alert`
+to report drift without writing to the target. For rolling or
+canary deployments, `full` and `shallow` use `catalogMode: reconcile`. A shallow
+watch adds `catalogMarkerOnly: true`. Once you register the release, put its
 ID in the `desiredRelease.releaseId` field and commit that desired release
 object to the watched Git repository. Point the watch's `path` at that file,
 set `catalogEnvironmentId` to the registered environment ID, and copy
 `gitops.catalogMode` and `gitops.catalogMarkerOnly` (when present) to the
 watch entry. The watcher plans and admits repairs through the v1 GitOps
 service using its scoped system identity and the usual approval policy.
-The desired release template includes the deployment strategy. A scheduled
-rollout using either repair mode still requires a manual migration decision.
+The desired release template includes the deployment strategy. If the
+preview reports `gitops.requiresScheduledDeployment`, review and queue the
+returned plan with its scheduled start, then put the resulting deployment ID
+in `desiredRelease.activateAfterDeployment` before enabling the watch.
 
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact

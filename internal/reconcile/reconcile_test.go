@@ -34,9 +34,10 @@ spec:
 `
 
 type fakeTarget struct {
-	applied    []rollout.Manifest
-	fp         rollout.Fingerprint
-	observeErr error
+	applied           []rollout.Manifest
+	fp                rollout.Fingerprint
+	observeErr        error
+	unhealthyChecksum string
 }
 
 func (f *fakeTarget) Apply(_ context.Context, m rollout.Manifest) (targetv1.ApplyResult, error) {
@@ -51,6 +52,9 @@ func (f *fakeTarget) Observe(context.Context) (rollout.Fingerprint, error) {
 	return f.fp, nil
 }
 func (f *fakeTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	if f.unhealthyChecksum != "" && f.fp.Value == f.unhealthyChecksum {
+		return targetv1.HealthStatus{State: targetv1.HealthUnhealthy}, nil
+	}
 	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
