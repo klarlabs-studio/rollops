@@ -88,27 +88,31 @@ should consciously accept (destructive targets, invasive risk class).
 ## The Marketplace
 
 The plugin marketplace is a curated, version-controlled index
-(`registry/plugins.json` in the rollops repo) that maps a plugin name to its
-published releases: per-platform download URLs, each with a sha256 pin, plus
-optional cosign identity. It is just a JSON file served over HTTPS — no service
-to run — so the index itself is reviewed in Git like any other change.
+(`registry/v1/plugins.json` in the Rollops repository) of compatible
+published releases. Each release has per-platform download URLs, SHA-256
+pins, and optional cosign identity. The JSON file is reviewed in Git and
+served over HTTPS.
 
-Search it and install by name:
+The v1 index includes CloudWatch and Datadog. For traffic routing, use the
+[built-in Gateway API integration](api-v1.md#reviewed-gateway-traffic).
+[Reviewed feature flags](feature-flags.md) require a compatible provider.
+
+Search the index and install by name:
 
 ```sh
-rollops plugin search                 # list every published plugin
-rollops plugin search flag            # match name, description, or capability
+rollops plugin search                 # list every plugin in the v1 marketplace
+rollops plugin search metric          # match name, description, or capability
 
-rollops plugin info flagsmith         # every version, artifact, pin, cosign id
+rollops plugin info cloudwatch         # every version, artifact, pin, cosign id
 
-rollops plugin install flagsmith                 # latest, current OS/arch
-rollops plugin install flagsmith --version v0.1.0 # pin a version
+rollops plugin install cloudwatch                 # latest, current OS/arch
+rollops plugin install cloudwatch --version v0.1.0 # pin a version
 
 rollops plugin list                   # installed plugins + their sha256 pins
 
 rollops plugin update                 # report which installed plugins are outdated
 rollops plugin update --apply         # upgrade outdated plugins to their latest
-rollops plugin update flagsmith --apply  # upgrade just one
+rollops plugin update cloudwatch --apply  # upgrade just one
 ```
 
 `plugin update` identifies each installed binary by matching its sha256 against
@@ -153,14 +157,14 @@ plugin directory, and prints the sha256 to pin:
 
 ```sh
 # from a release URL, verifying a keyless cosign signature
-rollops plugin install https://example.com/rollops-plugin-flagsmith \
-  --signature flagsmith.sig --certificate flagsmith.pem \
+rollops plugin install https://example.com/rollops-plugin-cloudwatch \
+  --signature cloudwatch.sig --certificate cloudwatch.pem \
   --cosign-identity 'https://github.com/acme/.github/...' \
   --cosign-issuer 'https://token.actions.githubusercontent.com'
 
 # or key-based, or just install + hash a local binary
-rollops plugin install ./rollops-plugin-flagsmith --cosign-key cosign.pub
-rollops plugin install ./rollops-plugin-flagsmith
+rollops plugin install ./rollops-plugin-cloudwatch --cosign-key cosign.pub
+rollops plugin install ./rollops-plugin-cloudwatch
 ```
 
 Default install dir is `~/.rollops/plugins` (override with `--dir` or

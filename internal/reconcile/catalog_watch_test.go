@@ -358,6 +358,27 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 		if o := tick(); o.Err != nil || len(fake.applied) != 6 || fake.fp.Value != userDigest.String() {
 			t.Fatalf("watch could not repair the newly declared release: %+v, writes %d", o, len(fake.applied))
 		}
+		t.Run("repair the same drift before a healthy tick", func(t *testing.T) {
+			const drift = "repeatable external change"
+			writes := len(fake.applied)
+			fake.fp = rollout.Fingerprint{Value: drift}
+			first := tick()
+			if first.Err != nil || first.Outcome.Rollout == nil || first.Outcome.Rollout.Phase != rollout.PhasePromoted {
+				t.Fatalf("first repair = %+v", first)
+			}
+			fake.fp = rollout.Fingerprint{Value: drift}
+			recurrence := tick()
+			if recurrence.Err != nil || recurrence.Outcome.Rollout == nil || recurrence.Outcome.Rollout.Phase != rollout.PhasePromoted {
+				t.Fatalf("repeated drift was not repaired: %+v", recurrence)
+			}
+			if recurrence.Outcome.Rollout.ID == first.Outcome.Rollout.ID || len(fake.applied) != writes+2 {
+				t.Fatalf("recurrence used rollout %s after %s with %d new writes",
+					recurrence.Outcome.Rollout.ID, first.Outcome.Rollout.ID, len(fake.applied)-writes)
+			}
+			if outcome := tick(); outcome.Err != nil || outcome.Outcome.Drift || len(fake.applied) != writes+2 {
+				t.Fatalf("healthy target was repaired again: %+v, writes %d", outcome, len(fake.applied)-writes)
+			}
+		})
 	})
 }
 
@@ -365,6 +386,14 @@ func mustWatch(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoadDesiredReleaseExample(t *testing.T) {
+	desired, err := loadDesiredRelease("../../examples/v1", "desired-release.example.json")
+	mustWatch(t, err)
+	if desired.Strategy != "rolling" {
+		t.Fatalf("example strategy = %q, want rolling", desired.Strategy)
 	}
 }
 

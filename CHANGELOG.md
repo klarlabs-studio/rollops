@@ -19,7 +19,8 @@
   through a deployment plan.
 - **Plugins declare `target/1`.** Update target plugins before upgrading.
   Reviewed feature flags require a provider that implements atomic revision
-  checks and durable replay.
+  checks and durable replay. The v1 marketplace lists supported versions.
+  Built-in Gateway API routing covers v1 canaries and blue-green deployments.
 
 ## v0.34.15 - Clear reconcile status and recoverable preflight holds
 

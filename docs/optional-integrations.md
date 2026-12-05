@@ -5,16 +5,11 @@ validation, but core does not require SaaS vendors or external control planes.
 
 ## Feature Flags
 
-`internal/featureflags.Hook` accepts an injected provider and validates a flag
-change before calling it:
-
-- flag name is required
-- rollout percentage must be `0..100`
-- nil provider is inert
-
-This is now a shipped feature, not just a seam: a feature-flag provider is a
-gRPC plugin and the rollout drives it per progressive step and/or on promote.
-See `docs/feature-flags.md`.
+A v1 deployment can update a feature flag during a canary or at promotion.
+Bind a reviewed feature flag provider to the target. The provider checks the
+reviewed revision when it updates the flag and supports safe retry after a
+restart. See the [provider guide](feature-flags.md) for the contract and
+marketplace compatibility.
 
 ## Governance
 
