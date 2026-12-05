@@ -241,11 +241,10 @@ export const template = `
         <div>
           <h2>Timeline</h2>
           <div v-if="detail.history.length" class="timeline">
-            <div v-for="h in detail.history" :key="h.at+h.phase" class="event">
+            <div v-for="(h,i) in detail.history" :key="i" class="event">
               <span class="event-dot" :class="hue(h.phase)"></span>
               <div class="event-body">
                 <div><span :class="cls(h.phase)">{{ h.phase }}</span> <span class="mono">{{ h.rollout }}</span></div>
-                <div v-if="h.note" class="event-note">{{ h.note }}</div>
                 <div class="event-meta"><span class="mono" :title="absTime(h.at)">{{ ago(h.at) }}</span><span class="actor" :title="h.byKind || 'actor'"><span class="actor-ic" aria-hidden="true">{{ actorIcon(h.byKind) }}</span><span class="mono">{{ actorName(h.by) }}</span></span></div>
               </div>
             </div>

@@ -62,7 +62,6 @@ export const HistorySchema = z.object({
   rollout: z.string(),
   by: z.string(),
   byKind: z.string().nullish().transform((v) => v ?? ''),
-  note: z.string().nullish().transform((v) => v ?? ''),
 });
 
 export const TargetSchema = z.object({
