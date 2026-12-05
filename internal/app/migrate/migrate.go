@@ -7,16 +7,19 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/name"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/provenance"
 	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/progressive"
 )
 
 // Options supplies release facts the legacy config may lack. A revision must
@@ -41,6 +44,7 @@ type Bundle struct {
 	Environments []environment.Environment
 	Artifact     *artifact.Artifact
 	Release      *release.Release
+	Strategy     deployment.Strategy
 	Losses       []Loss
 }
 
@@ -89,16 +93,9 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 
 	binding, image, targetLosses := targetBinding(t)
 	out.Losses = append(out.Losses, targetLosses...)
-	if cfg.Spec.Strategy.Type != "rolling" {
-		reason := "the typed compatibility planner supports the rolling strategy"
-		if honest := cfg.HonestStrategy(); honest != "" {
-			reason += "; legacy behavior is " + honest
-		}
-		add("spec.strategy.type", reason)
-	}
-	if len(cfg.Spec.Strategy.Steps) > 0 {
-		add("spec.strategy.steps", "progressive steps require a compatible typed deployment strategy")
-	}
+	strategy, steps, strategyLosses := targetStrategy(cfg)
+	binding.CanarySteps = steps
+	out.Losses = append(out.Losses, strategyLosses...)
 	out.Losses = append(out.Losses, specLosses(cfg.Spec)...)
 
 	source := provenance.SourceRevision{
@@ -114,11 +111,44 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		binding.Name = cfg.Metadata.Name
 		out.Environments[0].Targets = []environment.TargetBinding{binding}
 		out.Artifact = &image
+		out.Strategy = strategy
 		out.Release = &release.Release{
 			Version: version, Source: source, Artifacts: []release.Artifact{{Role: "app"}},
 		}
 	}
 	return out, nil
+}
+
+func targetStrategy(cfg config.Config) (deployment.Strategy, []deployment.CanaryStep, []Loss) {
+	s := cfg.Spec.Strategy
+	switch s.Type {
+	case "canary":
+		for _, step := range s.Steps {
+			if _, err := time.ParseDuration(step.Pause); err != nil && step.Pause != "" {
+				return "", nil, []Loss{{Field: "spec.strategy.steps", Reason: "use valid pause durations for the typed canary bake"}}
+			}
+		}
+		resolved := progressive.PlanFor(s)
+		steps := make([]deployment.CanaryStep, 0, len(resolved.Steps))
+		for _, step := range resolved.Steps {
+			steps = append(steps, deployment.CanaryStep{Weight: step.Weight, Pause: step.Pause})
+		}
+		if err := deployment.ValidateCanarySteps(steps); err != nil {
+			return "", nil, []Loss{{Field: "spec.strategy.steps", Reason: "use strictly increasing weights up to 100 and non-negative pauses"}}
+		}
+		return deployment.StrategyCanary, steps, nil
+	case "rolling":
+		if len(s.Steps) == 0 {
+			return deployment.StrategyRolling, nil, nil
+		}
+		return "", nil, []Loss{{Field: "spec.strategy.steps", Reason: "remove or explicitly translate steps from a rolling strategy"}}
+	default:
+		reason := "the typed planner supports rolling and health-gated canary bakes"
+		if honest := cfg.HonestStrategy(); honest != "" {
+			reason += "; existing behavior is " + honest
+		}
+		return "", nil, []Loss{{Field: "spec.strategy.type", Reason: reason}}
+	}
 }
 
 func environments(spec config.Spec) ([]environment.Environment, error) {

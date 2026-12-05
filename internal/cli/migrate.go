@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"gopkg.in/yaml.v3"
 
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
@@ -118,6 +119,7 @@ type migrationItem struct {
 	Environments []catalogRequest `json:"environments"`
 	Artifact     *catalogRequest  `json:"artifact,omitempty"`
 	Release      *catalogRequest  `json:"release,omitempty"`
+	Plan         *catalogRequest  `json:"plan,omitempty"`
 	Losses       []migrate.Loss   `json:"losses"`
 }
 
@@ -141,7 +143,13 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 				}
 				options[k] = &pb.Value{Value: &pb.Value_Literal{Literal: literal}}
 			}
-			req.Targets = append(req.Targets, &pb.TargetSpec{Name: t.Name, Driver: t.Driver, Config: options})
+			target := &pb.TargetSpec{Name: t.Name, Driver: t.Driver, Config: options}
+			for _, step := range t.CanarySteps {
+				target.CanarySteps = append(target.CanarySteps, &pb.CanaryStep{
+					Weight: int32(step.Weight), Pause: durationpb.New(step.Pause),
+				})
+			}
+			req.Targets = append(req.Targets, target)
 		}
 		item.Environments = append(item.Environments, catalogRequest{req})
 	}
@@ -157,6 +165,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 			req.Artifacts = append(req.Artifacts, &pb.ReleaseArtifact{Role: a.Role})
 		}
 		item.Release = &catalogRequest{req}
+		item.Plan = &catalogRequest{&pb.CreatePlanRequest{Strategy: catalogStrategy(string(bundle.Strategy))}}
 	}
 	return item, nil
 }
