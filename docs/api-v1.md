@@ -413,6 +413,13 @@ reviewed binding. Rows preserve the phase, actor, and timestamp and identify
 either the v1 deployment or the original rollout. Free-form provider notes
 stay in storage. Use `rollops timeline` for detailed events for one deployment.
 
+To review a v1 plan in the dashboard, enter its `pln_` ID under **Review a
+deployment plan**. The resulting `/ui#plan=<id>` link opens the same plan for
+another authorized operator. The dashboard shows the operations, policy, and
+exact plan hash. Approval or rejection records the authenticated reviewer's
+answer through the same catalog operation as the CLI. Rejection requires a
+reason, and applying remains a separate operation.
+
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and
 `message`, and can also include `resource_id`. Diagnostic messages go to

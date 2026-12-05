@@ -49,6 +49,8 @@ type Backend interface {
 }
 
 type deploymentCommands interface {
+	GetPlan(context.Context, *pb.GetPlanRequest) (*pb.Plan, error)
+	ReviewPlan(context.Context, *pb.ReviewPlanRequest) (*pb.Approval, error)
 	GetDeployment(context.Context, *pb.GetDeploymentRequest) (*pb.Deployment, error)
 	TargetActivity(context.Context, string) ([]*pb.TargetHistoryRecord, error)
 	ListPendingSchedules(context.Context) ([]catalog.PendingSchedule, error)
@@ -154,6 +156,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /ui/app.js", s.asset)
 	mux.HandleFunc("GET /ui/api/dashboard", s.apiDashboard)
 	mux.HandleFunc("GET /ui/api/target", s.apiTarget)
+	mux.HandleFunc("GET /ui/api/plans/{id}", s.apiPlan)
+	mux.HandleFunc("POST /ui/api/plans/{id}/review", s.apiPlanReview)
 	mux.HandleFunc("POST /ui/api/approve", s.apiApprove)
 	mux.HandleFunc("POST /ui/api/reject", s.apiReject)
 	mux.HandleFunc("POST /ui/api/promote", s.apiPromote)
