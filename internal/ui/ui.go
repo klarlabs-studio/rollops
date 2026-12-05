@@ -52,6 +52,7 @@ type deploymentCommands interface {
 	GetPlan(context.Context, *pb.GetPlanRequest) (*pb.Plan, error)
 	ReviewPlan(context.Context, *pb.ReviewPlanRequest) (*pb.Approval, error)
 	GetDeployment(context.Context, *pb.GetDeploymentRequest) (*pb.Deployment, error)
+	VerifyDeployment(context.Context, *pb.VerifyDeploymentRequest) (*pb.VerifyDeploymentResponse, error)
 	TargetActivity(context.Context, string) ([]*pb.TargetHistoryRecord, error)
 	ListPendingSchedules(context.Context) ([]catalog.PendingSchedule, error)
 	SetFreeze(context.Context, *pb.SetFreezeRequest) (*pb.FreezeState, error)
@@ -158,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /ui/api/target", s.apiTarget)
 	mux.HandleFunc("GET /ui/api/plans/{id}", s.apiPlan)
 	mux.HandleFunc("POST /ui/api/plans/{id}/review", s.apiPlanReview)
+	mux.HandleFunc("POST /ui/api/deployments/{id}/verify", s.apiVerifyDeployment)
 	mux.HandleFunc("POST /ui/api/approve", s.apiApprove)
 	mux.HandleFunc("POST /ui/api/reject", s.apiReject)
 	mux.HandleFunc("POST /ui/api/promote", s.apiPromote)
@@ -279,7 +281,7 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		counts[string(rl.Phase)]++
 		rs = append(rs, rolloutJSON{
-			ID: rl.ID, Target: rl.TargetRef, Phase: string(rl.Phase), Strategy: string(rl.Strategy),
+			ID: deploymentDisplayID(rl.ID), Target: rl.TargetRef, Phase: string(rl.Phase), Strategy: string(rl.Strategy),
 			By: rl.Initiator.Kind + "/" + rl.Initiator.Name, ByKind: rl.Initiator.Kind,
 			Risk: rl.RiskScore, At: rl.UpdatedAt.UTC().Format(time.RFC3339),
 			StepIndex: rl.StepIndex, StepTotal: rl.StepTotal, StepWeight: rl.StepWeight,
@@ -432,7 +434,7 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	out := targetJSON{History: history}
 	out.Ref = ref
-	out.Rollout.ID = latest.ID
+	out.Rollout.ID = deploymentDisplayID(latest.ID)
 	out.Rollout.Phase = string(latest.Phase)
 	out.Rollout.Strategy = string(latest.Strategy)
 	out.Rollout.Desired = latest.Desired.Checksum
@@ -492,6 +494,13 @@ func (s *Server) targetActivity(ctx context.Context, ref string) ([]historyJSON,
 			Phase: rec.GetPhase(), Rollout: id, By: kind + "/" + principal.GetId(), ByKind: kind})
 	}
 	return history, nil
+}
+
+func deploymentDisplayID(rolloutID string) string {
+	if id, err := identity.DeploymentIDForPlan(identity.PlanID(rolloutID)); err == nil {
+		return string(id)
+	}
+	return rolloutID
 }
 
 func (s *Server) authorizeDeploymentStatus(ctx context.Context, actor rollout.Identity, rolloutID, ref string) error {
@@ -620,7 +629,7 @@ func (s *Server) apiRollback(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if body.ID != "" && currentID != body.ID {
+	if body.ID != "" && currentID != body.ID && deploymentDisplayID(currentID) != body.ID {
 		writeErr(w, http.StatusConflict, "the current rollout changed before confirmation")
 		return
 	}

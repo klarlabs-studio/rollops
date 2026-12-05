@@ -36,9 +36,6 @@ service RolloutService {
   // no rollback. The gates themselves do run — a configured smoke test executes
   // its command on the daemon host.
   rpc Verify(RolloutActionRequest) returns (VerifyResponse);
-  // FleetStatus aggregates the latest phase per target matching a RolloutSet-style
-  // prefix (e.g. "web" or "web@" → web@east, web@west). Authorized as status.
-  rpc FleetStatus(FleetStatusRequest) returns (FleetStatusResponse);
 }
 
 message PlanRequest {
@@ -148,25 +145,3 @@ message VerifyResponse {
   string reason = 5;
   repeated GateResult gates = 6;
 }
-
-message FleetStatusRequest {
-  // filter is a RolloutSet-style set name ("web") or prefix ("web@").
-  string filter = 1;
-}
-
-message FleetMember {
-  string id = 1;
-  string target = 2;
-  string phase = 3;
-}
-
-message FleetStatusResponse {
-  string name = 1;
-  int32 total = 2;
-  int32 promoted = 3;
-  int32 active = 4;
-  int32 degraded = 5;
-  int32 awaiting = 6;
-  repeated FleetMember members = 7;
-}
-

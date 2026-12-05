@@ -87,6 +87,12 @@ export const PlanSchema = z.object({
   }).optional(),
 });
 
+export const VerifyResponseSchema = z.object({
+  run: z.object({ id: z.string(), deploymentId: z.string(), verdict: z.string() }),
+});
+
+export type VerificationRun = z.infer<typeof VerifyResponseSchema>['run'];
+
 export const ResourceSchema = z.object({
   kind: z.string(),
   name: z.string(),

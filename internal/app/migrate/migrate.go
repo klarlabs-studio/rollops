@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,6 +63,7 @@ type Bundle struct {
 	GitOpsMode        config.CatalogMode
 	GitOpsMarkerOnly  bool
 	FlagProvider      *FlagProviderRequirement
+	GitOpsDependsOn   []string
 	Losses            []Loss
 }
 
@@ -175,6 +177,11 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	automaticRollback := opts.AutomaticRollback && remaining.Rollback.Auto && !watchRepairs
 	if automaticRollback {
 		remaining.Rollback.Auto = false
+	}
+	if err := config.ValidateDependencies(t.Ref, remaining.DependsOn); err != nil {
+		add("spec.dependsOn", "provide valid dependency target references different from the watch target")
+	} else {
+		out.GitOpsDependsOn = slices.Clone(remaining.DependsOn)
 	}
 	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil, watchRepairs)...)
 

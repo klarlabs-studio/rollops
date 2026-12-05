@@ -44,8 +44,6 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 		"image automation resolves what to deploy, which the release model settles "+
 			"by registering an artifact instead")
 	add(s.Database != nil, "spec.database", unrepresented)
-	add(len(s.DependsOn) > 0, "spec.dependsOn",
-		"ordering between rollouts is a pipeline concern, which is phase two")
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
 		"use a rolling or canary GitOps watch")
 

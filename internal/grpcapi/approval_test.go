@@ -170,13 +170,13 @@ func TestStoredApprovalThroughLocalAndDaemonCLI(t *testing.T) {
 			}
 			var output bytes.Buffer
 			cliApp := &cli.App{Ops: ops, Out: &output, Actor: actor}
-			mustDeploy(t, cliApp.Run(ctx, []string{"approve", "--plan-id", string(p.ID), "--plan-hash", p.Hash.String()}))
+			mustDeploy(t, cliApp.Run(ctx, []string{"rollout", "approve", "--plan-id", string(p.ID), "--plan-hash", p.Hash.String()}))
 			a, err := db.Approvals().ListForPlan(ctx, p.ID)
 			mustDeploy(t, err)
 			if len(a) != 1 || string(a[0].ID) != strings.TrimSpace(output.String()) || len(target.applied) != 0 {
 				t.Fatalf("stored approvals = %+v, output = %q, writes = %d", a, output.String(), len(target.applied))
 			}
-			mustDeploy(t, cliApp.Run(ctx, []string{"apply", "--plan-id", string(p.ID)}))
+			mustDeploy(t, cliApp.Run(ctx, []string{"rollout", "apply", "--plan-id", string(p.ID)}))
 			if len(target.applied) != 1 {
 				t.Fatalf("target writes after approval = %d", len(target.applied))
 			}

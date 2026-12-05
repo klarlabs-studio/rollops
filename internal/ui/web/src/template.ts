@@ -108,7 +108,7 @@ export const template = `
           <span v-else-if="a.kind==='active' && a.rolloutID && (a.phase==='deploying' || a.phase==='paused')" class="att-actions">
             <button v-if="a.phase==='deploying'" :disabled="busy" @click="pause(a.rolloutID)">Pause canary</button>
             <button v-if="a.phase==='paused'" :disabled="busy" @click="resume(a.rolloutID)">Resume deployment</button>
-            <button v-if="a.rolloutID.startsWith('pln_')" class="bad" :disabled="busy" @click="cancel(a.rolloutID)">Cancel deployment</button>
+            <button v-if="a.rolloutID.startsWith('dep_')" class="bad" :disabled="busy" @click="cancel(a.rolloutID)">Cancel deployment</button>
             <button v-else class="bad" :disabled="busy" @click="abort(a.rolloutID)">Abort canary</button>
           </span>
           <span v-else-if="a.kind==='drift'" class="att-actions">
@@ -191,6 +191,7 @@ export const template = `
     <template v-else>
       <div class="statusbar">
         <a class="crumb" @click="back">← Applications</a>
+        <div class="stat"><div class="sl">{{ detail.rollout.id.startsWith('dep_') ? 'Deployment' : 'Rollout' }}</div><div class="sv mono" :title="detail.rollout.id">{{ detail.rollout.id }}</div></div>
         <div class="stat"><div class="sl">Phase</div><div class="sv"><span :class="cls(detail.rollout.phase)">{{ detail.rollout.phase }}</span></div></div>
         <div class="stat"><div class="sl">Sync</div><div class="sv"><span class="badge" :class="synced?'sync':'drift'">{{ synced?'Synced':'OutOfSync' }}</span></div></div>
         <div class="stat"><div class="sl">Strategy</div><div class="sv">{{ detail.rollout.strategy }} <span class="gitsrc" title="Strategy is desired state — defined in the rollout config in Git. To change it, edit the config and Sync. (GitOps: Git is the source of truth.)">⌥ from Git</span></div></div>
@@ -201,17 +202,23 @@ export const template = `
         <div class="actions">
           <button v-if="detail.awaiting" class="ok" :disabled="busy" @click="approve(detail.rollout.id)">Approve</button>
           <button v-if="detail.awaiting" class="bad" :disabled="busy" @click="reject(detail.rollout.id)">Reject</button>
+          <button v-if="detail.rollout.id.startsWith('dep_') && /^(verifying|promoted)$/.test(detail.rollout.phase)" :disabled="busy" @click="verify(detail.rollout.id)">Verify deployment</button>
           <button v-if="detail.rollout.phase==='verifying'" class="ok" :disabled="busy" @click="promote(detail.rollout.id)">✓ Promote</button>
           <button v-if="detail.rollout.phase==='deploying'" :disabled="busy" @click="pause(detail.rollout.id)">Pause canary</button>
           <button v-if="detail.rollout.phase==='paused'" :disabled="busy" @click="resume(detail.rollout.id)">Resume deployment</button>
-          <button v-if="detail.rollout.id.startsWith('pln_') && /^(deploying|paused|verifying|rolling-back)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="cancel(detail.rollout.id)">Cancel deployment</button>
-          <button v-if="!detail.rollout.id.startsWith('pln_') && /^(deploying|paused)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="abort(detail.rollout.id)">Abort canary</button>
+          <button v-if="detail.rollout.id.startsWith('dep_') && /^(deploying|paused|verifying|rolling-back)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="cancel(detail.rollout.id)">Cancel deployment</button>
+          <button v-if="!detail.rollout.id.startsWith('dep_') && /^(deploying|paused)$/.test(detail.rollout.phase)" class="bad" :disabled="busy" @click="abort(detail.rollout.id)">Abort canary</button>
           <button class="bad" :disabled="busy" @click="rollback(ref, detail.rollout.id)">{{ detail.rollout.phase === 'rolling-back' ? 'Retry rollback' : '↩ Rollback' }}</button>
           <span class="vsplit"></span>
           <button :class="{active:mode==='graph'}" @click="mode='graph'" title="Tree view">⤳</button>
           <button :class="{active:mode==='list'}" @click="mode='list'" title="List view">≣</button>
         </div>
       </div>
+
+      <p v-if="verification?.deploymentId===detail.rollout.id" role="status">
+        Verification {{ verification.verdict.replace('VERDICT_', '').toLowerCase() }}
+        <span class="mono">{{ verification.id }}</span>
+      </p>
 
       <div v-if="steps.length" class="stepbar" :title="detail.rollout.strategy+' — '+detail.rollout.stepIndex+'/'+detail.rollout.stepTotal+' steps, '+detail.rollout.stepWeight+'% traffic'">
         <span class="stepbar-label">{{ detail.rollout.strategy }} steps</span>
@@ -237,7 +244,7 @@ export const template = `
         </div>
         <div class="summary-card">
           <div class="sl">Operator action</div>
-          <div class="sv">{{ detail.awaiting ? 'Approval required' : (/^(deploying|paused|verifying|rolling-back)$/.test(detail.rollout.phase) && detail.rollout.id.startsWith('pln_') ? 'Deployment in progress' : (detail.rollout.phase==='deploying' ? 'Pause or abort canary' : (detail.rollout.phase==='paused' ? 'Resume or abort canary' : (synced ? 'No action' : 'Sync or rollback')))) }}</div>
+          <div class="sv">{{ detail.awaiting ? 'Approval required' : (/^(deploying|paused|verifying|rolling-back)$/.test(detail.rollout.phase) && detail.rollout.id.startsWith('dep_') ? 'Deployment in progress' : (detail.rollout.phase==='deploying' ? 'Pause or abort canary' : (detail.rollout.phase==='paused' ? 'Resume or abort canary' : (synced ? 'No action' : 'Sync or rollback')))) }}</div>
           <div class="hint">RBAC-checked operation surface</div>
         </div>
       </div>
@@ -325,7 +332,7 @@ export const template = `
     <div class="modal" role="dialog" aria-modal="true" aria-label="Confirm rollback">
       <h3>Roll back {{ confirmTarget }}?</h3>
       <p>The target returns to its previous desired state. The change is recorded in history and audit.</p>
-      <label v-if="!confirmRolloutID.startsWith('pln_')" class="force-opt"><input type="checkbox" v-model="confirmForce" /> Force — override the backward-compatibility gate (release ran a non-backwardCompatible migration with no reverse command)</label>
+      <label v-if="!confirmRolloutID.startsWith('dep_')" class="force-opt"><input type="checkbox" v-model="confirmForce" /> Force — override the backward-compatibility gate (release ran a non-backwardCompatible migration with no reverse command)</label>
       <div class="modal-actions">
         <button @click="confirmTarget=''">Cancel</button>
         <button class="bad" :disabled="busy" @click="confirmRollback">↩ Roll back</button>
