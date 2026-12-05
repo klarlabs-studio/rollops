@@ -101,13 +101,16 @@ func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd Pla
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	observed, err := s.Engine.PlanWithArtifact(ctx, cfg, staged)
+	observed, err := s.Engine.PlanCatalogRelease(ctx, cfg, staged)
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
 	operation := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy)
 	operation.Diff.Changes[0].From = observed.ObservedDigest()
 	operation.Diff.Changes[0].To = observed.Desired.Checksum
+	if observed.DriftAlert {
+		operation.Diff.Changes = append(operation.Diff.Changes, releaseRepairChange())
+	}
 	operations := []plan.PlannedOperation{operation}
 	rollback, err := s.reviewRollbackBaseline(ctx, env, rel.ID, *observed)
 	if err != nil {
@@ -216,6 +219,10 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 	op := p.Operations[0]
 	changes := op.Diff.Changes
 	want := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy)
+	repair := len(changes) == len(want.Diff.Changes)+1 && changes[len(changes)-1] == releaseRepairChange()
+	if repair {
+		want.Diff.Changes = append(want.Diff.Changes, releaseRepairChange())
+	}
 	if op.ID != want.ID || op.Target != want.Target || op.Kind != want.Kind ||
 		len(changes) != len(want.Diff.Changes) || changes[0].Path != want.Diff.Changes[0].Path || changes[0].Sensitive ||
 		!slices.Equal(changes[1:], want.Diff.Changes[1:]) {
@@ -246,9 +253,10 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
 		CheckRollbackBaseline: checkRollback,
 		ExpectedPlan: &engine.Plan{
-			TargetRef: cfg.Spec.Target.Ref,
-			Desired:   pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
-			Current:   pt.Fingerprint{Value: changes[0].From},
+			TargetRef:  cfg.Spec.Target.Ref,
+			Desired:    pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
+			Current:    pt.Fingerprint{Value: changes[0].From},
+			DriftAlert: repair,
 		},
 		CheckPlanPolicy: func(ctx context.Context, current policy.Decision) error {
 			return s.checkPlanPolicy(ctx, p, current)
@@ -264,6 +272,10 @@ func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id 
 }
 
 const manifestChecksumPath = "manifest.checksum"
+
+func releaseRepairChange() plan.Change {
+	return plan.Change{Path: "manifest.drifted", From: "true", To: "false"}
+}
 
 // Image operation IDs and paths are part of the persisted v1 plan shape.
 func deploymentOperation(target string, a artifact.Artifact, strategy config.Strategy) plan.PlannedOperation {

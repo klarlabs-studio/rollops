@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"go.klarlabs.de/rollops/internal/config"
+	pt "go.klarlabs.de/rollops/pkg/target"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
@@ -39,17 +40,57 @@ func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, st
 		Observed: observedDigest(live.Fingerprint),
 		Drifted:  live.Fingerprint != desired.Checksum,
 	}
-	if !result.Drifted && tgt.Can(targetv1.CapabilityDriftDetection) {
-		drift, err := tgt.DetectDrift(WithRoot(ctx, desired.Root), targetv1.DriftRequest{Desired: desiredOf(desired)})
+	if !result.Drifted {
+		result.Drifted, err = compareReleasePayload(ctx, tgt, desired)
 		if err != nil {
-			return ReleaseDrift{}, releaseObservationError(ctx, "compare live state")
+			return ReleaseDrift{}, err
 		}
-		result.Drifted = drift.Drifted
 	}
 	if err := ctx.Err(); err != nil {
 		return ReleaseDrift{}, err
 	}
 	return result, nil
+}
+
+// checkReviewedTarget runs under the target lease before admission.
+func (e *Engine) checkReviewedTarget(ctx context.Context, target config.Target, desired pt.Manifest, expected *Plan, catalog bool) (pt.Fingerprint, error) {
+	tgt, err := e.build(ctx, target)
+	if err != nil {
+		return pt.Fingerprint{}, err
+	}
+	defer closeTarget(tgt)
+	current, err := e.observeTarget(ctx, target.Ref, tgt)
+	if err != nil {
+		return pt.Fingerprint{}, err
+	}
+	actual := current.Value
+	if catalog {
+		actual = observedDigest(actual)
+	}
+	if actual != expected.Current.Value {
+		return pt.Fingerprint{}, ErrPlanChanged
+	}
+	if catalog && current.Value == desired.Checksum {
+		drifted, err := compareReleasePayload(ctx, tgt, desired)
+		if err != nil {
+			return pt.Fingerprint{}, err
+		}
+		if drifted != expected.DriftAlert {
+			return pt.Fingerprint{}, ErrPlanChanged
+		}
+	}
+	return current, nil
+}
+
+func compareReleasePayload(ctx context.Context, tgt *targetv1.Bound, desired pt.Manifest) (bool, error) {
+	if !tgt.Can(targetv1.CapabilityDriftDetection) {
+		return false, nil
+	}
+	drift, err := tgt.DetectDrift(WithRoot(ctx, desired.Root), targetv1.DriftRequest{Desired: desiredOf(desired)})
+	if err != nil {
+		return false, releaseObservationError(ctx, "compare live state")
+	}
+	return drift.Drifted, ctx.Err()
 }
 
 func releaseObservationError(ctx context.Context, operation string) error {
