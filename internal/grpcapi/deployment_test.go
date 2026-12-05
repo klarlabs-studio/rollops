@@ -47,12 +47,16 @@ type recordingDeploymentTarget struct {
 	trackAppliedFingerprint bool
 	unhealthy               bool
 	healthUnknown           bool
+	afterApply              func()
 }
 
 func (f *recordingDeploymentTarget) Apply(_ context.Context, m pt.Manifest) (pt.Result, error) {
 	f.applied = append(f.applied, m)
 	if f.trackAppliedFingerprint {
 		f.fingerprint = m.Checksum
+	}
+	if f.afterApply != nil {
+		f.afterApply()
 	}
 	return pt.Result{Changed: true}, nil
 }

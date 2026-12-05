@@ -2702,7 +2702,7 @@ Acceptance:
 • timeline reconstructs a deployment;
 • secrets redacted.
 
-### Phase C — Plan/apply v2
+### Phase C — Plan and apply through v1
 
 Deliver:
 
@@ -3154,7 +3154,7 @@ Typed IDs, Principal, revisions, clock/id generator ports.
 
 SQLite migrations + repositories + tests.
 
-**R3 — Introduce DeploymentPlan v2**
+**R3 — Introduce immutable deployment plans in v1**
 
 Immutable plan record, hash, expiry, stale-plan semantics.
 
