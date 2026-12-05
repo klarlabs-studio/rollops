@@ -2073,6 +2073,7 @@ rollops.verify_deployment
 rollops.promote_deployment
 rollops.rollback_deployment
 rollops.cancel_deployment
+rollops.set_freeze
 rollops.get_timeline
 ```
 

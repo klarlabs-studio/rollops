@@ -87,6 +87,11 @@ type timelineArgs struct {
 	PageToken    string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
 }
 
+type freezeArgs struct {
+	Active *bool  `json:"active" jsonschema:"required"`
+	Reason string `json:"reason,omitempty"`
+}
+
 type toolFailure struct {
 	Code    string `json:"code" jsonschema:"required"`
 	Message string `json:"message" jsonschema:"required"`
@@ -168,6 +173,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "resume_deployment", "Resume a held deployment and restart any current bake interval", service.ResumeDeployment,
 		func(a actionArgs) *pb.ResumeDeploymentRequest {
 			return &pb.ResumeDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "set_freeze", "Engage or lift the emergency deployment freeze", service.SetFreeze,
+		func(a freezeArgs) *pb.SetFreezeRequest {
+			return &pb.SetFreezeRequest{Active: a.Active, Reason: a.Reason}
 		})
 	registerTypedTool(srv, "get_timeline", "Read the deployment's recorded events with pagination", service.ListDeploymentEvents,
 		func(a timelineArgs) *pb.ListDeploymentEventsRequest {

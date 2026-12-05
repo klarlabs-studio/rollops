@@ -127,7 +127,7 @@ agents can inspect and plan. Grant `catalog.manage` to agents allowed to
 create releases. Grant `rollouts.apply`, `rollouts.promote`, or
 `rollouts.rollback` to agents allowed to perform those actions, scoped to
 the appropriate targets. Verify uses `rollouts.promote`. Cancel, pause, and
-resume use `rollouts.apply`. A permitted reviewer records plan approvals via HTTP or
+resume use `rollouts.apply`. Emergency freeze uses `rollouts.freeze`. A permitted reviewer records plan approvals via HTTP or
 gRPC.
 
 | Workflow | Tools |
@@ -136,6 +136,7 @@ gRPC.
 | Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
 | Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline` |
 | Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |
+| Emergency controls | `rollops.set_freeze` |
 
 Tool results include a structured `data` object using the catalog field names.
 Plan results include `approval_required`, which describes the stored policy

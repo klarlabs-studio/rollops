@@ -42,12 +42,15 @@ func TestTypedTools(t *testing.T) {
 		{Perm: security.PermManageCatalog},
 	}})
 	policy.Bind("agent:deployer", "scoped-operator")
+	policy.DefineRole(security.Role{Name: "freeze-operator", Grants: []security.Grant{{Perm: security.PermFreeze}}})
+	policy.Bind("agent:responder", "freeze-operator")
 	policy.DefineRole(security.Role{Name: "review", Grants: []security.Grant{
 		{Perm: security.PermApprove, Scope: security.Scope{TargetRef: ref}},
 	}})
 	policy.Bind("human:reviewer", "review")
 	eng := engine.New(db, reg, engine.WithGuardrails(&security.Guardrails{
-		Floor: security.PolicyFloor{CriticalTargets: map[string]struct{}{ref: {}}},
+		Floor:  security.PolicyFloor{CriticalTargets: map[string]struct{}{ref: {}}},
+		Freeze: security.NewFreeze(),
 	}))
 	lifetime, cancel := context.WithCancel(t.Context())
 	service := catalogapi.New(lifetime, eng, db, policy)
@@ -55,7 +58,7 @@ func TestTypedTools(t *testing.T) {
 	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline",
+		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -94,7 +97,8 @@ func TestTypedTools(t *testing.T) {
 		Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: img, Locator: "oci://example.com/catalog@" + img})
 	mcpRequire(t, err)
 
-	auth := api.TokenAuth{"deployer": deployer, "reader": readOnly}
+	responder := rollout.Identity{Kind: "agent", Name: "responder"}
+	auth := api.TokenAuth{"deployer": deployer, "reader": readOnly, "responder": responder}
 	addr := freeAddr(t)
 	go func() { _ = mcpserver.ServeHTTP(lifetime, srv, addr, AuthServeOptions(auth)...) }()
 	waitReady(t, addr)
@@ -132,6 +136,24 @@ func TestTypedTools(t *testing.T) {
 			t.Fatalf("%s returned no data: %s", name, body)
 		}
 		return data
+	}
+
+	freezeArgs := map[string]any{"active": true, "reason": "incident response"}
+	testCall("", "set_freeze", freezeArgs, http.StatusForbidden, "")
+	testCall("reader", "set_freeze", freezeArgs, http.StatusOK, "FORBIDDEN")
+	status, body := callMCP(t, addr, "responder", "set_freeze", map[string]any{})
+	if status != http.StatusOK || !strings.Contains(string(body), "active: required field is missing") {
+		t.Fatalf("freeze without an explicit state returned HTTP %d: %s", status, body)
+	}
+	frozen := testCall("responder", "set_freeze", freezeArgs, http.StatusOK, "")
+	state, err := db.LoadFreeze(t.Context())
+	mcpRequire(t, err)
+	if frozen["active"] != true || !state.Active || state.By.Kind != responder.Kind || state.By.Name != responder.Name || state.Reason != "incident response" {
+		t.Fatalf("freeze state = %v, stored state = %+v", frozen, state)
+	}
+	lifted := testCall("responder", "set_freeze", map[string]any{"active": false}, http.StatusOK, "")
+	if lifted["active"] != false {
+		t.Fatalf("lifted freeze state = %v", lifted)
 	}
 
 	projectPage := map[string]any{"page_size": 1}
