@@ -53,6 +53,13 @@ func (s *Service) CreateEnvironment(ctx context.Context, req *pb.CreateEnvironme
 		if condition := target.GetApprovalRiskCondition(); condition != "" {
 			parts = append(parts, target.GetName(), "approvalRiskCondition", condition)
 		}
+		if flag := target.GetFeatureFlag(); flag != nil {
+			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(flag)
+			if err != nil {
+				return nil, errInvalid
+			}
+			parts = append(parts, target.GetName(), "featureFlag", string(encoded))
+		}
 		if check := target.GetPrometheus(); check != nil {
 			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(check)
 			if err != nil {

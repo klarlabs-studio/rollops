@@ -27,6 +27,7 @@ import (
 // Options supplies release facts the legacy config may lack. A revision must
 // identify the source that built the image, which can differ from config Git.
 type Options struct {
+	FeatureFlagProvider  string // explicitly selected reviewed provider registration
 	AutomaticRollback    bool
 	Version              string
 	SourceRepository     string
@@ -61,6 +62,7 @@ type Bundle struct {
 	ScheduledFor      time.Time
 	GitOpsMode        config.CatalogMode
 	GitOpsMarkerOnly  bool
+	FlagProvider      *FlagProviderRequirement
 	GitOpsDependsOn   []string
 	Losses            []Loss
 }
@@ -140,6 +142,11 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	binding.TCPProbe = translateTCPProbe(cfg.Spec.Rollback.HealthCheck, opts.TCPProbeEndpoints)
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
 	remaining := cfg.Spec
+	flag, flagProvider := translateFeatureFlag(remaining.FeatureFlags, opts.FeatureFlagProvider, t.Ref, strategy)
+	if flagProvider != nil {
+		binding.FeatureFlag = flag
+		remaining.FeatureFlags = nil
+	}
 	rule := translateRiskCondition(remaining.Risk.Sensitive, opts.RiskConditions)
 	if risk := remaining.Risk; risk.Threshold >= 0 && risk.Threshold <= 1 &&
 		(risk.Sensitive == "" || rule != "") && risk.History.Validate() == nil {
@@ -200,6 +207,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		binding.Name = cfg.Metadata.Name
 		out.Environments[0].Targets = []environment.TargetBinding{binding}
 		out.Artifact = &releaseArtifact
+		out.FlagProvider = flagProvider
 		out.Strategy = strategy
 		out.AutomaticRollback = automaticRollback
 		if driftRepair {

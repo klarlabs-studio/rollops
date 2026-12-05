@@ -124,6 +124,17 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
+	if flag := env.Targets[0].FeatureFlag; flag != (deployment.FeatureFlag{}) {
+		review, err := s.Engine.ReviewFeatureFlag(ctx, flag, env.ID, cfg.Spec.Target.Ref)
+		if err != nil {
+			return plan.DeploymentPlan{}, fmt.Errorf("%w: %w", ErrUnsupportedPlan, err)
+		}
+		flagChanges, err := featureFlagChanges(review)
+		if err != nil {
+			return plan.DeploymentPlan{}, err
+		}
+		checks = append(checks, flagChanges...)
+	}
 	operation := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checks)
 	operation.Diff.Changes[0].From = observed.ObservedDigest()
 	operation.Diff.Changes[0].To = observed.Desired.Checksum
@@ -264,6 +275,11 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	if !planChecksMatch(changes, checks) {
 		return nil, plan.ErrPlanStale
 	}
+	reviewedFlag, flagChanges, err := readReviewedFlag(changes, env, cfg.Spec.Target.Ref)
+	if err != nil {
+		return nil, err
+	}
+	checks = append(checks, flagChanges...)
 	want := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checks)
 	repair := len(changes) == len(want.Diff.Changes)+1 && changes[len(changes)-1] == releaseRepairChange()
 	if repair {
@@ -300,7 +316,7 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	}
 	return s.ApplyConfig(ctx, engine.ApplyRequest{
 		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
-		CheckRollbackBaseline: checkRollback, RequireSettledTarget: checkCurrent != nil,
+		CheckRollbackBaseline: checkRollback, RequireSettledTarget: checkCurrent != nil, ReviewedFlag: reviewedFlag,
 		ExpectedPlan: &engine.Plan{
 			TargetRef:  cfg.Spec.Target.Ref,
 			Desired:    rollout.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},

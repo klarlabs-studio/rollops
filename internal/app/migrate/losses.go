@@ -37,7 +37,8 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 		"review the database rollback hook separately; v1 automatic restore only restores the reviewed deployment target")
 	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
 		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
-	add(s.FeatureFlags != nil, "spec.featureFlags", unrepresented)
+	add(s.FeatureFlags != nil, "spec.featureFlags",
+		"select a provider with --feature-flag-provider, keep a SHA-256 pin, and use canary strategy for step-based exposure")
 	add(s.TrafficRouting != nil, "spec.trafficRouting", unrepresented)
 	add(s.ImagePolicy != nil && s.ImagePolicy.Mode != "none", "spec.imagePolicy",
 		"image automation resolves what to deploy, which the release model settles "+

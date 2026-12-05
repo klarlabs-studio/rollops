@@ -25,8 +25,15 @@ func (r recorder) ApplyFlag(_ context.Context, c plugin.FlagChange) error {
 }
 
 func main() {
-	rec := recorder{path: os.Getenv("ROLLOPS_FLAG_OUTFILE")}
-	if err := plugin.ServeFlagProvider("rollops/testflag", "1.0.0", rec, plugin.Safety{RiskClass: plugin.RiskActive}); err != nil {
+	safety := plugin.Safety{RiskClass: plugin.RiskActive}
+	var err error
+	if server := os.Getenv("ROLLOPS_FLAG_CAS_URL"); server != "" {
+		err = plugin.ServeReviewedFlagProvider("rollops/testflag", "1.0.0", reviewedFixture{server: server}, safety)
+	} else {
+		rec := recorder{path: os.Getenv("ROLLOPS_FLAG_OUTFILE")}
+		err = plugin.ServeFlagProvider("rollops/testflag", "1.0.0", rec, safety)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "flagplugin:", err)
 		os.Exit(1)
 	}

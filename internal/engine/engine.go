@@ -71,18 +71,19 @@ type Engine struct {
 	// governance delegates the may-this-proceed decision to an external system. A
 	// zero Hook holds no provider and allows everything, so an engine that was never
 	// configured for it behaves exactly as before.
-	governance   governance.Hook
-	guardrails   *security.Guardrails
-	artifact     *security.ArtifactGate
-	secrets      secrets.Provider
-	notifier     notify.Notifier
-	metrics      analysis.MetricsProvider // optional override; else built from config
-	analysis     bool
-	confinement  security.Confinement // multi-tenant confinement policy (default off)
-	dbRollback   DatabaseRollbackRunner
-	flagBuild    func(context.Context, *config.FeatureFlags) (featureflags.Provider, error)   // flag plugin builder (test seam)
-	routerBuild  func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) // traffic-router plugin builder (test seam)
-	metricsBuild func(context.Context, *config.Analysis) (analysis.MetricsProvider, error)    // metric-provider plugin builder (test seam)
+	governance        governance.Hook
+	guardrails        *security.Guardrails
+	artifact          *security.ArtifactGate
+	secrets           secrets.Provider
+	notifier          notify.Notifier
+	metrics           analysis.MetricsProvider // optional override; else built from config
+	analysis          bool
+	confinement       security.Confinement // multi-tenant confinement policy (default off)
+	dbRollback        DatabaseRollbackRunner
+	reviewedFlagBuild func(context.Context, *config.FeatureFlags) (featureflags.ReviewedProvider, error)
+	flagBuild         func(context.Context, *config.FeatureFlags) (featureflags.Provider, error)   // flag plugin builder (test seam)
+	routerBuild       func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) // traffic-router plugin builder (test seam)
+	metricsBuild      func(context.Context, *config.Analysis) (analysis.MetricsProvider, error)    // metric-provider plugin builder (test seam)
 }
 
 // Option configures an Engine.
@@ -335,19 +336,20 @@ func applyOf(rolloutID string, m rollout.Manifest) targetv1.ApplyRequest {
 // time.Now; both are injectable for tests.
 func New(st store.Store, reg *itarget.Registry, opts ...Option) *Engine {
 	e := &Engine{
-		healthRetryDelay: 10 * time.Second,
-		store:            st,
-		reg:              reg,
-		locks:            newKeyedLocks(),
-		policy:           step.DefaultPolicy(),
-		smoke:            execSmoke{},
-		dbRollback:       execDBRollback{},
-		owner:            defaultOwner(),
-		leaseTTL:         2 * time.Minute,
-		flagBuild:        featureflags.BuildProvider,
-		routerBuild:      trafficrouting.BuildRouter,
-		metricsBuild:     metricplugin.Build,
-		now:              func() time.Time { return time.Now().UTC() },
+		healthRetryDelay:  10 * time.Second,
+		store:             st,
+		reg:               reg,
+		locks:             newKeyedLocks(),
+		policy:            step.DefaultPolicy(),
+		smoke:             execSmoke{},
+		dbRollback:        execDBRollback{},
+		owner:             defaultOwner(),
+		leaseTTL:          2 * time.Minute,
+		flagBuild:         featureflags.BuildProvider,
+		reviewedFlagBuild: featureflags.BuildReviewedProvider,
+		routerBuild:       trafficrouting.BuildRouter,
+		metricsBuild:      metricplugin.Build,
+		now:               func() time.Time { return time.Now().UTC() },
 	}
 	e.newID = func() string { return "ro-" + e.now().Format("20060102T150405.000000000") }
 	for _, o := range opts {
@@ -868,6 +870,8 @@ type ApplyRequest struct {
 	// ExpectedPlan binds execution to the desired and observed fingerprints.
 	// When StoredPlanID is set, Current.Value holds ObservedDigest.
 	ExpectedPlan *Plan
+	// ReviewedFlag pins the feature flag state observed during plan creation.
+	ReviewedFlag *featureflags.Review
 	// CheckRollbackBaseline validates the rollback instructions against the live
 	// baseline under the target lease before admitting the deployment.
 	CheckRollbackBaseline func(context.Context, Plan) error
@@ -993,6 +997,19 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		}
 	}
 
+	if expected := req.ReviewedFlag; expected != nil {
+		if req.StoredPlanID == "" {
+			return nil, ErrPlanChanged
+		}
+		current, err := e.ReviewFeatureFlag(ctx, expected.Control, expected.EnvironmentID, ref)
+		if err != nil {
+			return nil, errors.Join(ErrPlanChanged, err)
+		}
+		if current != *expected {
+			return nil, ErrPlanChanged
+		}
+	}
+
 	// 3. Resolve secret references in the target spec, then build the target.
 	tcfg, err := e.resolveSecrets(ctx, cfg.Spec.Target)
 	if err != nil {
@@ -1079,6 +1096,13 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		if b, mErr := json.Marshal(ff); mErr == nil {
 			r.DeliveryFlag = b
 		}
+	}
+	if expected := req.ReviewedFlag; expected != nil {
+		state, err := json.Marshal(reviewedFlagProgress{Review: *expected, Current: expected.Baseline})
+		if err != nil {
+			return nil, err
+		}
+		r.DeliveryFlag = state
 	}
 	captureVerificationChecks(&r, cfg)
 	// Decide now, while the prior state is still observable, whether a failure
@@ -1384,7 +1408,15 @@ func (e *Engine) Verify(ctx context.Context, rolloutID string) (VerifyReport, er
 	if err != nil {
 		return VerifyReport{}, err
 	}
-	result, err := e.verifyRollout(ctx, r)
+	flag, err := loadReviewedFlag(r)
+	if err != nil {
+		return VerifyReport{}, err
+	}
+	var checks []rolloutCheck
+	if flag != nil {
+		checks = append(checks, e.reviewedFlagCheck(r, flag))
+	}
+	result, err := e.verifyRollout(ctx, r, checks...)
 	if err != nil {
 		return VerifyReport{}, fmt.Errorf("engine: verify: %w", err)
 	}
@@ -1450,6 +1482,9 @@ func (e *Engine) promote(ctx context.Context, r rollout.Rollout, by rollout.Iden
 		if result.verdict != verifyv1.VerdictPass {
 			return r, fmt.Errorf("engine: promote: %w: %s", ErrVerificationFailed, result.reason)
 		}
+	}
+	if err := e.promoteReviewedFlag(ctx, &r, by); err != nil {
+		return r, err
 	}
 	promoted, err := e.promoteWithNote(ctx, r.ID, note, by)
 	if err != nil {

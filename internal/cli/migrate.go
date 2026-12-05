@@ -20,9 +20,10 @@ import (
 	"go.klarlabs.de/rollops/internal/app/migrate"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 )
 
-const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>] [--automatic-rollback true|false]"
+const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>] [--automatic-rollback true|false] [--feature-flag-provider <name>]"
 
 func (a *App) migrate(raw []string) error {
 	if len(raw) > 0 && (raw[len(raw)-1] == "--help" || raw[len(raw)-1] == "-h") {
@@ -43,7 +44,7 @@ func (a *App) migrationPreview(raw []string) error {
 	if err != nil {
 		return err
 	}
-	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact", "--helm-artifact", "--automatic-rollback"); err != nil {
+	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact", "--helm-artifact", "--automatic-rollback", "--feature-flag-provider"); err != nil {
 		return err
 	}
 	if args.position[0] != "config" {
@@ -69,13 +70,17 @@ func (a *App) migrationPreview(raw []string) error {
 	if helm != "" && (len(docs) != 1 || !migrate.UsesHelm(docs[0].Config.Spec.Target)) {
 		return invalid("--helm-artifact requires one Kubernetes rollout with a Helm source")
 	}
+	flagProvider := args.flags["--feature-flag-provider"]
+	if flagProvider != "" && (len(docs) != 1 || docs[0].Config.Spec.FeatureFlags == nil) {
+		return invalid("--feature-flag-provider requires one rollout with a feature flag")
+	}
 	probeEndpoints, _ := config.HTTPProbeEndpoints(os.Getenv(config.HTTPProbeEnv))
 	tcpEndpoints, _ := config.TCPProbeEndpoints(os.Getenv(config.TCPProbeEnv))
 	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
 	riskConditions, _ := config.RiskConditions(os.Getenv(config.RiskConditionsEnv))
 	opts := migrate.Options{
-		AutomaticRollback: automatic == "true",
-		Version:           args.flags["--version"], SourceRepository: args.flags["--source-repository"],
+		AutomaticRollback: automatic == "true", FeatureFlagProvider: flagProvider,
+		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
 		FileArtifactPath: file, ManifestArtifactPath: manifest, HelmArtifactPath: helm,
 		PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, TCPProbeEndpoints: tcpEndpoints, SmokeCommands: smokeCommands,
@@ -149,13 +154,14 @@ type migrationGitOps struct {
 }
 
 type migrationItem struct {
-	Project      catalogRequest   `json:"project"`
-	Environments []catalogRequest `json:"environments"`
-	Artifact     *catalogRequest  `json:"artifact,omitempty"`
-	Release      *catalogRequest  `json:"release,omitempty"`
-	Plan         *catalogRequest  `json:"plan,omitempty"`
-	GitOps       *migrationGitOps `json:"gitops,omitempty"`
-	Losses       []migrate.Loss   `json:"losses"`
+	Project      catalogRequest                   `json:"project"`
+	Environments []catalogRequest                 `json:"environments"`
+	Artifact     *catalogRequest                  `json:"artifact,omitempty"`
+	Release      *catalogRequest                  `json:"release,omitempty"`
+	Plan         *catalogRequest                  `json:"plan,omitempty"`
+	GitOps       *migrationGitOps                 `json:"gitops,omitempty"`
+	FlagProvider *migrate.FlagProviderRequirement `json:"flagProviderRegistration,omitempty"`
+	Losses       []migrate.Loss                   `json:"losses"`
 }
 
 func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
@@ -163,6 +169,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 		Project:      catalogRequest{&pb.CreateProjectRequest{Name: bundle.Project.Name}},
 		Environments: make([]catalogRequest, 0, len(bundle.Environments)),
 		Losses:       bundle.Losses,
+		FlagProvider: bundle.FlagProvider,
 	}
 	for _, env := range bundle.Environments {
 		kind := pb.EnvironmentKind_value["ENVIRONMENT_KIND_"+strings.ToUpper(string(env.Kind))]
@@ -181,6 +188,11 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 				options[k] = &pb.Value{Value: &pb.Value_Literal{Literal: literal}}
 			}
 			target := &pb.TargetSpec{Name: t.Name, Driver: t.Driver, Config: options, ApprovalRiskThreshold: t.ApprovalRiskThreshold, ApprovalRiskCondition: t.ApprovalRiskCondition}
+			if flag := t.FeatureFlag; flag != (deployment.FeatureFlag{}) {
+				target.FeatureFlag = &pb.FeatureFlagControl{
+					Provider: flag.Provider, Key: flag.Key, Environment: flag.Environment, At: string(flag.At),
+				}
+			}
 			if history := t.ApprovalRiskHistory; history != (config.RiskHistory{}) {
 				target.ApprovalRiskHistory = &pb.RiskHistory{Lookback: int32(history.Lookback), Weight: history.Weight, MaxFailures: int32(history.MaxFailures)}
 			}
