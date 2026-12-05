@@ -173,6 +173,10 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		func(a pageArgs) *pb.ListTargetDriftRequest {
 			return &pb.ListTargetDriftRequest{Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
+	registerTypedTool(srv, "list_recent_target_activity", "List recent saved deployment and rollout records across targets", service.ListRecentTargetActivity,
+		func(a pageArgs) *pb.ListRecentTargetActivityRequest {
+			return &pb.ListRecentTargetActivityRequest{Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
 	registerTypedTool(srv, "list_target_history", "Read authorized deployment transitions by target ref or original rollout ID", service.ListTargetHistory,
 		func(a targetHistoryArgs) *pb.ListTargetHistoryRequest {
 			return &pb.ListTargetHistoryRequest{TargetRef: a.TargetRef, RolloutId: a.RolloutID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}

@@ -850,6 +850,7 @@ Delivery:
   history <environment-id>               list deployments
   fleet <group>                          summarize the latest phase per target
   target-drift                            list recorded fleet drift
+  recent-target-activity                  list recent deployment and rollout records
   target-history <target-ref>             list retained rollout transitions
   target-history --rollout-id <id>         list transitions for one original rollout
   timeline <deployment-id|plan-id>       list deployment or plan events

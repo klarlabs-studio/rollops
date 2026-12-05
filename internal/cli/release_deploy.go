@@ -193,13 +193,17 @@ func (ops *TypedOperations) history(ctx context.Context, command string, a comma
 	if command == "target-history" {
 		return ops.targetHistory(ctx, a)
 	}
-	if command == "target-drift" {
-		if err := a.check(0, "target-drift", "--page-size", "--page-token"); err != nil {
+	if command == "target-drift" || command == "recent-target-activity" {
+		if err := a.check(0, command, "--page-size", "--page-token"); err != nil {
 			return nil, err
 		}
 		page, err := a.page()
 		if err != nil {
 			return nil, err
+		}
+		if command == "recent-target-activity" {
+			return invoke(ctx, ops, &pb.ListRecentTargetActivityRequest{Page: page},
+				pb.RollOpsServer.ListRecentTargetActivity, pb.RollOpsClient.ListRecentTargetActivity)
 		}
 		return invoke(ctx, ops, &pb.ListTargetDriftRequest{Page: page},
 			pb.RollOpsServer.ListTargetDrift, pb.RollOpsClient.ListTargetDrift)

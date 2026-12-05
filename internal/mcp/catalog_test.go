@@ -65,14 +65,14 @@ func TestTypedTools(t *testing.T) {
 	service := catalogapi.New(lifetime, eng, db, policy)
 	t.Cleanup(func() { cancel(); service.Wait() })
 	srv := NewServer(NewTools(eng, policy).WithCatalog(service))
-	for _, name := range []string{"rollouts.history", "rollouts.status", "rollouts.drift"} {
+	for _, name := range []string{"rollouts.history", "rollouts.status", "rollouts.drift", "rollouts.list"} {
 		if _, ok := srv.GetTool(name); ok {
 			t.Errorf("%s is still registered alongside the v1 lookup tools", name)
 		}
 	}
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift",
+		"apply_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift", "list_recent_target_activity",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -80,10 +80,11 @@ func TestTypedTools(t *testing.T) {
 		}
 	}
 	for name, arguments := range map[string]json.RawMessage{
-		"rollops.inspect_environment": json.RawMessage(`{"environment_id":"untrusted"}`),
-		"rollops.list_target_history": json.RawMessage(`{"target_ref":"untrusted"}`),
-		"rollops.list_target_drift":   json.RawMessage(`{}`),
-		"rollops.get_deployment":      json.RawMessage(`{"deployment_id":"untrusted"}`),
+		"rollops.inspect_environment":         json.RawMessage(`{"environment_id":"untrusted"}`),
+		"rollops.list_target_history":         json.RawMessage(`{"target_ref":"untrusted"}`),
+		"rollops.list_target_drift":           json.RawMessage(`{}`),
+		"rollops.list_recent_target_activity": json.RawMessage(`{}`),
+		"rollops.get_deployment":              json.RawMessage(`{"deployment_id":"untrusted"}`),
 	} {
 		tool, ok := srv.GetTool(name)
 		if !ok {
@@ -170,7 +171,7 @@ func TestTypedTools(t *testing.T) {
 
 	now := time.Now().UTC()
 	original := rollout.Rollout{ID: "original", TargetRef: ref, Phase: rollout.PhasePromoted,
-		Strategy: rollout.StrategyRolling, Initiator: admin, CreatedAt: now, UpdatedAt: now}
+		Strategy: rollout.StrategyRolling, Initiator: admin, CreatedAt: now, UpdatedAt: now, Note: "private-rollout-note"}
 	mcpRequire(t, db.SaveRollout(t.Context(), original))
 	testCall("historian", "list_target_history", map[string]any{"target_ref": "another/prefix"}, http.StatusOK, "FORBIDDEN")
 	page := testCall("historian", "list_target_history", map[string]any{"target_ref": ref, "page_size": 1}, http.StatusOK, "")
@@ -340,6 +341,28 @@ func TestTypedTools(t *testing.T) {
 	promoted := testCall("deployer", "promote_deployment", deploymentArgs, http.StatusOK, "")
 	if promoted["status"] != "DEPLOYMENT_STATUS_SUCCEEDED" {
 		t.Fatalf("promotion = %v", promoted)
+	}
+	testCall("historian", "list_recent_target_activity", map[string]any{}, http.StatusOK, "FORBIDDEN")
+	activity := testCall("admin", "list_recent_target_activity", map[string]any{"page_size": 1}, http.StatusOK, "")
+	activityRows, _ := activity["records"].([]any)
+	nextPage, _ := activity["next_page_token"].(string)
+	if len(activityRows) != 1 || activityRows[0].(map[string]any)["deployment_id"] != admitted["id"] || nextPage == "" {
+		t.Fatalf("recent deployment activity = %v", activity)
+	}
+	activityRequest := httptest.NewRequest(http.MethodGet, "/v1/recent-target-activity?page_size=1", nil)
+	activityRequest.Header.Set("Authorization", "Bearer admin")
+	activityResponse := httptest.NewRecorder()
+	api.New(eng, auth, policy).WithCatalog(service).Handler().ServeHTTP(activityResponse, activityRequest)
+	var httpActivity map[string]any
+	mcpRequire(t, json.Unmarshal(activityResponse.Body.Bytes(), &httpActivity))
+	if activityResponse.Code != http.StatusOK || !reflect.DeepEqual(httpActivity, activity) {
+		t.Fatalf("HTTP recent activity = %d %v, want MCP response %v", activityResponse.Code, httpActivity, activity)
+	}
+	retained := testCall("admin", "list_recent_target_activity", map[string]any{"page_size": 1, "page_token": nextPage}, http.StatusOK, "")
+	retainedRows, _ := retained["records"].([]any)
+	if len(retainedRows) != 1 || retainedRows[0].(map[string]any)["rollout_id"] != original.ID ||
+		strings.Contains(fmt.Sprint(retained), original.Note) {
+		t.Fatalf("retained activity = %v", retained)
 	}
 	testCall("deployer", "cancel_deployment", deploymentArgs, http.StatusOK, "INVALID_ARGUMENT")
 	testCall("deployer", "cancel_deployment", map[string]any{"deployment_id": admitted["id"], "reason": "already complete"}, http.StatusOK, "CONFLICT")

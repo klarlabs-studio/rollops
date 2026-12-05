@@ -23,36 +23,37 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	RollOps_CreateProject_FullMethodName        = "/rollops.v1.RollOps/CreateProject"
-	RollOps_GetProject_FullMethodName           = "/rollops.v1.RollOps/GetProject"
-	RollOps_ListProjects_FullMethodName         = "/rollops.v1.RollOps/ListProjects"
-	RollOps_CreateEnvironment_FullMethodName    = "/rollops.v1.RollOps/CreateEnvironment"
-	RollOps_GetEnvironment_FullMethodName       = "/rollops.v1.RollOps/GetEnvironment"
-	RollOps_ListEnvironments_FullMethodName     = "/rollops.v1.RollOps/ListEnvironments"
-	RollOps_RegisterArtifact_FullMethodName     = "/rollops.v1.RollOps/RegisterArtifact"
-	RollOps_GetArtifact_FullMethodName          = "/rollops.v1.RollOps/GetArtifact"
-	RollOps_ListArtifacts_FullMethodName        = "/rollops.v1.RollOps/ListArtifacts"
-	RollOps_CreateRelease_FullMethodName        = "/rollops.v1.RollOps/CreateRelease"
-	RollOps_GetRelease_FullMethodName           = "/rollops.v1.RollOps/GetRelease"
-	RollOps_ListReleases_FullMethodName         = "/rollops.v1.RollOps/ListReleases"
-	RollOps_CreatePlan_FullMethodName           = "/rollops.v1.RollOps/CreatePlan"
-	RollOps_GetPlan_FullMethodName              = "/rollops.v1.RollOps/GetPlan"
-	RollOps_ApplyPlan_FullMethodName            = "/rollops.v1.RollOps/ApplyPlan"
-	RollOps_GetDeployment_FullMethodName        = "/rollops.v1.RollOps/GetDeployment"
-	RollOps_ListDeployments_FullMethodName      = "/rollops.v1.RollOps/ListDeployments"
-	RollOps_ReviewPlan_FullMethodName           = "/rollops.v1.RollOps/ReviewPlan"
-	RollOps_CancelDeployment_FullMethodName     = "/rollops.v1.RollOps/CancelDeployment"
-	RollOps_PauseDeployment_FullMethodName      = "/rollops.v1.RollOps/PauseDeployment"
-	RollOps_ResumeDeployment_FullMethodName     = "/rollops.v1.RollOps/ResumeDeployment"
-	RollOps_PromoteDeployment_FullMethodName    = "/rollops.v1.RollOps/PromoteDeployment"
-	RollOps_RollbackDeployment_FullMethodName   = "/rollops.v1.RollOps/RollbackDeployment"
-	RollOps_VerifyDeployment_FullMethodName     = "/rollops.v1.RollOps/VerifyDeployment"
-	RollOps_GetVerificationRun_FullMethodName   = "/rollops.v1.RollOps/GetVerificationRun"
-	RollOps_SetFreeze_FullMethodName            = "/rollops.v1.RollOps/SetFreeze"
-	RollOps_ListDeploymentEvents_FullMethodName = "/rollops.v1.RollOps/ListDeploymentEvents"
-	RollOps_ListTargetHistory_FullMethodName    = "/rollops.v1.RollOps/ListTargetHistory"
-	RollOps_GetFleetStatus_FullMethodName       = "/rollops.v1.RollOps/GetFleetStatus"
-	RollOps_ListTargetDrift_FullMethodName      = "/rollops.v1.RollOps/ListTargetDrift"
+	RollOps_CreateProject_FullMethodName            = "/rollops.v1.RollOps/CreateProject"
+	RollOps_GetProject_FullMethodName               = "/rollops.v1.RollOps/GetProject"
+	RollOps_ListProjects_FullMethodName             = "/rollops.v1.RollOps/ListProjects"
+	RollOps_CreateEnvironment_FullMethodName        = "/rollops.v1.RollOps/CreateEnvironment"
+	RollOps_GetEnvironment_FullMethodName           = "/rollops.v1.RollOps/GetEnvironment"
+	RollOps_ListEnvironments_FullMethodName         = "/rollops.v1.RollOps/ListEnvironments"
+	RollOps_RegisterArtifact_FullMethodName         = "/rollops.v1.RollOps/RegisterArtifact"
+	RollOps_GetArtifact_FullMethodName              = "/rollops.v1.RollOps/GetArtifact"
+	RollOps_ListArtifacts_FullMethodName            = "/rollops.v1.RollOps/ListArtifacts"
+	RollOps_CreateRelease_FullMethodName            = "/rollops.v1.RollOps/CreateRelease"
+	RollOps_GetRelease_FullMethodName               = "/rollops.v1.RollOps/GetRelease"
+	RollOps_ListReleases_FullMethodName             = "/rollops.v1.RollOps/ListReleases"
+	RollOps_CreatePlan_FullMethodName               = "/rollops.v1.RollOps/CreatePlan"
+	RollOps_GetPlan_FullMethodName                  = "/rollops.v1.RollOps/GetPlan"
+	RollOps_ApplyPlan_FullMethodName                = "/rollops.v1.RollOps/ApplyPlan"
+	RollOps_GetDeployment_FullMethodName            = "/rollops.v1.RollOps/GetDeployment"
+	RollOps_ListDeployments_FullMethodName          = "/rollops.v1.RollOps/ListDeployments"
+	RollOps_ReviewPlan_FullMethodName               = "/rollops.v1.RollOps/ReviewPlan"
+	RollOps_CancelDeployment_FullMethodName         = "/rollops.v1.RollOps/CancelDeployment"
+	RollOps_PauseDeployment_FullMethodName          = "/rollops.v1.RollOps/PauseDeployment"
+	RollOps_ResumeDeployment_FullMethodName         = "/rollops.v1.RollOps/ResumeDeployment"
+	RollOps_PromoteDeployment_FullMethodName        = "/rollops.v1.RollOps/PromoteDeployment"
+	RollOps_RollbackDeployment_FullMethodName       = "/rollops.v1.RollOps/RollbackDeployment"
+	RollOps_VerifyDeployment_FullMethodName         = "/rollops.v1.RollOps/VerifyDeployment"
+	RollOps_GetVerificationRun_FullMethodName       = "/rollops.v1.RollOps/GetVerificationRun"
+	RollOps_SetFreeze_FullMethodName                = "/rollops.v1.RollOps/SetFreeze"
+	RollOps_ListDeploymentEvents_FullMethodName     = "/rollops.v1.RollOps/ListDeploymentEvents"
+	RollOps_ListTargetHistory_FullMethodName        = "/rollops.v1.RollOps/ListTargetHistory"
+	RollOps_ListRecentTargetActivity_FullMethodName = "/rollops.v1.RollOps/ListRecentTargetActivity"
+	RollOps_GetFleetStatus_FullMethodName           = "/rollops.v1.RollOps/GetFleetStatus"
+	RollOps_ListTargetDrift_FullMethodName          = "/rollops.v1.RollOps/ListTargetDrift"
 )
 
 // RollOpsClient is the client API for RollOps service.
@@ -131,6 +132,9 @@ type RollOpsClient interface {
 	// ListTargetHistory returns authorized deployment transitions for an
 	// exact target ref. These transitions may predate projects and releases.
 	ListTargetHistory(ctx context.Context, in *ListTargetHistoryRequest, opts ...grpc.CallOption) (*ListTargetHistoryResponse, error)
+	// ListRecentTargetActivity returns the latest saved state of each rollout
+	// record, ordered most recently updated first.
+	ListRecentTargetActivity(ctx context.Context, in *ListRecentTargetActivityRequest, opts ...grpc.CallOption) (*ListRecentTargetActivityResponse, error)
 	// GetFleetStatus summarizes the latest visible rollout for each observed
 	// target matching a rollout group, including retained pre-catalog targets.
 	GetFleetStatus(ctx context.Context, in *GetFleetStatusRequest, opts ...grpc.CallOption) (*GetFleetStatusResponse, error)
@@ -427,6 +431,16 @@ func (c *rollOpsClient) ListTargetHistory(ctx context.Context, in *ListTargetHis
 	return out, nil
 }
 
+func (c *rollOpsClient) ListRecentTargetActivity(ctx context.Context, in *ListRecentTargetActivityRequest, opts ...grpc.CallOption) (*ListRecentTargetActivityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRecentTargetActivityResponse)
+	err := c.cc.Invoke(ctx, RollOps_ListRecentTargetActivity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *rollOpsClient) GetFleetStatus(ctx context.Context, in *GetFleetStatusRequest, opts ...grpc.CallOption) (*GetFleetStatusResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetFleetStatusResponse)
@@ -523,6 +537,9 @@ type RollOpsServer interface {
 	// ListTargetHistory returns authorized deployment transitions for an
 	// exact target ref. These transitions may predate projects and releases.
 	ListTargetHistory(context.Context, *ListTargetHistoryRequest) (*ListTargetHistoryResponse, error)
+	// ListRecentTargetActivity returns the latest saved state of each rollout
+	// record, ordered most recently updated first.
+	ListRecentTargetActivity(context.Context, *ListRecentTargetActivityRequest) (*ListRecentTargetActivityResponse, error)
 	// GetFleetStatus summarizes the latest visible rollout for each observed
 	// target matching a rollout group, including retained pre-catalog targets.
 	GetFleetStatus(context.Context, *GetFleetStatusRequest) (*GetFleetStatusResponse, error)
@@ -622,6 +639,9 @@ func (UnimplementedRollOpsServer) ListDeploymentEvents(context.Context, *ListDep
 }
 func (UnimplementedRollOpsServer) ListTargetHistory(context.Context, *ListTargetHistoryRequest) (*ListTargetHistoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListTargetHistory not implemented")
+}
+func (UnimplementedRollOpsServer) ListRecentTargetActivity(context.Context, *ListRecentTargetActivityRequest) (*ListRecentTargetActivityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRecentTargetActivity not implemented")
 }
 func (UnimplementedRollOpsServer) GetFleetStatus(context.Context, *GetFleetStatusRequest) (*GetFleetStatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetFleetStatus not implemented")
@@ -1154,6 +1174,24 @@ func _RollOps_ListTargetHistory_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RollOps_ListRecentTargetActivity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRecentTargetActivityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).ListRecentTargetActivity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_ListRecentTargetActivity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).ListRecentTargetActivity(ctx, req.(*ListRecentTargetActivityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RollOps_GetFleetStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetFleetStatusRequest)
 	if err := dec(in); err != nil {
@@ -1308,6 +1346,10 @@ var RollOps_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListTargetHistory",
 			Handler:    _RollOps_ListTargetHistory_Handler,
+		},
+		{
+			MethodName: "ListRecentTargetActivity",
+			Handler:    _RollOps_ListRecentTargetActivity_Handler,
 		},
 		{
 			MethodName: "GetFleetStatus",

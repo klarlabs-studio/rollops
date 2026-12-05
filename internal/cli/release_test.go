@@ -104,6 +104,14 @@ func TestReleaseCLI(t *testing.T) {
 			if err := db.SaveRollout(ctx, original); err != nil {
 				t.Fatal(err)
 			}
+			if err := command("recent-target-activity", "--page-size", "1"); err != nil {
+				t.Fatal(err)
+			}
+			activity := new(pb.ListRecentTargetActivityResponse)
+			if err := protojson.Unmarshal(out.Bytes(), activity); err != nil || len(activity.GetRecords()) != 1 ||
+				activity.GetRecords()[0].GetRolloutId() != original.ID || activity.GetRecords()[0].GetTargetRef() != ref {
+				t.Fatalf("recent target activity = %q, err = %v", out.String(), err)
+			}
 			if err := command("target-drift", "--page-size", "1"); err != nil {
 				t.Fatal(err)
 			}

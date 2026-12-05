@@ -67,6 +67,16 @@ over MCP for the same report. The member list is paginated. An entry carries
 either a v1 deployment ID or the retained rollout ID. Totals respect the
 caller's status permissions.
 
+## Read recent target activity
+
+Use `rollops recent-target-activity --output json`, `GET /v1/recent-target-activity`,
+`rollops.v1.RollOps/ListRecentTargetActivity`, or `rollops.list_recent_target_activity`
+over MCP. This query requires unscoped `rollouts.status` and pages saved records
+from the most recent update onward. Each entry carries the target, phase, risk
+score, initiator, and a v1 deployment ID or retained rollout ID. Use `target-history`
+for individual transitions. The report excludes operator notes and makes no live
+calls to targets.
+
 ## Read recorded fleet drift
 
 Use `rollops target-drift --output json`, `GET /v1/target-drift`,
