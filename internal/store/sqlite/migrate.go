@@ -35,6 +35,9 @@ var migration0016 string
 //go:embed migrations/0017_command_replay.sql
 var migration0017 string
 
+//go:embed migrations/0018_canary_steps.sql
+var migration0018 string
+
 // domainMigrations holds the schema for the domain model, starting above the
 // legacy baseline.
 var domainMigrations = []migration{
@@ -43,6 +46,7 @@ var domainMigrations = []migration{
 	{version: 15, name: "event_log", sql: migration0015},
 	{version: 16, name: "plan_approvals", sql: migration0016},
 	{version: 17, name: "command_replay", sql: migration0017},
+	{version: 18, name: "canary_steps", sql: migration0018},
 }
 
 // applyVersioned brings db up to the last migration in ms. Each migration runs

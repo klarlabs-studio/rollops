@@ -18,7 +18,7 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 		}
 		return ops.getPlan(ctx, a.position[1])
 	}
-	usage := command + " <environment-id> --release <release-id> --strategy rolling"
+	usage := command + " <environment-id> --release <release-id> --strategy rolling|canary"
 	if err := a.check(1, usage, "--release", "--strategy", "--idempotency-key"); err != nil {
 		return nil, err
 	}

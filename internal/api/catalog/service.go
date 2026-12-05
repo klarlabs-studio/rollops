@@ -39,6 +39,7 @@ type Service struct {
 	workerMu sync.Mutex
 	closed   bool
 	workers  sync.WaitGroup
+	canaries sync.Map
 }
 
 func New(lifetime context.Context, eng *engine.Engine, repos Repositories, policy *security.Policy) *Service {

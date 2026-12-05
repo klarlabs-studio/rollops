@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/domain/event"
@@ -141,9 +142,9 @@ func (e *Engine) targetHistory(ctx context.Context, ref string) ([]rollout.Rollo
 	return rs, nil
 }
 
-// RecoverStoredDeployments closes interrupted rolling deployments after the
-// target lease expires. A crash can leave unknown target state, so recovery
-// reports failure and never replays the write or advances to promotion.
+// RecoverStoredDeployments resumes an admitted canary's saved health gates.
+// An interrupted deployment with no progress snapshot has unknown target
+// state and fails without replaying target apply.
 func (e *Engine) RecoverStoredDeployments(ctx context.Context) error {
 	rs, err := e.store.ListRollouts(ctx, 0)
 	if err != nil {
@@ -155,19 +156,44 @@ func (e *Engine) RecoverStoredDeployments(ctx context.Context) error {
 		if err != nil || r.Phase != rollout.PhaseDeploying {
 			continue
 		}
-		_, err = e.ControlStoredDeployment(ctx, id, func(current rollout.Rollout) (rollout.Rollout, error) {
-			if current.Phase != rollout.PhaseDeploying {
-				return current, nil
-			}
-			current.Phase = rollout.PhaseFailed
-			current.StepperSnap = nil
-			current.UpdatedAt = e.now()
-			current.Note = "deployment execution was interrupted; target state is unknown"
-			return current, e.saveTransition(ctx, current, current.Initiator, event.DeploymentFailed)
-		})
+		_, err = e.advanceStoredDeployment(ctx, id)
 		if err != nil && !errors.Is(err, ErrTargetBusy) {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// WaitStoredCanary drives the bake for the in-process and daemon catalog
+// workers. The persisted plan lets daemon recovery continue after shutdown.
+func (e *Engine) WaitStoredCanary(ctx context.Context, id identity.PlanID) error {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		r, err := e.advanceStoredDeployment(ctx, id)
+		if !errors.Is(err, ErrTargetBusy) {
+			if err != nil || r.Phase != rollout.PhaseDeploying {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+func (e *Engine) advanceStoredDeployment(ctx context.Context, id identity.PlanID) (rollout.Rollout, error) {
+	return e.ControlStoredDeployment(ctx, id, func(current rollout.Rollout) (rollout.Rollout, error) {
+		if current.Phase != rollout.PhaseDeploying {
+			return current, nil
+		}
+		if current.Strategy == rollout.StrategyCanary && len(current.StepperSnap) > 0 {
+			next, err := e.tickLocked(ctx, current, nil)
+			return *next, err
+		}
+		next, err := e.recoverInterrupted(ctx, current, "the rollout was interrupted before it recorded progress")
+		return *next, err
+	})
 }

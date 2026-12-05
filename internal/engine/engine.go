@@ -470,6 +470,9 @@ func (e *Engine) PlanWithArtifact(ctx context.Context, c *config.Config, staged 
 		return nil, err
 	}
 	defer closeTarget(tgt)
+	if err := checkCanaryHealthCapability(c, tgt); err != nil {
+		return nil, err
+	}
 	// Referenced sources (manifestFrom) key drift off the rendered output, so an
 	// edit to a referenced file is detected even under shallow verification. The
 	// rendered bytes double as the plan preview, and the same plan answers the
@@ -962,6 +965,9 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		return nil, err
 	}
 	defer closeTarget(tgt)
+	if err := checkCanaryHealthCapability(cfg, tgt); err != nil {
+		return nil, err
+	}
 
 	// 4. Artifact provenance: independently verify what is about to ship.
 	if e.artifact != nil {

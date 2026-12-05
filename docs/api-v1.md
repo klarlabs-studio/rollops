@@ -136,6 +136,17 @@ and digest rules as manifest bundles. Rollops records both the archive digest
 and the rendered manifest digest, and refuses apply if rendering produces
 different bytes. Rollback reapplies the earlier admitted manifest snapshot.
 
+To use a canary bake, supply `canarySteps` on a target that supports health
+observations when creating the environment, then plan with `--strategy canary`.
+For example, set `[{"weight":25,"pause":"120s"},{"weight":100}]` for a
+two-minute bake followed by the final health gate. Weights must increase and
+end at 100. Rollops applies the workload once, then checks health at each
+configured stage. Traffic routing is outside this bake mode. An admitted
+bake resumes from its saved step after a daemon restart. The deploy command
+works in process and
+waits until the deployment reaches verification. If interrupted locally,
+repeat the same deploy command and plan hash to resume the bake.
+
 For rolling file deployments, bind one `ssh` or `ftp` target with literal
 `ref`, `host`, and destination `deployPath`. Optional settings include
 `port`, `user`, and a separate `stampPath`. SSH requires a pinned

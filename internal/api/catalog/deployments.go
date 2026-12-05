@@ -128,6 +128,9 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r)}, err
 		}, func(ctx context.Context, _ string) (*pb.Deployment, error) {
 			r, err := s.engine.Status(ctx, string(id))
+			if err == nil && r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying {
+				r, err = s.startApply(ctx, id)
+			}
 			return deploymentView(p, r), err
 		})
 }
@@ -161,16 +164,21 @@ func (s *Service) startApply(ctx context.Context, id identity.PlanID) (rollout.R
 			})
 		select {
 		case <-admitted:
-			if err != nil {
-				slog.Warn("deployment execution did not complete", "plan_id", id)
-			}
-			return
 		default:
 			response := admission{err: err}
 			if r != nil {
 				response.rollout = *r
 			}
 			result <- response
+		}
+		if err == nil && r != nil && r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying {
+			if _, running := s.canaries.LoadOrStore(id, struct{}{}); !running {
+				defer s.canaries.Delete(id)
+				err = s.engine.WaitStoredCanary(s.lifetime, id)
+			}
+		}
+		if err != nil && s.lifetime.Err() == nil {
+			slog.Warn("deployment execution did not complete", "plan_id", id)
 		}
 	})
 	s.workerMu.Unlock()
