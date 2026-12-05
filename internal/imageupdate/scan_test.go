@@ -253,3 +253,38 @@ func TestSelectTag_CommitSHATagsIgnored(t *testing.T) {
 		t.Errorf("semver must win over SHA tags, got %q ok=%v", got, ok)
 	}
 }
+
+func TestScopedScannerConfinesRegistryRequests(t *testing.T) {
+	for _, reason := range []string{"token realm", "redirect", "pagination"} {
+		t.Run(reason, func(t *testing.T) {
+			contacted := make(chan struct{}, 1)
+			other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				contacted <- struct{}{}
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			defer other.Close()
+			reg := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch reason {
+				case "token realm":
+					w.Header().Set("WWW-Authenticate", `Bearer realm="`+other.URL+`/token"`)
+					w.WriteHeader(http.StatusUnauthorized)
+				case "redirect":
+					http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+				case "pagination":
+					w.Header().Set("Link", `<`+other.URL+`/page>; rel="next"`)
+					_, _ = w.Write([]byte(`{"tags":["1.0.0"]}`))
+				}
+			}))
+			defer reg.Close()
+			sc := Scanner{HTTP: reg.Client(), ConstrainEndpoints: true}
+			if _, err := sc.Tags(t.Context(), strings.TrimPrefix(reg.URL, "https://")+"/app"); err == nil {
+				t.Fatal("scanner accepted an endpoint outside the registry scope")
+			}
+			select {
+			case <-contacted:
+				t.Fatal("scanner contacted an endpoint outside the registry scope")
+			default:
+			}
+		})
+	}
+}

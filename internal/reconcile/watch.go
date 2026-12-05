@@ -230,12 +230,13 @@ func (w *Watcher) AddExisting(s RepoSpec, src *git.Source) {
 
 // RepoOutcome is the result of reconciling one watched repo on a tick.
 type RepoOutcome struct {
-	Repo      string
-	Changed   bool // git HEAD moved this tick
-	Outcome   Outcome
-	WaitingOn string // dependency target ref that is not yet promoted
-	Err       error
-	held      bool // the previous failure is still within its retry delay
+	Repo            string
+	Changed         bool // git HEAD moved this tick
+	Outcome         Outcome
+	WaitingOn       string // dependency target ref that is not yet promoted
+	ImageAutomation ImageOutcome
+	Err             error
+	held            bool // the previous failure is still within its retry delay
 }
 
 // Tick pulls and reconciles every watched repo once. Per-repo errors are

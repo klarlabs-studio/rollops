@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -33,6 +34,8 @@ type DesiredRelease struct {
 	ActivateAfterDeployment identity.DeploymentID `json:"activateAfterDeployment,omitempty"`
 	// DependsOn lists target refs whose current v1 deployment must be promoted.
 	DependsOn []string `json:"dependsOn,omitempty"`
+	// ImagePolicy can advance this declaration to a registered OCI release.
+	ImagePolicy *DesiredReleaseImagePolicy `json:"imagePolicy,omitempty"`
 }
 
 // ValidateDependencies checks stable target references before resolving a watch.
@@ -46,4 +49,45 @@ func ValidateDependencies(target string, refs []string) error {
 		}
 	}
 	return nil
+}
+
+// DesiredReleaseImagePolicy selects a registry candidate for a v1 GitOps watch.
+type DesiredReleaseImagePolicy struct {
+	Mode              string   `json:"mode"`
+	Tag               string   `json:"tag,omitempty"`
+	Pattern           string   `json:"pattern,omitempty"`
+	AllowedRegistries []string `json:"allowedRegistries,omitempty"`
+	Writeback         string   `json:"writeback,omitempty"`
+}
+
+var registryTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
+var stableImageVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+// IsStableImageVersion reports whether a GitOps image version is a stable semantic tag.
+func IsStableImageVersion(version string) bool { return stableImageVersion.MatchString(version) }
+
+// Validate checks the policy before any registry request or Git write.
+func (p DesiredReleaseImagePolicy) Validate() error {
+	switch p.Mode {
+	case "digest":
+		if !registryTag.MatchString(p.Tag) || p.Pattern != "" {
+			return errors.New("digest image policy requires a registry tag and does not use a pattern")
+		}
+	case "major", "minor", "patch", "any":
+		if p.Tag != "" {
+			return errors.New("semantic image policy uses the current release version")
+		}
+		if _, err := regexp.Compile("^(?:" + p.Pattern + ")$"); err != nil {
+			return errors.New("invalid image policy tag pattern")
+		}
+	default:
+		return errors.New("unsupported desired release image policy mode")
+	}
+	switch p.Writeback {
+	case "", WritebackPush, WritebackPullRequest:
+		return nil
+	default:
+		return errors.New("unsupported desired release image policy writeback")
+	}
 }

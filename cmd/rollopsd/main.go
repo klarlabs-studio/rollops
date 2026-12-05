@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/klarlabs-studio/auth-go/adapters/memory"
 	"github.com/klarlabs-studio/auth-go/domain"
@@ -258,11 +259,18 @@ func run(args []string) error {
 		// Registry-poll image automation (replaces keel): configs with an
 		// imagePolicy are scanned + bumped back to Git. Registry creds optional.
 		if os.Getenv("ROLLOPS_IMAGE_AUTOMATION") != "" {
+			scanner := imageupdate.Scanner{
+				Username: os.Getenv("ROLLOPS_REGISTRY_USER"),
+				Password: os.Getenv("ROLLOPS_REGISTRY_TOKEN"),
+			}
+			catalogScanner := scanner
+			catalogScanner.ConstrainEndpoints = true
+			catalogScanner.CredentialHost = strings.TrimSpace(os.Getenv("ROLLOPS_REGISTRY_CREDENTIAL_HOST"))
+			registries := strings.FieldsFunc(os.Getenv("ROLLOPS_CATALOG_IMAGE_REGISTRIES"), func(r rune) bool {
+				return r == ',' || unicode.IsSpace(r)
+			})
 			watcherOpts = append(watcherOpts, reconcile.WithImageAutomation(&reconcile.ImageAuto{
-				Scanner: imageupdate.Scanner{
-					Username: os.Getenv("ROLLOPS_REGISTRY_USER"),
-					Password: os.Getenv("ROLLOPS_REGISTRY_TOKEN"),
-				},
+				Scanner: scanner, CatalogScanner: catalogScanner, CatalogRegistries: registries,
 			}))
 		}
 		watcherOpts = append(watcherOpts, reconcile.WithMetrics(met))

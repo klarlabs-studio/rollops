@@ -450,3 +450,38 @@ func TestTranslatePortableRiskCondition(t *testing.T) {
 		})
 	}
 }
+
+func TestTranslateCatalogImageWriteback(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, mode, oldTag, pattern, wantTag string
+		wantLoss                             bool
+	}{
+		{name: "digest defaults to latest", mode: "digest", wantTag: "latest"},
+		{name: "digest preserves tracking tag", mode: "digest", oldTag: "candidate", wantTag: "candidate"},
+		{name: "semver preserves mode and pattern", mode: "patch", oldTag: "v1.2.0", pattern: `v1\.2\.[0-9]+`},
+		{name: "semver anchor requires review", mode: "minor", oldTag: "1.1.0", wantLoss: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := minimal()
+			cfg.Spec.Verification = "full"
+			cfg.Spec.ImagePolicy = &config.ImagePolicy{Mode: tc.mode, Pattern: tc.pattern, AllowedRegistries: []string{"registry.example.com"}, Writeback: "pull-request"}
+			if tc.oldTag != "" {
+				cfg.Spec.Target.Spec["image"] = strings.Replace(image, "@", ":"+tc.oldTag+"@", 1)
+			}
+			bundle, err := migrate.TranslateRolloutConfig(cfg, options())
+			requireOK(t, err)
+			if tc.wantLoss {
+				if len(bundle.Losses) != 1 || bundle.Losses[0].Field != "spec.imagePolicy" {
+					t.Fatalf("expected review for changed semver anchor: %+v", bundle)
+				}
+				return
+			}
+			p := bundle.GitOpsImagePolicy
+			if len(bundle.Losses) > 0 || p == nil || p.Mode != tc.mode || p.Tag != tc.wantTag || p.Pattern != tc.pattern ||
+				p.Writeback != config.WritebackPullRequest || len(p.AllowedRegistries) != 1 || p.AllowedRegistries[0] != "registry.example.com" {
+				t.Fatalf("expected equivalent catalog image policy: %+v, %+v", bundle, p)
+			}
+		})
+	}
+}

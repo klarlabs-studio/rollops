@@ -616,6 +616,12 @@ A newer unverified deployment pauses dependent watches until it is promoted.
 The watcher holds the prerequisite target leases during the dependent check
 and repair. Keep the dependency graph acyclic.
 
+Set `imagePolicy` on an active `DesiredRelease` to propose an update to an
+existing immutable OCI release for the same project and repository. The
+operator configures registry access and the watch writes the new `releaseId`
+through Git. See [v1 image automation](image-automation.md#v1-desiredrelease-watches)
+for the policy, registry scope, and writeback settings.
+
 Reconciliation creates one plan for a drift incident. It uses the same
 plan, admission, approval, and verification checks as an interactive
 deployment. A repair waits while another deployment owns the target or

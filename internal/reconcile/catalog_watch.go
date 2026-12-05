@@ -55,6 +55,18 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 
 func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired config.DesiredRelease, actor identity.Principal,
 	who rollout.Identity, authorize func(config.Target) error, out RepoOutcome) RepoOutcome {
+	authorizeMutation := func(t config.Target) error {
+		scope := security.Scope{Env: t.Env, TargetRef: t.Ref}
+		for _, perm := range []security.Permission{security.PermPlan, security.PermApply, security.PermPromote} {
+			if err := w.catalog.policy.Authorize(who, perm, scope); err != nil {
+				return err
+			}
+		}
+		if desired.AutomaticRollback {
+			return w.catalog.policy.Authorize(who, security.PermRollback, scope)
+		}
+		return nil
+	}
 	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, desired, actor, authorize, r.spec.CatalogMarkerOnly)
 	if !errors.Is(err, engine.ErrTargetBusy) {
 		out.Err = err
@@ -64,25 +76,26 @@ func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired co
 		w.logf("reconcile %s: %s for %s in %s", r.spec.Name, observation.Transition, desired.ReleaseID, r.spec.CatalogEnvironment)
 	}
 	if err == nil && observation.Incident != "" && r.spec.CatalogMode == config.CatalogReconcile {
-		out.Outcome.Rollout, err = w.catalog.deploy.ReconcileDesiredRelease(ctx, r.spec.CatalogEnvironment, desired.ReleaseID, actor, observation,
-			func(t config.Target) error {
-				scope := security.Scope{Env: t.Env, TargetRef: t.Ref}
-				for _, perm := range []security.Permission{security.PermPlan, security.PermApply, security.PermPromote} {
-					if err := w.catalog.policy.Authorize(who, perm, scope); err != nil {
-						return err
-					}
-				}
-				if desired.AutomaticRollback {
-					return w.catalog.policy.Authorize(who, security.PermRollback, scope)
-				}
-				return nil
-			})
+		out.Outcome.Rollout, err = w.catalog.deploy.ReconcileDesiredRelease(ctx, r.spec.CatalogEnvironment, desired.ReleaseID, actor, observation, authorizeMutation)
 		if !errors.Is(err, engine.ErrTargetBusy) {
 			out.Err = err
 		}
 	}
+	if err == nil && observation.Target.Ref != "" && !observation.Drifted && w.imageAuto != nil && desired.ImagePolicy != nil && r.spec.CatalogMode == config.CatalogReconcile {
+		var imageErr error
+		out.ImageAutomation, imageErr = w.advanceCatalogImage(ctx, r, desired, authorize, authorizeMutation)
+		if w.logf != nil && out.ImageAutomation != ImageOutcomeCurrent {
+			if imageErr != nil {
+				w.logf("image automation %s: %v", r.spec.Name, imageErr)
+			} else {
+				w.logf("image automation %s: %s", r.spec.Name, out.ImageAutomation)
+			}
+		}
+	}
 	return out
 }
+
+const desiredReleaseMaxBytes = 4096
 
 func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 	root, err := os.OpenRoot(dir)
@@ -95,13 +108,12 @@ func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 		return config.DesiredRelease{}, fmt.Errorf("watch: open desired release: %w", err)
 	}
 	defer func() { _ = file.Close() }()
-	const maxSize = 4096
 	fi, err := file.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxSize {
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > desiredReleaseMaxBytes {
 		return config.DesiredRelease{}, errors.New("watch: expected a small regular desired release file")
 	}
 	var desired config.DesiredRelease
-	dec := json.NewDecoder(io.LimitReader(file, maxSize+1))
+	dec := json.NewDecoder(io.LimitReader(file, desiredReleaseMaxBytes+1))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&desired); err != nil {
 		return config.DesiredRelease{}, errors.New("watch: invalid DesiredRelease JSON")
@@ -123,6 +135,14 @@ func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 	}
 	if err := config.ValidateDependencies("", desired.DependsOn); err != nil {
 		return config.DesiredRelease{}, err
+	}
+	if desired.ImagePolicy != nil {
+		if err := desired.ImagePolicy.Validate(); err != nil {
+			return config.DesiredRelease{}, err
+		}
+		if desired.ActivateAfterDeployment != "" {
+			return config.DesiredRelease{}, errors.New("watch: image automation requires an independently active desired release")
+		}
 	}
 	switch desired.Strategy {
 	case "", deployment.StrategyRolling, deployment.StrategyCanary:
