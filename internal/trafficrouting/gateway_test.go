@@ -35,7 +35,7 @@ func (f *fakeKubectl) run(_ context.Context, _ []byte, args ...string) (string, 
 	return "", nil
 }
 
-const routeTwoRefs = `{"spec":{"rules":[{"backendRefs":[{"name":"web-stable"},{"name":"web-canary"}]}]}}`
+const routeTwoRefs = `{"metadata":{"resourceVersion":"123"},"spec":{"rules":[{"backendRefs":[{"name":"web-stable"},{"name":"web-canary"}]}]}}`
 
 func TestGatewayRouter_SetWeight_PatchesByName(t *testing.T) {
 	fk := &fakeKubectl{routeJSON: routeTwoRefs}
@@ -47,7 +47,11 @@ func TestGatewayRouter_SetWeight_PatchesByName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetWeight: %v", err)
 	}
-	var ops []patchOp
+	var ops []struct {
+		Op    string
+		Path  string
+		Value json.RawMessage
+	}
 	if err := json.Unmarshal([]byte(fk.patchBody), &ops); err != nil {
 		t.Fatalf("patch body not JSON: %v (%s)", err, fk.patchBody)
 	}
@@ -57,11 +61,18 @@ func TestGatewayRouter_SetWeight_PatchesByName(t *testing.T) {
 		"/spec/rules/0/backendRefs/1/weight": 30,
 	}
 	got := map[string]int{}
-	for _, o := range ops {
+	if len(ops) != 3 || ops[0].Op != "test" || ops[0].Path != "/metadata/resourceVersion" || string(ops[0].Value) != `"123"` {
+		t.Fatalf("patch must guard the observed revision before changing either weight: %s", fk.patchBody)
+	}
+	for _, o := range ops[1:] {
 		if o.Op != "add" {
 			t.Errorf("op = %q, want add", o.Op)
 		}
-		got[o.Path] = o.Value
+		var weight int
+		if err := json.Unmarshal(o.Value, &weight); err != nil {
+			t.Fatal(err)
+		}
+		got[o.Path] = weight
 	}
 	for path, w := range want {
 		if got[path] != w {
@@ -71,12 +82,12 @@ func TestGatewayRouter_SetWeight_PatchesByName(t *testing.T) {
 }
 
 func TestGatewayRouter_SetWeight_NoMatchingBackend(t *testing.T) {
-	fk := &fakeKubectl{routeJSON: `{"spec":{"rules":[{"backendRefs":[{"name":"other"}]}]}}`}
+	fk := &fakeKubectl{routeJSON: `{"metadata":{"resourceVersion":"123"},"spec":{"rules":[{"backendRefs":[{"name":"other"}]}]}}`}
 	r := &gatewayRouter{run: fk.run}
 	err := r.SetWeight(context.Background(), Change{
 		Route: "web", Namespace: "prod", StableService: "web-stable", CanaryService: "web-canary", Weight: 50,
 	})
-	if err == nil || !strings.Contains(err.Error(), "no backendRefs named") {
+	if err == nil || !strings.Contains(err.Error(), "no stable and canary backend pair") {
 		t.Fatalf("err = %v, want no-matching-backend error", err)
 	}
 	if fk.patchArgs != nil {
@@ -97,5 +108,57 @@ func TestBuildRouter_GatewayProviderNoPlugin(t *testing.T) {
 func TestBuildRouter_UnknownProvider(t *testing.T) {
 	if _, err := BuildRouter(context.Background(), &config.TrafficRouting{Provider: "nope"}); err == nil {
 		t.Fatal("unknown provider must error")
+	}
+}
+
+func TestGatewayRouter_SetWeight_RejectsUnsafeBackendLayout(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, rules string
+	}{
+		{"missing canary", `[{"backendRefs":[{"name":"s"}]}]`},
+		{"different rules", `[{"backendRefs":[{"name":"s"}]},{"backendRefs":[{"name":"c"}]}]`},
+		{"duplicate stable", `[{"backendRefs":[{"name":"s","port":80},{"name":"s","port":81},{"name":"c"}]}]`},
+		{"external namespace", `[{"backendRefs":[{"name":"s"},{"name":"c","namespace":"external"}]}]`},
+		{"other kind", `[{"backendRefs":[{"name":"s"},{"name":"c","group":"acme.test","kind":"Store"}]}]`},
+		{"third backend changes percentage", `[{"backendRefs":[{"name":"s"},{"name":"c"},{"name":"other"}]}]`},
+		{"valid rule before incomplete rule", `[{"backendRefs":[{"name":"s"},{"name":"c"}]},{"backendRefs":[{"name":"s"}]}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeKubectl{routeJSON: `{"metadata":{"resourceVersion":"123"},"spec":{"rules":` + tc.rules + `}}`}
+			router := &gatewayRouter{run: fake.run}
+			err := router.SetWeight(context.Background(), Change{Route: "web", Namespace: "prod", StableService: "s", CanaryService: "c", Weight: 30})
+			if err == nil || fake.patchArgs != nil {
+				t.Fatalf("unsafe route was accepted or patched: err=%v patch=%s", err, fake.patchBody)
+			}
+		})
+	}
+}
+
+func TestGatewayRouter_SetWeight_PatchesAllMatchingPairs(t *testing.T) {
+	t.Parallel()
+	fake := &fakeKubectl{routeJSON: `{
+	  "metadata":{"namespace":"prod","resourceVersion":"123"},
+	  "spec":{"rules":[
+	    {"backendRefs":[{"name":"unrelated"}]},
+	    {"backendRefs":[{"name":"c","namespace":"prod","kind":"Service"},{"name":"s"}]},
+	    {"backendRefs":[{"name":"s"},{"name":"c"}]}
+	  ]}
+	}`}
+	router := &gatewayRouter{run: fake.run}
+	err := router.SetWeight(context.Background(), Change{Route: "web", StableService: "s", CanaryService: "c", Weight: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		"/spec/rules/1/backendRefs/0/weight", "/spec/rules/1/backendRefs/1/weight",
+		"/spec/rules/2/backendRefs/0/weight", "/spec/rules/2/backendRefs/1/weight",
+	} {
+		if !strings.Contains(fake.patchBody, path) {
+			t.Errorf("missing change to %s in %s", path, fake.patchBody)
+		}
+	}
+	if strings.Contains(fake.patchBody, "/spec/rules/0/") {
+		t.Errorf("unrelated rule was included in %s", fake.patchBody)
 	}
 }

@@ -53,24 +53,42 @@ func (r *gatewayRouter) kubectl(ctx context.Context, stdin []byte, args ...strin
 
 // httpRoute is the minimal shape we read to locate weighted backendRefs.
 type httpRoute struct {
+	Metadata struct {
+		Namespace       string `json:"namespace"`
+		ResourceVersion string `json:"resourceVersion"`
+	} `json:"metadata"`
 	Spec struct {
 		Rules []struct {
-			BackendRefs []struct {
-				Name string `json:"name"`
-			} `json:"backendRefs"`
+			BackendRefs []httpBackendRef `json:"backendRefs"`
 		} `json:"rules"`
 	} `json:"spec"`
+}
+
+type httpBackendRef struct {
+	Name      string `json:"name"`
+	Group     string `json:"group"`
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace"`
+}
+
+func (r httpBackendRef) localService(namespace string) bool {
+	return r.Group == "" && (r.Kind == "" || r.Kind == "Service") &&
+		(r.Namespace == "" || r.Namespace == namespace)
 }
 
 type patchOp struct {
 	Op    string `json:"op"`
 	Path  string `json:"path"`
-	Value int    `json:"value"`
+	Value any    `json:"value"`
 }
 
-// SetWeight reads the HTTPRoute, finds the stable and canary backendRefs by
-// service name across all rules, and JSON-patches their weights.
+// SetWeight shifts traffic in rules that route exclusively to the configured
+// stable and canary Services. A revision test keeps offsets and weights tied to
+// the exact object that was read.
 func (r *gatewayRouter) SetWeight(ctx context.Context, c Change) error {
+	if c.StableService == "" || c.CanaryService == "" || c.StableService == c.CanaryService {
+		return fmt.Errorf("trafficrouting: gateway: distinct stable and canary Services are required")
+	}
 	raw, err := r.run(ctx, nil, "get", "httproute", c.Route, "-n", c.Namespace, "-o", "json")
 	if err != nil {
 		return fmt.Errorf("trafficrouting: gateway: get httproute: %w", err)
@@ -79,24 +97,38 @@ func (r *gatewayRouter) SetWeight(ctx context.Context, c Change) error {
 	if err := json.Unmarshal([]byte(raw), &hr); err != nil {
 		return fmt.Errorf("trafficrouting: gateway: parse httproute: %w", err)
 	}
-	var ops []patchOp
-	for ri, rule := range hr.Spec.Rules {
-		for bi, ref := range rule.BackendRefs {
-			var weight int
-			switch ref.Name {
-			case c.CanaryService:
-				weight = c.Weight
-			case c.StableService:
-				weight = 100 - c.Weight
-			default:
-				continue
-			}
-			// "add" creates or replaces the weight member.
-			ops = append(ops, patchOp{Op: "add", Path: fmt.Sprintf("/spec/rules/%d/backendRefs/%d/weight", ri, bi), Value: weight})
-		}
+	if hr.Metadata.ResourceVersion == "" {
+		return fmt.Errorf("trafficrouting: gateway: httproute has no resource version")
 	}
-	if len(ops) == 0 {
-		return fmt.Errorf("trafficrouting: gateway: httproute %s/%s has no backendRefs named %q or %q", c.Namespace, c.Route, c.StableService, c.CanaryService)
+	namespace := hr.Metadata.Namespace
+	if namespace == "" {
+		namespace = c.Namespace
+	}
+	ops := []patchOp{{Op: "test", Path: "/metadata/resourceVersion", Value: hr.Metadata.ResourceVersion}}
+	for ri, rule := range hr.Spec.Rules {
+		stable, canary := -1, -1
+		for bi, ref := range rule.BackendRefs {
+			switch ref.Name {
+			case c.StableService:
+				stable = bi
+			case c.CanaryService:
+				canary = bi
+			}
+		}
+		if stable < 0 && canary < 0 {
+			continue
+		}
+		if len(rule.BackendRefs) != 2 || stable < 0 || canary < 0 ||
+			!rule.BackendRefs[stable].localService(namespace) || !rule.BackendRefs[canary].localService(namespace) {
+			return fmt.Errorf("trafficrouting: gateway: httproute rule %d must reference exactly the configured stable and canary Services in the route namespace", ri)
+		}
+		ops = append(ops,
+			patchOp{Op: "add", Path: fmt.Sprintf("/spec/rules/%d/backendRefs/%d/weight", ri, stable), Value: 100 - c.Weight},
+			patchOp{Op: "add", Path: fmt.Sprintf("/spec/rules/%d/backendRefs/%d/weight", ri, canary), Value: c.Weight},
+		)
+	}
+	if len(ops) == 1 {
+		return fmt.Errorf("trafficrouting: gateway: httproute %s/%s has no stable and canary backend pair", namespace, c.Route)
 	}
 	body, err := json.Marshal(ops)
 	if err != nil {
