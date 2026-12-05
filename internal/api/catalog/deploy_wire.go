@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"time"
+
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
@@ -99,12 +101,15 @@ func approvalView(a policy.Approval) *pb.Approval {
 		Principal: principalView(a.Principal), Granted: a.Decision == policy.ApprovalGranted, CreatedAt: stamp(a.CreatedAt)}
 }
 
-func deploymentView(p plan.DeploymentPlan, r rollout.Rollout) *pb.Deployment {
+func deploymentView(p plan.DeploymentPlan, r rollout.Rollout, createdAt time.Time) *pb.Deployment {
+	if createdAt.IsZero() {
+		createdAt = r.CreatedAt
+	}
 	dep, _ := identity.DeploymentIDForPlan(p.ID)
 	out := &pb.Deployment{Id: string(dep), PlanId: string(p.ID), ProjectId: string(p.ProjectID),
 		EnvironmentId: string(p.EnvironmentID), ReleaseId: string(p.ReleaseID), Strategy: enumOf(strategies, p.Strategy),
 		Status: phases[r.Phase], Actor: principalView(principal(r.Initiator)),
-		CreatedAt: stamp(r.CreatedAt), StartedAt: stamp(r.CreatedAt),
+		CreatedAt: stamp(createdAt), StartedAt: stamp(r.CreatedAt),
 		Trigger: &pb.Trigger{Type: pb.TriggerType_TRIGGER_TYPE_API},
 	}
 	if !p.ScheduledFor.IsZero() {

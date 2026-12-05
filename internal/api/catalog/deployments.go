@@ -157,14 +157,14 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 	return replay(ctx, s, "ApplyPlan", req.GetIdempotencyKey(), fingerprint(string(id), hash.String(), req.GetDetail()), false,
 		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
 			r, err := s.startApply(ctx, id)
-			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r)}, err
+			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r, time.Time{})}, err
 		}, func(ctx context.Context, _ string) (*pb.Deployment, error) {
 			r, err := s.engine.Status(ctx, string(id))
 			if err == nil && (r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying ||
 				p.Rollback.Automatic && automaticRollbackActor(r) != "") {
 				r, err = s.startApply(ctx, id)
 			}
-			return deploymentView(p, r), err
+			return deploymentView(p, r, time.Time{}), err
 		})
 }
 
@@ -319,7 +319,14 @@ func (s *Service) GetDeployment(ctx context.Context, req *pb.GetDeploymentReques
 	if errors.Is(err, store.ErrNotFound) && !p.ScheduledFor.IsZero() {
 		return s.queuedDeployment(ctx, p, security.PermStatus)
 	}
-	return deploymentView(p, r), err
+	if err != nil {
+		return nil, err
+	}
+	queuedAt, err := s.scheduleQueuedAt(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return deploymentView(p, r, queuedAt), nil
 }
 
 func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRequest) (*pb.ListDeploymentsResponse, error) {
@@ -334,11 +341,17 @@ func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRe
 	if err := s.permit(ctx, security.PermStatus, environmentScope(env)); err != nil {
 		return nil, err
 	}
+	// Read the queue first so an admission between reads still appears in the list.
+	schedules, err := s.repos.PlanSchedules().ListForEnvironment(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	rs, err := s.engine.List(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
 	items := make([]*pb.Deployment, 0)
+	admitted := make(map[identity.PlanID]struct{})
 	for _, r := range rs {
 		id, err := identity.ParsePlanID(r.ID)
 		if err != nil {
@@ -358,13 +371,17 @@ func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRe
 		if s.permit(ctx, security.PermStatus, scope) != nil {
 			continue
 		}
-		items = append(items, deploymentView(p, r))
-	}
-	schedules, err := s.repos.PlanSchedules().ListForEnvironment(ctx, id)
-	if err != nil {
-		return nil, err
+		queuedAt, err := s.scheduleQueuedAt(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, deploymentView(p, r, queuedAt))
+		admitted[p.ID] = struct{}{}
 	}
 	for _, queued := range schedules {
+		if _, ok := admitted[queued.PlanID]; ok {
+			continue
+		}
 		p, err := s.repos.Plans().Get(ctx, queued.PlanID)
 		if err != nil {
 			return nil, err
@@ -378,13 +395,10 @@ func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRe
 		}
 	}
 	slices.SortFunc(items, func(a, b *pb.Deployment) int {
-		if a.GetId() < b.GetId() {
-			return -1
+		if order := b.GetCreatedAt().AsTime().Compare(a.GetCreatedAt().AsTime()); order != 0 {
+			return order
 		}
-		if a.GetId() > b.GetId() {
-			return 1
-		}
-		return 0
+		return strings.Compare(b.GetId(), a.GetId())
 	})
 	results, next, err := listPage(items, req.GetPage(), (*pb.Deployment).GetId, func(d *pb.Deployment) *pb.Deployment { return d })
 	return &pb.ListDeploymentsResponse{Deployments: results, NextPageToken: next}, err
@@ -442,13 +456,17 @@ func (s *Service) action(ctx context.Context, operation, deployment, reason, key
 	if err != nil {
 		return nil, err
 	}
+	queuedAt, err := s.scheduleQueuedAt(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	return replay(ctx, s, operation, key, fingerprint(deployment, reason), false,
 		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
 			result, err := run(ctx, p, r, caller(ctx))
-			return keyedResult[*pb.Deployment]{deployment, deploymentView(p, result)}, err
+			return keyedResult[*pb.Deployment]{deployment, deploymentView(p, result, queuedAt)}, err
 		}, func(ctx context.Context, id string) (*pb.Deployment, error) {
 			p, r, err := s.getDeployment(ctx, id, perm)
-			return deploymentView(p, r), err
+			return deploymentView(p, r, queuedAt), err
 		})
 }
 
@@ -504,7 +522,11 @@ func (s *Service) VerifyDeployment(ctx context.Context, req *pb.VerifyDeployment
 	if err != nil {
 		return nil, err
 	}
-	projected := deploymentView(p, r)
+	queuedAt, err := s.scheduleQueuedAt(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	projected := deploymentView(p, r, queuedAt)
 	return replay(ctx, s, "VerifyDeployment", req.GetIdempotencyKey(), fingerprint(r.ID), false,
 		func(ctx context.Context) (keyedResult[*pb.VerifyDeploymentResponse], error) {
 			run, err := s.deploy.VerifyDeployment(ctx, p.ID, principal(caller(ctx)))
