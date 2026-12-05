@@ -24,6 +24,18 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 	if len(r.DBMigrateCmd)+len(r.DBRollbackCmd) != 0 {
 		return r, ErrDeploymentState
 	}
+	database, err := loadReviewedDatabase(r)
+	if err != nil {
+		return r, err
+	}
+	var reverse, reverseFirst bool
+	if database != nil {
+		reverse, err = database.checkRollback(r.TargetRef)
+		if err != nil {
+			return r, err
+		}
+		reverseFirst = reverse && database.Review.Hooks.Forward.Command != "" && !database.Review.Hooks.BackwardCompatible
+	}
 	flag, err := loadReviewedFlag(r)
 	if err != nil {
 		return r, err
@@ -98,6 +110,11 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 			return r, err
 		}
 	}
+	if reverseFirst {
+		if err := e.runReviewedDatabase(ctx, &r, database, true); err != nil {
+			return r, err
+		}
+	}
 	if gateway != nil && (gateway.Pending != nil || !slices.Equal(gateway.Current.Weights, gateway.Review.Baseline.Weights)) {
 		if err := e.setReviewedGateway(ctx, &r, gateway, "rollback", gateway.Review.Baseline.Weights, audit.ActionRollback, actor); err != nil {
 			return r, err
@@ -108,7 +125,19 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 			return r, err
 		}
 	}
-	err = e.restoreAndVerify(ctx, tgt, r.ID, prior, observed.Fingerprint != prior.Checksum)
+	needsApply := observed.Fingerprint != prior.Checksum
+	if reverse && !reverseFirst {
+		if needsApply {
+			if err := applyRollbackTarget(ctx, tgt, r.ID, prior); err != nil {
+				return r, err
+			}
+		}
+		if err := e.runReviewedDatabase(ctx, &r, database, true); err != nil {
+			return r, err
+		}
+		needsApply = false
+	}
+	err = e.restoreAndVerify(ctx, tgt, r.ID, prior, needsApply)
 	if err == nil && flag != nil {
 		err = e.checkReviewedFlag(ctx, r, flag)
 	}

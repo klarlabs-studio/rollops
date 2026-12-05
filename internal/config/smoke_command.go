@@ -29,13 +29,20 @@ func SmokeCommands(raw string) (map[string][]string, error) {
 			len(args) == 0 || len(args) > 32 || !filepath.IsAbs(args[0]) {
 			return nil, errors.New("invalid smoke command registration")
 		}
-		for _, arg := range args {
-			if len(arg) > 4096 || strings.ContainsRune(arg, 0) {
-				return nil, errors.New("invalid smoke command argument")
-			}
+		if !validCommandArguments(args) {
+			return nil, errors.New("invalid smoke command argument")
 		}
 	}
 	return commands, nil
+}
+
+func validCommandArguments(args []string) bool {
+	for _, arg := range args {
+		if len(arg) > 4096 || strings.ContainsRune(arg, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // CommandSnapshot retains the exact reviewed configuration by digest. The

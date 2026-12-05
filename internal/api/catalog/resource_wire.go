@@ -310,5 +310,45 @@ func releaseView(r release.Release) *pb.Release {
 		Source: &pb.Source{Provider: r.Source.Provider, Repository: safeView(r.Source.Repository), Revision: r.Source.Revision,
 			Ref: r.Source.Ref, TreeDigest: r.Source.TreeDigest, Url: safeView(r.Source.URL)},
 		Provenance: documentView(r.Provenance), CreatedBy: principalView(r.CreatedBy), CreatedAt: stamp(r.CreatedAt),
-		Labels: identity.RedactSecrets(r.Labels), Annotations: identity.RedactSecrets(r.Annotations)}
+		Labels: identity.RedactSecrets(r.Labels), Annotations: identity.RedactSecrets(r.Annotations), Database: DatabaseHooksView(r.Database)}
+}
+
+// DatabaseHooksView encodes the immutable database behavior for a v1 release.
+func DatabaseHooksView(h release.DatabaseHooks) *pb.DatabaseHooks {
+	if h == (release.DatabaseHooks{}) {
+		return nil
+	}
+	view := func(c release.DatabaseCommand) *pb.DatabaseCommand {
+		if c.Command == "" {
+			return nil
+		}
+		return &pb.DatabaseCommand{Command: c.Command, Timeout: durationpb.New(c.Timeout)}
+	}
+	return &pb.DatabaseHooks{Forward: view(h.Forward), Reverse: view(h.Reverse), When: string(h.When), BackwardCompatible: h.BackwardCompatible}
+}
+
+func databaseHooksInput(h *pb.DatabaseHooks) (release.DatabaseHooks, error) {
+	input := func(c *pb.DatabaseCommand) (release.DatabaseCommand, error) {
+		if c == nil {
+			return release.DatabaseCommand{}, nil
+		}
+		timeout := c.GetTimeout()
+		if c.GetCommand() == "" || timeout != nil && (timeout.CheckValid() != nil || !proto.Equal(timeout, durationpb.New(timeout.AsDuration()))) {
+			return release.DatabaseCommand{}, errInvalid
+		}
+		return release.DatabaseCommand{Command: c.GetCommand(), Timeout: timeout.AsDuration()}, nil
+	}
+	forward, err := input(h.GetForward())
+	if err != nil {
+		return release.DatabaseHooks{}, err
+	}
+	reverse, err := input(h.GetReverse())
+	if err != nil {
+		return release.DatabaseHooks{}, err
+	}
+	hooks := release.DatabaseHooks{Forward: forward, Reverse: reverse, When: release.DatabaseTiming(h.GetWhen()), BackwardCompatible: h.GetBackwardCompatible()}
+	if hooks.Validate() != nil {
+		return release.DatabaseHooks{}, errInvalid
+	}
+	return hooks, nil
 }

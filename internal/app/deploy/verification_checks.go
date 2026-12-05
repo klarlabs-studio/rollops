@@ -55,7 +55,9 @@ func planChecksMatch(reviewed, current []plan.Change) bool {
 	var reviewedCount int
 	for _, change := range reviewed {
 		switch change.Path {
-		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath:
+		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath,
+			"database.forward.command", "database.forward.digest", "database.forward.when", "database.forward.backward-compatible",
+			"database.reverse.command", "database.reverse.digest":
 			if reviewedCount == len(current) || change != current[reviewedCount] {
 				return false
 			}

@@ -71,6 +71,14 @@ func (e *Engine) CancelAdmitted(ctx context.Context, id identity.PlanID, actor r
 				return r, ErrDeploymentState
 			}
 		}
+		database, err := loadReviewedDatabase(r)
+		if err != nil {
+			return r, err
+		}
+		if database != nil && (database.Forward == databaseStarted || database.Reverse == databaseStarted ||
+			database.Forward == databaseCompleted && !database.Review.Hooks.BackwardCompatible) {
+			return r, ErrDeploymentState
+		}
 		if err := e.checkRolloutGovernance(ctx, "cancel", r, actor); err != nil {
 			return r, err
 		}
@@ -162,6 +170,13 @@ func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, d
 	authorize func(rollout.Rollout) error, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
 		func(r rollout.Rollout, prior rollout.Rollout) (rollout.Rollout, error) {
+			database, err := loadReviewedDatabase(r)
+			if err != nil {
+				return r, err
+			}
+			if database.promotionStarted() {
+				return r, nil
+			}
 			if r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect {
 				return e.observeAndRestoreRolling(ctx, id, r, prior, deployedChecksum, actor, authorize)
 			}

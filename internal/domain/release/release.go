@@ -44,6 +44,7 @@ type Release struct {
 	Artifacts   []Artifact
 	Source      provenance.SourceRevision
 	Provenance  provenance.DocumentRef
+	Database    DatabaseHooks
 	CreatedBy   identity.Principal
 	CreatedAt   time.Time
 	Labels      map[string]string
@@ -114,7 +115,7 @@ func (r Release) Validate() error {
 			return fmt.Errorf("release: provenance: %w", err)
 		}
 	}
-	return nil
+	return r.Database.Validate()
 }
 
 // ArtifactFor returns the artifact playing role, if the release has one.
@@ -128,7 +129,7 @@ func (r Release) ArtifactFor(role string) (identity.ArtifactID, bool) {
 }
 
 // Fingerprint derives the release's content identity from its version, source
-// revision and artifact set, and from nothing else. Two releases built from the
+// revision, artifact set, and reviewed database intent. Two releases built from the
 // same inputs share a fingerprint however they were labelled, when they were
 // created, or by whom.
 func (r Release) Fingerprint() digest.Digest {
@@ -153,6 +154,18 @@ func (r Release) Fingerprint() digest.Digest {
 	for _, a := range sorted {
 		w.String(a.Role)
 		w.String(string(a.ArtifactID))
+	}
+	if r.Database != (DatabaseHooks{}) {
+		// Optional extension keeps the existing fingerprint for releases without hooks.
+		w.Nested(func(add *canonical.Writer) {
+			add.String("database-hooks/1")
+			add.String(r.Database.Forward.Command)
+			add.String(r.Database.Forward.Timeout.String())
+			add.String(r.Database.Reverse.Command)
+			add.String(r.Database.Reverse.Timeout.String())
+			add.String(string(r.Database.When))
+			add.Bool(r.Database.BackwardCompatible)
+		})
 	}
 	return w.Sum()
 }

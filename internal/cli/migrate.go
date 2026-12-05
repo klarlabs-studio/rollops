@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gopkg.in/yaml.v3"
 
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/migrate"
 	"go.klarlabs.de/rollops/internal/config"
@@ -78,13 +79,14 @@ func (a *App) migrationPreview(raw []string) error {
 	tcpEndpoints, _ := config.TCPProbeEndpoints(os.Getenv(config.TCPProbeEnv))
 	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
 	riskConditions, _ := config.RiskConditions(os.Getenv(config.RiskConditionsEnv))
+	databaseCommands, _ := config.ParseDatabaseCommands(os.Getenv(config.DatabaseCommandsEnv))
 	opts := migrate.Options{
 		AutomaticRollback: automatic == "true", FeatureFlagProvider: flagProvider,
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
 		FileArtifactPath: file, ManifestArtifactPath: manifest, HelmArtifactPath: helm,
 		PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints, TCPProbeEndpoints: tcpEndpoints, SmokeCommands: smokeCommands,
-		RiskConditions: riskConditions,
+		RiskConditions: riskConditions, DatabaseCommands: databaseCommands,
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`
@@ -244,8 +246,9 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 			Kind: kind, Digest: art.Digest.String(), Locator: art.Locator, Size: art.Size,
 		}}
 		req := &pb.CreateReleaseRequest{
-			Version: rel.Version,
-			Source:  &pb.Source{Provider: rel.Source.Provider, Repository: rel.Source.Repository, Revision: rel.Source.Revision},
+			Version:  rel.Version,
+			Source:   &pb.Source{Provider: rel.Source.Provider, Repository: rel.Source.Repository, Revision: rel.Source.Revision},
+			Database: catalogapi.DatabaseHooksView(rel.Database),
 		}
 		for _, a := range rel.Artifacts {
 			req.Artifacts = append(req.Artifacts, &pb.ReleaseArtifact{Role: a.Role})

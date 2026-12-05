@@ -37,6 +37,7 @@ type createReleaseArgs struct {
 	Provenance     *pb.DocumentRef       `json:"provenance,omitempty"`
 	Labels         map[string]string     `json:"labels,omitempty"`
 	Annotations    map[string]string     `json:"annotations,omitempty"`
+	Database       *pb.DatabaseHooks     `json:"database,omitempty"`
 	IdempotencyKey string                `json:"idempotency_key,omitempty"`
 }
 
@@ -140,7 +141,7 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "create_release", "Create a release from existing artifact IDs and a source revision", service.CreateRelease,
 		func(a createReleaseArgs) *pb.CreateReleaseRequest {
 			return &pb.CreateReleaseRequest{ProjectId: a.ProjectID, Version: a.Version, Artifacts: a.Artifacts,
-				Source: a.Source, Provenance: a.Provenance, Labels: a.Labels, Annotations: a.Annotations, IdempotencyKey: a.IdempotencyKey}
+				Source: a.Source, Provenance: a.Provenance, Labels: a.Labels, Annotations: a.Annotations, IdempotencyKey: a.IdempotencyKey, Database: a.Database}
 		})
 	registerTypedTool(srv, "plan_deployment", "Store a deployment proposal and its policy decision without changing the target", service.CreatePlan,
 		func(a planArgs) *pb.CreatePlanRequest {

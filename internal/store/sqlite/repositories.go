@@ -608,13 +608,17 @@ func (r releaseRepo) Create(ctx context.Context, rel release.Release) error {
 		if err != nil {
 			return err
 		}
+		database, err := json.Marshal(rel.Database)
+		if err != nil {
+			return err
+		}
 		if _, err := q.ExecContext(ctx,
 			`INSERT INTO releases
 			   (id, project_id, version, fingerprint, source, provenance,
-			    created_by, created_at, labels, annotations)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			    created_by, created_at, labels, annotations, database_hooks)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			rel.ID, rel.ProjectID, rel.Version, rel.Fingerprint().String(), source, prov,
-			createdBy, encodeTime(rel.CreatedAt), labels, annotations,
+			createdBy, encodeTime(rel.CreatedAt), labels, annotations, string(database),
 		); err != nil {
 			return wrap("insert release", err)
 		}
@@ -689,16 +693,16 @@ func (r releaseRepo) listWhere(ctx context.Context, where string, args ...any) (
 }
 
 const releaseColumns = `SELECT id, project_id, version, source, provenance,
-	created_by, created_at, labels, annotations FROM releases`
+	created_by, created_at, labels, annotations, database_hooks FROM releases`
 
 func scanRelease(sc scanner) (release.Release, error) {
 	var (
 		rel                                release.Release
 		source, prov, createdBy, createdAt string
-		labels, annotations                string
+		labels, annotations, database      string
 	)
 	if err := sc.Scan(&rel.ID, &rel.ProjectID, &rel.Version, &source, &prov,
-		&createdBy, &createdAt, &labels, &annotations); err != nil {
+		&createdBy, &createdAt, &labels, &annotations, &database); err != nil {
 		return release.Release{}, err
 	}
 	var err error
@@ -719,6 +723,9 @@ func scanRelease(sc scanner) (release.Release, error) {
 	}
 	if rel.Annotations, err = decodeStringMap(annotations); err != nil {
 		return release.Release{}, err
+	}
+	if err := json.Unmarshal([]byte(database), &rel.Database); err != nil {
+		return release.Release{}, wrap("decode release database hooks", err)
 	}
 	return rel, nil
 }

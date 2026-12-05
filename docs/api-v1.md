@@ -497,6 +497,62 @@ check expects exit code zero and preserves a supported timeout. A config with
 both command checks reports a loss so the operator can review how to combine
 them.
 
+### Reviewed database hooks
+
+Put named hooks in the v1 release request. The release fingerprint covers
+each hook name, timeout, and its migration timing and compatibility settings.
+
+```json
+{
+  "database": {
+    "forward": {"command": "checkout-expand", "timeout": "60s"},
+    "reverse": {"command": "checkout-reverse", "timeout": "60s"},
+    "when": "pre-deploy",
+    "backwardCompatible": true
+  }
+}
+```
+
+Register each command for its exact target ref in the operator's
+`ROLLOPS_DATABASE_HOOKS` JSON object. Use an absolute executable path and
+operator-managed code. Keep credentials out of argv and provide database
+credentials via the existing confined environment allowlist.
+
+```json
+{
+  "checkout-expand": {"checkout/prod/app": ["/opt/operator/checkout-schema", "expand"]},
+  "checkout-reverse": {"checkout/prod/app": ["/opt/operator/checkout-schema", "reverse"]}
+}
+```
+
+Plans and deployment records carry the registration name and digest. A changed
+registration invalidates admission before either the target or database is
+changed. Commands use a five-minute default timeout and a maximum of 30 minutes.
+A `pre-deploy` forward hook completes under the target lease before target
+apply. A `post-promote` hook runs after the promotion gates and any reviewed
+traffic changes, before Rollops records promotion. Once the post-promotion
+hook starts, retry promotion or initiate a reviewed rollback. An interrupted
+pre-deploy hook blocks
+target execution and leaves the deployment eligible for its reviewed rollback.
+
+The operator's command must persist `ROLLOPS_DATABASE_OPERATION_ID` with the
+database change and return success when the same operation has already completed.
+A reverse hook receives `ROLLOPS_DATABASE_FORWARD_OPERATION_ID` when the release
+has a forward hook. It must handle a forward change that may have completed
+before Rollops received confirmation. Commands must also recognize a schema
+version already in effect when deploying the same release again. Register only
+commands with these guarantees. Rollops records command completion independently
+from workload apply and keeps subprocess output private.
+
+Rollback requires a reviewed reverse command after an incompatible forward hook
+has started, and runs it before restoring the workload or routing to the previous
+release. With `backwardCompatible: true`, Rollops can restore the workload first
+and runs any reverse hook before verifying the restored release.
+
+`rollops migrate config` translates `spec.database` and its `spec.rollback.database`
+fallback when each effective command matches exactly one registration for the
+target. The preview produces the named release fields.
+
 ### Reviewed Gateway traffic
 
 An inline Kubernetes image deployment can use a reviewed HTTPRoute for canary
@@ -717,8 +773,9 @@ plan. The expression stays in operator configuration.
 ## Preview a legacy config migration
 
 The preview carries the `spec.risk` threshold and history into
-`approvalRiskThreshold` and `approvalRiskHistory`. V1 release plans score the
-artifact rollout as a code change. Review the resulting policy in the first
+`approvalRiskThreshold` and `approvalRiskHistory`. V1 release plans score an
+artifact rollout as a code change or as a schema change when a forward database
+hook is configured. Review the resulting policy in the first
 v1 plan. A sensitivity expression migrates when exactly one registered rule
 matches and its variables have the same meaning in both workflows. Rules that
 use `changeType`, `score`, or `blastRadius` require explicit review because v1
@@ -799,7 +856,7 @@ For `spec.rollback.auto: true`, pass `--automatic-rollback true` to opt in to
 the v1 restore behavior. The generated plan request authorizes an automatic
 restore after a definitive failure. Establish a promoted v1 baseline before
 creating that plan and review the pinned rollback operations. Custom rollback
-triggers and database hooks still require a migration decision. Automatic
+triggers still require a migration decision. Automatic
 rollback on a GitOps watch can restore a distinct, promoted release. A
 same-release repair without a distinct baseline still requires a migration
 decision.

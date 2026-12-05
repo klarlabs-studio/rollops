@@ -39,7 +39,7 @@ func (s DeploymentService) ApplyConfig(ctx context.Context, req engine.ApplyRequ
 	req.Planned = true
 	req.Risk = engine.RiskFromConfig(req.Config)
 	if req.StoredPlanID != "" {
-		req.Risk.ChangeType = "code"
+		req.Risk = catalogRisk(req.Config, req.ReviewedDatabase)
 	}
 	return s.Engine.Apply(ctx, req)
 }
