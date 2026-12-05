@@ -249,7 +249,9 @@ stderr.
 Run existing RolloutConfig operations with `rollops rollout <operation>`.
 For example, migrate `rollops plan rollout.yaml` to
 `rollops rollout plan rollout.yaml`. The `apply` command also remains
-available at the top level.
+available at the top level. Once a target has an admitted catalog deployment,
+use v1 deployment operations for that target reference. The config watcher
+skips its reconcile, and removing its old config cannot reap its resources.
 
 ## Preview a legacy config migration
 

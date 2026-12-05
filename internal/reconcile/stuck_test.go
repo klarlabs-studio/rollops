@@ -87,7 +87,7 @@ func TestReconcile_InFlightRolloutIsSteppedWhenThePlanFails(t *testing.T) {
 }
 
 func TestReconcile_LeavesAdmittedDeploymentToStoredWorkflow(t *testing.T) {
-	for _, phase := range []rollout.Phase{rollout.PhaseDeploying, rollout.PhaseVerifying} {
+	for _, phase := range []rollout.Phase{rollout.PhaseDeploying, rollout.PhaseVerifying, rollout.PhasePromoted, rollout.PhaseFailed, rollout.PhaseRolledBack} {
 		t.Run(string(phase), func(t *testing.T) {
 			ctx := t.Context()
 			fake := &fakeTarget{}
@@ -97,6 +97,9 @@ func TestReconcile_LeavesAdmittedDeploymentToStoredWorkflow(t *testing.T) {
 				t.Fatal(err)
 			}
 			fake.fp = pt.Fingerprint{Value: p.Desired.Checksum}
+			if phase == rollout.PhasePromoted || phase == rollout.PhaseFailed || phase == rollout.PhaseRolledBack {
+				fake.fp.Value = "catalog-managed-live-state"
+			}
 			id, err := identity.NewPlanID(identity.NewSequenceGenerator())
 			if err != nil {
 				t.Fatal(err)
@@ -111,6 +114,33 @@ func TestReconcile_LeavesAdmittedDeploymentToStoredWorkflow(t *testing.T) {
 			outcome, err := r.Reconcile(ctx, c, actor)
 			if err != nil || outcome.Reconciled || len(fake.applied) != 0 {
 				t.Fatalf("config reconcile touched the admitted deployment: %+v, %v", outcome, err)
+			}
+			if phase == rollout.PhasePromoted {
+				_, err := r.eng.Apply(ctx, engine.ApplyRequest{Config: c, Initiator: actor})
+				if !errors.Is(err, engine.ErrCatalogManagedTarget) || len(fake.applied) != 0 {
+					t.Fatalf("direct config apply changed the catalog-managed target: %v", err)
+				}
+				old := rollout.Rollout{ID: "ro-old-approval", TargetRef: c.Spec.Target.Ref,
+					Phase: rollout.PhaseAwaitingApproval, Strategy: rollout.StrategyRolling, Desired: p.Desired}
+				if err := db.SaveRollout(ctx, old); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.eng.Approve(ctx, old.ID, actor); !errors.Is(err, engine.ErrCatalogManagedTarget) {
+					t.Fatalf("approval of a pre-cutover rollout returned %v", err)
+				}
+				old.Phase = rollout.PhaseVerifying
+				if err := db.SaveRollout(ctx, old); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.eng.Promote(ctx, old.ID, actor, true); !errors.Is(err, engine.ErrCatalogManagedTarget) {
+					t.Fatalf("forced promotion of a pre-cutover rollout returned %v", err)
+				}
+				if _, err := r.eng.Rollback(ctx, old.ID, p.Desired, true); !errors.Is(err, engine.ErrCatalogManagedTarget) {
+					t.Fatalf("forced rollback of a pre-cutover rollout returned %v", err)
+				}
+				if len(fake.applied) != 0 {
+					t.Fatal("a pre-cutover rollout wrote to a catalog-managed target")
+				}
 			}
 			got, err := db.LoadRollout(ctx, string(id))
 			if err != nil || got.Phase != phase {

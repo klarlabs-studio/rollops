@@ -63,6 +63,9 @@ func (e *Engine) Tick(ctx context.Context, rolloutID string, cfg *config.Config)
 		return &r, ErrTargetBusy
 	}
 	defer release()
+	if err := e.checkConfigTarget(ctx, r.TargetRef); err != nil {
+		return &r, err
+	}
 
 	r, err = e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
@@ -512,7 +515,7 @@ func (e *Engine) Abort(ctx context.Context, rolloutID string, by rollout.Identit
 	if _, err := identity.ParsePlanID(rolloutID); err == nil {
 		return rollout.Rollout{}, fmt.Errorf("%w: use the deployment cancel command", ErrDeploymentState)
 	}
-	r, release, err := e.holdTarget(ctx, rolloutID)
+	r, release, err := e.holdConfigTarget(ctx, rolloutID)
 	if err != nil {
 		return r, err
 	}

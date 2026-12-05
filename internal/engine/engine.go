@@ -919,6 +919,8 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 			return nil, err
 		}
 		needApproval = false
+	} else if err := e.checkConfigTarget(ctx, ref); err != nil {
+		return nil, err
 	}
 
 	if _, found, err := e.InFlight(ctx, ref); err != nil {
@@ -1155,6 +1157,11 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior p
 	default:
 		return VerifyOutcome{Rollout: r, Reason: reason}, fmt.Errorf("engine: verification %s: %s", result.verdict, reason)
 	}
+	_, release, err := e.holdConfigTarget(ctx, rolloutID)
+	if err != nil {
+		return VerifyOutcome{Rollout: r, Reason: reason}, err
+	}
+	defer release()
 	promoted, err := e.promoteWithNote(ctx, rolloutID, result.analysisNote, r.Initiator)
 	if err != nil {
 		return VerifyOutcome{}, err
@@ -1183,6 +1190,9 @@ func (e *Engine) Approve(ctx context.Context, rolloutID string, by rollout.Ident
 		return r, ErrTargetBusy
 	}
 	defer release()
+	if err := e.checkConfigTarget(ctx, r.TargetRef); err != nil {
+		return r, err
+	}
 
 	// The phase can have changed in the time it took to acquire the lease.
 	r, err = e.store.LoadRollout(ctx, rolloutID)
@@ -1384,6 +1394,11 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 	if _, err := identity.ParsePlanID(r.ID); err == nil {
 		return r, fmt.Errorf("%w: use the deployment promote command", ErrDeploymentState)
 	}
+	r, release, err := e.holdConfigTarget(ctx, rolloutID)
+	if err != nil {
+		return r, err
+	}
+	defer release()
 	promoted, err := e.promote(ctx, r, by, force)
 	if errors.Is(err, ErrVerificationFailed) {
 		err = fmt.Errorf("%w; force the promote to override", err)
@@ -1522,6 +1537,9 @@ func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, pri
 		return r, ErrTargetBusy
 	}
 	defer release()
+	if err := e.checkConfigTarget(ctx, r.TargetRef); err != nil {
+		return r, err
+	}
 	return e.applyRollback(ctx, &r, prior, note, db, force, actor)
 }
 
