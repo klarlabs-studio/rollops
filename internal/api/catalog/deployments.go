@@ -154,17 +154,21 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 	if !p.ScheduledFor.IsZero() {
 		return s.applyScheduledPlan(ctx, p, req)
 	}
+	source, err := s.deploymentSource(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	return replay(ctx, s, "ApplyPlan", req.GetIdempotencyKey(), fingerprint(string(id), hash.String(), req.GetDetail()), false,
 		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
 			r, err := s.startApply(ctx, id)
-			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r, time.Time{})}, err
+			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r, source)}, err
 		}, func(ctx context.Context, _ string) (*pb.Deployment, error) {
 			r, err := s.engine.Status(ctx, string(id))
 			if err == nil && (r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying ||
 				p.Rollback.Automatic && automaticRollbackActor(r) != "") {
 				r, err = s.startApply(ctx, id)
 			}
-			return deploymentView(p, r, time.Time{}), err
+			return deploymentView(p, r, source), err
 		})
 }
 
@@ -314,6 +318,27 @@ func (s *Service) getDeployment(ctx context.Context, raw string, perm security.P
 	return p, r, s.permit(ctx, perm, scope)
 }
 
+func (s *Service) deploymentSource(ctx context.Context, p plan.DeploymentPlan) (deploymentSource, error) {
+	if !p.ScheduledFor.IsZero() {
+		queuedAt, err := s.scheduleQueuedAt(ctx, p)
+		return deploymentSource{trigger: pb.TriggerType_TRIGGER_TYPE_SCHEDULE, queuedAt: queuedAt}, err
+	}
+	source := deploymentSource{trigger: pb.TriggerType_TRIGGER_TYPE_API}
+	if p.CreatedBy.Type != identity.PrincipalSystem {
+		return source, nil
+	}
+	// Reconcile writes its start immediately after creation in the same
+	// transaction. The originating events also identify existing Git plans.
+	entries, err := s.repos.Events().ForAggregate(ctx, event.AggregatePlan, string(p.ID), port.Page{Limit: 2})
+	if err != nil {
+		return source, err
+	}
+	if len(entries) == 2 && entries[0].Type == event.DeploymentPlanCreated && entries[1].Type == event.ReconcileStarted {
+		source.trigger = pb.TriggerType_TRIGGER_TYPE_GIT
+	}
+	return source, nil
+}
+
 func (s *Service) GetDeployment(ctx context.Context, req *pb.GetDeploymentRequest) (*pb.Deployment, error) {
 	p, r, err := s.getDeployment(ctx, req.GetId(), security.PermStatus)
 	if errors.Is(err, store.ErrNotFound) && !p.ScheduledFor.IsZero() {
@@ -322,11 +347,11 @@ func (s *Service) GetDeployment(ctx context.Context, req *pb.GetDeploymentReques
 	if err != nil {
 		return nil, err
 	}
-	queuedAt, err := s.scheduleQueuedAt(ctx, p)
+	source, err := s.deploymentSource(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return deploymentView(p, r, queuedAt), nil
+	return deploymentView(p, r, source), nil
 }
 
 func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRequest) (*pb.ListDeploymentsResponse, error) {
@@ -371,11 +396,11 @@ func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRe
 		if s.permit(ctx, security.PermStatus, scope) != nil {
 			continue
 		}
-		queuedAt, err := s.scheduleQueuedAt(ctx, p)
+		source, err := s.deploymentSource(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, deploymentView(p, r, queuedAt))
+		items = append(items, deploymentView(p, r, source))
 		admitted[p.ID] = struct{}{}
 	}
 	for _, queued := range schedules {
@@ -456,17 +481,17 @@ func (s *Service) action(ctx context.Context, operation, deployment, reason, key
 	if err != nil {
 		return nil, err
 	}
-	queuedAt, err := s.scheduleQueuedAt(ctx, p)
+	source, err := s.deploymentSource(ctx, p)
 	if err != nil {
 		return nil, err
 	}
 	return replay(ctx, s, operation, key, fingerprint(deployment, reason), false,
 		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
 			result, err := run(ctx, p, r, caller(ctx))
-			return keyedResult[*pb.Deployment]{deployment, deploymentView(p, result, queuedAt)}, err
+			return keyedResult[*pb.Deployment]{deployment, deploymentView(p, result, source)}, err
 		}, func(ctx context.Context, id string) (*pb.Deployment, error) {
 			p, r, err := s.getDeployment(ctx, id, perm)
-			return deploymentView(p, r, queuedAt), err
+			return deploymentView(p, r, source), err
 		})
 }
 
@@ -522,11 +547,11 @@ func (s *Service) VerifyDeployment(ctx context.Context, req *pb.VerifyDeployment
 	if err != nil {
 		return nil, err
 	}
-	queuedAt, err := s.scheduleQueuedAt(ctx, p)
+	source, err := s.deploymentSource(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	projected := deploymentView(p, r, queuedAt)
+	projected := deploymentView(p, r, source)
 	return replay(ctx, s, "VerifyDeployment", req.GetIdempotencyKey(), fingerprint(r.ID), false,
 		func(ctx context.Context) (keyedResult[*pb.VerifyDeploymentResponse], error) {
 			run, err := s.deploy.VerifyDeployment(ctx, p.ID, principal(caller(ctx)))
