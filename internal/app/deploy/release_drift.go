@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
@@ -60,6 +61,12 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 	err = s.Engine.WithTargetLease(ctx, cfg.Spec.Target.Ref, func() error {
 		if _, active, err := s.Engine.InFlight(ctx, cfg.Spec.Target.Ref); err != nil || active {
 			return err
+		}
+		if desired.ActivateAfterDeployment != "" {
+			active, err := s.watchSchedulePromoted(ctx, env.ID, desired, cfg.Spec.Target.Ref)
+			if err != nil || !active {
+				return err
+			}
 		}
 		staged, err := s.loadStagedArtifact(ctx, artifact)
 		if err != nil {
@@ -180,4 +187,27 @@ func (s DeploymentService) keepReconcileIncident(ctx context.Context, latest eve
 	default:
 		return false, err
 	}
+}
+
+func (s DeploymentService) watchSchedulePromoted(ctx context.Context, envID identity.EnvironmentID,
+	desired config.DesiredRelease, targetRef string) (bool, error) {
+	id, err := identity.PlanIDForDeployment(desired.ActivateAfterDeployment)
+	if err != nil {
+		return false, err
+	}
+	p, err := s.repos.Plans().Get(ctx, id)
+	if errors.Is(err, port.ErrNotFound) || err == nil && (p.EnvironmentID != envID || p.ReleaseID != desired.ReleaseID || p.ScheduledFor.IsZero()) {
+		return false, fmt.Errorf("deploy: watch activation requires a scheduled plan for the declared release and environment")
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := p.VerifyHash(); err != nil {
+		return false, err
+	}
+	r, err := s.Engine.Status(ctx, string(p.ID))
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return r.TargetRef == targetRef && r.Phase == rollout.PhasePromoted, err
 }

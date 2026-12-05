@@ -535,6 +535,14 @@ rollback, the watcher keeps the failed plan attached to that desired release
 even if the observed fingerprint changes. Commit a new release to change the
 desired state, or review a manual v1 plan to recover.
 
+To start a watch only after a reviewed scheduled rollout, set
+`activateAfterDeployment` in the desired release to its v1 deployment ID.
+The scheduled plan must belong to the same environment and release.
+The watch waits for verified promotion before observing or repairing the
+target, including after a daemon restart. When Git declares a different
+release, remove the old activation ID or replace it with the ID of the new
+release's scheduled deployment.
+
 Reconciliation creates one plan for a drift incident. It uses the same
 plan, admission, approval, and verification checks as an interactive
 deployment. A repair waits while another deployment owns the target or
@@ -664,7 +672,7 @@ decision.
 
 The preview emits `items[].gitops` for rollouts with `spec.verification: detect`
 or the default verification setting. Their watches use `catalogMode: alert`
-to report drift without writing to the target. For unscheduled rolling or
+to report drift without writing to the target. For rolling or
 canary deployments, `full` and `shallow` use `catalogMode: reconcile`. A shallow
 watch adds `catalogMarkerOnly: true`. Once you register the release, put its
 ID in the `desiredRelease.releaseId` field and commit that desired release
@@ -673,8 +681,10 @@ set `catalogEnvironmentId` to the registered environment ID, and copy
 `gitops.catalogMode` and `gitops.catalogMarkerOnly` (when present) to the
 watch entry. The watcher plans and admits repairs through the v1 GitOps
 service using its scoped system identity and the usual approval policy.
-The desired release template includes the deployment strategy. A scheduled
-rollout using either repair mode still requires a manual migration decision.
+The desired release template includes the deployment strategy. If the
+preview reports `gitops.requiresScheduledDeployment`, review and queue the
+returned plan with its scheduled start, then put the resulting deployment ID
+in `desiredRelease.activateAfterDeployment` before enabling the watch.
 
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact

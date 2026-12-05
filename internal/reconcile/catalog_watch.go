@@ -106,6 +106,11 @@ func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 	if err != nil {
 		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires a catalog release ID")
 	}
+	if desired.ActivateAfterDeployment != "" {
+		if _, err := identity.ParseDeploymentID(string(desired.ActivateAfterDeployment)); err != nil {
+			return config.DesiredRelease{}, errors.New("watch: activateAfterDeployment requires a v1 deployment ID")
+		}
+	}
 	switch desired.Strategy {
 	case "", deployment.StrategyRolling, deployment.StrategyCanary:
 		return desired, nil

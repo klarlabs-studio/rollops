@@ -45,7 +45,7 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	add(len(s.DependsOn) > 0, "spec.dependsOn",
 		"ordering between rollouts is a pipeline concern, which is phase two")
 	add(s.Verification != "" && s.Verification != "detect", "spec.verification",
-		"use a rolling or canary GitOps watch with no scheduled start")
+		"use a rolling or canary GitOps watch")
 
 	add(s.ContinueOnFailure, "spec.continueOnFailure", unrepresented)
 	return losses

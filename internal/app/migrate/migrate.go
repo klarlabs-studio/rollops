@@ -158,11 +158,10 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 			remaining.Rollback.HealthCheck = nil
 		}
 	}
-	// The catalog watch repairs rolling and canary releases. Scheduled
-	// deployments still require a separately reviewed start time.
+	// The catalog watch can begin repairing after a reviewed schedule is promoted.
 	markerOnly := remaining.Verification == "shallow"
 	watchRepairs := remaining.Verification == "full" || markerOnly
-	driftRepair := watchRepairs && strategy != "" && strings.TrimSpace(remaining.Schedule) == ""
+	driftRepair := watchRepairs && strategy != ""
 	if driftRepair {
 		remaining.Verification = ""
 	}
