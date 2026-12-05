@@ -14,27 +14,62 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/value"
 )
 
-func helmArchiveBinding(target config.Target, root string, chart map[string]any) (environment.TargetBinding, artifact.Artifact, []Loss) {
-	binding, namespace, _, losses := referencedKubernetesBinding(target, "manifestFrom")
+// UsesHelm reports whether the existing target names a Helm source.
+func UsesHelm(target config.Target) bool {
+	_, key := helmSource(target)
+	return key != ""
+}
+
+func helmSource(target config.Target) (map[string]any, string) {
+	if target.Kind != "kubernetes" {
+		return nil, ""
+	}
+	if referenced, _ := target.Spec["manifestFrom"].(map[string]any); len(referenced) == 1 {
+		if chart, ok := referenced["helm"].(map[string]any); ok {
+			return chart, "manifestFrom"
+		}
+	}
+	if chart, ok := target.Spec["helm"].(map[string]any); ok {
+		return chart, "helm"
+	}
+	return nil, ""
+}
+
+func helmArchiveBinding(target config.Target, opts Options, chart map[string]any, sourceKey string) (environment.TargetBinding, artifact.Artifact, []Loss) {
+	binding, namespace, _, losses := referencedKubernetesBinding(target, sourceKey)
 	if len(losses) > 0 {
 		return environment.TargetBinding{}, artifact.Artifact{}, losses
 	}
-	const field = "spec.target.spec.manifestFrom.helm"
+	field := "spec.target.spec.helm"
+	if sourceKey == "manifestFrom" {
+		field = "spec.target.spec.manifestFrom.helm"
+	}
 	fail := func(key, reason string) (environment.TargetBinding, artifact.Artifact, []Loss) {
 		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{{Field: field + key, Reason: reason}}
 	}
 	for key := range chart {
 		switch key {
-		case "chart", "releaseName", "namespace", "values":
+		case "chart", "releaseName", "namespace", "values", "repo", "version":
 		default:
-			return fail("", "use a local packaged chart with no remote repository or version override")
+			return fail("", "review unsupported Helm source options before producing the deployment artifact")
 		}
 	}
-	if val := chart["values"]; val != nil {
-		files, ok := val.([]any)
-		if !ok || len(files) > 0 {
-			return fail(".values", "package the effective values into the chart before migration")
+	source, _ := chart["chart"].(string)
+	if strings.TrimSpace(source) == "" {
+		return fail(".chart", "supply the Helm chart that produced the release")
+	}
+	file := opts.HelmArtifactPath
+	if file == "" {
+		if sourceKey != "manifestFrom" || chart["repo"] != nil || chart["version"] != nil {
+			return fail(".chart", "supply a reviewed local chart package with --helm-artifact")
 		}
+		if val := chart["values"]; val != nil {
+			files, ok := val.([]any)
+			if !ok || len(files) > 0 {
+				return fail(".values", "package the effective values and supply the reviewed archive with --helm-artifact")
+			}
+		}
+		file = source
 	}
 	if chart["namespace"] != namespace {
 		return fail(".namespace", "set the Helm template namespace to the target namespace")
@@ -52,9 +87,8 @@ func helmArchiveBinding(target config.Target, root string, chart map[string]any)
 	if !deploy.ValidHelmReleaseName(releaseName) {
 		return fail(".releaseName", "supply a valid Helm release name")
 	}
-	file, _ := chart["chart"].(string)
 	path := strings.TrimPrefix(file, "./")
-	content, ok := readLocalArtifact(root, path)
+	content, ok := readLocalArtifact(opts.ConfigRoot, path)
 	if !ok || !strings.HasSuffix(path, ".tgz") || !chartArchive(content) {
 		return fail(".chart", "use a packaged Helm chart at a relative path inside the configuration directory")
 	}
