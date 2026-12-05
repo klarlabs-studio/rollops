@@ -25,20 +25,9 @@ type kubectlCluster struct {
 	namespace    string
 	namespaceUID string
 	resource     string // e.g. deployment/api
-	prune        bool
-	// reapOnDelete opts this target into removal when its RolloutConfig is
-	// deleted (#154). Separate from prune: pruning drops resources from a LIVE
-	// apply set; reaping removes everything when the declaration itself is gone.
-	// Inheriting the second from the first would turn a GitOps convenience into
-	// a deletion nobody opted into.
-	reapOnDelete bool
-	// reapTypes narrows or widens what a reap deletes. Empty means
-	// defaultReapTypes ("all", which is kubectl's shortcut and excludes
-	// ingresses, configmaps, secrets and PVCs).
-	reapTypes  []string // garbage-collect resources removed from desired
-	pruneVal   string   // label value selecting this target's resources
-	pruneOwner string
-	healthCond string // explicit status.conditions type to gate on (CRDs)
+	pruneVal     string // target label value
+	pruneOwner   string
+	healthCond   string // explicit status.conditions type to gate on (CRDs)
 }
 
 func newKubectl(s spec, ref string, conf security.Confinement) (*kubectlCluster, error) {
@@ -91,11 +80,8 @@ func newKubectl(s spec, ref string, conf security.Confinement) (*kubectlCluster,
 		namespace:    ns,
 		namespaceUID: uid,
 		resource:     s.str("resource"),
-		prune:        s.boolVal("prune"),
 		pruneVal:     labelValue(ref),
 		pruneOwner:   owner,
-		reapOnDelete: s.boolVal("reapOnDelete"),
-		reapTypes:    s.strSlice("reapTypes"),
 		healthCond:   s.str("healthCondition"),
 	}, nil
 }
@@ -179,10 +165,6 @@ func (k *kubectlCluster) Preflight(ctx context.Context, manifest []byte) error {
 	if err != nil {
 		return fmt.Errorf("kubernetes: label target resources: %w", err)
 	}
-	// Deliberately no --prune. Prune decides what to DELETE by comparing the
-	// applied set against the live labelled set, and a dry run cannot express
-	// "these would be deleted" without the caller mistaking it for a failure.
-	// Preflight answers one question: would applying this be accepted.
 	if _, err := k.run(ctx, labeled, "apply", "--dry-run=server", "-f", "-"); err != nil {
 		return err
 	}
@@ -221,29 +203,11 @@ func AmbientMiddlewareExists(ctx context.Context, namespace, name string) (bool,
 }
 
 func (k *kubectlCluster) Apply(ctx context.Context, manifest []byte, stamp applyStamp) error {
-	args := []string{"apply", "-f", "-"}
-	// Label ALWAYS, prune only when asked. These were one decision and are two
-	// (#158): the label is an identity marker — "rollops manages this, for this
-	// target" — while --prune is the destructive behaviour built on top of it.
-	//
-	// Labelling only under prune left a `prune: false` target's resources
-	// carrying nothing that ties them to it. So when its RolloutConfig was
-	// deleted (#154) nothing could enumerate what it had left running, and
-	// turning prune on later covered only what happened to be re-applied
-	// afterwards — silently missing everything that was not.
-	//
-	// Safe on a live workload: markManifest writes top-level metadata.labels
-	// only. It does not touch spec.selector, which is immutable on a Deployment
-	// and would fail every subsequent apply, nor spec.template.metadata.labels,
-	// which would roll every pod. TestLabelManifest_LeavesSelectorAndPodTemplateAlone
-	// holds that line.
 	labeled, err := markManifest(manifest, k.pruneVal, k.pruneOwner)
 	if err != nil {
 		return fmt.Errorf("kubernetes: label target resources: %w", err)
 	}
-	manifest = labeled
-	args = append(args, pruneArgs(k.prune, k.pruneVal)...)
-	if _, err := k.run(ctx, manifest, args...); err != nil {
+	if _, err := k.run(ctx, labeled, "apply", "-f", "-"); err != nil {
 		return err
 	}
 	// One annotate call, so the checksum and the key that produced it land
@@ -580,37 +544,6 @@ func selectorFromMatchLabels(j string) string {
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, ",")
-}
-
-// ReapTarget removes the resources carrying this target's marker. It implements
-// the optional Target v1 prune capability, invoked only when a RolloutConfig has been
-// deleted (#154) and the target opted in via reapOnDelete.
-//
-// Refuses unless opted in. The engine should not call this on a target that did
-// not ask for it, but a capability that deletes production state should not rely
-// on its caller getting that right.
-func (k *kubectlCluster) ReapTarget(ctx context.Context) (int, error) {
-	if !k.reapOnDelete {
-		return 0, fmt.Errorf("kubernetes: reap requested but reapOnDelete is not set for this target")
-	}
-	if k.pruneVal == "" {
-		// Without a marker the selector would be empty and the delete would
-		// match everything in the namespace. Fail rather than widen.
-		return 0, fmt.Errorf("kubernetes: refusing to reap with an empty target marker")
-	}
-	out, err := k.run(ctx, nil, reapArgs(k.reapTypes, k.pruneVal)...)
-	if err != nil {
-		return 0, err
-	}
-	// kubectl prints one line per deleted object; "No resources found" prints
-	// nothing to stdout under --ignore-not-found.
-	removed := 0
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		if strings.TrimSpace(line) != "" {
-			removed++
-		}
-	}
-	return removed, nil
 }
 
 func isReadDenied(err error) bool {

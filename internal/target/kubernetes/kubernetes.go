@@ -64,9 +64,6 @@ type Cluster interface {
 	Diff(ctx context.Context, manifest []byte) (string, error)
 	// Resources lists the live managed resources.
 	Resources(ctx context.Context) ([]targetv1.Resource, error)
-	// ReapTarget removes resources carrying this target's marker. Invoked only
-	// when a RolloutConfig was deleted and the instance set reapOnDelete.
-	ReapTarget(ctx context.Context) (removed int, err error)
 }
 
 // Target deploys to a Kubernetes cluster through a Cluster. It renders the
@@ -76,7 +73,6 @@ type Target struct {
 	run          cmdRunner // helm/kubectl renderer; injectable for tests
 	ignore       []string  // json-pointers / field paths ignored in Observe/Diff
 	meta         targetv1.Metadata
-	reapEnabled  bool
 	releaseScope *releaseManifestScope
 }
 
@@ -104,7 +100,7 @@ func newTarget(cfg config.Target, conf security.Confinement) (*Target, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Target{cl: cl, run: execRunner, ignore: parseIgnore(s), meta: meta(cfg.Ref), reapEnabled: s.boolVal("reapOnDelete")}
+	t := &Target{cl: cl, run: execRunner, ignore: parseIgnore(s), meta: meta(cfg.Ref)}
 	if s.boolVal("releaseManifest") {
 		t.releaseScope = &releaseManifestScope{namespace: s.str("namespace"), resource: s.str("resource"), chartRelease: s.str("chartRelease")}
 	}
@@ -112,7 +108,7 @@ func newTarget(cfg config.Target, conf security.Confinement) (*Target, error) {
 }
 
 func newWith(cl Cluster) *Target {
-	return &Target{cl: cl, run: execRunner, meta: meta("kubernetes/test"), reapEnabled: true}
+	return &Target{cl: cl, run: execRunner, meta: meta("kubernetes/test")}
 }
 
 func meta(name string) targetv1.Metadata {
@@ -133,7 +129,6 @@ func (t *Target) Metadata() targetv1.Metadata { return t.meta }
 func (t *Target) capabilities() targetv1.Capabilities {
 	return targetv1.Capabilities{
 		DriftDetection:    true,
-		Prune:             t.reapEnabled,
 		HealthObservation: true,
 	}
 }
@@ -324,23 +319,6 @@ func (t *Target) DetectDrift(ctx context.Context, req targetv1.DriftRequest) (ta
 	return targetv1.DriftResult{Drifted: diff != "", Detail: diff}, nil
 }
 
-// Prune removes resources this target marked as its own after the
-// RolloutConfig itself was deleted (#154). Forwards to the cluster backend;
-// kubectlCluster refuses unless reapOnDelete was set.
-func (t *Target) Prune(ctx context.Context, _ targetv1.PruneRequest) (targetv1.PruneResult, error) {
-	if err := targetv1.Abandoned(ctx, "Prune"); err != nil {
-		return targetv1.PruneResult{}, err
-	}
-	if !t.reapEnabled {
-		return targetv1.PruneResult{}, targetv1.Unsupported("Prune", targetv1.CapabilityPrune)
-	}
-	removed, err := t.cl.ReapTarget(ctx)
-	if err != nil {
-		return targetv1.PruneResult{}, clusterFailure("Prune", "reap", err)
-	}
-	return targetv1.PruneResult{Removed: removed}, nil
-}
-
 // clusterFailure keeps provider diagnostics in the error chain and uses a safe
 // message for callers, including audit and logs.
 func clusterFailure(op, action string, err error) error {
@@ -415,23 +393,4 @@ func (s spec) str(key string) string {
 func (s spec) boolVal(key string) bool {
 	b, _ := s[key].(bool)
 	return b
-}
-
-// strSlice reads a list-of-strings setting. YAML decodes an untyped list as
-// []any, so both shapes are accepted; anything else yields nil, which callers
-// read as "unset" and fall back to their default.
-func (s spec) strSlice(key string) []string {
-	switch v := s[key].(type) {
-	case []string:
-		return v
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, e := range v {
-			if str, ok := e.(string); ok && str != "" {
-				out = append(out, str)
-			}
-		}
-		return out
-	}
-	return nil
 }
