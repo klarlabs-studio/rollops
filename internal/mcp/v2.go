@@ -1,0 +1,194 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+
+	mcpserver "go.klarlabs.de/mcp"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+)
+
+type environmentArgs struct {
+	EnvironmentID string `json:"environment_id" jsonschema:"required"`
+}
+
+type listReleasesArgs struct {
+	ProjectID string `json:"project_id" jsonschema:"required"`
+	PageSize  int32  `json:"page_size,omitempty" jsonschema:"min=0"`
+	PageToken string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
+}
+
+type createReleaseArgs struct {
+	ProjectID      string                `json:"project_id" jsonschema:"required"`
+	Version        string                `json:"version" jsonschema:"required"`
+	Artifacts      []*pb.ReleaseArtifact `json:"artifacts" jsonschema:"required"`
+	Source         *pb.Source            `json:"source" jsonschema:"required"`
+	Provenance     *pb.DocumentRef       `json:"provenance,omitempty"`
+	Labels         map[string]string     `json:"labels,omitempty"`
+	Annotations    map[string]string     `json:"annotations,omitempty"`
+	IdempotencyKey string                `json:"idempotency_key,omitempty"`
+}
+
+type planArgs struct {
+	EnvironmentID  string `json:"environment_id" jsonschema:"required"`
+	ReleaseID      string `json:"release_id" jsonschema:"required"`
+	Strategy       string `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+type explainArgs struct {
+	PlanID string `json:"plan_id" jsonschema:"required"`
+}
+
+type applyArgs struct {
+	PlanID         string `json:"plan_id" jsonschema:"required"`
+	PlanHash       string `json:"plan_hash" jsonschema:"required"`
+	Detail         string `json:"detail,omitempty"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+type deploymentArgs struct {
+	DeploymentID string `json:"deployment_id" jsonschema:"required"`
+}
+
+type verifyArgs struct {
+	DeploymentID   string `json:"deployment_id" jsonschema:"required"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+type actionArgs struct {
+	DeploymentID   string `json:"deployment_id" jsonschema:"required"`
+	Reason         string `json:"reason,omitempty"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+type timelineArgs struct {
+	DeploymentID string `json:"deployment_id" jsonschema:"required"`
+	PageSize     int32  `json:"page_size,omitempty" jsonschema:"min=0"`
+	PageToken    string `json:"page_token,omitempty" jsonschema:"opaque continuation from the preceding response"`
+}
+
+type toolFailure struct {
+	Code    string `json:"code" jsonschema:"required"`
+	Message string `json:"message" jsonschema:"required"`
+}
+
+type typedToolOutput struct {
+	Data        map[string]any `json:"data,omitempty"`
+	Error       *toolFailure   `json:"error,omitempty"`
+	NextActions []string       `json:"next_actions,omitempty"`
+}
+
+func registerV2(srv *mcpserver.Server, service *apiv2.Service) {
+	registerTypedTool(srv, "inspect_environment", "Inspect an environment and its configuration keys", service.GetEnvironment,
+		func(a environmentArgs) *pb.GetEnvironmentRequest {
+			return &pb.GetEnvironmentRequest{Id: a.EnvironmentID}
+		})
+	registerTypedTool(srv, "list_releases", "List a project's releases with pagination", service.ListReleases,
+		func(a listReleasesArgs) *pb.ListReleasesRequest {
+			return &pb.ListReleasesRequest{ProjectId: a.ProjectID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
+	registerTypedTool(srv, "create_release", "Create a release from existing artifact IDs and a source revision", service.CreateRelease,
+		func(a createReleaseArgs) *pb.CreateReleaseRequest {
+			return &pb.CreateReleaseRequest{ProjectId: a.ProjectID, Version: a.Version, Artifacts: a.Artifacts,
+				Source: a.Source, Provenance: a.Provenance, Labels: a.Labels, Annotations: a.Annotations, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "plan_deployment", "Store a deployment proposal and its policy decision without changing the target", service.CreatePlan,
+		func(a planArgs) *pb.CreatePlanRequest {
+			return &pb.CreatePlanRequest{EnvironmentId: a.EnvironmentID, ReleaseId: a.ReleaseID,
+				Strategy: pb.Strategy(pb.Strategy_value[a.Strategy]), IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "explain_plan", "Read the stored plan, its hash, risk, and policy requirements", service.GetPlan,
+		func(a explainArgs) *pb.GetPlanRequest { return &pb.GetPlanRequest{Id: a.PlanID} })
+	registerTypedTool(srv, "apply_plan", "Admit a deployment for the exact stored plan ID and hash", service.ApplyPlan,
+		func(a applyArgs) *pb.ApplyPlanRequest {
+			return &pb.ApplyPlanRequest{PlanId: a.PlanID, PlanHash: a.PlanHash, Detail: a.Detail, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "get_deployment", "Read the current deployment status", service.GetDeployment,
+		func(a deploymentArgs) *pb.GetDeploymentRequest { return &pb.GetDeploymentRequest{Id: a.DeploymentID} })
+	registerTypedTool(srv, "verify_deployment", "Run checks for the current deployment and record a verification run", service.VerifyDeployment,
+		func(a verifyArgs) *pb.VerifyDeploymentRequest {
+			return &pb.VerifyDeploymentRequest{DeploymentId: a.DeploymentID, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "promote_deployment", "Promote a deployment through the verification and policy gates", service.PromoteDeployment,
+		func(a actionArgs) *pb.PromoteDeploymentRequest {
+			return &pb.PromoteDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "rollback_deployment", "Restore the previous promoted deployment when rollback checks allow it", service.RollbackDeployment,
+		func(a actionArgs) *pb.RollbackDeploymentRequest {
+			return &pb.RollbackDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "cancel_deployment", "Stop further work on an eligible deployment and keep applied changes", service.CancelDeployment,
+		func(a actionArgs) *pb.CancelDeploymentRequest {
+			return &pb.CancelDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "get_timeline", "Read the deployment's recorded events with pagination", service.ListDeploymentEvents,
+		func(a timelineArgs) *pb.ListDeploymentEventsRequest {
+			return &pb.ListDeploymentEventsRequest{DeploymentId: a.DeploymentID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
+		})
+}
+
+func registerTypedTool[A, Q any, R proto.Message](srv *mcpserver.Server, name, description string,
+	call func(context.Context, Q) (R, error), request func(A) Q,
+) {
+	srv.Tool("rollops." + name).Description(description).OutputSchema(typedToolOutput{}).
+		Handler(func(ctx context.Context, args A) (mcpserver.StructuredResult, error) {
+			id, ok := identityFrom(ctx)
+			if !ok {
+				return typedFailure(apiv2.ErrUnauthenticated), nil
+			}
+			response, err := call(apiv2.WithCaller(ctx, id), request(args))
+			if err != nil {
+				return typedFailure(err), nil
+			}
+			data, err := typedData(response)
+			if err != nil {
+				return typedFailure(err), nil
+			}
+			return toolResult(map[string]any{"data": data}, false), nil
+		})
+}
+
+func typedData(response proto.Message) (map[string]any, error) {
+	body, err := (protojson.MarshalOptions{UseProtoNames: true, EmitDefaultValues: true}).Marshal(response)
+	if err != nil {
+		return nil, err
+	}
+	var data map[string]any
+	if err := json.Unmarshal(body, &data); err != nil {
+		return nil, err
+	}
+	if plan, ok := response.(*pb.Plan); ok {
+		approval := false
+		for _, requirement := range plan.GetPolicy().GetRequirements() {
+			approval = approval || requirement.GetType() == pb.RequirementType_REQUIREMENT_TYPE_APPROVAL
+		}
+		data["approval_required"] = approval
+	}
+	return data, nil
+}
+
+func typedFailure(err error) mcpserver.StructuredResult {
+	code, message := apiv2.ErrorDetails(err)
+	output := map[string]any{"error": toolFailure{Code: code, Message: message}}
+	switch code {
+	case "APPROVAL_REQUIRED":
+		output["next_actions"] = []string{"request_plan_review"}
+	case "PLAN_STALE":
+		output["next_actions"] = []string{"create_new_plan"}
+	}
+	return toolResult(output, true)
+}
+
+func toolResult(payload map[string]any, failed bool) mcpserver.StructuredResult {
+	text, err := json.Marshal(payload)
+	if err != nil {
+		return mcpserver.StructuredResult{IsError: true, Content: []mcpserver.Content{{Type: "text", Text: "The result could not be encoded."}}}
+	}
+	return mcpserver.StructuredResult{IsError: failed, StructuredContent: payload,
+		Content: []mcpserver.Content{{Type: "text", Text: string(text)}}}
+}

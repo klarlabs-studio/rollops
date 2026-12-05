@@ -77,7 +77,7 @@ func principal(who rollout.Identity) identity.Principal {
 func (s *Service) permit(ctx context.Context, perm security.Permission, scope security.Scope) error {
 	who := caller(ctx)
 	if principal(who).Validate() != nil {
-		return errUnauthenticated
+		return ErrUnauthenticated
 	}
 	return s.policy.Authorize(who, perm, scope)
 }
