@@ -74,7 +74,7 @@ func TestMigrationPreview(t *testing.T) {
 	if err := app.Run(t.Context(), args); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `"field": "spec.rollback"`) || strings.Contains(out.String(), `"plan":`) {
+	if !strings.Contains(out.String(), `"field": "spec.rollback.auto"`) || strings.Contains(out.String(), `"plan":`) {
 		t.Fatalf("preview silently changed automatic rollback: %s", &out)
 	}
 	out.Reset()
@@ -317,4 +317,66 @@ spec:
 		}
 	}
 
+}
+
+func TestMigrationPreviewScheduledRepair(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollops.yaml")
+	start := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	config := `apiVersion: rollops.klarlabs.de/v1
+kind: RolloutConfig
+metadata: {name: payments}
+spec:
+  target:
+    kind: ftp
+    ref: payments/prod/files
+    criticality: medium
+    env: prod
+    spec:
+      host: files.example.test
+      user: deploy
+      password: secret:ftp-password
+  strategy: {type: rolling}
+  verification: shallow
+  schedule: "` + start.Format(time.RFC3339) + `"
+`
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "payload"), []byte("reviewed payload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	app := &cli.App{Out: &out}
+	err := app.Run(t.Context(), []string{"migrate", "config", path, "--version", "1.0", "--source-repository",
+		"https://github.com/example/payments", "--source-revision", strings.Repeat("b", 40), "--file-artifact", "payload"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Items []struct {
+			Plan   json.RawMessage
+			Losses []json.RawMessage
+			GitOps struct {
+				CatalogMode                 string
+				CatalogMarkerOnly           bool
+				RequiresScheduledDeployment bool
+			}
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Items) != 1 || len(document.Items[0].Losses) != 0 {
+		t.Fatalf("unexpected migration preview: %s", &out)
+	}
+	item := document.Items[0]
+	req := new(pb.CreatePlanRequest)
+	if err := protojson.Unmarshal(item.Plan, req); err != nil {
+		t.Fatal(err)
+	}
+	if !req.GetScheduledFor().AsTime().Equal(start) || item.GitOps.CatalogMode != "reconcile" ||
+		!item.GitOps.CatalogMarkerOnly || !item.GitOps.RequiresScheduledDeployment {
+		t.Fatalf("schedule or watch handoff missing from preview: %s", &out)
+	}
 }
