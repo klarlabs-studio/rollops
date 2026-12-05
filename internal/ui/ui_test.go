@@ -84,7 +84,9 @@ func (f *fakeBackend) Freeze(_ context.Context, on bool, by rollout.Identity, re
 	}
 	return f.frozen, f.freezeReason, nil
 }
-func (f *fakeBackend) FreezeStatus() (bool, string) { return f.frozen, f.freezeReason }
+func (f *fakeBackend) FreezeStatus(context.Context) (bool, string, error) {
+	return f.frozen, f.freezeReason, nil
+}
 
 // privileged has every mutating permission; viewer has none. testPolicy binds
 // both so RBAC enforcement can be exercised end-to-end.

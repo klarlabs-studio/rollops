@@ -1,100 +1,110 @@
-# First Run
+# Deploy your first v1 release
 
-This is the shortest path from a fresh checkout to a working local Rollops
-operator loop.
+From a Rollops checkout, you need Go, `jq`, `shasum`, and `kubectl` connected
+to a disposable Kubernetes cluster. These commands create one namespace,
+deploy a digest-pinned pause container, and keep the Rollops state in a
+temporary SQLite database. Run the blocks in the same shell.
 
-## Build
+## Create an environment
 
 ```sh
 make build
+rollops="$PWD/bin/rollops"
+demo_dir=$(mktemp -d)
+export ROLLOPS_DB="$demo_dir/rollops.sqlite"
+unset ROLLOPS_DAEMON
+namespace="rollops-demo-$(date +%s)"
+
+kubectl config current-context
+kubectl create namespace "$namespace"
+
+project_id=$("$rollops" project create quickstart --output json | jq -er .id)
+jq -n --arg project "$project_id" --arg ns "$namespace" '{
+  projectId: $project,
+  name: "dev",
+  kind: "ENVIRONMENT_KIND_DEVELOPMENT",
+  targets: [{
+    name: "pause",
+    driver: "kubernetes",
+    config: {
+      ref: {literal: ("quickstart/dev/" + $ns)},
+      namespace: {literal: $ns},
+      resource: {literal: "deployment/pause"}
+    }
+  }]
+}' > "$demo_dir/environment.json"
+env_id=$("$rollops" environment create "$demo_dir/environment.json" --output json | jq -er .id)
 ```
 
-This creates:
+## Register the manifest and release
 
-- `bin/rollops` for one-shot CLI operations.
-- `bin/rollopsd` for the daemon, API, MCP, and UI surfaces.
-
-## Check Your Local Setup
+Stage the exact YAML bytes under the project ID. The release identifies those
+bytes by digest and records the checkout used to generate the example.
 
 ```sh
-bin/rollops doctor examples/rollout-config.example.yaml
+export ROLLOPS_ARTIFACT_ROOT="$demo_dir/artifacts"
+mkdir -p "$ROLLOPS_ARTIFACT_ROOT/$project_id"
+manifest="$ROLLOPS_ARTIFACT_ROOT/$project_id/pause.yaml"
+cat > "$manifest" <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pause
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: pause}
+  template:
+    metadata:
+      labels: {app: pause}
+    spec:
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097
+YAML
+
+digest="sha256:$(shasum -a 256 "$manifest" | cut -d ' ' -f 1)"
+size=$(wc -c < "$manifest" | tr -d '[:space:]')
+jq -n --arg project "$project_id" --arg digest "$digest" --arg size "$size" '{
+  projectId: $project,
+  kind: "ARTIFACT_KIND_MANIFEST_BUNDLE",
+  digest: $digest,
+  size: $size,
+  locator: "file:pause.yaml"
+}' > "$demo_dir/artifact.json"
+artifact_id=$("$rollops" artifact register "$demo_dir/artifact.json" --output json | jq -er .id)
+
+jq -n --arg project "$project_id" --arg artifact "$artifact_id" --arg revision "$(git rev-parse HEAD)" '{
+  projectId: $project,
+  version: "1.0.0",
+  source: {provider: "git", repository: "https://github.com/klarlabs-studio/rollops", revision: $revision},
+  artifacts: [{role: "app", artifactId: $artifact}]
+}' > "$demo_dir/release.json"
+release_id=$("$rollops" release create "$demo_dir/release.json" --output json | jq -er .id)
 ```
 
-In local mode, `doctor` validates the config and opens the configured SQLite
-store. It does not require a daemon.
-
-For mixed infrastructure (SSH + Kubernetes under one narrative):
+## Plan, deploy, and promote
 
 ```sh
-bin/rollops doctor examples/hetero/ssh.yaml
-bin/rollops doctor examples/hetero/kubernetes.yaml
+"$rollops" plan "$env_id" --release "$release_id" --strategy rolling --output json > "$demo_dir/plan.json"
+plan_id=$(jq -er .id "$demo_dir/plan.json")
+plan_hash=$(jq -er .hash "$demo_dir/plan.json")
+"$rollops" plan show "$plan_id"
 ```
 
-To let Claude or Cursor drive the same engine, see
-[agent-walkthrough](agent-walkthrough.md) (proof) and
-[agent-operator](agent-operator.md) (knobs), plus `examples/agent-loop/`.
-
-## Plan A Rollout
+Review the plan before applying its exact ID and hash. If your policy requires
+approval, submit it through a [separate reviewer](api-v1.md#release-cli).
 
 ```sh
-bin/rollops rollout plan examples/rollout-config.example.yaml
+deployment_id=$("$rollops" deploy "$env_id" --plan-id "$plan_id" --plan-hash "$plan_hash" --output json | jq -er .id)
+kubectl -n "$namespace" rollout status deployment/pause --timeout=90s
+"$rollops" verify "$deployment_id"
+"$rollops" promote "$deployment_id"
+"$rollops" timeline "$deployment_id"
 ```
 
-The example config is intentionally small and uses the same YAML/CEL/schema path
-as production configs. Keep desired state in Git; the SQLite store only holds
-runtime state.
+To remove the sample Kubernetes resources, use
+`kubectl delete namespace "$namespace"`.
 
-## Run The Daemon Locally
-
-```sh
-make run-daemon
-```
-
-Defaults:
-
-- HTTP/API/UI: `127.0.0.1:8080`
-- gRPC: `127.0.0.1:8090`
-- API token: `devtoken`
-- UI basic auth: `admin` / `dev`
-
-Then point the CLI at the daemon:
-
-```sh
-ROLLOPS_DAEMON=127.0.0.1:8090 ROLLOPS_TOKEN=devtoken bin/rollops doctor
-ROLLOPS_DAEMON=127.0.0.1:8090 ROLLOPS_TOKEN=devtoken bin/rollops rollout status <rollout-id>
-```
-
-## Watch A Git Repo
-
-The daemon watches desired state from Git repositories listed in
-`ROLLOPS_WATCH`:
-
-```sh
-export ROLLOPS_WATCH='[{"name":"app","url":"https://example.com/app.git","branch":"main","path":"rollops.yaml"}]'
-make run-daemon
-```
-
-`path` is the config file inside the repo. Rollops clones/pulls the repo, loads
-that config, and reconciles drift against the selected target.
-
-## Validate Shipped Examples
-
-```sh
-make examples-check
-```
-
-This loads every `examples/*.yaml` file through the same schema and semantic
-validation used by runtime config loading.
-
-## VPS Path
-
-For a single-node VPS install with SQLite state and a systemd service, use:
-
-```sh
-make package-check
-sudo scripts/install-systemd.sh
-```
-
-See `docs/deploy-systemd.md` for the full systemd checklist.
-
-To let a named agent operate through MCP, see `docs/agent-operator.md`.
+For daemon access, scoped identities, and GitOps desired releases, see the
+[v1 guide](api-v1.md).

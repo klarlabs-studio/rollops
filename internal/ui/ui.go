@@ -46,7 +46,7 @@ type Backend interface {
 	Abort(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
 	RollbackLastBy(ctx context.Context, targetRef string, force bool, actor rollout.Identity) (rollout.Rollout, error)
 	Freeze(ctx context.Context, on bool, by rollout.Identity, reason string) (bool, string, error)
-	FreezeStatus() (active bool, reason string)
+	FreezeStatus(context.Context) (active bool, reason string, err error)
 }
 
 type deploymentCommands interface {
@@ -266,7 +266,11 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not load scheduled deployments")
 		return
 	}
-	frozen, freezeReason := s.be.FreezeStatus()
+	frozen, freezeReason, err := s.be.FreezeStatus(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not load emergency freeze state")
+		return
+	}
 	writeJSON(w, http.StatusOK, dashboardJSON{Schedules: schedules, Counts: counts, Drift: dj, Rollouts: rs, CanSync: s.sync != nil, Frozen: frozen, FreezeReason: freezeReason})
 }
 

@@ -17,6 +17,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/version"
 )
 
 // Tools holds the engine surface and the RBAC policy. The caller identity is not
@@ -581,7 +582,7 @@ func (t *Tools) action(ctx context.Context, rolloutID string, perm security.Perm
 func NewServer(t *Tools) *mcpserver.Server {
 	srv := mcpserver.NewServer(mcpserver.ServerInfo{
 		Name:         "rollops",
-		Version:      "0.1.0",
+		Version:      version.Version,
 		Capabilities: mcpserver.Capabilities{Tools: true},
 	})
 	Register(srv, t)

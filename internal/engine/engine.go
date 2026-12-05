@@ -1482,21 +1482,27 @@ func (e *Engine) Freeze(ctx context.Context, on bool, by rollout.Identity, reaso
 	} else {
 		e.guardrails.Freeze.Lift(by)
 	}
-	active, activeReason = e.guardrails.Freeze.Active()
 	detail := "freeze lifted"
-	if active {
-		detail = "freeze engaged: " + activeReason
+	if state.Active {
+		detail = "freeze engaged: " + state.Reason
 	}
 	e.record(audit.Entry{Action: audit.ActionFreeze, Actor: by, Detail: detail})
-	return active, activeReason, nil
+	return state.Active, state.Reason, nil
 }
 
-// FreezeStatus reports whether the emergency freeze is engaged and its reason.
-func (e *Engine) FreezeStatus() (active bool, reason string) {
-	if e.guardrails == nil || e.guardrails.Freeze == nil {
-		return false, ""
+// FreezeStatus reads the same authoritative switch as deployment admission.
+func (e *Engine) FreezeStatus(ctx context.Context) (bool, string, error) {
+	if e.guardrails == nil {
+		return false, "", nil
 	}
-	return e.guardrails.Freeze.Active()
+	if e.guardrails.FreezeSource != nil {
+		return e.guardrails.FreezeSource(ctx)
+	}
+	if e.guardrails.Freeze == nil {
+		return false, "", nil
+	}
+	active, reason := e.guardrails.Freeze.Active()
+	return active, reason, nil
 }
 
 func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string, actor rollout.Identity) (rollout.Rollout, error) {

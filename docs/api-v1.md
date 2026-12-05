@@ -63,8 +63,8 @@ from the bearer token. Requests do not include an actor.
 Use `rollops freeze [reason...]` and `rollops unfreeze` to set the global
 deployment switch. Both accept `--output json`. Over HTTP, send
 `POST /v1/freeze` with an explicit `active` boolean and an optional `reason`.
-The gRPC method is `rollops.v1.RollOps/SetFreeze`. The console and MCP
-`rollouts.freeze` tool use the same authorization. All callers, including the
+Use `rollops.v1.RollOps/SetFreeze` over gRPC and `rollops.set_freeze` over MCP.
+The console uses the same authorization. All callers, including the
 in-process CLI when a policy file is configured, need unscoped
 `rollouts.freeze`. Rollops persists the state and records the issuing principal.
 
@@ -127,15 +127,16 @@ agents can inspect and plan. Grant `catalog.manage` to agents allowed to
 create releases. Grant `rollouts.apply`, `rollouts.promote`, or
 `rollouts.rollback` to agents allowed to perform those actions, scoped to
 the appropriate targets. Verify uses `rollouts.promote`. Cancel, pause, and
-resume use `rollouts.apply`. A permitted reviewer records plan approvals via HTTP or
+resume use `rollouts.apply`. Emergency freeze uses `rollouts.freeze`. A permitted reviewer records plan approvals via HTTP or
 gRPC.
 
 | Workflow | Tools |
 | --- | --- |
-| Catalog | `rollops.inspect_environment`, `rollops.list_releases`, `rollops.create_release` |
+| Catalog | `rollops.list_projects`, `rollops.list_environments`, `rollops.inspect_environment`, `rollops.list_artifacts`, `rollops.list_releases`, `rollops.create_release` |
 | Plan and apply | `rollops.plan_deployment`, `rollops.explain_plan`, `rollops.apply_plan` |
 | Inspect | `rollops.list_deployments`, `rollops.get_deployment`, `rollops.get_timeline` |
 | Verify and advance | `rollops.verify_deployment`, `rollops.promote_deployment`, `rollops.rollback_deployment`, `rollops.cancel_deployment`, `rollops.pause_deployment`, `rollops.resume_deployment` |
+| Emergency controls | `rollops.set_freeze` |
 
 Tool results include a structured `data` object using the catalog field names.
 Plan results include `approval_required`, which describes the stored policy

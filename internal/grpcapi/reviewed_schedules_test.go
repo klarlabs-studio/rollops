@@ -115,6 +115,18 @@ func TestReviewedScheduleQueuesWithoutWritingTarget(t *testing.T) {
 	mustDeploy(t, err)
 	withdrawn, err := api.ApplyPlan(who, &pb.ApplyPlanRequest{PlanId: withdrawal.GetId(), PlanHash: withdrawal.GetHash()})
 	mustDeploy(t, err)
+	historyRequest := &pb.ListDeploymentsRequest{EnvironmentId: string(env.ID), Page: &pb.PageRequest{PageSize: 1}}
+	newest, err := api.ListDeployments(who, historyRequest)
+	mustDeploy(t, err)
+	if len(newest.GetDeployments()) != 1 || newest.GetDeployments()[0].GetId() != withdrawn.GetId() || newest.GetNextPageToken() == "" {
+		t.Fatalf("expected the newest queued deployment first: %v", newest)
+	}
+	historyRequest.Page.PageToken = newest.GetNextPageToken()
+	older, err := api.ListDeployments(who, historyRequest)
+	mustDeploy(t, err)
+	if len(older.GetDeployments()) != 1 || older.GetDeployments()[0].GetId() != firstID || older.GetNextPageToken() != "" {
+		t.Fatalf("expected the older queued deployment next: %v", older)
+	}
 	cancellation := `{"id":"` + withdrawn.GetId() + `","reason":"release held"}`
 	if denied := consoleCall(reader, http.MethodPost, "/ui/api/cancel", cancellation); denied.Code != http.StatusForbidden {
 		t.Fatalf("read-only console actor cancelled a schedule: %d %s", denied.Code, denied.Body)
@@ -216,8 +228,20 @@ func TestReviewedScheduleRestartsAndRechecksAuthorization(t *testing.T) {
 
 	d, err := api.GetDeployment(catalog.WithCaller(ctx, actor), &pb.GetDeploymentRequest{Id: queued.GetId()})
 	mustDeploy(t, err)
+	if !d.GetCreatedAt().AsTime().Equal(queued.GetCreatedAt().AsTime()) ||
+		!d.GetStartedAt().AsTime().After(queued.GetCreatedAt().AsTime()) {
+		t.Fatalf("admission changed the queue time: before %v, after %v", queued, d)
+	}
 	if d.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING || d.GetTrigger().GetType() != pb.TriggerType_TRIGGER_TYPE_SCHEDULE || len(target.applied) != 1 {
 		t.Fatalf("scheduled deployment did not use ordinary admission: %v, %d writes", d, len(target.applied))
+	}
+	history, err := api.ListDeployments(catalog.WithCaller(ctx, actor), &pb.ListDeploymentsRequest{EnvironmentId: string(env.ID)})
+	mustDeploy(t, err)
+	listed := history.GetDeployments()
+	if len(listed) != 1 || listed[0].GetId() != d.GetId() ||
+		!listed[0].GetCreatedAt().AsTime().Equal(d.GetCreatedAt().AsTime()) ||
+		!listed[0].GetStartedAt().AsTime().Equal(d.GetStartedAt().AsTime()) {
+		t.Fatalf("admitted schedule did not appear once with consistent timestamps: %v", history)
 	}
 	trail, err := api.ListDeploymentEvents(catalog.WithCaller(ctx, actor), &pb.ListDeploymentEventsRequest{DeploymentId: d.GetId()})
 	mustDeploy(t, err)
