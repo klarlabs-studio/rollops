@@ -119,6 +119,9 @@ func readOriginalSchedules(ctx context.Context, tx *sql.Tx) ([]OriginalSchedule,
 	return result, rows.Err()
 }
 
+// ErrOriginalWorkPending identifies a refusal to upgrade while original work is unfinished.
+var ErrOriginalWorkPending = errors.New("inspect pending work with rollops migrate state")
+
 func checkV1Startup(ctx context.Context, db *sql.DB) error {
 	if err := checkStartupIntegrity(ctx, db); err != nil {
 		return err
@@ -140,7 +143,7 @@ func checkV1Startup(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("check original rollouts: %w", err)
 		}
 		if len(result.ActiveRollouts) > 0 {
-			return errors.New("resolve unfinished original rollouts before v1 startup using rollops migrate state")
+			return fmt.Errorf("resolve unfinished original rollouts before v1 startup: %w", ErrOriginalWorkPending)
 		}
 	}
 	if hasSchedules {
@@ -149,7 +152,7 @@ func checkV1Startup(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("check original rollout schedules: %w", err)
 		}
 		if queued {
-			return errors.New("resolve original rollout schedules before v1 startup using rollops migrate state")
+			return fmt.Errorf("resolve original rollout schedules before v1 startup: %w", ErrOriginalWorkPending)
 		}
 	}
 	return tx.Commit()
