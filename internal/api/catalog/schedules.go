@@ -149,3 +149,46 @@ func queuedDeploymentView(p plan.DeploymentPlan, queued plan.Schedule) *pb.Deplo
 	}
 	return view
 }
+
+// PendingSchedule is the caller-visible summary of a reviewed queued deployment.
+type PendingSchedule struct {
+	DeploymentID identity.DeploymentID
+	TargetRef    string
+	ScheduledFor time.Time
+	CanCancel    bool
+}
+
+// ListPendingSchedules returns queued deployments the caller can see. Scope
+// and permission match GetDeployment and CancelDeployment.
+func (s *Service) ListPendingSchedules(ctx context.Context) ([]PendingSchedule, error) {
+	if principal(caller(ctx)).Validate() != nil {
+		return nil, ErrUnauthenticated
+	}
+	queued, err := s.repos.PlanSchedules().Pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []PendingSchedule
+	for _, schedule := range queued {
+		p, err := s.repos.Plans().Get(ctx, schedule.PlanID)
+		if err != nil {
+			return nil, err
+		}
+		scope, err := s.planScope(ctx, p, schedule.TargetRef)
+		if err != nil {
+			return nil, err
+		}
+		if s.permit(ctx, security.PermStatus, scope) != nil {
+			continue
+		}
+		id, err := identity.DeploymentIDForPlan(p.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, PendingSchedule{
+			DeploymentID: id, TargetRef: schedule.TargetRef, ScheduledFor: p.ScheduledFor,
+			CanCancel: s.permit(ctx, security.PermApply, scope) == nil,
+		})
+	}
+	return out, nil
+}

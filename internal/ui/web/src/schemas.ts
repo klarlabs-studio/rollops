@@ -34,6 +34,12 @@ export const RolloutSchema = z.object({
 });
 
 export const DashboardSchema = z.object({
+  schedules: list(z.object({
+    id: z.string(),
+    target: z.string(),
+    scheduledFor: z.string(),
+    canCancel: z.boolean(),
+  })),
   counts: z.record(z.string(), z.number()).nullish().transform((v) => v ?? {}),
   drift: list(DriftSchema),
   rollouts: list(RolloutSchema),
