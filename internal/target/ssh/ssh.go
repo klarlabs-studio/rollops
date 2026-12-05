@@ -1,11 +1,4 @@
-// Package ssh is the first-party SSH/VM target — a "dumb" target that verifies
-// drift against a manifest checksum stamped on the host at deploy time, rather
-// than querying live state natively. Deploy writes the payload and a marker
-// file holding the desired checksum; Observe reads that marker back.
-//
-// All host interaction goes through the Transport interface, so the target
-// logic is fully testable with an in-memory fake; the real SSH transport
-// (transport_ssh.go) is one implementation.
+// Package ssh implements stamped file deployment and live payload drift detection.
 package ssh
 
 import (
@@ -25,6 +18,7 @@ type Transport interface {
 	Run(ctx context.Context, cmd string) (exitCode int, stdout string, err error)
 	WriteFile(ctx context.Context, path string, content []byte) error
 	ReadFile(ctx context.Context, path string) ([]byte, error)
+	MatchesFile(ctx context.Context, path string, expected []byte) (bool, error)
 }
 
 // ErrNotFound is returned by Transport.ReadFile when the path does not exist.
@@ -55,7 +49,7 @@ func newWith(tr Transport, s spec, ref string) *stamped.Target {
 	}
 	closer, _ := tr.(io.Closer)
 	return stamped.New(targetv1.Metadata{Kind: "ssh", Name: ref, Version: "v1"}, deployPath, stampPath, stamped.Backend{
-		Read: tr.ReadFile, Write: tr.WriteFile, Closer: closer, NotFound: ErrNotFound,
+		Read: tr.ReadFile, Matches: tr.MatchesFile, Write: tr.WriteFile, Closer: closer, NotFound: ErrNotFound,
 		Health: func(ctx context.Context) (targetv1.HealthStatus, error) {
 			return health(ctx, tr, s.str("healthCmd"))
 		},

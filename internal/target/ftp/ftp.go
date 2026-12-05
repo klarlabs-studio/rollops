@@ -1,7 +1,4 @@
-// Package ftp is the first-party FTP target — a "dumb" target that, like SSH,
-// verifies drift against a checksum marker stamped at deploy time. File I/O
-// goes through the Conn interface so the target logic is testable with an
-// in-memory fake; the real FTP connection (conn_ftp.go) is one implementation.
+// Package ftp implements stamped file deployment and live payload drift detection.
 package ftp
 
 import (
@@ -19,6 +16,7 @@ import (
 type Conn interface {
 	Store(ctx context.Context, path string, content []byte) error
 	Retrieve(ctx context.Context, path string) ([]byte, error)
+	MatchesFile(ctx context.Context, path string, expected []byte) (bool, error)
 	Ping(ctx context.Context) error
 }
 
@@ -49,7 +47,7 @@ func newWith(conn Conn, s spec, ref string) *stamped.Target {
 	}
 	closer, _ := conn.(io.Closer)
 	return stamped.New(targetv1.Metadata{Kind: "ftp", Name: ref, Version: "v1"}, deployPath, stampPath, stamped.Backend{
-		Read: conn.Retrieve, Write: conn.Store, Closer: closer, NotFound: ErrNotFound,
+		Read: conn.Retrieve, Matches: conn.MatchesFile, Write: conn.Store, Closer: closer, NotFound: ErrNotFound,
 		Health: func(ctx context.Context) (targetv1.HealthStatus, error) {
 			return health(ctx, conn)
 		},

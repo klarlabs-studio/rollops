@@ -138,3 +138,37 @@ func retrieveError(err error) error {
 func (f *ftpConn) Ping(ctx context.Context) error {
 	return f.operate(ctx, f.c.NoOp)
 }
+
+// MatchesFile bounds the transfer by the artifact size, even if the file
+// changes between SIZE and RETR. A changed size during transfer leaves the
+// observation inconclusive and the next poll can obtain a fresh connection.
+func (f *ftpConn) MatchesFile(ctx context.Context, path string, expected []byte) (matches bool, err error) {
+	err = f.operate(ctx, func() error {
+		length := int64(len(expected))
+		size, err := f.c.FileSize(path)
+		if err != nil {
+			return retrieveError(err)
+		}
+		if size != length {
+			return nil
+		}
+		r, err := f.c.Retr(path)
+		if err != nil {
+			return retrieveError(err)
+		}
+		content, readErr := io.ReadAll(io.LimitReader(r, length+1))
+		closeErr := r.Close()
+		if closeErr != nil {
+			_ = f.Close()
+		}
+		if err := errors.Join(readErr, closeErr); err != nil {
+			return err
+		}
+		if int64(len(content)) != length {
+			return errors.New("FTP file size changed during comparison")
+		}
+		matches = bytes.Equal(content, expected)
+		return nil
+	})
+	return matches, err
+}

@@ -285,8 +285,9 @@ bindings:
 ```
 
 The daemon checks the desired release against the live target on each poll.
-It uses live resource comparison when the driver declares drift detection,
-and the deployment marker otherwise. A poll can record `drift.detected` or
+It uses live resource or file comparison when the driver declares drift
+detection, and the deployment marker otherwise. The SSH and FTP drivers
+check immutable release files even when their deployment markers match. A poll can record `drift.detected` or
 `drift.resolved` against the environment and log the transition. These events
 identify the release and contain hashed fingerprints. An identical
 observation produces no new event. Unavailable observations and busy targets

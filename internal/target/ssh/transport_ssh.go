@@ -200,3 +200,24 @@ func readFileResult(code int, out string) ([]byte, error) {
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// MatchesFile compares release bytes on the remote host. Only the comparison
+// status returns over SSH, even when the file is larger than the artifact.
+func (t *sshTransport) MatchesFile(ctx context.Context, path string, expected []byte) (bool, error) {
+	file := shellQuote(path)
+	cmd := fmt.Sprintf("if [ ! -e %s ]; then exit %d; fi; [ -f %s ] || exit 2; cmp -s -- %s -", file, missingFileExit, file, file)
+	err := t.runSession(ctx, cmd, bytes.NewReader(expected), io.Discard)
+	if err == nil {
+		return true, nil
+	}
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) {
+		switch exit.ExitStatus() {
+		case 1:
+			return false, nil
+		case missingFileExit:
+			return false, ErrNotFound
+		}
+	}
+	return false, err
+}

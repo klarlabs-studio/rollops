@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"bytes"
 	"context"
 	"sync"
 	"testing"
@@ -51,6 +52,11 @@ func (f *fakeTransport) ReadFile(_ context.Context, path string) ([]byte, error)
 		return nil, ErrNotFound
 	}
 	return b, nil
+}
+
+func (f *fakeTransport) MatchesFile(ctx context.Context, path string, expected []byte) (bool, error) {
+	content, err := f.ReadFile(ctx, path)
+	return bytes.Equal(content, expected), err
 }
 
 func (f *fakeTransport) Close() error { f.closed = true; return nil }

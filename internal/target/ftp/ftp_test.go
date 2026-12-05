@@ -1,6 +1,7 @@
 package ftp
 
 import (
+	"bytes"
 	"context"
 	"testing"
 
@@ -41,6 +42,11 @@ func (f *fakeConn) Ping(context.Context) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (f *fakeConn) MatchesFile(ctx context.Context, path string, expected []byte) (bool, error) {
+	content, err := f.Retrieve(ctx, path)
+	return bytes.Equal(content, expected), err
 }
 
 func (f *fakeConn) Close() error { f.closed = true; return nil }

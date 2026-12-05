@@ -18,13 +18,15 @@ import (
 
 func TestTypedConformance(t *testing.T) {
 	const marker = "sensitive provider diagnostics"
+	desired := sample
+	desired.Checksum = fmt.Sprintf("sha256:%x", sha256.Sum256(desired.Spec))
 	suite := conformancev1.Suite{
 		New: func() (targetv1.Target, error) {
 			remote := newFakeConn()
 			remote.healthErr = errors.New(marker)
 			return newWith(remote, spec{}, "ftp/test"), nil
 		},
-		Desired: sample,
+		Desired: desired,
 		Secrets: []string{marker},
 	}
 	suite.Run(t)
