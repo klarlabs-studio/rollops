@@ -181,21 +181,36 @@ func (e *Engine) verifyHealth(ctx context.Context, ref string, desired pt.Manife
 		return verificationResult(verifyv1.VerdictError, "health gate unavailable"), nil
 	}
 	defer closeTarget(tgt)
-	return e.verifyTargetHealth(ctx, tgt, desired)
+	if desired.IsStagedArtifact() {
+		check, err := verifyReleaseState(ctx, tgt, desired)
+		if err != nil || check.Verdict != verifyv1.VerdictPass {
+			return check, err
+		}
+	}
+	return e.verifyTargetHealth(ctx, tgt)
 }
 
-func (e *Engine) verifyTargetHealth(ctx context.Context, tgt *targetv1.Bound, desired pt.Manifest) (verifyv1.VerificationResult, error) {
+func verifyReleaseState(ctx context.Context, tgt *targetv1.Bound, desired pt.Manifest) (verifyv1.VerificationResult, error) {
+	observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
+	if err != nil {
+		return verifyv1.VerificationResult{}, releaseObservationError(ctx, "inspect target")
+	}
+	if observed.Fingerprint != desired.Checksum {
+		return verificationResult(verifyv1.VerdictFail, "target stamp does not match the reviewed release"), nil
+	}
+	drifted, err := compareReleasePayload(ctx, tgt, desired)
+	if err != nil {
+		return verifyv1.VerificationResult{}, err
+	}
+	if drifted {
+		return verificationResult(verifyv1.VerdictFail, "live target differs from the reviewed release"), nil
+	}
+	return verificationResult(verifyv1.VerdictPass, "live target matches the reviewed release"), nil
+}
+
+func (e *Engine) verifyTargetHealth(ctx context.Context, tgt *targetv1.Bound) (verifyv1.VerificationResult, error) {
 	if !tgt.Can(targetv1.CapabilityHealthObservation) {
 		return verificationResult(verifyv1.VerdictInconclusive, "target does not provide health observations"), nil
-	}
-	if desired.IsStagedArtifact() {
-		observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
-		if err != nil {
-			return verifyv1.VerificationResult{}, err
-		}
-		if observed.Fingerprint != desired.Checksum {
-			return verificationResult(verifyv1.VerdictFail, "target stamp does not match the release artifact digest"), nil
-		}
 	}
 	status, err := e.healthWithRetry(ctx, tgt)
 	if err != nil {
