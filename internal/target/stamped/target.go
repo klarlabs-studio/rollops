@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
@@ -14,6 +15,7 @@ import (
 // Backend supplies the transport operations for a file deployment.
 type Backend struct {
 	Read     func(context.Context, string) ([]byte, error)
+	Matches  func(context.Context, string, []byte) (bool, error)
 	Write    func(context.Context, string, []byte) error
 	Health   func(context.Context) (targetv1.HealthStatus, error)
 	Closer   io.Closer
@@ -48,9 +50,11 @@ func New(meta targetv1.Metadata, deployPath, stampPath string, backend Backend) 
 }
 
 // Bind resolves the capabilities of this file deployment.
-func (t *Target) Bind() *targetv1.Bound { return targetv1.NewBound(t, capabilities) }
+func (t *Target) Bind() *targetv1.Bound { return targetv1.NewBound(t, t.capabilities()) }
 
-var capabilities = targetv1.Capabilities{HealthObservation: true}
+func (t *Target) capabilities() targetv1.Capabilities {
+	return targetv1.Capabilities{HealthObservation: true, DriftDetection: t.backend.Matches != nil}
+}
 
 func (t *Target) Metadata() targetv1.Metadata { return t.meta }
 
@@ -58,7 +62,7 @@ func (t *Target) Capabilities(ctx context.Context) (targetv1.Capabilities, error
 	if err := targetv1.Abandoned(ctx, "Capabilities"); err != nil {
 		return targetv1.Capabilities{}, err
 	}
-	return capabilities, nil
+	return t.capabilities(), nil
 }
 
 func (t *Target) Inspect(ctx context.Context, _ targetv1.InspectRequest) (targetv1.ObservedState, error) {
@@ -73,7 +77,7 @@ func (t *Target) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.P
 	if err := req.Validate(); err != nil {
 		return targetv1.PlanResult{}, err
 	}
-	// The stamp records the last applied payload. It cannot provide a live diff.
+	// Planning is a conservative estimate. DetectDrift compares live bytes separately.
 	return targetv1.PlanResult{Changes: true}, nil
 }
 
@@ -119,9 +123,15 @@ func (t *Target) Apply(ctx context.Context, req targetv1.ApplyRequest) (targetv1
 		return targetv1.ApplyResult{}, err
 	}
 	if req.Desired.Checksum != "" && checksum == req.Desired.Checksum {
-		result := targetv1.ApplyResult{Detail: "already at desired checksum"}
-		t.replays[key] = applyRecord{digest: digest, result: result, complete: true}
-		return result, nil
+		match, err := t.matchesPayload(ctx, "Apply", req.Desired)
+		if err != nil {
+			return targetv1.ApplyResult{}, err
+		}
+		if match {
+			result := targetv1.ApplyResult{Detail: "already at desired checksum"}
+			t.replays[key] = applyRecord{digest: digest, result: result, complete: true}
+			return result, nil
+		}
 	}
 	if err := targetv1.Abandoned(ctx, "Apply"); err != nil {
 		return targetv1.ApplyResult{}, err
@@ -171,6 +181,47 @@ func (t *Target) Observe(ctx context.Context, req targetv1.ObserveRequest) (targ
 		return targetv1.Observation{}, failure("Observe", "check health", err)
 	}
 	return targetv1.Observation{Fingerprint: checksum, Health: health}, nil
+}
+
+func (t *Target) DetectDrift(ctx context.Context, req targetv1.DriftRequest) (targetv1.DriftResult, error) {
+	const op = "DetectDrift"
+	if err := targetv1.Abandoned(ctx, op); err != nil {
+		return targetv1.DriftResult{}, err
+	}
+	if !t.capabilities().DriftDetection {
+		return targetv1.DriftResult{}, targetv1.Unsupported(op, targetv1.CapabilityDriftDetection)
+	}
+	checksum, err := t.checksum(ctx, op)
+	if err != nil {
+		return targetv1.DriftResult{}, err
+	}
+	if checksum != req.Desired.Checksum {
+		return targetv1.DriftResult{Drifted: true, Detail: "deployment checksum differs"}, nil
+	}
+	match, err := t.matchesPayload(ctx, op, req.Desired)
+	if err != nil {
+		return targetv1.DriftResult{}, err
+	}
+	if !match {
+		return targetv1.DriftResult{Drifted: true, Detail: "deployed file differs from the release artifact"}, nil
+	}
+	return targetv1.DriftResult{}, nil
+}
+
+func (t *Target) matchesPayload(ctx context.Context, op string, desired targetv1.DesiredState) (bool, error) {
+	// Immutable catalog files use a qualified digest. Imported config
+	// snapshots retain their existing marker-based comparison.
+	if t.backend.Matches == nil || !strings.HasPrefix(desired.Checksum, "sha256:") {
+		return true, nil
+	}
+	matches, err := t.backend.Matches(ctx, t.deployPath, desired.Spec)
+	if errors.Is(err, t.backend.NotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, failure(op, "compare deployed file", err)
+	}
+	return matches, nil
 }
 
 func (t *Target) Rollback(ctx context.Context, _ targetv1.RollbackRequest) (targetv1.RollbackResult, error) {

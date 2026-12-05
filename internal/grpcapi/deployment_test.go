@@ -157,6 +157,118 @@ func TestStoredDeploymentPlanThroughCLI(t *testing.T) {
 	}
 }
 
+func TestStoredImageDeploymentUsesReleaseOperation(t *testing.T) {
+	ctx := t.Context()
+	db, target, eng := deploymentEngine(t)
+	svc := deploy.New(eng, db)
+	principal := identity.Principal{ID: "felix", Type: identity.PrincipalHuman}
+	env, rel, _ := seedDeployment(t, db, principal)
+	p, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
+		EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyRolling,
+		Actor: principal, Lifetime: time.Hour,
+	}, nil)
+	mustDeploy(t, err)
+	if operation := p.Operations[0].ID; operation != "release-image" {
+		t.Fatalf("operation = %q, want release-image", operation)
+	}
+
+	// Simulate a reviewed plan saved by a prior build with the earlier image operation ID.
+	p.Operations[0].ID = "legacy-image"
+	ids, clock := identity.NewGenerator(), identity.NewSystemClock()
+	saved, err := plan.New(ids, clock, principal, time.Hour, p)
+	mustDeploy(t, err)
+	mustDeploy(t, db.Plans().Create(ctx, saved))
+	_, err = svc.ApplyStoredPlan(ctx, saved.ID, rollout.Identity{Kind: "human", Name: principal.ID},
+		func(config.Target) error { return nil })
+	mustDeploy(t, err)
+	loaded, err := db.Plans().Get(ctx, saved.ID)
+	mustDeploy(t, err)
+	if len(target.applied) != 1 || loaded.Hash != saved.Hash || loaded.Operations[0].ID != saved.Operations[0].ID {
+		t.Fatalf("saved plan changed or was not applied: writes = %d, plan = %+v", len(target.applied), loaded)
+	}
+}
+
+// A release can drift while continuing to advertise the reviewed fingerprint.
+type driftDeploymentTarget struct {
+	*recordingDeploymentTarget
+	drifted bool
+	failure error
+}
+
+func (f *driftDeploymentTarget) Diff(context.Context, pt.Manifest) (string, error) {
+	if f.drifted {
+		return "private provider details", f.failure
+	}
+	return "", f.failure
+}
+
+func TestStoredDeploymentPlanReviewsDriftBeforeRepair(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		driftAtPlan  bool
+		driftAtApply bool
+	}{
+		{name: "drift appears", driftAtApply: true},
+		{name: "drift resolves", driftAtPlan: true},
+		{name: "reviewed repair", driftAtPlan: true, driftAtApply: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db, recorder, _ := deploymentEngine(t)
+			target := &driftDeploymentTarget{recordingDeploymentTarget: recorder}
+			recorder.trackAppliedFingerprint = true
+			reg := itarget.NewRegistry()
+			reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return target, nil }))
+			eng := engine.New(db, reg)
+			principal := identity.Principal{ID: "felix", Type: identity.PrincipalHuman}
+			actor := rollout.Identity{Kind: "human", Name: principal.ID}
+			env, rel, _ := seedDeployment(t, db, principal)
+			cmd := deploy.PlanCommand{EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyRolling,
+				Actor: principal, Lifetime: time.Hour}
+			authorize := func(config.Target) error { return nil }
+			svc := deploy.New(eng, db)
+			baseline, err := svc.PlanDeployment(ctx, cmd, nil)
+			mustDeploy(t, err)
+			_, err = svc.ApplyStoredPlan(ctx, baseline.ID, actor, authorize)
+			mustDeploy(t, err)
+			_, err = eng.PromoteAdmitted(ctx, baseline.ID, actor, "")
+			mustDeploy(t, err)
+			target.drifted = tc.driftAtPlan
+			target.failure = errors.New("private provider details")
+			if _, err := svc.PlanDeployment(ctx, cmd, nil); !errors.Is(err, engine.ErrTargetUnavailable) ||
+				strings.Contains(err.Error(), target.failure.Error()) {
+				t.Fatalf("inconclusive drift plan = %v", err)
+			}
+			target.failure = nil
+			proposal, err := svc.PlanDeployment(ctx, cmd, nil)
+			mustDeploy(t, err)
+			changes := proposal.Operations[0].Diff.Changes
+			last := changes[len(changes)-1]
+			if repair := last == (plan.Change{Path: "manifest.drifted", From: "true", To: "false"}); repair != tc.driftAtPlan {
+				t.Fatalf("plan changes = %+v, want reviewed repair = %v", changes, tc.driftAtPlan)
+			}
+			target.drifted = tc.driftAtApply
+			target.failure = errors.New("private provider details")
+			if _, err := svc.ApplyStoredPlan(ctx, proposal.ID, actor, authorize); !errors.Is(err, engine.ErrTargetUnavailable) ||
+				strings.Contains(err.Error(), target.failure.Error()) || len(recorder.applied) != 1 {
+				t.Fatalf("inconclusive drift admission = %v, writes = %d", err, len(recorder.applied))
+			}
+			target.failure = nil
+			_, err = svc.ApplyStoredPlan(ctx, proposal.ID, actor, authorize)
+			if tc.driftAtApply != tc.driftAtPlan {
+				if !errors.Is(err, engine.ErrPlanChanged) || len(recorder.applied) != 1 {
+					t.Fatalf("changed live drift applied without review: %v, writes = %d", err, len(recorder.applied))
+				}
+				return
+			}
+			mustDeploy(t, err)
+			if len(recorder.applied) != 2 {
+				t.Fatalf("reviewed repair did not apply: writes = %d", len(recorder.applied))
+			}
+		})
+	}
+}
+
 func TestStoredDeploymentPlanRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

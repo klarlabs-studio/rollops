@@ -461,6 +461,16 @@ func (e *Engine) Plan(ctx context.Context, c *config.Config) (*Plan, error) {
 
 // PlanWithArtifact inspects a release target using a digest-verified artifact when supplied.
 func (e *Engine) PlanWithArtifact(ctx context.Context, c *config.Config, staged *StagedArtifact) (*Plan, error) {
+	return e.planWithArtifact(ctx, c, staged, false)
+}
+
+// PlanCatalogRelease requires a conclusive comparison when the v1 target's
+// marker matches and the driver declares live drift detection.
+func (e *Engine) PlanCatalogRelease(ctx context.Context, c *config.Config, staged *StagedArtifact) (*Plan, error) {
+	return e.planWithArtifact(ctx, c, staged, true)
+}
+
+func (e *Engine) planWithArtifact(ctx context.Context, c *config.Config, staged *StagedArtifact, catalog bool) (*Plan, error) {
 	m, err := e.releaseManifest(c, rootFromContext(ctx), staged)
 	if err != nil {
 		return nil, err
@@ -507,7 +517,12 @@ func (e *Engine) PlanWithArtifact(ctx context.Context, c *config.Config, staged 
 	}
 	deepDrift := false  // drift that triggers auto-reconcile (full)
 	driftAlert := false // drift detected but intentionally not auto-corrected (detect)
-	if (ver == "detect" || ver == "full") && cur.Value == m.Checksum && m.Checksum != "" && tgt.Can(targetv1.CapabilityDriftDetection) {
+	if catalog && cur.Value == m.Checksum {
+		driftAlert, err = compareReleasePayload(ctx, tgt, m)
+		if err != nil {
+			return nil, err
+		}
+	} else if (ver == "detect" || ver == "full") && cur.Value == m.Checksum && m.Checksum != "" && tgt.Can(targetv1.CapabilityDriftDetection) {
 		drift, err := tgt.DetectDrift(WithRoot(ctx, m.Root), targetv1.DriftRequest{Desired: desiredOf(m)})
 		if ver == "full" {
 			deepDrift = err != nil || drift.Drifted
@@ -950,16 +965,9 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 			return nil, ErrPlanChanged
 		}
 		// Check under the same target lease that protects the rollout.
-		current, err := e.Observe(ctx, cfg.Spec.Target)
+		current, err := e.checkReviewedTarget(ctx, cfg.Spec.Target, m, expected, req.StoredPlanID != "")
 		if err != nil {
 			return nil, err
-		}
-		actual := current.Value
-		if req.StoredPlanID != "" {
-			actual = observedDigest(actual)
-		}
-		if actual != expected.Current.Value {
-			return nil, ErrPlanChanged
 		}
 		if req.CheckRollbackBaseline != nil {
 			if err := req.CheckRollbackBaseline(ctx, Plan{TargetRef: ref, Desired: m, Current: current}); err != nil {
@@ -1306,13 +1314,17 @@ func (e *Engine) Observe(ctx context.Context, t config.Target) (pt.Fingerprint, 
 		return pt.Fingerprint{}, err
 	}
 	defer closeTarget(tgt)
+	return e.observeTarget(ctx, t.Ref, tgt)
+}
+
+func (e *Engine) observeTarget(ctx context.Context, ref string, tgt *targetv1.Bound) (pt.Fingerprint, error) {
 	obs, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
 	fp := pt.Fingerprint{Value: obs.Fingerprint, Meta: obs.Meta}
 	if err != nil {
 		return pt.Fingerprint{}, fmt.Errorf("engine: observe: %w", err)
 	}
 	if err := e.store.SaveObservedState(ctx, rollout.TargetState{
-		TargetRef:  t.Ref,
+		TargetRef:  ref,
 		Observed:   fp,
 		ObservedAt: e.now(),
 	}); err != nil {

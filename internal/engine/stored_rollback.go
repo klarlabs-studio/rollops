@@ -98,14 +98,11 @@ func (e *Engine) restoreAndVerify(ctx context.Context, tgt *targetv1.Bound, id s
 			return err
 		}
 	}
-	observed, err := tgt.Inspect(ctx, targetv1.InspectRequest{FingerprintOnly: true})
-	if err != nil {
-		return errors.Join(ErrTargetUnavailable, err)
+	check, err := verifyReleaseState(ctx, tgt, snapshot)
+	if err != nil || check.Verdict != verifyv1.VerdictPass {
+		return errors.Join(ErrVerificationFailed, err)
 	}
-	if observed.Fingerprint != snapshot.Checksum || compareBaseline(ctx, tgt, snapshot) != "" {
-		return ErrVerificationFailed
-	}
-	check, err := e.verifyTargetHealth(ctx, tgt, snapshot)
+	check, err = e.verifyTargetHealth(ctx, tgt)
 	if err != nil || check.Verdict != verifyv1.VerdictPass {
 		return errors.Join(ErrVerificationFailed, err)
 	}

@@ -33,14 +33,15 @@ func TestStoredKubernetesArtifact(t *testing.T) {
 	}
 }
 
-type chartRenderer struct {
+type manifestDeploymentTarget struct {
 	targetv1.Target
 	outOfDate *bool
+	drifted   *bool
 }
 
 const chartFixturePrefix = "packaged chart fixture:"
 
-func (t chartRenderer) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.PlanResult, error) {
+func (t manifestDeploymentTarget) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.PlanResult, error) {
 	rendered, chart := bytes.CutPrefix(req.Desired.Spec, []byte(chartFixturePrefix))
 	if req.Mode != targetv1.PlanRenderOnly || !chart {
 		return t.Target.Plan(ctx, req)
@@ -51,31 +52,34 @@ func (t chartRenderer) Plan(ctx context.Context, req targetv1.PlanRequest) (targ
 	return targetv1.PlanResult{Rendered: rendered}, nil
 }
 
+func (t manifestDeploymentTarget) DetectDrift(context.Context, targetv1.DriftRequest) (targetv1.DriftResult, error) {
+	return targetv1.DriftResult{Drifted: *t.drifted, Detail: "private live manifest"}, nil
+}
+
 func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	ctx := t.Context()
 	root := t.TempDir()
 	t.Setenv("ROLLOPS_ARTIFACT_ROOT", root)
 	actor := rollout.Identity{Kind: "human", Name: "release-operator"}
 	principal := identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman}
-	db, target, eng := deploymentEngine(t)
+	db, target, _ := deploymentEngine(t)
 	target.trackAppliedFingerprint = true
-	var renderChanged bool
-	if kind == artifact.KindHelmChart {
-		reg := itarget.NewRegistry()
-		bind := testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return target, nil })
-		reg.Register("kubernetes", func(cfg config.Target) (*targetv1.Bound, error) {
-			bound, err := bind(cfg)
-			if err != nil {
-				return nil, err
-			}
-			caps, err := bound.Capabilities(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return targetv1.NewBound(chartRenderer{Target: bound.Unwrap(), outOfDate: &renderChanged}, caps), nil
-		})
-		eng = engine.New(db, reg)
-	}
+	var renderChanged, liveDrift bool
+	reg := itarget.NewRegistry()
+	bind := testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return target, nil })
+	reg.Register("kubernetes", func(cfg config.Target) (*targetv1.Bound, error) {
+		bound, err := bind(cfg)
+		if err != nil {
+			return nil, err
+		}
+		caps, err := bound.Capabilities(ctx)
+		if err != nil {
+			return nil, err
+		}
+		caps.DriftDetection = true
+		return targetv1.NewBound(manifestDeploymentTarget{Target: bound.Unwrap(), outOfDate: &renderChanged, drifted: &liveDrift}, caps), nil
+	})
+	eng := engine.New(db, reg)
 	env, template, _ := seedDeployment(t, db, principal)
 	delete(env.Targets[0].Config, "manifest")
 	_, err := db.Environments().Update(ctx, env)
@@ -149,6 +153,12 @@ func testStoredKubernetesArtifact(t *testing.T, kind artifact.Kind) {
 	if len(target.applied) != 1 || !bytes.Equal(target.applied[0].Rendered, content) {
 		t.Fatal("apply did not deploy the verified manifest")
 	}
+	liveDrift = true
+	if r, err := eng.PromoteAdmitted(ctx, p.ID, actor, ""); !errors.Is(err, engine.ErrVerificationFailed) ||
+		r.Phase != rollout.PhaseVerifying || bytes.Contains([]byte(err.Error()), []byte("private live manifest")) {
+		t.Fatalf("promotion with live drift = %s, %v", r.Phase, err)
+	}
+	liveDrift = false
 	_, err = eng.PromoteAdmitted(ctx, p.ID, actor, "")
 	mustDeploy(t, err)
 	mustDeploy(t, os.Remove(path))
