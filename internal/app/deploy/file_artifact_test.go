@@ -40,7 +40,7 @@ func TestLoadFileFromProjectStagingDirectory(t *testing.T) {
 		{name: "verified", locator: "file:payload", size: int64(len(content))},
 		{name: "unspecified size", locator: "file:payload"},
 		{name: "incorrect size", locator: "file:payload", size: 1, wantError: true},
-		{name: "too large", locator: "file:payload", size: maxArtifactSize + 1, wantError: true},
+		{name: "too large", locator: "file:payload", size: MaxStagedArtifactSize + 1, wantError: true},
 		{name: "outside project", locator: "file:../payload", wantError: true},
 		{name: "symlink escape", locator: "file:escape", wantError: true},
 		{name: "absolute", locator: "file:" + filepath.Join(staging, "payload"), wantError: true},

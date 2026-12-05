@@ -37,19 +37,13 @@ func manifestConfig(cfg *config.Config, binding environment.TargetBinding, kind 
 
 	namespace, _ := spec["namespace"].(string)
 	resource, _ := spec["resource"].(string)
-	workload, name, _ := strings.Cut(resource, "/")
-	switch workload {
-	case "deployment", "statefulset", "daemonset":
-	default:
-		return fmt.Errorf("%w: expected a Kubernetes workload resource", ErrUnsupportedPlan)
-	}
-	if len(namespace) > 63 || !kubernetesName.MatchString(namespace) || !validWorkloadName(name) {
+	if !ValidManifestTarget(namespace, resource) {
 		return fmt.Errorf("%w: expected a namespace and a named Kubernetes workload", ErrUnsupportedPlan)
 	}
 	if kind == artifact.KindHelmChart {
 		release, _ := spec["chartRelease"].(string)
 		if release == "" {
-			release = name
+			_, release, _ = strings.Cut(resource, "/")
 		}
 		if len(release) > 53 || !validWorkloadName(release) {
 			return fmt.Errorf("%w: expected a valid Helm release name", ErrUnsupportedPlan)
@@ -58,6 +52,17 @@ func manifestConfig(cfg *config.Config, binding environment.TargetBinding, kind 
 	}
 	cfg.Spec.Target.Spec = spec
 	return nil
+}
+
+// ValidManifestTarget checks the binding coordinates for a manifest bundle.
+func ValidManifestTarget(namespace, resource string) bool {
+	workload, name, _ := strings.Cut(resource, "/")
+	switch workload {
+	case "deployment", "statefulset", "daemonset":
+		return len(namespace) <= 63 && kubernetesName.MatchString(namespace) && validWorkloadName(name)
+	default:
+		return false
+	}
 }
 
 func validWorkloadName(name string) bool {

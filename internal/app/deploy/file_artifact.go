@@ -17,8 +17,8 @@ import (
 // ErrArtifactContent reports a staged file that could not be verified.
 var ErrArtifactContent = errors.New("deploy: staged artifact is unavailable or invalid")
 
-// A staged snapshot is stored with its admitted rollout for rollback.
-const maxArtifactSize = 16 << 20
+// MaxStagedArtifactSize bounds staged content retained for rollback in the store.
+const MaxStagedArtifactSize = 16 << 20
 
 func (s DeploymentService) loadStagedArtifact(ctx context.Context, a artifact.Artifact) (*engine.StagedArtifact, error) {
 	switch a.Kind {
@@ -36,7 +36,7 @@ func (s DeploymentService) loadStagedArtifact(ctx context.Context, a artifact.Ar
 	if !ok || path == "." || !fs.ValidPath(path) || strings.ContainsAny(path, "\\:") {
 		return nil, fmt.Errorf("%w: use file:<relative-path> in the project staging directory", ErrArtifactContent)
 	}
-	if a.Size > maxArtifactSize {
+	if a.Size > MaxStagedArtifactSize {
 		return nil, fmt.Errorf("%w: file exceeds the 16 MiB limit", ErrArtifactContent)
 	}
 	root, err := os.OpenRoot(s.artifactRoot)
@@ -61,17 +61,17 @@ func (s DeploymentService) loadStagedArtifact(ctx context.Context, a artifact.Ar
 	}
 	defer func() { _ = f.Close() }()
 	info, err = f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxArtifactSize {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxStagedArtifactSize {
 		return nil, fmt.Errorf("%w: expected a regular file no larger than 16 MiB", ErrArtifactContent)
 	}
-	content, err := io.ReadAll(io.LimitReader(f, maxArtifactSize+1))
+	content, err := io.ReadAll(io.LimitReader(f, MaxStagedArtifactSize+1))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot read staged file", ErrArtifactContent)
 	}
-	if len(content) > maxArtifactSize || a.Size != 0 && int64(len(content)) != a.Size || !a.Digest.Matches(content) {
+	if len(content) > MaxStagedArtifactSize || a.Size != 0 && int64(len(content)) != a.Size || !a.Digest.Matches(content) {
 		return nil, fmt.Errorf("%w: content does not match the registered digest and size", ErrArtifactContent)
 	}
 	return &engine.StagedArtifact{Kind: a.Kind, Digest: a.Digest, Content: content}, nil

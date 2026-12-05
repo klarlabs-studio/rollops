@@ -35,6 +35,12 @@ type releaseManifestObject struct {
 	}
 }
 
+// ValidateReleaseManifest checks the workload scope and artifact rules before a
+// bundle is registered or deployed.
+func ValidateReleaseManifest(manifest []byte, namespace, resource string) error {
+	return (releaseManifestScope{namespace: namespace, resource: resource}).validate(manifest)
+}
+
 func (scope releaseManifestScope) validate(manifest []byte) error {
 	dec := yaml.NewDecoder(bytes.NewReader(manifest))
 	seen := map[string]bool{}

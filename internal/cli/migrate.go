@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -17,6 +18,7 @@ import (
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/migrate"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/artifact"
 )
 
 const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>]"
@@ -52,7 +54,7 @@ func (a *App) migrationPreview(raw []string) error {
 	}
 	opts := migrate.Options{
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
-		SourceRevision: args.flags["--source-revision"],
+		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`
@@ -154,8 +156,12 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 		item.Environments = append(item.Environments, catalogRequest{req})
 	}
 	if art, rel := bundle.Artifact, bundle.Release; art != nil && rel != nil {
+		kind := pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE
+		if art.Kind == artifact.KindManifestBundle {
+			kind = pb.ArtifactKind_ARTIFACT_KIND_MANIFEST_BUNDLE
+		}
 		item.Artifact = &catalogRequest{&pb.RegisterArtifactRequest{
-			Kind: pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE, Digest: art.Digest.String(), Locator: art.Locator,
+			Kind: kind, Digest: art.Digest.String(), Locator: art.Locator, Size: art.Size,
 		}}
 		req := &pb.CreateReleaseRequest{
 			Version: rel.Version,

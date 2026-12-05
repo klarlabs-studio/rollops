@@ -28,6 +28,7 @@ type Options struct {
 	Version          string
 	SourceRepository string
 	SourceRevision   string
+	ConfigRoot       string // resolves local manifest paths beside the configuration file
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -91,7 +92,14 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		add("spec.target.env", "set a valid target environment that retains the same RBAC scope in the typed planner")
 	}
 
-	binding, image, targetLosses := targetBinding(t)
+	var binding environment.TargetBinding
+	var releaseArtifact artifact.Artifact
+	var targetLosses []Loss
+	if _, referenced := t.Spec["manifestFrom"]; t.Kind == "kubernetes" && referenced && opts.ConfigRoot != "" {
+		binding, releaseArtifact, targetLosses = manifestBinding(t, opts.ConfigRoot)
+	} else {
+		binding, releaseArtifact, targetLosses = targetBinding(t)
+	}
 	out.Losses = append(out.Losses, targetLosses...)
 	strategy, steps, strategyLosses := targetStrategy(cfg)
 	binding.CanarySteps = steps
@@ -102,7 +110,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		Provider: provenance.ProviderGit, Repository: opts.SourceRepository, Revision: opts.SourceRevision,
 	}
 	if !credentialFreeRepository(source.Repository) || source.Validate() != nil {
-		add("release.source", "supply the credential-free HTTPS source repository and full Git commit that built the image")
+		add("release.source", "supply the credential-free HTTPS source repository and full Git commit that produced the artifact")
 	}
 	if !versionPattern.MatchString(version) {
 		add("release.version", "supply a release version using --version or metadata.labels.rollops.version")
@@ -110,7 +118,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if len(out.Losses) == 0 {
 		binding.Name = cfg.Metadata.Name
 		out.Environments[0].Targets = []environment.TargetBinding{binding}
-		out.Artifact = &image
+		out.Artifact = &releaseArtifact
 		out.Strategy = strategy
 		out.Release = &release.Release{
 			Version: version, Source: source, Artifacts: []release.Artifact{{Role: "app"}},
