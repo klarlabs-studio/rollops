@@ -119,3 +119,68 @@ func TestMigrationPreviewReportsLossWithoutCopyingValues(t *testing.T) {
 		t.Fatalf("unexpected RolloutSet preview: %s", text)
 	}
 }
+
+func TestMigrationPreviewRegistersReferencedManifest(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollops.yaml")
+	cfg := []byte(`apiVersion: rollops.klarlabs.de/v1
+kind: RolloutConfig
+metadata: {name: payments}
+spec:
+  target:
+    kind: kubernetes
+    ref: payments/prod/web
+    criticality: medium
+    env: prod
+    spec:
+      namespace: payments
+      resource: deployment/web
+      manifestFrom: {path: deployment.yaml}
+  strategy: {type: rolling}
+`)
+	manifest := []byte(`# internal-manifest-comment
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: payments}
+spec:
+  template:
+    spec:
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause@sha256:` + strings.Repeat("a", 64) + "\n")
+	if err := os.WriteFile(path, cfg, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "deployment.yaml"), manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	app := &cli.App{Out: &out}
+	if err := app.Run(t.Context(), []string{"migrate", "config", path, "--version", "1.0", "--source-repository",
+		"https://github.com/example/payments", "--source-revision", strings.Repeat("b", 40)}); err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Items []struct {
+			Artifact json.RawMessage
+			Plan     json.RawMessage
+			Losses   []json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &document); err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Items) != 1 || len(document.Items[0].Losses) != 0 ||
+		len(document.Items[0].Plan) == 0 || strings.Contains(out.String(), "internal-manifest-comment") {
+		t.Fatalf("unexpected migration preview: %s", &out)
+	}
+	reg := new(pb.RegisterArtifactRequest)
+	if err := protojson.Unmarshal(document.Items[0].Artifact, reg); err != nil {
+		t.Fatal(err)
+	}
+	if reg.GetKind() != pb.ArtifactKind_ARTIFACT_KIND_MANIFEST_BUNDLE ||
+		reg.GetLocator() != "file:deployment.yaml" || reg.GetSize() != int64(len(manifest)) {
+		t.Fatalf("unexpected artifact request: %v", reg)
+	}
+}

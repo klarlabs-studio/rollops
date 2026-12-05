@@ -244,11 +244,20 @@ and GitOps.
 
 A deployable item requires a rolling Kubernetes rollout or health-gated
 Kubernetes canary bake, an explicit target environment that preserves its RBAC
-scope (use `prod` for production), a namespace and a matching inline
-single-container Deployment. The container image, or the effective `spec.target.spec.image`
-override, must name a repository and carry a full SHA-256 digest. Supply the
-HTTPS repository without credentials and the full Git commit that **built the
-image**.
+scope (use `prod` for production), and a namespace and matching workload.
+The inline path supports a single-container Deployment. Its container image,
+or the effective `spec.target.spec.image` override, must name a repository and
+carry a full SHA-256 digest.
+
+A rollout using `spec.target.spec.manifestFrom.path` can also migrate as a
+manifest bundle. The path must be relative to the rollout file's directory
+and stay inside it. The YAML must match the target namespace and workload
+and use digest-pinned images. Copy the exact file bytes to the project
+artifact staging directory at the same relative path before planning.
+The preview includes the artifact digest, byte size, and `file:` locator.
+
+Supply the HTTPS repository without credentials and the full Git commit
+that produced the artifact.
 Use `--version` when `metadata.labels.rollops.version` is absent.
 For canary bakes, the preview preserves the configured weights and pauses
 and makes the terminal 100% step explicit.
@@ -256,7 +265,7 @@ and makes the terminal 100% step explicit.
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact
 and release templates and the plan template are emitted only for an item with
-no losses. The report covers settings such as cluster overrides, Helm and external manifest
+no losses. The report covers settings such as cluster overrides, Helm and dynamic manifest
 sources, traffic routing, promotion stages, risk and rollback settings,
 verification overrides, hooks, and legacy metadata labels. Keep using the
 v1 path for behavior that requires those settings. For a `RolloutSet`,
