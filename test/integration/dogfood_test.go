@@ -3,56 +3,49 @@
 package integration
 
 import (
-	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/app/catalog"
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/digest"
+	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/project"
+	"go.klarlabs.de/rollops/internal/domain/provenance"
+	"go.klarlabs.de/rollops/internal/domain/release"
+	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/reconcile"
 	"go.klarlabs.de/rollops/internal/rollout"
-	"go.klarlabs.de/rollops/internal/secrets"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
 )
 
-const dogfoodConfig = `apiVersion: rollops.klarlabs.de/v1
-kind: RolloutConfig
+const dogfoodManifest = `apiVersion: apps/v1
+kind: Deployment
 metadata:
-  name: dogfood
+  name: web
+  namespace: rollops-dogfood-it
 spec:
-  target:
-    kind: kubernetes
-    ref: dogfood/it/web
-    criticality: medium
+  replicas: 1
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
     spec:
-      context: minikube
-      namespace: rollops-dogfood-it
-      resource: deployment/web
-      manifest: |
-        apiVersion: apps/v1
-        kind: Deployment
-        metadata:
-          name: web
-          namespace: rollops-dogfood-it
-        spec:
-          replicas: 1
-          selector:
-            matchLabels: {app: web}
-          template:
-            metadata:
-              labels: {app: web}
-            spec:
-              containers:
-                - name: pause
-                  image: registry.k8s.io/pause:3.9
-  strategy:
-    type: rolling
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause
 `
 
 func gitInit(t *testing.T, dir, content string) {
@@ -81,84 +74,105 @@ func kubectlGet(args ...string) (string, error) {
 	return string(out), err
 }
 
-// TestDogfood_GitToClusterReconcile is the Phase-0 MVP flow end to end:
-// a git repo with rollops.yaml -> the reconcile watcher (daemon brain) over the
-// FULL enforced engine (audit + guardrails + secrets) -> a real deploy to
-// minikube -> drift (delete) -> reconciled back -> promoted.
+// TestDogfood_GitToClusterReconcile deploys an immutable release from Git,
+// deletes its workload, and checks that v1 GitOps restores and promotes it.
 func TestDogfood_GitToClusterReconcile(t *testing.T) {
-	ctxName := kubeCtx(t) // skips if no reachable cluster
-	_ = ctxName
-	ctx := context.Background()
-
-	_ = exec.Command("kubectl", "create", "namespace", "rollops-dogfood-it").Run()
+	clusterContext := kubeCtx(t)
+	ctx := t.Context()
+	const ns = "rollops-dogfood-it"
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, "kubectl", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("kubectl %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	run("create", "namespace", ns)
 	t.Cleanup(func() {
-		_ = exec.Command("kubectl", "delete", "namespace", "rollops-dogfood-it", "--wait=false").Run()
+		_ = exec.Command("kubectl", "delete", "namespace", ns, "--wait=false").Run()
 	})
+	namespaceUID := run("get", "namespace", ns, "-o", "jsonpath={.metadata.uid}")
+	registry := filepath.Join(t.TempDir(), "clusters.yml")
+	mustDogfood(t, os.WriteFile(registry, []byte(fmt.Sprintf(
+		"clusters:\n  - name: dogfood\n    context: %q\n    namespaceUIDs:\n      %s: %q\n",
+		clusterContext, ns, namespaceUID)), 0o600))
+	t.Setenv(config.ClusterRegistryEnv, registry)
 
-	// Upstream git repo carrying the declarative config.
-	upstream := t.TempDir()
-	gitInit(t, upstream, dogfoodConfig)
-
-	// Full enforced engine, exactly as the daemon builds it.
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "d.db"))
+	mustDogfood(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	cat := catalog.New(db)
+	operator := identity.Principal{ID: "operator", Type: identity.PrincipalHuman}
+	app, err := cat.CreateProject(ctx, operator, project.Project{Name: "dogfood"})
+	mustDogfood(t, err)
+	const ref = "dogfood/staging/web"
+	env, err := cat.CreateEnvironment(ctx, operator, environment.Environment{
+		ProjectID: app.ID, Name: "staging", Kind: environment.KindStaging,
+		Targets: []environment.TargetBinding{{Name: "web", Driver: "kubernetes", Config: map[string]value.Ref{
+			"ref": value.Literal(ref), "cluster": value.Literal("dogfood"), "namespace": value.Literal(ns),
+			"resource": value.Literal("deployment/web"), "manifest": value.Literal(dogfoodManifest),
+		}}},
+	})
+	mustDogfood(t, err)
+	const pinned = "sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097"
+	imageDigest, err := digest.Parse(pinned)
+	mustDogfood(t, err)
+	image, err := cat.RegisterArtifact(ctx, operator, artifact.Artifact{
+		ProjectID: app.ID, Kind: artifact.KindOCIImage, Digest: imageDigest, Locator: "oci://registry.k8s.io/pause@" + pinned,
+	})
+	mustDogfood(t, err)
+	rel, err := cat.CreateRelease(ctx, operator, release.Release{
+		ProjectID: app.ID, Version: "1.0.0",
+		Source:    provenance.SourceRevision{Provider: "git", Repository: "https://example.test/dogfood", Revision: "0123456789abcdef0123456789abcdef01234567"},
+		Artifacts: []release.Artifact{{ArtifactID: image.ID, Role: "app"}},
+	})
+	mustDogfood(t, err)
+	upstream := t.TempDir()
+	gitInit(t, upstream, fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q}`, rel.ID))
+
+	aud := audit.New(os.Stderr)
+	eng := engine.New(db, target.Builtin(), engine.WithAudit(aud),
+		engine.WithGuardrails(&security.Guardrails{Floor: security.DefaultPolicyFloor(), Freeze: security.NewFreeze()}))
+	policy := security.DefaultRBACPolicy()
+	policy.Bind("system:gitops:dogfood", "admin")
+	watcher, err := reconcile.NewWatcher(ctx, aud, t.TempDir(), []reconcile.RepoSpec{{
+		Name: "dogfood", URL: "file://" + upstream, Ref: config.RepoRef{Branch: "main", Path: "rollops.yaml"},
+		CatalogEnvironment: env.ID, CatalogMode: config.CatalogReconcile,
+	}}, reconcile.WithCatalogDrift(deploy.New(eng, db), policy))
+	mustDogfood(t, err)
+
+	waitForPromotion := func() {
+		t.Helper()
+		deadline := time.Now().Add(45 * time.Second)
+		for time.Now().Before(deadline) {
+			outcomes := watcher.Tick(ctx)
+			if len(outcomes) != 1 {
+				t.Fatalf("watch outcomes = %+v", outcomes)
+			}
+			out := outcomes[0]
+			if out.Err != nil {
+				t.Fatalf("watch: %v", out.Err)
+			}
+			if r := out.Outcome.Rollout; r != nil && r.Phase == rollout.PhasePromoted {
+				return
+			}
+			time.Sleep(time.Second)
+		}
+		t.Fatal("the watched release was not promoted")
+	}
+	waitForPromotion()
+	run("delete", "deployment", "web", "-n", ns, "--wait=true")
+	waitForPromotion()
+
+	if got := run("get", "deployment", "web", "-n", ns, "-o", "jsonpath={.spec.template.spec.containers[0].image}"); got != "registry.k8s.io/pause@"+pinned {
+		t.Fatalf("restored workload image = %q", got)
+	}
+}
+
+func mustDogfood(t *testing.T, err error) {
+	t.Helper()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
-	eng := engine.New(db, target.Builtin(),
-		engine.WithAudit(audit.New(os.Stderr)),
-		engine.WithGuardrails(&security.Guardrails{Floor: security.DefaultPolicyFloor(), Freeze: security.NewFreeze()}),
-		engine.WithSecrets(secrets.EnvProvider{Prefix: "ROLLOPS_SECRET_"}),
-	)
-	rec := reconcile.New(eng, audit.New(os.Stderr))
-	watcher, err := reconcile.NewWatcher(ctx, rec, t.TempDir(), []reconcile.RepoSpec{{
-		Name:      "dogfood",
-		URL:       "file://" + upstream,
-		Ref:       config.RepoRef{Branch: "main", Path: "rollops.yaml"},
-		Initiator: rollout.Identity{Kind: "ci", Name: "reconciler"},
-	}})
-	if err != nil {
-		t.Fatalf("watcher: %v", err)
-	}
-
-	// Tick 1: deploy from git to the cluster.
-	for _, o := range watcher.Tick(ctx) {
-		if o.Err != nil {
-			t.Fatalf("tick(deploy): %v", o.Err)
-		}
-		if !o.Outcome.Reconciled {
-			t.Fatalf("first tick should deploy: %+v", o.Outcome)
-		}
-	}
-	if out, err := kubectlGet("get", "deployment", "web", "-n", "rollops-dogfood-it", "-o", "name"); err != nil || out == "" {
-		t.Fatalf("deployment not created on cluster: %v (%q)", err, out)
-	}
-
-	// Drift: delete the live deployment.
-	if err := exec.Command("kubectl", "delete", "deployment", "web", "-n", "rollops-dogfood-it", "--wait=true").Run(); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-
-	// Tick 2: drift detected and reconciled back.
-	var reconciled bool
-	for _, o := range watcher.Tick(ctx) {
-		if o.Err != nil {
-			t.Fatalf("tick(reconcile): %v", o.Err)
-		}
-		reconciled = o.Outcome.Drift && o.Outcome.Reconciled
-	}
-	if !reconciled {
-		t.Fatal("drift should have been detected and reconciled")
-	}
-
-	// Settle, then confirm the deployment is back with the checksum annotation.
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		if out, _ := kubectlGet("get", "deployment", "web", "-n", "rollops-dogfood-it",
-			"-o", "jsonpath={.metadata.annotations.rollops\\.klarlabs\\.de/checksum}"); out != "" {
-			return // reconciled back with a checksum — done
-		}
-		time.Sleep(time.Second)
-	}
-	t.Fatal("deployment was not reconciled back onto the cluster")
 }

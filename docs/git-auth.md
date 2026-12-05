@@ -32,7 +32,8 @@ this: install the App on each owner, and each repo references its installation.
     "name": "armada",
     "url": "https://github.com/klarlabs-studio/armada",
     "branch": "main",
-    "path": ".rollops",
+    "path": ".rollops/release.json",
+    "catalogEnvironmentId": "<registered environment ID>",
     "githubAppId": "123456",
     "githubInstallationId": "78901234",
     "githubAppPrivateKeyFile": "/etc/rollops/git/armada-app.pem"
@@ -54,7 +55,7 @@ For GitHub Enterprise, the API base is configurable in code
 Per-repo SSH key for a `git@github.com:owner/repo.git` URL:
 
 ```json
-{ "name": "svc", "url": "git@github.com:acme/svc.git", "deployKeyPath": "/etc/rollops/git/svc_ed25519" }
+{ "name": "svc", "url": "git@github.com:acme/svc.git", "path": ".rollops/release.json", "catalogEnvironmentId": "<registered environment ID>", "deployKeyPath": "/etc/rollops/git/svc_ed25519" }
 ```
 
 Naturally single-repo and multi-org, but the key is long-lived (rotate manually).
@@ -62,7 +63,7 @@ Naturally single-repo and multi-org, but the key is long-lived (rotate manually)
 ## PAT (fallback)
 
 ```json
-{ "name": "svc", "url": "https://github.com/acme/svc", "tokenFile": "/etc/rollops/git/token" }
+{ "name": "svc", "url": "https://github.com/acme/svc", "path": ".rollops/release.json", "catalogEnvironmentId": "<registered environment ID>", "tokenFile": "/etc/rollops/git/token" }
 ```
 
 `tokenFile` is read at startup; `token` is an inline value (operator-substituted).

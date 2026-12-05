@@ -89,7 +89,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 
-	db, err := sqlite.Open(dbPath)
+	db, err := sqlite.OpenForV1(ctx, dbPath)
 	if err != nil {
 		return cli.StartupError(args, err, "could not open the local database")
 	}

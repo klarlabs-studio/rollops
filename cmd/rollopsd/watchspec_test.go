@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,8 +24,8 @@ func TestLoadWatchSpecs_TokenFileAndDeployKey(t *testing.T) {
 	dir := t.TempDir()
 	tokenFile := writeFile(t, dir, "token", "  ghp_secret\n")
 	watch := writeFile(t, dir, "watch.json", `[
-	  {"name":"a","url":"https://x/a","tokenFile":"`+tokenFile+`"},
-	  {"name":"b","url":"git@x:b","deployKeyPath":"/keys/b"}
+	  {"name":"a","url":"https://x/a","catalogEnvironmentId":"env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003","tokenFile":"`+tokenFile+`"},
+	  {"name":"b","url":"git@x:b","catalogEnvironmentId":"env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d004","deployKeyPath":"/keys/b"}
 	]`)
 	specs, err := loadWatchSpecs(watch)
 	if err != nil {
@@ -47,7 +48,7 @@ func TestLoadWatchSpecs_GitHubApp(t *testing.T) {
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 	keyFile := writeFile(t, dir, "app.pem", string(keyPEM))
 	watch := writeFile(t, dir, "watch.json", `[
-	  {"name":"a","url":"https://x/a","githubAppId":"123","githubInstallationId":"456","githubAppPrivateKeyFile":"`+keyFile+`"}
+	  {"name":"a","url":"https://x/a","catalogEnvironmentId":"env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003","githubAppId":"123","githubInstallationId":"456","githubAppPrivateKeyFile":"`+keyFile+`"}
 	]`)
 	specs, err := loadWatchSpecs(watch)
 	if err != nil {
@@ -64,7 +65,7 @@ func TestLoadWatchSpecs_GitHubApp(t *testing.T) {
 func TestLoadWatchSpecs_GitHubAppRequiresAllFields(t *testing.T) {
 	dir := t.TempDir()
 	watch := writeFile(t, dir, "watch.json", `[
-	  {"name":"a","url":"https://x/a","githubAppId":"123"}
+	  {"name":"a","url":"https://x/a","catalogEnvironmentId":"env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003","githubAppId":"123"}
 	]`)
 	if _, err := loadWatchSpecs(watch); err == nil {
 		t.Fatal("partial github app config must error")
@@ -111,5 +112,14 @@ func TestLoadWatchSpecsCatalogBatch(t *testing.T) {
 	if len(members) != 2 || members[0].Path != "web.json" ||
 		members[1].Mode != "alert" || members[1].MarkerOnly == nil || !*members[1].MarkerOnly {
 		t.Fatalf("batch watch did not retain member scope: %+v", members)
+	}
+}
+
+func TestLoadWatchSpecsRejectsOriginalConfigWatch(t *testing.T) {
+	file := writeFile(t, t.TempDir(), "watch.json", `[{
+		"name":"checkout","url":"https://example.test/rollouts","path":"rollops.yaml"
+	}]`)
+	if _, err := loadWatchSpecs(file); err == nil || !strings.Contains(err.Error(), "catalogEnvironmentId") || !strings.Contains(err.Error(), "rollops migrate config") {
+		t.Fatalf("load original watch = %v, want migration guidance", err)
 	}
 }

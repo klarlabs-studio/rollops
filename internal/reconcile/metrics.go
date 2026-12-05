@@ -82,10 +82,10 @@ func oldestInFlight(now time.Time, rollouts []rollout.Rollout) float64 {
 // recordInFlight updates the in-flight gauge from the store. A store error
 // leaves the gauge unchanged; /readyz reports an unreadable store.
 func (w *Watcher) recordInFlight(ctx context.Context) {
-	if w.metrics == nil {
+	if w.metrics == nil || w.catalog == nil {
 		return
 	}
-	rs, err := w.rec.eng.List(ctx, 0)
+	rs, err := w.catalog.deploy.Engine.List(ctx, 0)
 	if err != nil {
 		return
 	}

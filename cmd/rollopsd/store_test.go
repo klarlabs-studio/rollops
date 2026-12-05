@@ -98,3 +98,32 @@ func TestRunRequiresOriginalScheduleDrain(t *testing.T) {
 		t.Fatalf("startup changed original queue: %+v, %v", inventory, err)
 	}
 }
+
+func TestRunRequiresOriginalRolloutDrain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollops.db")
+	t.Setenv("ROLLOPS_DB", path)
+	t.Setenv("ROLLOPS_ADDR", "invalid")
+	t.Setenv("ROLLOPS_WATCH", "")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	_, err = raw.ExecContext(t.Context(), `PRAGMA journal_mode=WAL;
+		CREATE TABLE rollouts (id TEXT, target_ref TEXT, phase TEXT);
+		INSERT INTO rollouts VALUES ('ro-pending', 'project/prod/app', 'awaiting-approval')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(nil); err == nil || !strings.Contains(err.Error(), "rollops migrate state") {
+		t.Fatalf("run = %v, want the v1 rollout migration diagnostic", err)
+	}
+	var migrated bool
+	if err := raw.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'schema_migrations')`).Scan(&migrated); err != nil || migrated {
+		t.Fatalf("startup migrated the blocked database: %t, %v", migrated, err)
+	}
+	var phase string
+	if err := raw.QueryRowContext(t.Context(), `SELECT phase FROM rollouts WHERE id = 'ro-pending'`).Scan(&phase); err != nil || phase != "awaiting-approval" {
+		t.Fatalf("original rollout phase = %q, %v", phase, err)
+	}
+}

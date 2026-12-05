@@ -123,19 +123,34 @@ func checkV1Startup(ctx context.Context, db *sql.DB) error {
 	if err := checkStartupIntegrity(ctx, db); err != nil {
 		return err
 	}
-	var hasSchedules bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'schedules' AND type = 'table')`).Scan(&hasSchedules); err != nil {
-		return fmt.Errorf("check original schedule table: %w", err)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
 	}
-	if !hasSchedules {
-		return nil
+	defer func() { _ = tx.Rollback() }()
+	var hasRollouts, hasSchedules bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+        EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'rollouts' AND type = 'table'),
+        EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'schedules' AND type = 'table')`).Scan(&hasRollouts, &hasSchedules); err != nil {
+		return fmt.Errorf("check original rollout tables: %w", err)
 	}
-	var queued bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM schedules)`).Scan(&queued); err != nil {
-		return fmt.Errorf("check original rollout schedules: %w", err)
+	if hasRollouts {
+		var result V1CutoverInventory
+		if err := readOriginalRollouts(ctx, tx, &result); err != nil {
+			return fmt.Errorf("check original rollouts: %w", err)
+		}
+		if len(result.ActiveRollouts) > 0 {
+			return errors.New("resolve unfinished original rollouts before v1 startup using rollops migrate state")
+		}
 	}
-	if queued {
-		return errors.New("resolve original rollout schedules before v1 startup using rollops migrate state")
+	if hasSchedules {
+		var queued bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM schedules)`).Scan(&queued); err != nil {
+			return fmt.Errorf("check original rollout schedules: %w", err)
+		}
+		if queued {
+			return errors.New("resolve original rollout schedules before v1 startup using rollops migrate state")
+		}
 	}
-	return nil
+	return tx.Commit()
 }

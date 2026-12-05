@@ -509,11 +509,6 @@ stderr.
 | 5 | Verification failed |
 | 6 | Deployment execution failed |
 
-Use `rollops migrate config` to translate a RolloutConfig. Use
-`rollops target-history --rollout-id <id>` to read retained transitions.
-Once a target has an admitted catalog deployment, the original config watcher
-skips its reconcile and removing its old config cannot reap its resources.
-
 ### Named smoke commands
 
 Register commands in `ROLLOPS_SMOKE_COMMANDS` on the daemon and on each
@@ -871,9 +866,18 @@ SQLite backup. The command reads the original schema and committed WAL data
 without applying migrations. It reports unfinished original rollout IDs,
 including those awaiting approval, and queued original schedules. It omits
 saved manifests and notes. `execution_ready` is true once both lists are empty.
-Check the inventory against a final snapshot after the previous daemon has
-stopped admitting work. Then use the translated configuration to review fresh
-v1 plans. Existing transitions remain available through `target-history`.
+Back up the database and stop the previous daemon from admitting work.
+Use the previous release to settle unfinished rollouts and run or cancel
+queued schedules. Check the inventory again against the final snapshot.
+Both the v1 daemon and the in-process CLI refuse to migrate or open the
+database for execution while these entries remain. The offline inventory
+command remains available.
+
+Before starting the daemon, replace executable `ROLLOPS_WATCH` entries
+with an explicit `catalogEnvironmentId` or `catalogBatch` and the matching
+`DesiredRelease` declarations. Use `catalogMode: off` to suspend a watch during
+conversion. Review fresh v1 plans against the translated configuration.
+Existing transitions remain available through `target-history`.
 
 ## Preview a legacy config migration
 
@@ -899,8 +903,8 @@ The command reads a `RolloutConfig` or `RolloutSet` and prints a JSON
 as a preview. Each `items[]` entry represents one rollout.
 Cluster-generated sets use the local registry in `ROLLOPS_CLUSTERS`.
 The command runs without a database, daemon, cluster, or image registry
-connection. Follow the upgrade steps below before deploying the translated
-configuration.
+connection. Keep the source configuration as a reference while you register
+the resulting environment and the immutable release.
 
 A deployable item requires an explicit target environment that preserves its
 RBAC scope (use `prod` for production). A single `spec.environments` entry
@@ -1007,8 +1011,8 @@ project and environment names for review. Deployment bindings, artifact
 and release templates and the plan template are emitted only for an item with
 no losses. The report covers settings such as cluster overrides, Helm and dynamic manifest
 sources, traffic routing, promotion stages, risk and rollback settings,
-verification overrides, hooks, and metadata labels. Resolve each reported loss
-before deploying the v1 configuration. For a `RolloutSet`,
+verification overrides, hooks, and original metadata labels. Resolve each
+reported loss before enabling execution in v1. For a `RolloutSet`,
 apply source and version flags to the set only if those build facts are
 shared across its members.
 

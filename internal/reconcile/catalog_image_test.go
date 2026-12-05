@@ -128,10 +128,10 @@ spec:
 	const who = "system:gitops:catalog-images"
 	policy.Bind(who, "observe")
 	spec := RepoSpec{Name: "catalog-images", Ref: config.RepoRef{Path: path}, CatalogEnvironment: env.ID, CatalogMode: config.CatalogReconcile}
-	w, err := NewWatcher(ctx, New(eng, nil), t.TempDir(), nil, WithCatalogDrift(deploy.New(eng, db), policy),
-		WithImageAutomation(&ImageAuto{Scanner: scan, CatalogRegistries: []string{"registry.example.test"}}))
+	w, err := NewWatcher(ctx, nil, t.TempDir(), nil, WithCatalogDrift(deploy.New(eng, db), policy),
+		WithImageAutomation(&ImageAuto{Scanner: scan, Registries: []string{"registry.example.test"}}))
 	mustWatch(t, err)
-	w.AddExisting(spec, src)
+	w.repos = append(w.repos, &watched{spec: spec, src: src})
 	tick := func() RepoOutcome {
 		t.Helper()
 		out := w.Tick(ctx)
@@ -193,7 +193,7 @@ spec:
 		if before.ReleaseID != current.ID {
 			t.Fatalf("proposal changed tracked checkout: %v", before.ReleaseID)
 		}
-		run(t, src.Dir(), "merge", "--ff-only", "origin/"+head)
+		gitRun(t, src.Dir(), "merge", "--ff-only", "origin/"+head)
 		mustWatch(t, src.Push(ctx))
 	}
 	desired, err := loadDesiredRelease(src.Dir(), path)

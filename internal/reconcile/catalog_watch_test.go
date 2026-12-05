@@ -79,7 +79,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	policy := security.NewPolicy()
 	dir := makeRepo(t, fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q}`, rel.ID))
 	spec := RepoSpec{Name: "catalog", URL: dir, CatalogEnvironment: env.ID}
-	w, err := NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+	w, err := NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 	mustWatch(t, err)
 	tick := func() RepoOutcome {
 		t.Helper()
@@ -188,7 +188,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	}
 
 	spec.CatalogMode = config.CatalogReconcile
-	w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+	w, err = NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 	mustWatch(t, err)
 	if o := tick(); o.Err == nil || len(fake.applied) != 0 {
 		t.Fatalf("read-only principal attempted repair: %+v", o)
@@ -205,7 +205,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	if len(fake.applied) != 1 || fake.fp.Value != d.String() {
 		t.Fatalf("repair wrote %d times, live fingerprint %q", len(fake.applied), fake.fp.Value)
 	}
-	w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+	w, err = NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 	mustWatch(t, err)
 	if o := tick(); o.Err != nil || o.Outcome.Drift || len(fake.applied) != 1 {
 		t.Fatalf("restarted watcher repeated repair: %+v, writes %d", o, len(fake.applied))
@@ -246,7 +246,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	}
 
 	spec.CatalogMarkerOnly = true
-	w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+	w, err = NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 	mustWatch(t, err)
 	fake.fp = rollout.Fingerprint{Value: "new marker outside the deployment"}
 	if o := tick(); o.Err != nil || !o.Outcome.Drift || len(fake.applied) != 2 || fake.fp.Value != d.String() {
@@ -299,7 +299,7 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 		restart := func() {
 			t.Helper()
 			eng = engine.New(db, reg)
-			w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+			w, err = NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
 			mustWatch(t, err)
 		}
 		restart()

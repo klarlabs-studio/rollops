@@ -73,13 +73,10 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 
 func (ia ImageAuto) catalogImageCandidate(ctx context.Context, policy config.DesiredReleaseImagePolicy, repo, version string, current digest.Digest) (deploy.ImageCandidate, error) {
 	host, path, _ := strings.Cut(repo, "/")
-	if !repositoryPath.MatchString(path) || !slices.Contains(ia.CatalogRegistries, host) || registryAllowed(repo, policy.AllowedRegistries) != nil {
+	if !repositoryPath.MatchString(path) || !slices.Contains(ia.Registries, host) || registryAllowed(repo, policy.AllowedRegistries) != nil {
 		return deploy.ImageCandidate{}, errors.New("image automation registry is outside the configured scope")
 	}
-	scanner := ia.CatalogScanner
-	if scanner == nil {
-		scanner = ia.Scanner
-	}
+	scanner := ia.Scanner
 	if scanner == nil {
 		return deploy.ImageCandidate{}, errors.New("image automation scanner is unavailable")
 	}

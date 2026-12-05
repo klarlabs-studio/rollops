@@ -94,7 +94,7 @@ func TestWatchWaitsForScheduledDeploymentPromotion(t *testing.T) {
 		t.Helper()
 		repo := makeRepo(t, fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q,"activateAfterDeployment":%q}`, rel, scheduledID))
 		spec := RepoSpec{Name: "catalog", URL: repo, CatalogEnvironment: env.ID, CatalogMode: config.CatalogReconcile}
-		w, err := NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(svc, policy))
+		w, err := NewWatcher(ctx, nil, t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(svc, policy))
 		mustWatch(t, err)
 		return w
 	}
