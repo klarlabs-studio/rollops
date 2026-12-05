@@ -157,8 +157,11 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 	}
 	if art, rel := bundle.Artifact, bundle.Release; art != nil && rel != nil {
 		kind := pb.ArtifactKind_ARTIFACT_KIND_OCI_IMAGE
-		if art.Kind == artifact.KindManifestBundle {
+		switch art.Kind {
+		case artifact.KindManifestBundle:
 			kind = pb.ArtifactKind_ARTIFACT_KIND_MANIFEST_BUNDLE
+		case artifact.KindHelmChart:
+			kind = pb.ArtifactKind_ARTIFACT_KIND_HELM_CHART
 		}
 		item.Artifact = &catalogRequest{&pb.RegisterArtifactRequest{
 			Kind: kind, Digest: art.Digest.String(), Locator: art.Locator, Size: art.Size,
