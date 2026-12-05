@@ -22,8 +22,8 @@ The build injects git-derived version metadata into `bin/rollops version` and
 
 `make dist` writes `dist/rollops_<version>_<os>_<arch>.tar.gz` archives and
 `dist/checksums.txt`. Each archive contains both binaries plus README,
-changelog, the v1 guides and protobuf contracts, examples, and systemd install
-assets.
+changelog, the v1 guides and protobuf contracts, a v1 GitOps example, and
+systemd install assets.
 
 ## Optional Live Gate
 

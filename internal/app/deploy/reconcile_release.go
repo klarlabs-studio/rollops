@@ -196,6 +196,17 @@ func (s DeploymentService) reconcilePlan(ctx context.Context, incident identity.
 	return "", nil
 }
 
+// A completed repair closes the incident even if the watch never observes a
+// healthy target between the repair and the next occurrence of the same drift.
+func (s DeploymentService) reconcileSucceeded(ctx context.Context, incident identity.EventID) (bool, error) {
+	id, err := s.reconcilePlan(ctx, incident)
+	if err != nil || id == "" {
+		return false, err
+	}
+	tail, err := s.repos.Events().LatestForAggregate(ctx, event.AggregatePlan, string(id))
+	return tail.Type == event.ReconcileDone, err
+}
+
 func (s DeploymentService) finishReconciliation(ctx context.Context, by identity.Principal,
 	id identity.PlanID, incident identity.EventID, outcome event.Type, reason string) (bool, error) {
 	recorded := false

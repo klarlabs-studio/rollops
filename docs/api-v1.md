@@ -688,11 +688,11 @@ factory that can reopen the provider against that same backend. The checks
 exercise the exposure range and restoration, stale revisions, competing
 writers, restart replay, mismatched idempotency keys, and cancelled updates.
 
-The published Flagsmith plugin exposes the RolloutConfig `apply_flag` tool.
-For a v1 deployment, choose a provider that advertises both `inspect_flag`
-and `apply_reviewed_flag`. A provider needs an atomic revision check and
-durable replay receipt in its backing service before it can advertise these
-tools. See the [Flagsmith plugin](https://github.com/klarlabs-studio/rollops-plugin-flagsmith).
+Choose a provider that advertises both `inspect_flag` and
+`apply_reviewed_flag`. Its backing service must check the expected revision and
+store the replay receipt atomically with the update. See the
+[provider guide](feature-flags.md#upgrade-a-rolloutconfig-deployment) for
+compatibility with the published plugins.
 
 When converting a configuration, pass `--feature-flag-provider checkout-prod`
 to `rollops migrate config`. The preview keeps the flag coordinates, stage

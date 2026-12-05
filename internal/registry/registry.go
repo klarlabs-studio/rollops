@@ -16,7 +16,7 @@ import (
 
 // DefaultURL is the curated index published in the rollops repo. Override with
 // ROLLOPS_PLUGIN_REGISTRY or the --registry flag (e.g. a private index).
-const DefaultURL = "https://raw.githubusercontent.com/klarlabs-studio/rollops/main/registry/plugins.json"
+const DefaultURL = "https://raw.githubusercontent.com/klarlabs-studio/rollops/main/registry/v1/plugins.json"
 
 // URL returns the effective registry URL (env override, else default).
 func URL() string {
