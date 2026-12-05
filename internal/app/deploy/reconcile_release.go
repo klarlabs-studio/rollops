@@ -59,7 +59,7 @@ func (s DeploymentService) ReconcileDesiredRelease(ctx context.Context, env iden
 	if err != nil {
 		return nil, err
 	}
-	if p.EnvironmentID != env || p.ReleaseID != release || p.Strategy != observation.Strategy {
+	if p.EnvironmentID != env || p.ReleaseID != release || p.Strategy != observation.Strategy || p.Rollback.Automatic != observation.AutomaticRollback {
 		return nil, nil
 	}
 	return s.executeReconciliation(ctx, p, by, observation, checkTarget)
@@ -68,7 +68,7 @@ func (s DeploymentService) ReconcileDesiredRelease(ctx context.Context, env iden
 func (s DeploymentService) planReconciliation(ctx context.Context, env identity.EnvironmentID, release identity.ReleaseID,
 	by identity.Principal, observation DriftObservation, authorize func(config.Target) error) (identity.PlanID, error) {
 	p, err := s.planDeployment(ctx, PlanCommand{EnvironmentID: env, ReleaseID: release,
-		Actor: by, Strategy: observation.Strategy, Lifetime: 30 * time.Minute}, authorize,
+		Actor: by, Strategy: observation.Strategy, AutomaticRollback: observation.AutomaticRollback, Lifetime: 30 * time.Minute}, authorize,
 		func(_ context.Context, req PolicyRequest) (policy.Decision, error) {
 			changes := req.Operations[0].Diff.Changes
 			if changes[0].From == changes[0].To && (observation.MarkerOnly || changes[len(changes)-1] != releaseRepairChange()) {
@@ -169,6 +169,7 @@ func (s DeploymentService) checkReconcileIncident(ctx context.Context, p plan.De
 	var payload releaseDriftPayload
 	if tail.CorrelationID != observation.Incident || requireDrift && tail.Type != event.DriftDetected ||
 		json.Unmarshal(tail.Payload, &payload) != nil || payload.ReleaseID != p.ReleaseID || payload.Target != observation.Target.Ref || payload.Strategy != driftEventStrategy(p.Strategy) ||
+		payload.AutomaticRollback != p.Rollback.Automatic ||
 		requireDrift && payload.MarkerOnly != observation.MarkerOnly {
 		return plan.ErrPlanStale
 	}

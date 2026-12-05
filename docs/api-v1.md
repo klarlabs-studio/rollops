@@ -525,6 +525,16 @@ Set `"strategy": "canary"` to use the environment binding's reviewed
 canary steps. The daemon saves bake progress and resumes it after a restart.
 Promotion uses the same scoped gates after the final bake.
 
+Set `"automaticRollback": true` in the desired release to request a reviewed
+restore if the candidate definitively fails verification. The plan must pin a
+distinct, promoted v1 release that matches live state. The watch also needs
+`rollouts.rollback`, and the matching `system:rolling-rollback` or
+`system:canary-rollback` principal needs its own scoped rollback grant.
+Any approval required by policy still applies to the complete plan. After
+rollback, the watcher keeps the failed plan attached to that desired release
+even if the observed fingerprint changes. Commit a new release to change the
+desired state, or review a manual v1 plan to recover.
+
 Reconciliation creates one plan for a drift incident. It uses the same
 plan, admission, approval, and verification checks as an interactive
 deployment. A repair waits while another deployment owns the target or
@@ -647,8 +657,10 @@ For `spec.rollback.auto: true`, pass `--automatic-rollback true` to opt in to
 the v1 restore behavior. The generated plan request authorizes an automatic
 restore after a definitive failure. Establish a promoted v1 baseline before
 creating that plan and review the pinned rollback operations. Custom rollback
-triggers, database hooks, and automatic rollback during GitOps repair still
-require a migration decision.
+triggers and database hooks still require a migration decision. Automatic
+rollback on a GitOps watch can restore a distinct, promoted release. A
+same-release repair without a distinct baseline still requires a migration
+decision.
 
 The preview emits `items[].gitops` for rollouts with `spec.verification: detect`
 or the default verification setting. Their watches use `catalogMode: alert`

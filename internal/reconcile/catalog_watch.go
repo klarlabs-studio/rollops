@@ -62,6 +62,9 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 						return err
 					}
 				}
+				if desired.AutomaticRollback {
+					return w.catalog.policy.Authorize(who, security.PermRollback, scope)
+				}
 				return nil
 			})
 		if !errors.Is(err, engine.ErrTargetBusy) {

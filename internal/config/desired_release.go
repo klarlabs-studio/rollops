@@ -23,4 +23,6 @@ type DesiredRelease struct {
 	Kind       string              `json:"kind"`
 	ReleaseID  identity.ReleaseID  `json:"releaseId,omitempty"`
 	Strategy   deployment.Strategy `json:"strategy,omitempty"`
+	// AutomaticRollback requests a reviewed restore to a distinct promoted baseline.
+	AutomaticRollback bool `json:"automaticRollback,omitempty"`
 }
