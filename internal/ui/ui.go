@@ -53,6 +53,8 @@ type deploymentCommands interface {
 	RollbackDeployment(context.Context, *pb.RollbackDeploymentRequest) (*pb.Deployment, error)
 	PromoteDeployment(context.Context, *pb.PromoteDeploymentRequest) (*pb.Deployment, error)
 	CancelDeployment(context.Context, *pb.CancelDeploymentRequest) (*pb.Deployment, error)
+	PauseDeployment(context.Context, *pb.PauseDeploymentRequest) (*pb.Deployment, error)
+	ResumeDeployment(context.Context, *pb.ResumeDeploymentRequest) (*pb.Deployment, error)
 }
 
 // Server serves the SPA and the JSON API.
@@ -404,10 +406,16 @@ func (s *Server) apiPromote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiPause(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermApply, s.be.Pause, nil)
+	s.actByID(w, r, security.PermApply, s.be.Pause, func(ctx context.Context, id, reason string) error {
+		_, err := s.catalog.PauseDeployment(ctx, &pb.PauseDeploymentRequest{DeploymentId: id, Reason: reason})
+		return err
+	})
 }
 func (s *Server) apiResume(w http.ResponseWriter, r *http.Request) {
-	s.actByID(w, r, security.PermApply, s.be.Resume, nil)
+	s.actByID(w, r, security.PermApply, s.be.Resume, func(ctx context.Context, id, reason string) error {
+		_, err := s.catalog.ResumeDeployment(ctx, &pb.ResumeDeploymentRequest{DeploymentId: id, Reason: reason})
+		return err
+	})
 }
 func (s *Server) apiAbort(w http.ResponseWriter, r *http.Request) {
 	s.actByID(w, r, security.PermApply, s.be.Abort, nil)

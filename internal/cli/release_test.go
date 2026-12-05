@@ -247,6 +247,8 @@ func runReleaseLifecycle(t *testing.T, ctx context.Context, app *App, command fu
 	}
 	failure("CONFLICT", 2, "rollback", env.GetId())
 	failure("CONFLICT", 2, "cancel", dep.GetId(), "--reason", "already promoted")
+	failure("CONFLICT", 2, "pause", dep.GetId())
+	failure("CONFLICT", 2, "resume", dep.GetId())
 
 	secondDigest := digest.Of([]byte("second image")).String()
 	run(art, "artifact", "register", write("second-artifact", &pb.RegisterArtifactRequest{ProjectId: project,

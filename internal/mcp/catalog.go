@@ -126,6 +126,14 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		func(a actionArgs) *pb.CancelDeploymentRequest {
 			return &pb.CancelDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
 		})
+	registerTypedTool(srv, "pause_deployment", "Hold a running canary at its current step", service.PauseDeployment,
+		func(a actionArgs) *pb.PauseDeploymentRequest {
+			return &pb.PauseDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "resume_deployment", "Resume a held canary and restart the current bake interval", service.ResumeDeployment,
+		func(a actionArgs) *pb.ResumeDeploymentRequest {
+			return &pb.ResumeDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
 	registerTypedTool(srv, "get_timeline", "Read the deployment's recorded events with pagination", service.ListDeploymentEvents,
 		func(a timelineArgs) *pb.ListDeploymentEventsRequest {
 			return &pb.ListDeploymentEventsRequest{DeploymentId: a.DeploymentID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}

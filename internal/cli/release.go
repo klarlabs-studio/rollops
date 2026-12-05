@@ -49,7 +49,7 @@ func invoke[Q, R proto.Message](ctx context.Context, ops *TypedOperations, reque
 func IsTypedCommand(name string) bool {
 	switch name {
 	case "project", "environment", "artifact", "release", "plan", "diff", "deploy", "status",
-		"verify", "promote", "rollback", "cancel", "history", "timeline", "review":
+		"verify", "promote", "rollback", "cancel", "pause", "resume", "history", "timeline", "review":
 		return true
 	default:
 		return false

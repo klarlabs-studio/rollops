@@ -129,6 +129,18 @@ func (s *Service) HTTP(fallback http.Handler, identify func(*http.Request) (roll
 		}
 		return requestKey(r, &p.IdempotencyKey)
 	}))
+	routes.add("POST", "/v1/deployments/{command}", "pause", endpoint(http.StatusOK, s.PauseDeployment, func(r *http.Request, p *pb.PauseDeploymentRequest) error {
+		if err := bind(&p.DeploymentId, r.PathValue("id")); err != nil {
+			return err
+		}
+		return requestKey(r, &p.IdempotencyKey)
+	}))
+	routes.add("POST", "/v1/deployments/{command}", "resume", endpoint(http.StatusOK, s.ResumeDeployment, func(r *http.Request, p *pb.ResumeDeploymentRequest) error {
+		if err := bind(&p.DeploymentId, r.PathValue("id")); err != nil {
+			return err
+		}
+		return requestKey(r, &p.IdempotencyKey)
+	}))
 	routes.add("GET", "/v1/verification-runs/{id}", "", endpoint(http.StatusOK, s.GetVerificationRun, func(r *http.Request, p *pb.GetVerificationRunRequest) error {
 		p.Id = r.PathValue("id")
 		return nil

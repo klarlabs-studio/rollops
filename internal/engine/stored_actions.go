@@ -76,6 +76,36 @@ func (e *Engine) CancelAdmitted(ctx context.Context, id identity.PlanID, actor r
 	})
 }
 
+// PauseAdmitted holds a canary at its currently applied step.
+func (e *Engine) PauseAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	return e.controlCanary(ctx, id, actor, reason, "pause", rollout.PhaseDeploying, rollout.PhasePaused, e.pauseCanary)
+}
+
+// ResumeAdmitted restarts the held canary's current bake interval.
+func (e *Engine) ResumeAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	return e.controlCanary(ctx, id, actor, reason, "resume", rollout.PhasePaused, rollout.PhaseDeploying, e.resumeCanary)
+}
+
+func (e *Engine) controlCanary(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
+	action audit.Action, before, after rollout.Phase, run func(context.Context, rollout.Rollout, rollout.Identity) (rollout.Rollout, error)) (rollout.Rollout, error) {
+	ctx = withCommandReason(ctx, reason)
+	return e.ControlCurrentStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
+		if r.Strategy != rollout.StrategyCanary || len(r.StepperSnap) == 0 {
+			return r, ErrDeploymentState
+		}
+		if r.Phase == after {
+			return r, nil
+		}
+		if r.Phase != before {
+			return r, ErrDeploymentState
+		}
+		if err := e.checkRolloutGovernance(ctx, action, r, actor); err != nil {
+			return r, err
+		}
+		return run(ctx, r, actor)
+	})
+}
+
 // PromoteAdmitted applies the existing verification and promotion gates under
 // the target lease for the named deployment.
 func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
@@ -172,7 +202,7 @@ func (e *Engine) WaitStoredCanary(ctx context.Context, id identity.PlanID) error
 	for {
 		r, err := e.advanceStoredDeployment(ctx, id)
 		if !errors.Is(err, ErrTargetBusy) {
-			if err != nil || r.Phase != rollout.PhaseDeploying {
+			if err != nil || r.Phase != rollout.PhaseDeploying && r.Phase != rollout.PhasePaused {
 				return err
 			}
 		}

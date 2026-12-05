@@ -66,6 +66,10 @@ service RollOps {
   rpc ReviewPlan(ReviewPlanRequest) returns (Approval);
   // CancelDeployment stops a deployment. Nothing already applied is undone.
   rpc CancelDeployment(CancelDeploymentRequest) returns (Deployment);
+  // PauseDeployment holds a running canary at its current step.
+  rpc PauseDeployment(PauseDeploymentRequest) returns (Deployment);
+  // ResumeDeployment restarts the held canary's current bake interval.
+  rpc ResumeDeployment(ResumeDeploymentRequest) returns (Deployment);
   // PromoteDeployment widens a deployment that is serving.
   rpc PromoteDeployment(PromoteDeploymentRequest) returns (Deployment);
   // RollbackDeployment returns a deployment to the release it replaced.
@@ -726,6 +730,18 @@ message CancelDeploymentRequest {
   // and whoever finds it stopped has nothing to act on.
   string reason = 2;
 
+  string idempotency_key = 3;
+}
+
+message PauseDeploymentRequest {
+  string deployment_id = 1;
+  string reason = 2;
+  string idempotency_key = 3;
+}
+
+message ResumeDeploymentRequest {
+  string deployment_id = 1;
+  string reason = 2;
   string idempotency_key = 3;
 }
 
