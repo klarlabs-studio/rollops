@@ -138,6 +138,12 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if binding.CommandCheck != nil {
 		remaining.Rollback.SmokeTest = nil
 	}
+	if cfg.Spec.Rollback.SmokeTest == nil {
+		if cmd := translateHealthCommand(cfg.Spec.Rollback.HealthCheck, opts.SmokeCommands); cmd != nil {
+			binding.CommandCheck = cmd
+			remaining.Rollback.HealthCheck = nil
+		}
+	}
 	// The catalog watch repairs through the rolling planner. Keep reporting a
 	// loss when activation would replace a canary or bypass a reviewed start time.
 	driftRepair := remaining.Verification == "full" && strategy == deployment.StrategyRolling && strings.TrimSpace(remaining.Schedule) == ""

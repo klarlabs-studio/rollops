@@ -445,6 +445,12 @@ and can trigger reviewed automatic rollback during a canary.
 matches exactly one registered command. The migration preview returns the
 registration name and expected exit code.
 
+It also translates `spec.rollback.healthCheck.command` when its argv matches
+exactly one registered command and the rollout has no separate smoke test. The
+check expects exit code zero and preserves a supported timeout. A config with
+both command checks reports a loss so the operator can review how to combine
+them.
+
 ## Watch a v1 release for drift
 
 Set `catalogEnvironmentId` to an existing environment ID in the daemon's

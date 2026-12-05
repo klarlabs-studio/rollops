@@ -74,6 +74,47 @@ func TestTranslatePinnedImage(t *testing.T) {
 	}
 }
 
+func TestTranslateRegisteredHealthCommand(t *testing.T) {
+	t.Parallel()
+	argv := []string{"/opt/rollops/readiness", "private-argument"}
+	for _, tc := range []struct {
+		name        string
+		timeout     string
+		registry    map[string][]string
+		smoke       *config.SmokeTest
+		wantTimeout time.Duration
+	}{
+		{name: "registered", registry: map[string][]string{"ready": argv}, timeout: "2s", wantTimeout: 2 * time.Second},
+		{name: "unregistered"},
+		{name: "ambiguous", registry: map[string][]string{"ready": argv, "other": argv}},
+		{name: "timeout too long", registry: map[string][]string{"ready": argv}, timeout: "2m"},
+		{name: "separate smoke command", registry: map[string][]string{"ready": argv, "smoke": {"/opt/rollops/smoke"}},
+			smoke: &config.SmokeTest{Command: []string{"/opt/rollops/smoke"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, opts := minimal(), options()
+			opts.SmokeCommands = tc.registry
+			cfg.Spec.Rollback.HealthCheck = &config.HealthCheck{Command: argv, Timeout: tc.timeout}
+			cfg.Spec.Rollback.SmokeTest = tc.smoke
+			bundle, err := migrate.TranslateRolloutConfig(cfg, opts)
+			requireOK(t, err)
+			if tc.wantTimeout == 0 {
+				if len(bundle.Losses) != 1 || bundle.Losses[0].Field != "spec.rollback.healthCheck" || bundle.Release != nil {
+					t.Fatalf("expected a blocking health-check loss: %+v", bundle.Losses)
+				}
+				return
+			}
+			if len(bundle.Losses) != 0 || bundle.Release == nil || !bundle.Environments[0].CanDeploy() {
+				t.Fatalf("expected a deployable health check: %+v", bundle.Losses)
+			}
+			check := bundle.Environments[0].Targets[0].CommandCheck
+			if check == nil || check.Command != "ready" || check.ExpectExit != 0 || check.Timeout != tc.wantTimeout {
+				t.Fatalf("unexpected command check: %+v", check)
+			}
+		})
+	}
+}
+
 func TestTranslateGitOpsDriftRepair(t *testing.T) {
 	t.Parallel()
 	for _, check := range []struct {
