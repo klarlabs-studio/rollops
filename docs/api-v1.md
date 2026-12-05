@@ -674,6 +674,12 @@ receipts atomically. Rollops reuses the saved request when the provider's
 response is lost. An external edit invalidates the plan before apply or
 blocks further changes after admission.
 
+Provider authors can run `flagconformance.RunReviewed` from
+`go.klarlabs.de/rollops/pkg/flagconformance`. Supply a disposable backend and a
+factory that can reopen the provider against that same backend. The checks
+exercise the exposure range and restoration, stale revisions, competing
+writers, restart replay, mismatched idempotency keys, and cancelled updates.
+
 The published Flagsmith plugin exposes the RolloutConfig `apply_flag` tool.
 For a v1 deployment, choose a provider that advertises both `inspect_flag`
 and `apply_reviewed_flag`. A provider needs an atomic revision check and
