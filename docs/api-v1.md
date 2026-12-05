@@ -265,3 +265,20 @@ catalog commands above. Add the new environment and release IDs to the
 The rendered Deployment is preserved for supported inputs. The typed plan
 has its own hash, and its normalized spec can yield a different checksum
 than a legacy plan.
+
+### Establish a rollback baseline before changing the workload
+
+For a supported workload already managed by v0, run the migration preview
+against the configuration for the currently promoted workload. Supply the
+version, source revision, and artifact digest of that workload. Back up
+the SQLite database before you first open it with the v1 binary.
+
+Register the current artifact and release using the preview templates.
+Plan the release against the migrated environment and review the plan
+against the live workload. Deploy and promote that release through v1 to
+record a verified rollback baseline. This step may update target metadata.
+
+Then register the next artifact and release and use the same environment
+for the next deployment. After applying it, a v1 rollback can restore the
+promoted v1 baseline. The upgrade retains existing v0 history in SQLite.
+A promoted v0 record alone cannot serve as a v1 rollback baseline.
