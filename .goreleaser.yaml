@@ -46,6 +46,16 @@ archives:
       - LICENSE
       - src: docs/*.md
         dst: docs
+      - src: docs/adr/*.md
+        dst: docs/adr
+      - src: docs/architecture/*.md
+        dst: docs/architecture
+      - src: proto/rollops/v1/*.proto
+        dst: proto/rollops/v1
+      - src: proto/rollops/plugin/v1/*.proto
+        dst: proto/rollops/plugin/v1
+      - src: proto/rollops/target/v1/*.proto
+        dst: proto/rollops/target/v1
       - deploy/systemd/rollopsd.service
       - deploy/systemd/rollopsd.env.example
       - scripts/install-systemd.sh

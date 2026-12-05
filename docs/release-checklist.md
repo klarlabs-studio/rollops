@@ -22,7 +22,7 @@ The build injects git-derived version metadata into `bin/rollops version` and
 
 `make dist` writes `dist/rollops_<version>_<os>_<arch>.tar.gz` archives and
 `dist/checksums.txt`. Each archive contains both binaries plus README,
-changelog, first-run/security/plugin/systemd docs, examples, and systemd install
+changelog, the v1 guides and protobuf contracts, examples, and systemd install
 assets.
 
 ## Optional Live Gate
@@ -36,13 +36,10 @@ Kubernetes, Vault, and cosign checks when their local infrastructure is absent.
 
 ## Manual Smoke
 
-```sh
-bin/rollops doctor examples/rollout-config.example.yaml
-make run-daemon
-```
-
-Then open `/ui`, check the dashboard attention queue, and run a daemon-mode
-doctor probe:
+Run the [v1 first-run guide](first-run.md) against a disposable Kubernetes
+cluster. Verify the deployment and its timeline. Start the daemon with
+`make run-daemon` using the rehearsal database. Open `/ui`, check the dashboard
+attention queue, and run the daemon-mode `doctor` probe below.
 
 ```sh
 ROLLOPS_DAEMON=127.0.0.1:8090 ROLLOPS_TOKEN=devtoken bin/rollops doctor
@@ -50,7 +47,8 @@ ROLLOPS_DAEMON=127.0.0.1:8090 ROLLOPS_TOKEN=devtoken bin/rollops doctor
 
 ## Before Tagging
 
-- Confirm `memory/status.md` captures the release state.
+- For the first stable v1 tag, verify the transport, GitOps, target, and
+  upgrade rehearsals in [ADR-0008](adr/0008-first-v1-cutover.md).
 - Confirm `README.md` quickstart matches the shipped binaries and env names.
 - Confirm `CHANGELOG.md` describes the release.
 - Confirm `dist/checksums.txt` verifies with `cd dist && shasum -a 256 -c checksums.txt`.

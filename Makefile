@@ -29,8 +29,10 @@ dist: ui-build
 		mkdir -p "$$stage/$$name/bin" "$$stage/$$name/docs" "$$stage/$$name/deploy/systemd" "$$stage/$$name/scripts" "$$stage/$$name/examples"; \
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o "$$stage/$$name/bin/rollops" ./cmd/rollops; \
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o "$$stage/$$name/bin/rollopsd" ./cmd/rollopsd; \
-		cp README.md CHANGELOG.md "$$stage/$$name/"; \
-		cp docs/first-run.md docs/deploy-systemd.md docs/security-rbac.md docs/oidc-auth.md docs/target-plugins.md docs/image-automation.md docs/studio-boundary.md docs/optional-integrations.md docs/multi-instance.md docs/database-rollback.md docs/risk-history.md docs/metric-analysis.md docs/release-checklist.md "$$stage/$$name/docs/"; \
+		cp README.md CHANGELOG.md LICENSE "$$stage/$$name/"; \
+		cp docs/*.md "$$stage/$$name/docs/"; \
+		cp -R docs/adr docs/architecture "$$stage/$$name/docs/"; \
+		cp -R proto "$$stage/$$name/"; \
 		cp deploy/systemd/rollopsd.service deploy/systemd/rollopsd.env.example "$$stage/$$name/deploy/systemd/"; \
 		cp scripts/install-systemd.sh "$$stage/$$name/scripts/"; \
 		cp examples/*.yaml "$$stage/$$name/examples/"; \
@@ -45,6 +47,12 @@ dist-check: dist
 	want=$$(printf '%s\n' $(PLATFORMS) | wc -l | tr -d ' '); \
 	if [ "$$count" != "$$want" ]; then echo "dist archive count $$count != $$want"; exit 1; fi
 	cd $(DISTDIR) && shasum -a 256 -c checksums.txt
+	@set -e; \
+	for archive in $(DISTDIR)/rollops_*.tar.gz; do \
+		name=$$(basename "$$archive" .tar.gz); \
+		tar -tzf "$$archive" "$$name/docs/api-v1.md" "$$name/docs/adr/0008-first-v1-cutover.md" \
+			"$$name/docs/architecture/rollops-next.md" "$$name/proto/rollops/v1/catalog.proto" >/dev/null; \
+	done
 
 test:
 	$(GO) test ./...
