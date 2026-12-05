@@ -1,12 +1,16 @@
 package deploy
 
 import (
+	"fmt"
+
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 )
 
-func bindVerificationChecks(cfg *config.Config, binding environment.TargetBinding) ([]plan.Change, error) {
+const riskConditionDigestPath = "policy.risk-condition.digest"
+
+func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]plan.Change, error) {
 	var changes []plan.Change
 	metrics, err := bindPrometheusCheck(cfg, binding.Prometheus)
 	if err != nil {
@@ -36,14 +40,22 @@ func bindVerificationChecks(cfg *config.Config, binding environment.TargetBindin
 	if !command.IsZero() {
 		changes = append(changes, plan.Change{Path: commandCheckDigestPath, To: command.String()})
 	}
+	if key := binding.ApprovalRiskCondition; key != "" {
+		expr, d, err := config.ResolveRiskCondition(key)
+		if err != nil {
+			return nil, fmt.Errorf("%w: configure %s: %w", ErrUnsupportedPlan, config.RiskConditionsEnv, err)
+		}
+		cfg.Spec.Risk.BoundSensitivity = expr
+		changes = append(changes, plan.Change{Path: riskConditionDigestPath, To: d.String()})
+	}
 	return changes, nil
 }
 
-func verificationChecksMatch(reviewed, current []plan.Change) bool {
+func planChecksMatch(reviewed, current []plan.Change) bool {
 	var reviewedCount int
 	for _, change := range reviewed {
 		switch change.Path {
-		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath:
+		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath:
 			if reviewedCount == len(current) || change != current[reviewedCount] {
 				return false
 			}

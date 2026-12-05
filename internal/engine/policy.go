@@ -77,7 +77,7 @@ func (e *Engine) deploymentPolicy(ctx context.Context, req ApplyRequest, floor, 
 }
 
 func riskConfigured(cfg *config.Config) bool {
-	return cfg.Spec.Risk.Threshold > 0 || cfg.Spec.Risk.Sensitive != ""
+	return cfg.Spec.Risk.Threshold > 0 || cfg.Spec.Risk.Sensitive != "" || cfg.Spec.Risk.BoundSensitivity != ""
 }
 
 func assessRisk(reading risk.Decision) policy.RiskAssessment {

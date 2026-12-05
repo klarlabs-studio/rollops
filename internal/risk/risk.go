@@ -11,6 +11,7 @@
 package risk
 
 import (
+	"context"
 	"fmt"
 
 	"go.klarlabs.de/rollops/internal/condition"
@@ -157,13 +158,20 @@ type Decision struct {
 // expression. Below threshold and not sensitive → auto-proceed; otherwise a
 // single human approval is required.
 type Gate struct {
-	Threshold     float64
-	Weights       Weights
-	SensitiveExpr string // CEL bool over the rollout decision vars; empty disables
+	Threshold        float64
+	Weights          Weights
+	SensitiveExpr    string // CEL bool over the rollout decision vars; empty disables
+	BoundedSensitive bool
 }
 
 // Evaluate scores the signals and decides.
 func (g Gate) Evaluate(s Signals) (Decision, error) {
+	return g.EvaluateContext(context.Background(), s)
+}
+
+// EvaluateContext scores signals and evaluates any registered rule with the
+// request's cancellation signal.
+func (g Gate) EvaluateContext(ctx context.Context, s Signals) (Decision, error) {
 	w := g.Weights
 	if (w == Weights{}) {
 		w = DefaultWeights()
@@ -172,7 +180,7 @@ func (g Gate) Evaluate(s Signals) (Decision, error) {
 	d := Decision{Score: score, Threshold: g.Threshold, RecentFailures: s.RecentFailures}
 
 	if g.SensitiveExpr != "" {
-		sensitive, err := condition.Eval(g.SensitiveExpr, condition.Input{
+		input := condition.Input{
 			Criticality:    s.Criticality,
 			Environment:    s.Environment,
 			ChangeType:     s.ChangeType,
@@ -181,7 +189,14 @@ func (g Gate) Evaluate(s Signals) (Decision, error) {
 			Score:          score,
 			RecentFailures: s.RecentFailures,
 			HistoryRisk:    HistoryScore(s.RecentFailures, w.MaxRecentFailures),
-		})
+		}
+		var sensitive bool
+		var err error
+		if g.BoundedSensitive {
+			sensitive, err = condition.EvalBoundedRiskExpression(ctx, g.SensitiveExpr, input)
+		} else {
+			sensitive, err = condition.Eval(g.SensitiveExpr, input)
+		}
 		if err != nil {
 			return Decision{}, fmt.Errorf("risk: sensitive expression: %w", err)
 		}
