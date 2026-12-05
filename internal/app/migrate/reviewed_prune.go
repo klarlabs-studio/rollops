@@ -16,3 +16,19 @@ func kubernetesPrune(target config.Target, bundle bool) (bool, []Loss) {
 	}
 	return enabled, nil
 }
+
+func kubernetesReapLosses(target config.Target) []Loss {
+	const field = "spec.target.spec.reapOnDelete"
+	raw, exists := target.Spec["reapOnDelete"]
+	if !exists {
+		return nil
+	}
+	enabled, ok := raw.(bool)
+	if !ok {
+		return []Loss{{Field: field, Reason: "supply a boolean Kubernetes teardown setting"}}
+	}
+	if enabled {
+		return []Loss{{Field: field, Reason: "review target teardown separately before migrating a configuration that removes resources when its declaration disappears"}}
+	}
+	return nil
+}
