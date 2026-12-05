@@ -124,16 +124,16 @@ spec:
 	if a.RiskScore <= 0 {
 		t.Fatalf("apply risk_score = %v", a.RiskScore)
 	}
-	s, err := tl.Status(ctx, StatusInput{RolloutID: a.RolloutID})
+	s, err := tl.eng.Status(ctx, a.RolloutID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.RiskScore <= 0 || s.ActorKind != "agent" || s.ActorName != "nomi" {
+	if s.RiskScore <= 0 || s.Initiator.Kind != "agent" || s.Initiator.Name != "nomi" {
 		t.Fatalf("status = %+v", s)
 	}
 }
 
-func TestTools_PlanApplyStatus(t *testing.T) {
+func TestTools_PlanApply(t *testing.T) {
 	tl := newTools(t)
 	ctx := asAgent("nomi")
 
@@ -153,13 +153,6 @@ func TestTools_PlanApplyStatus(t *testing.T) {
 	}
 	if a.RolloutID != "ro-mcp-1" || a.Phase != "verifying" {
 		t.Errorf("apply output = %+v", a)
-	}
-	s, err := tl.Status(ctx, StatusInput{RolloutID: "ro-mcp-1"})
-	if err != nil {
-		t.Fatalf("Status: %v", err)
-	}
-	if s.Phase != "verifying" {
-		t.Errorf("status = %+v", s)
 	}
 }
 
@@ -197,11 +190,6 @@ func TestTools_RBACDeniesApply(t *testing.T) {
 	if _, err := tl.Apply(ctx, ApplyInput{Config: cfgYAML}); err == nil {
 		t.Fatal("readonly agent must not apply")
 	}
-	// but may read status
-	if _, err := tl.Status(ctx, StatusInput{RolloutID: "missing"}); err == nil {
-		// not found is fine; RBAC must allow the call through to the lookup
-		t.Skip()
-	}
 }
 
 // TestTools_FailClosedWithoutIdentity proves the surface is fail-closed: a call
@@ -216,9 +204,6 @@ func TestTools_FailClosedWithoutIdentity(t *testing.T) {
 	}
 	if _, err := tl.Apply(ctx, ApplyInput{Config: cfgYAML}); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("Apply without identity = %v, want ErrUnauthenticated", err)
-	}
-	if _, err := tl.Status(ctx, StatusInput{RolloutID: "ro-mcp-1"}); !errors.Is(err, ErrUnauthenticated) {
-		t.Errorf("Status without identity = %v, want ErrUnauthenticated", err)
 	}
 	if _, err := tl.Rollback(ctx, RollbackInput{TargetRef: "demo/staging/app"}); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("Rollback without identity = %v, want ErrUnauthenticated", err)
@@ -283,7 +268,7 @@ func TestNewServer_RegistersTools(t *testing.T) {
 		t.Errorf("MCP server info is %q %q, want rollops %s", info.Name, info.Version, version.Version)
 	}
 	for _, name := range []string{
-		"rollouts.plan", "rollouts.apply", "rollouts.rollback", "rollouts.status",
+		"rollouts.plan", "rollouts.apply", "rollouts.rollback",
 		"rollouts.list", "rollouts.drift",
 	} {
 		if _, ok := srv.GetTool(name); !ok {

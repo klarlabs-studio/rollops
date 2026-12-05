@@ -75,12 +75,7 @@ type ApplyOutput struct {
 	RiskScore float64 `json:"risk_score,omitempty"`
 }
 
-// StatusInput is the input to rollouts.status.
-type StatusInput struct {
-	RolloutID string `json:"rollout_id" jsonschema:"the rollout id to look up"`
-}
-
-// StatusOutput is the result of rollouts.status.
+// StatusOutput is one rollout in a list response.
 type StatusOutput struct {
 	RolloutID string  `json:"rollout_id"`
 	Phase     string  `json:"phase"`
@@ -192,25 +187,6 @@ func (t *Tools) Apply(ctx context.Context, in ApplyInput) (ApplyOutput, error) {
 		return ApplyOutput{}, err
 	}
 	return ApplyOutput{RolloutID: r.ID, Phase: string(r.Phase), Target: r.TargetRef, RiskScore: r.RiskScore}, nil
-}
-
-// Status implements rollouts.status.
-func (t *Tools) Status(ctx context.Context, in StatusInput) (StatusOutput, error) {
-	id, err := t.caller(ctx)
-	if err != nil {
-		return StatusOutput{}, err
-	}
-	if err := t.policy.Authorize(id, security.PermStatus, security.Scope{}); err != nil {
-		return StatusOutput{}, err
-	}
-	r, err := t.eng.Status(ctx, in.RolloutID)
-	if err != nil {
-		return StatusOutput{}, err
-	}
-	return StatusOutput{
-		RolloutID: r.ID, Phase: string(r.Phase), Target: r.TargetRef, Note: r.Note,
-		RiskScore: r.RiskScore, ActorKind: r.Initiator.Kind, ActorName: r.Initiator.Name,
-	}, nil
 }
 
 // ListInput is the input to rollouts.list.
@@ -468,7 +444,6 @@ func Register(srv *mcpserver.Server, t *Tools) {
 	srv.Tool("rollouts.resume").Description("Continue an operator-paused canary. Authorized as rollouts.apply").Handler(t.Resume)
 	srv.Tool("rollouts.abort").Description("Stop an in-flight canary and roll it back. Authorized as rollouts.apply").Handler(t.Abort)
 	srv.Tool("rollouts.verify").Description("Dry-run a rollout's post-deploy gate (health, smoke, metric analysis) and report each one. Changes nothing — use before rollouts.promote").Handler(t.Verify)
-	srv.Tool("rollouts.status").Description("Get the current state of a rollout by id").Handler(t.Status)
 	srv.Tool("rollouts.list").Description("List recent rollouts, newest first").Handler(t.List)
 	srv.Tool("rollouts.drift").Description("Report desired-vs-observed drift for every target").Handler(t.Drift)
 	if t.catalog != nil {
