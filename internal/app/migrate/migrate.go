@@ -96,7 +96,12 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	var releaseArtifact artifact.Artifact
 	var targetLosses []Loss
 	if _, referenced := t.Spec["manifestFrom"]; t.Kind == "kubernetes" && referenced && opts.ConfigRoot != "" {
-		binding, releaseArtifact, targetLosses = manifestBinding(t, opts.ConfigRoot)
+		sources, _ := t.Spec["manifestFrom"].(map[string]any)
+		if chart, ok := sources["helm"].(map[string]any); ok && len(sources) == 1 {
+			binding, releaseArtifact, targetLosses = helmArchiveBinding(t, opts.ConfigRoot, chart)
+		} else {
+			binding, releaseArtifact, targetLosses = manifestBinding(t, opts.ConfigRoot)
+		}
 	} else {
 		binding, releaseArtifact, targetLosses = targetBinding(t)
 	}

@@ -45,7 +45,7 @@ func manifestConfig(cfg *config.Config, binding environment.TargetBinding, kind 
 		if release == "" {
 			_, release, _ = strings.Cut(resource, "/")
 		}
-		if len(release) > 53 || !validWorkloadName(release) {
+		if !ValidHelmReleaseName(release) {
 			return fmt.Errorf("%w: expected a valid Helm release name", ErrUnsupportedPlan)
 		}
 		spec["chartRelease"] = release
@@ -63,6 +63,11 @@ func ValidManifestTarget(namespace, resource string) bool {
 	default:
 		return false
 	}
+}
+
+// ValidHelmReleaseName checks the name of a Helm release.
+func ValidHelmReleaseName(name string) bool {
+	return len(name) <= 53 && validWorkloadName(name)
 }
 
 func validWorkloadName(name string) bool {

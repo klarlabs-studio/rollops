@@ -248,6 +248,14 @@ and use digest-pinned images. Copy the exact file bytes to the project
 artifact staging directory at the same relative path before planning.
 The preview includes the artifact digest, byte size, and `file:` locator.
 
+A rollout using `spec.target.spec.manifestFrom.helm` can migrate when it
+references a local packaged chart (`.tgz`) with its Helm namespace explicitly
+set to the target namespace. The preview retains the Helm release name and
+registers the archive digest, byte size, and `file:` locator. Package any
+required values into the chart and remove external values references before
+previewing the migration. Stage the same archive and review the rendered
+workload in the resulting deployment plan.
+
 Supply the HTTPS repository without credentials and the full Git commit
 that produced the artifact.
 Use `--version` when `metadata.labels.rollops.version` is absent.

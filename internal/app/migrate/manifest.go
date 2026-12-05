@@ -16,6 +16,33 @@ import (
 )
 
 func manifestBinding(target config.Target, root string) (environment.TargetBinding, artifact.Artifact, []Loss) {
+	binding, namespace, resource, losses := referencedKubernetesBinding(target)
+	if len(losses) > 0 {
+		return environment.TargetBinding{}, artifact.Artifact{}, losses
+	}
+	source, _ := target.Spec["manifestFrom"].(map[string]any)
+	path, _ := source["path"].(string)
+	if len(source) != 1 || path == "" {
+		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
+			{Field: "spec.target.spec.manifestFrom", Reason: "register and review a manifest bundle for sources other than a local manifest file"},
+		}
+	}
+	path = strings.TrimPrefix(path, "./")
+	content, ok := readLocalArtifact(root, path)
+	if !ok {
+		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
+			{Field: "spec.target.spec.manifestFrom.path", Reason: "use a regular manifest file at a relative path inside the configuration directory"},
+		}
+	}
+	if err := kubernetes.ValidateReleaseManifest(content, namespace, resource); err != nil {
+		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{{Field: "spec.target.spec.manifestFrom.path", Reason: err.Error()}}
+	}
+	return binding, artifact.Artifact{
+		Kind: artifact.KindManifestBundle, Digest: digest.Of(content), Locator: "file:" + path, Size: int64(len(content)),
+	}, nil
+}
+
+func referencedKubernetesBinding(target config.Target) (environment.TargetBinding, string, string, []Loss) {
 	var losses []Loss
 	add := func(field, reason string) { losses = append(losses, Loss{Field: field, Reason: reason}) }
 	if !targetRefPattern.MatchString(target.Ref) {
@@ -33,26 +60,9 @@ func manifestBinding(target config.Target, root string) (environment.TargetBindi
 	}
 	for key := range target.Spec {
 		if key != "namespace" && key != "resource" && key != "manifestFrom" {
-			add("spec.target.spec", "the v1 manifest binding cannot retain additional target options")
+			add("spec.target.spec", "the v1 Kubernetes binding cannot retain additional target options")
 			break
 		}
-	}
-	source, _ := target.Spec["manifestFrom"].(map[string]any)
-	path, _ := source["path"].(string)
-	if len(source) != 1 || path == "" {
-		add("spec.target.spec.manifestFrom", "register and review a manifest bundle for sources other than a local manifest file")
-	}
-	if len(losses) > 0 {
-		return environment.TargetBinding{}, artifact.Artifact{}, losses
-	}
-	content, ok := readManifest(root, path)
-	if !ok {
-		add("spec.target.spec.manifestFrom.path", "use a regular manifest file at a relative path inside the configuration directory")
-		return environment.TargetBinding{}, artifact.Artifact{}, losses
-	}
-	if err := kubernetes.ValidateReleaseManifest(content, namespace, resource); err != nil {
-		add("spec.target.spec.manifestFrom.path", err.Error())
-		return environment.TargetBinding{}, artifact.Artifact{}, losses
 	}
 	binding := environment.TargetBinding{Driver: target.Kind, Config: map[string]value.Ref{
 		"ref": value.Literal(target.Ref), "namespace": value.Literal(namespace), "resource": value.Literal(resource),
@@ -60,12 +70,10 @@ func manifestBinding(target config.Target, root string) (environment.TargetBindi
 	if target.Criticality != "" {
 		binding.Config["criticality"] = value.Literal(target.Criticality)
 	}
-	return binding, artifact.Artifact{
-		Kind: artifact.KindManifestBundle, Digest: digest.Of(content), Locator: "file:" + path, Size: int64(len(content)),
-	}, nil
+	return binding, namespace, resource, losses
 }
 
-func readManifest(dir, path string) ([]byte, bool) {
+func readLocalArtifact(dir, path string) ([]byte, bool) {
 	if path == "." || !fs.ValidPath(path) || strings.ContainsAny(path, "\\:\x00") {
 		return nil, false
 	}
