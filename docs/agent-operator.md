@@ -69,7 +69,7 @@ subject to match your token name). Do **not** bind `agent:*` to `agent-deploy`.
 
 HTTP MCP endpoint: `POST http://127.0.0.1:8091/mcp` (or `https://…` with TLS)
 with `Authorization: Bearer <token>`. The embedded MCP server speaks Streamable
-HTTP (mcp-go default): clients must send `Mcp-Method` (JSON-RPC method) and
+HTTP (`go.klarlabs.de/mcp`): clients must send `Mcp-Method` (JSON-RPC method) and
 `MCP-Protocol-Version` on each POST. Cursor / Claude Desktop SDKs do this;
 raw `curl` must set the headers explicitly.
 
@@ -98,28 +98,25 @@ own terminal.
 
 ## 5. Tool flow (the loop)
 
-Observe tools are authorized as `rollouts.status`; apply still plans first.
+1. Use `rollops.list_environments` and `rollops.list_releases` to select an
+   environment and a registered release. Call `rollops.plan_deployment` to
+   record the proposal and its policy decision.
+2. Read the stored proposal with `rollops.explain_plan`. When
+   `data.approval_required` is true, give the reviewer the plan ID and hash.
+   An authorized reviewer approves the exact plan through the v1 API or dashboard.
+3. Use `rollops.apply_plan` with the stored plan ID and hash. Poll
+   `rollops.get_deployment` with the returned deployment ID. For actions that
+   change state, reuse the same `idempotency_key` when retrying the same request.
+4. Use `rollops.get_timeline` for deployment or plan events and
+   `rollops.get_fleet_status` for a rollout group. `rollops.list_target_history`
+   accepts a target ref or an original rollout ID.
+5. Run checks with `rollops.verify_deployment`, then call
+   `rollops.promote_deployment` if policy allows. Use `rollops.pause_deployment`
+   and `rollops.resume_deployment` for a canary, or `rollops.rollback_deployment`
+   to restore the previous promoted deployment when rollback checks allow it.
 
-1. **`rollouts.plan`** — YAML in. Returns `action`, `changed`, `summary`, and when
-   `spec.risk` is configured: **`risk_score`**, **`needs_approval`**, **`sensitive`**,
-   **`recent_failures`**, **`reason`**. Accepts a `RolloutSet` and expands it
-   (same as the watcher).
-2. **Escalate when `needs_approval` is true** — do not call apply. Cite
-   `recent_failures` / `reason`. A human approves (CLI/UI/HTTP); agents cannot
-   approve. Policy floor and freeze still bind regardless of score. Optional
-   history signal: [risk history](risk-history.md). Walkthrough:
-   [agent-walkthrough](agent-walkthrough.md).
-3. **`rollouts.apply`** — deploys when the gate allows (or lands
-   `awaiting_approval`). Needs `agent-deploy`. Refuses a `RolloutSet` — reconcile
-   owns fan-out. Response includes `risk_score`. Pause/resume/abort an in-flight
-   canary use this grant (`rollouts.pause` / `resume` / `abort`).
-4. **`rollouts.status`** / **`list`** / **`history`** / **`drift`** / **`fleet`** —
-   inspect. Status carries `risk_score` and actor; history shows who did what.
-5. **`rollouts.verify`** then promote — dry-run the post-deploy gate; promote
-   shares that permission. See [verify](verify.md).
-6. **`rollouts.rollback`** — previous desired state for a target.
-
-Freeze lift and approve stay human/admin.
+See the [v1 MCP tool and permission reference](api-v1.md#mcp) and the
+[agent walkthrough](agent-walkthrough.md).
 
 ## 6. Agent-grade provenance (opt-in)
 
