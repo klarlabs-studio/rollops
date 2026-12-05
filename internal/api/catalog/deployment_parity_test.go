@@ -78,9 +78,10 @@ func TestDeploymentParity(t *testing.T) {
 		Floor: security.PolicyFloor{CriticalTargets: map[string]struct{}{ref: {}}},
 	}))
 	auth := api.TokenAuth{
-		"admin":    {Kind: "human", Name: "admin"},
-		"reviewer": {Kind: "human", Name: "reviewer"},
-		"outsider": {Kind: "human", Name: "outsider"},
+		"admin":      {Kind: "human", Name: "admin"},
+		"reviewer":   {Kind: "human", Name: "reviewer"},
+		"outsider":   {Kind: "human", Name: "outsider"},
+		"dev-reader": {Kind: "human", Name: "dev-reader"},
 	}
 	policy := security.DefaultRBACPolicy()
 	for caller, target := range map[string]string{"reviewer": ref, "outsider": "other/dev/app"} {
@@ -89,6 +90,10 @@ func TestDeploymentParity(t *testing.T) {
 		}})
 		policy.Bind("human:"+caller, caller)
 	}
+	policy.DefineRole(security.Role{Name: "dev-reader", Grants: []security.Grant{
+		{Perm: security.PermStatus, Scope: security.Scope{Env: "dev"}},
+	}})
+	policy.Bind("human:dev-reader", "dev-reader")
 	ctx, shutdown := context.WithCancel(t.Context())
 	service := catalogapi.New(ctx, eng, db, policy)
 	t.Cleanup(func() { shutdown(); service.Wait() })
@@ -318,6 +323,38 @@ func TestDeploymentParity(t *testing.T) {
 	})
 	if target.calls.Load() != 1 {
 		t.Fatalf("target writes = %d", target.calls.Load())
+	}
+
+	historyReq := &pb.ListTargetHistoryRequest{TargetRef: ref}
+	envHistory, err := rpc.ListTargetHistory(as("dev-reader"), historyReq)
+	must(t, err)
+	if len(envHistory.GetRecords()) == 0 {
+		t.Fatal("environment reader could not see typed deployment transitions")
+	}
+	for _, row := range envHistory.GetRecords() {
+		if row.GetDeploymentId() != d.GetId() || row.GetRolloutId() != "" {
+			t.Fatalf("environment reader saw an unrelated transition: %v", row)
+		}
+	}
+	adminHistory, err := rpc.ListTargetHistory(admin, historyReq)
+	must(t, err)
+	if !slices.ContainsFunc(adminHistory.GetRecords(), func(row *pb.TargetHistoryRecord) bool {
+		return row.GetRolloutId() == "previous-checkout"
+	}) {
+		t.Fatalf("target reader could not see retained rollout: %v", adminHistory)
+	}
+	for _, tc := range []struct {
+		token string
+		want  int
+	}{{"dev-reader", http.StatusOK}, {"outsider", http.StatusForbidden}} {
+		request := httptest.NewRequestWithContext(ui.WithIdentity(ctx, auth[tc.token]), http.MethodGet,
+			"/ui/api/target?ref="+ref, nil)
+		response := httptest.NewRecorder()
+		console.ServeHTTP(response, request)
+		if response.Code != tc.want || strings.Contains(response.Body.String(), "previous-checkout") ||
+			strings.Contains(response.Body.String(), d.GetId()) != (tc.want == http.StatusOK) {
+			t.Fatalf("target detail for %s = %d %s", tc.token, response.Code, response.Body)
+		}
 	}
 
 	all := new(pb.ListDeploymentsResponse)

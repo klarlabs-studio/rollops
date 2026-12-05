@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"strings"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/api/catalog"
@@ -35,7 +36,6 @@ var assetsFS embed.FS
 type Backend interface {
 	List(ctx context.Context, limit int) ([]rollout.Rollout, error)
 	DriftReport(ctx context.Context) ([]engine.DriftItem, error)
-	History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error)
 	Diff(ctx context.Context, rolloutID string) (string, error)
 	Resources(ctx context.Context, rolloutID string) ([]targetv1.Resource, error)
 	Approve(ctx context.Context, id string, by rollout.Identity) (rollout.Rollout, error)
@@ -49,6 +49,8 @@ type Backend interface {
 }
 
 type deploymentCommands interface {
+	GetDeployment(context.Context, *pb.GetDeploymentRequest) (*pb.Deployment, error)
+	TargetActivity(context.Context, string) ([]*pb.TargetHistoryRecord, error)
 	ListPendingSchedules(context.Context) ([]catalog.PendingSchedule, error)
 	SetFreeze(context.Context, *pb.SetFreezeRequest) (*pb.FreezeState, error)
 	RollbackDeployment(context.Context, *pb.RollbackDeploymentRequest) (*pb.Deployment, error)
@@ -334,7 +336,6 @@ type historyJSON struct {
 	Rollout string `json:"rollout"`
 	By      string `json:"by"`
 	ByKind  string `json:"byKind"`
-	Note    string `json:"note"`
 }
 
 type targetJSON struct {
@@ -365,6 +366,12 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "ref required")
 		return
 	}
+	actor, ok := identityFrom(r.Context())
+	if !ok || actor.Name == "" || actor.Kind == "" {
+		writeErr(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	ctx := catalog.WithCaller(r.Context(), actor)
 	rollouts, err := s.be.List(r.Context(), 200)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -381,7 +388,18 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no rollouts for target")
 		return
 	}
-	var out targetJSON
+	if err := s.authorizeTargetDetail(ctx, actor, *latest); err != nil {
+		code, message := catalog.HTTPErrorDetails(err)
+		writeErr(w, code, message)
+		return
+	}
+	history, err := s.targetActivity(ctx, ref)
+	if err != nil {
+		code, message := catalog.HTTPErrorDetails(err)
+		writeErr(w, code, message)
+		return
+	}
+	out := targetJSON{History: history}
 	out.Ref = ref
 	out.Rollout.ID = latest.ID
 	out.Rollout.Phase = string(latest.Phase)
@@ -420,12 +438,38 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request) {
 			out.Resources = append(out.Resources, resourceJSON{Kind: rsrc.Kind, Name: rsrc.Name, Namespace: rsrc.Namespace, Status: rsrc.Status, Parent: rsrc.Parent})
 		}
 	}
-	if recs, herr := s.be.History(r.Context(), ref); herr == nil {
-		for _, rec := range recs {
-			out.History = append(out.History, historyJSON{At: rec.At.UTC().Format(time.RFC3339), Phase: string(rec.Phase), Rollout: rec.RolloutID, By: rec.Initiator.Kind + "/" + rec.Initiator.Name, ByKind: rec.Initiator.Kind, Note: rec.Note})
-		}
-	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) targetActivity(ctx context.Context, ref string) ([]historyJSON, error) {
+	if s.catalog == nil {
+		return nil, nil
+	}
+	records, err := s.catalog.TargetActivity(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	history := make([]historyJSON, 0, len(records))
+	for _, rec := range records {
+		id := rec.GetDeploymentId()
+		if id == "" {
+			id = rec.GetRolloutId()
+		}
+		principal := rec.GetActor()
+		kind := strings.ToLower(strings.TrimPrefix(principal.GetType().String(), "PRINCIPAL_TYPE_"))
+		history = append(history, historyJSON{At: rec.GetAt().AsTime().UTC().Format(time.RFC3339Nano),
+			Phase: rec.GetPhase(), Rollout: id, By: kind + "/" + principal.GetId(), ByKind: kind})
+	}
+	return history, nil
+}
+
+func (s *Server) authorizeTargetDetail(ctx context.Context, actor rollout.Identity, latest rollout.Rollout) error {
+	id, err := identity.DeploymentIDForPlan(identity.PlanID(latest.ID))
+	if err == nil && s.catalog != nil {
+		_, err := s.catalog.GetDeployment(ctx, &pb.GetDeploymentRequest{Id: string(id)})
+		return err
+	}
+	return s.authorize(actor, security.PermStatus, security.Scope{TargetRef: latest.TargetRef})
 }
 
 func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request) {

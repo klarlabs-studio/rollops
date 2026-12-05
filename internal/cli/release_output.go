@@ -47,7 +47,11 @@ func writeResult(out *strings.Builder, msg proto.Message) {
 	case *pb.ListDeploymentsResponse:
 		writePage(out, v.GetDeployments(), v.GetNextPageToken())
 	case *pb.TargetHistoryRecord:
-		fmt.Fprintln(out, v.GetAt().AsTime().Format(time.RFC3339), v.GetRolloutId(), v.GetPhase(), v.GetActor().GetId())
+		id := v.GetDeploymentId()
+		if id == "" {
+			id = v.GetRolloutId()
+		}
+		fmt.Fprintln(out, v.GetAt().AsTime().Format(time.RFC3339), id, v.GetPhase(), v.GetActor().GetId())
 	case *pb.ListTargetHistoryResponse:
 		writePage(out, v.GetRecords(), v.GetNextPageToken())
 	case *pb.Event:

@@ -126,7 +126,7 @@ type RollOpsClient interface {
 	// ListDeploymentEvents returns a page of one deployment's events, oldest
 	// first.
 	ListDeploymentEvents(ctx context.Context, in *ListDeploymentEventsRequest, opts ...grpc.CallOption) (*ListDeploymentEventsResponse, error)
-	// ListTargetHistory returns retained pre-cutover rollout transitions for an
+	// ListTargetHistory returns authorized deployment transitions for an
 	// exact target ref. These transitions may predate projects and releases.
 	ListTargetHistory(ctx context.Context, in *ListTargetHistoryRequest, opts ...grpc.CallOption) (*ListTargetHistoryResponse, error)
 }
@@ -492,7 +492,7 @@ type RollOpsServer interface {
 	// ListDeploymentEvents returns a page of one deployment's events, oldest
 	// first.
 	ListDeploymentEvents(context.Context, *ListDeploymentEventsRequest) (*ListDeploymentEventsResponse, error)
-	// ListTargetHistory returns retained pre-cutover rollout transitions for an
+	// ListTargetHistory returns authorized deployment transitions for an
 	// exact target ref. These transitions may predate projects and releases.
 	ListTargetHistory(context.Context, *ListTargetHistoryRequest) (*ListTargetHistoryResponse, error)
 	mustEmbedUnimplementedRollOpsServer()

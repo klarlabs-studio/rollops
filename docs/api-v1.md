@@ -403,13 +403,15 @@ a mutation with the same principal and inputs. For file-based mutations, put
 `idempotency_key` in the JSON request where the schema supports it.
 
 After adopting the v1 catalog, use `rollops target-history payments/prod/checkout --output json`
-to read earlier rollout transitions in newest-first order. The same query is
-available through `GET /v1/targets/payments%2Fprod%2Fcheckout/history`, gRPC
-`ListTargetHistory`, and MCP `rollops.list_target_history`. It requires
-`rollouts.status` for the exact target ref and supports the usual page size
-and token. The results preserve original rollout IDs, phases, initiators, and
-timestamps. Free-form provider notes stay in storage. Use `rollops timeline`
-for deployments admitted through the catalog.
+to read deployment and earlier rollout transitions in newest-first order. The
+same history is available in the dashboard and through
+`GET /v1/targets/payments%2Fprod%2Fcheckout/history`, gRPC `ListTargetHistory`,
+and MCP `rollops.list_target_history`. The API supports the usual page size
+and token. `rollouts.status` scoped to the target covers both sets of records.
+A grant scoped to a deployment's environment can read transitions for its
+reviewed binding. Rows preserve the phase, actor, and timestamp and identify
+either the v1 deployment or the original rollout. Free-form provider notes
+stay in storage. Use `rollops timeline` for detailed events for one deployment.
 
 `--output json` writes one JSON result to stdout. A success returns a catalog
 resource or page. A failure returns an `error` object with `code` and

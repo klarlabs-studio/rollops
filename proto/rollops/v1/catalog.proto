@@ -89,7 +89,7 @@ service RollOps {
   // first.
   rpc ListDeploymentEvents(ListDeploymentEventsRequest) returns (ListDeploymentEventsResponse);
 
-  // ListTargetHistory returns retained pre-cutover rollout transitions for an
+  // ListTargetHistory returns authorized deployment transitions for an
   // exact target ref. These transitions may predate projects and releases.
   rpc ListTargetHistory(ListTargetHistoryRequest) returns (ListTargetHistoryResponse);
 }
@@ -978,12 +978,13 @@ message ListTargetHistoryResponse {
   string next_page_token = 2;
 }
 
-// TargetHistoryRecord preserves the original rollout ID and phase.
+// TargetHistoryRecord preserves the phase and the deployment or original rollout ID.
 message TargetHistoryRecord {
   string rollout_id = 1;
   string phase = 2;
   Principal actor = 3;
   google.protobuf.Timestamp at = 4;
+  string deployment_id = 5;
 }
 
 // RiskHistory adds past rollbacks on the target to the rollout risk score.

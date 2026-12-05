@@ -157,7 +157,7 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 		func(a listDeploymentsArgs) *pb.ListDeploymentsRequest {
 			return &pb.ListDeploymentsRequest{EnvironmentId: a.EnvironmentID, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})
-	registerTypedTool(srv, "list_target_history", "Read retained pre-cutover rollout transitions for an exact target ref", service.ListTargetHistory,
+	registerTypedTool(srv, "list_target_history", "Read authorized deployment transitions for an exact target ref", service.ListTargetHistory,
 		func(a targetHistoryArgs) *pb.ListTargetHistoryRequest {
 			return &pb.ListTargetHistoryRequest{TargetRef: a.TargetRef, Page: &pb.PageRequest{PageSize: a.PageSize, PageToken: a.PageToken}}
 		})

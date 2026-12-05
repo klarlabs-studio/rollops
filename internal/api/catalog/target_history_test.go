@@ -19,7 +19,7 @@ import (
 	"go.klarlabs.de/rollops/internal/target"
 )
 
-func TestTargetHistoryPreservesScopedPreCutoverRecords(t *testing.T) {
+func TestTargetHistoryPreservesScopedTransitionsAcrossCutover(t *testing.T) {
 	ctx := t.Context()
 	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
 	must(t, err)
@@ -37,6 +37,8 @@ func TestTargetHistoryPreservesScopedPreCutoverRecords(t *testing.T) {
 	another.ID, another.TargetRef = "other-project-rollout", other
 	must(t, db.SaveRollout(ctx, another))
 	planID, err := identity.NewPlanID(identity.NewGenerator())
+	must(t, err)
+	deploymentID, err := identity.DeploymentIDForPlan(planID)
 	must(t, err)
 	storedPlan := previous
 	storedPlan.ID = string(planID)
@@ -64,15 +66,16 @@ func TestTargetHistoryPreservesScopedPreCutoverRecords(t *testing.T) {
 	}
 	type historyPage struct {
 		Records []struct {
-			RolloutID string `json:"rollout_id"`
-			Phase     string
+			RolloutID    string `json:"rollout_id"`
+			DeploymentID string `json:"deployment_id"`
+			Phase        string
 		}
 		NextPageToken string `json:"next_page_token"`
 	}
 	w := list(ref, "")
 	var first historyPage
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &first) != nil ||
-		len(first.Records) != 1 || first.Records[0].RolloutID != previous.ID ||
+		len(first.Records) != 1 || first.Records[0].RolloutID != "" || first.Records[0].DeploymentID != string(deploymentID) ||
 		first.Records[0].Phase != string(rollout.PhasePromoted) || first.NextPageToken == "" ||
 		strings.Contains(w.Body.String(), previous.Note) {
 		t.Fatalf("first page = %d %s", w.Code, w.Body)
@@ -81,8 +84,15 @@ func TestTargetHistoryPreservesScopedPreCutoverRecords(t *testing.T) {
 	var second historyPage
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &second) != nil ||
 		len(second.Records) != 1 || second.Records[0].RolloutID != previous.ID ||
-		second.Records[0].Phase != string(rollout.PhaseDeploying) || second.NextPageToken != "" {
+		second.Records[0].Phase != string(rollout.PhasePromoted) || second.NextPageToken == "" {
 		t.Fatalf("second page = %d %s", w.Code, w.Body)
+	}
+	w = list(ref, second.NextPageToken)
+	var third historyPage
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &third) != nil ||
+		len(third.Records) != 1 || third.Records[0].RolloutID != previous.ID ||
+		third.Records[0].Phase != string(rollout.PhaseDeploying) || third.NextPageToken != "" {
+		t.Fatalf("third page = %d %s", w.Code, w.Body)
 	}
 	if w := list(other, first.NextPageToken); w.Code != http.StatusForbidden {
 		t.Fatalf("cross-target history = %d %s", w.Code, w.Body)

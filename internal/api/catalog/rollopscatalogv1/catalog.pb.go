@@ -6029,13 +6029,14 @@ func (x *ListTargetHistoryResponse) GetNextPageToken() string {
 	return ""
 }
 
-// TargetHistoryRecord preserves the original rollout ID and phase.
+// TargetHistoryRecord preserves the phase and the deployment or original rollout ID.
 type TargetHistoryRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RolloutId     string                 `protobuf:"bytes,1,opt,name=rollout_id,json=rolloutId,proto3" json:"rollout_id,omitempty"`
 	Phase         string                 `protobuf:"bytes,2,opt,name=phase,proto3" json:"phase,omitempty"`
 	Actor         *Principal             `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
 	At            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
+	DeploymentId  string                 `protobuf:"bytes,5,opt,name=deployment_id,json=deploymentId,proto3" json:"deployment_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6096,6 +6097,13 @@ func (x *TargetHistoryRecord) GetAt() *timestamppb.Timestamp {
 		return x.At
 	}
 	return nil
+}
+
+func (x *TargetHistoryRecord) GetDeploymentId() string {
+	if x != nil {
+		return x.DeploymentId
+	}
+	return ""
 }
 
 // RiskHistory adds past rollbacks on the target to the rollout risk score.
@@ -6674,13 +6682,14 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\x04page\x18\x02 \x01(\v2\x17.rollops.v1.PageRequestR\x04page\"~\n" +
 	"\x19ListTargetHistoryResponse\x129\n" +
 	"\arecords\x18\x01 \x03(\v2\x1f.rollops.v1.TargetHistoryRecordR\arecords\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xa3\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xc8\x01\n" +
 	"\x13TargetHistoryRecord\x12\x1d\n" +
 	"\n" +
 	"rollout_id\x18\x01 \x01(\tR\trolloutId\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12+\n" +
 	"\x05actor\x18\x03 \x01(\v2\x15.rollops.v1.PrincipalR\x05actor\x12*\n" +
-	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"d\n" +
+	"\x02at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12#\n" +
+	"\rdeployment_id\x18\x05 \x01(\tR\fdeploymentId\"d\n" +
 	"\vRiskHistory\x12\x1a\n" +
 	"\blookback\x18\x01 \x01(\x05R\blookback\x12\x16\n" +
 	"\x06weight\x18\x02 \x01(\x01R\x06weight\x12!\n" +

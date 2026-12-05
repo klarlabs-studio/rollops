@@ -24,7 +24,6 @@ import (
 type fakeBackend struct {
 	rollouts         []rollout.Rollout
 	drift            []engine.DriftItem
-	records          []rollout.RolloutRecord
 	diff             string
 	resources        []targetv1.Resource
 	approved         string
@@ -43,9 +42,6 @@ type fakeBackend struct {
 func (f *fakeBackend) List(context.Context, int) ([]rollout.Rollout, error) { return f.rollouts, nil }
 func (f *fakeBackend) DriftReport(context.Context) ([]engine.DriftItem, error) {
 	return f.drift, nil
-}
-func (f *fakeBackend) History(context.Context, string) ([]rollout.RolloutRecord, error) {
-	return f.records, nil
 }
 func (f *fakeBackend) Diff(context.Context, string) (string, error) { return f.diff, nil }
 func (f *fakeBackend) Resources(context.Context, string) ([]targetv1.Resource, error) {
@@ -218,6 +214,22 @@ func TestAPI_DashboardCarriesRiskActorAndTime(t *testing.T) {
 }
 
 func TestAPI_TargetDetail(t *testing.T) {
+	const ref = "a/prod/api"
+	policy := testPolicy()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rollops.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	original := rollout.Rollout{ID: "ro-1", TargetRef: ref, Phase: rollout.PhasePromoted,
+		Strategy: rollout.StrategyCanary, Initiator: rollout.Identity{Kind: "human", Name: "original-actor"},
+		Note: "private history details", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := db.SaveRollout(t.Context(), original); err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(db, target.Builtin())
+	service := catalog.New(t.Context(), eng, db, policy)
+	t.Cleanup(service.Wait)
 	be := &fakeBackend{
 		rollouts: []rollout.Rollout{{ID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Strategy: rollout.StrategyCanary}},
 		drift:    []engine.DriftItem{{TargetRef: "a/prod/api", Drifted: true}},
@@ -226,9 +238,25 @@ func TestAPI_TargetDetail(t *testing.T) {
 			{Kind: "Deployment", Name: "api", Namespace: "prod", Status: "ready 2/2"},
 			{Kind: "Pod", Name: "api-x", Namespace: "prod", Status: "Running", Parent: "api"},
 		},
-		records: []rollout.RolloutRecord{{RolloutID: "ro-1", Phase: rollout.PhasePromoted, Note: "analysis passed: 2 measurement(s)", Initiator: rollout.Identity{Kind: "ci", Name: "rec"}}},
 	}
-	rr := do(srv(be), "GET", "/ui/api/target?ref=a/prod/api", "")
+	h := srv(be, WithPolicy(policy), WithCatalog(service))
+	path := "/ui/api/target?ref=" + ref
+	for _, tc := range []struct {
+		name  string
+		actor rollout.Identity
+		want  int
+	}{
+		{"anonymous", rollout.Identity{}, http.StatusUnauthorized},
+		{"unscoped", rollout.Identity{Kind: "human", Name: "unscoped"}, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := doAsCtx(h, "GET", path, "", WithIdentity(t.Context(), tc.actor))
+			if rr.Code != tc.want || strings.Contains(rr.Body.String(), original.Note) {
+				t.Fatalf("target detail = %d %s", rr.Code, rr.Body)
+			}
+		})
+	}
+	rr := doAsCtx(h, "GET", path, "", WithIdentity(t.Context(), viewer))
 	if rr.Code != 200 {
 		t.Fatalf("target = %d", rr.Code)
 	}
@@ -245,16 +273,15 @@ func TestAPI_TargetDetail(t *testing.T) {
 	if len(tj.Resources) != 2 || tj.Resources[1].Parent != "api" {
 		t.Errorf("resource tree = %+v", tj.Resources)
 	}
-	if len(tj.History) != 1 {
+	if len(tj.History) != 1 || tj.History[0].By != "human/original-actor" ||
+		strings.Contains(rr.Body.String(), original.Note) {
 		t.Errorf("history = %+v", tj.History)
-	}
-	if tj.History[0].Note == "" {
-		t.Errorf("history note was not surfaced: %+v", tj.History[0])
 	}
 }
 
 func TestAPI_TargetNotFound(t *testing.T) {
-	if rr := do(srv(&fakeBackend{}), "GET", "/ui/api/target?ref=missing", ""); rr.Code != http.StatusNotFound {
+	h := srv(&fakeBackend{}, WithPolicy(testPolicy()))
+	if rr := doAsCtx(h, "GET", "/ui/api/target?ref=missing", "", WithIdentity(t.Context(), viewer)); rr.Code != http.StatusNotFound {
 		t.Errorf("missing target = %d, want 404", rr.Code)
 	}
 }
