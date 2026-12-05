@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -57,6 +58,7 @@ func (t TokenAuth) Identify(token string) (rollout.Identity, bool) {
 
 // Server is the HTTP handler over the engine.
 type Server struct {
+	v2     *apiv2.Service
 	deploy deploy.DeploymentService
 	eng    *engine.Engine
 	auth   Authenticator
@@ -66,6 +68,12 @@ type Server struct {
 // New builds the API server.
 func New(eng *engine.Engine, auth Authenticator, policy *security.Policy) *Server {
 	return &Server{deploy: deploy.DeploymentService{Engine: eng}, eng: eng, auth: auth, policy: policy}
+}
+
+// WithV2 attaches the typed API alongside the legacy HTTP routes.
+func (s *Server) WithV2(service *apiv2.Service) *Server {
+	s.v2 = service
+	return s
 }
 
 // Handler returns the routed, authenticated http.Handler.
@@ -85,7 +93,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/rollouts/{id}", s.handleStatus)
 	mux.HandleFunc("GET /v1/fleet", s.handleFleet)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	return s.authMiddleware(mux)
+	v1 := s.authMiddleware(mux)
+	if s.v2 == nil {
+		return v1
+	}
+	v2 := s.v2.HTTP(func(r *http.Request) (rollout.Identity, bool) {
+		token := bearer(r)
+		if token == "" {
+			return rollout.Identity{}, false
+		}
+		return s.auth.Identify(token)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
+			v2.ServeHTTP(w, r)
+			return
+		}
+		v1.ServeHTTP(w, r)
+	})
 }
 
 type ctxKey int

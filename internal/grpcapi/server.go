@@ -19,6 +19,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/api"
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
+	rollopsv2 "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
@@ -35,6 +37,8 @@ import (
 
 // Server implements the generated RolloutServiceServer.
 type Server struct {
+	v2          *apiv2.Service
+	v2Auth      api.Authenticator
 	storedPlans bool
 	deploy      deploy.DeploymentService
 	rollopsv1.UnimplementedRolloutServiceServer
@@ -55,10 +59,22 @@ func (s *Server) WithDeployments(svc deploy.DeploymentService) *Server {
 	return s
 }
 
+// WithV2 attaches the typed service and keeps existing v1 auth behavior.
+func (s *Server) WithV2(service *apiv2.Service, auth ...api.Authenticator) *Server {
+	s.v2, s.v2Auth = service, s.auth
+	if len(auth) > 0 {
+		s.v2Auth = auth[0]
+	}
+	return s
+}
+
 // Register attaches the service and the auth interceptor is added at server
 // construction (see NewGRPCServer).
 func (s *Server) Register(gs grpc.ServiceRegistrar) {
 	rollopsv1.RegisterRolloutServiceServer(gs, s)
+	if s.v2 != nil {
+		rollopsv2.RegisterRollOpsServer(gs, s.v2)
+	}
 }
 
 // NewGRPCServer builds a *grpc.Server with the auth interceptor installed and
@@ -92,7 +108,23 @@ func (s *Server) versionInterceptor(ctx context.Context, req any, _ *grpc.UnaryS
 
 // authInterceptor resolves the bearer token from metadata to an identity, or
 // rejects with Unauthenticated. No anonymous calls.
-func (s *Server) authInterceptor(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+func (s *Server) authInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if strings.HasPrefix(info.FullMethod, "/rollops.v2.RollOps/") {
+		raw := metadata.ValueFromIncomingContext(ctx, "authorization")
+		if len(raw) != 1 {
+			return nil, apiv2.GRPCUnauthorized()
+		}
+		token, bearer := strings.CutPrefix(raw[0], "Bearer ")
+		if !bearer || token == "" {
+			return nil, apiv2.GRPCUnauthorized()
+		}
+		id, ok := s.v2Auth.Identify(token)
+		if !ok {
+			return nil, apiv2.GRPCUnauthorized()
+		}
+		out, err := handler(apiv2.WithCaller(ctx, id), req)
+		return out, apiv2.GRPCError(err)
+	}
 	token := bearerFromMD(ctx)
 	id, ok := s.auth.Identify(token)
 	if token == "" || !ok {

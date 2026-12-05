@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/store"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -66,6 +67,12 @@ type PolicyRequest struct {
 // policy decision. An optional evaluator can add requirements or deny the
 // proposal. The plan includes portable fingerprints and the image digest.
 func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, evaluate func(context.Context, PolicyRequest) (policy.Decision, error)) (plan.DeploymentPlan, error) {
+	return s.PlanDeploymentAuthorized(ctx, cmd, nil, evaluate)
+}
+
+// PlanDeploymentAuthorized authorizes the resolved target before observing it.
+func (s DeploymentService) PlanDeploymentAuthorized(ctx context.Context, cmd PlanCommand, authorize func(config.Target) error,
+	evaluate func(context.Context, PolicyRequest) (policy.Decision, error)) (plan.DeploymentPlan, error) {
 	if err := cmd.Actor.Validate(); err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -80,6 +87,11 @@ func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, 
 	cfg, imageDigest, err := s.legacyConfig(ctx, env, rel, cmd.Strategy)
 	if err != nil {
 		return plan.DeploymentPlan{}, err
+	}
+	if authorize != nil {
+		if err := authorize(cfg.Spec.Target); err != nil {
+			return plan.DeploymentPlan{}, err
+		}
 	}
 	observed, err := s.Plan(ctx, cfg)
 	if err != nil {
@@ -139,6 +151,12 @@ func (s DeploymentService) PlanDeployment(ctx context.Context, cmd PlanCommand, 
 // rollout record is also the execution record for this plan, so retries have
 // one durable identity and use the existing lifecycle and verification.
 func (s DeploymentService) ApplyStoredPlan(ctx context.Context, id identity.PlanID, actor rollout.Identity, authorize func(config.Target) error) (*rollout.Rollout, error) {
+	return s.ApplyStoredPlanWithAdmission(ctx, id, actor, authorize, nil)
+}
+
+// ApplyStoredPlanWithAdmission can transfer execution to a longer-lived caller
+// after the engine commits a started deployment under the target lease.
+func (s DeploymentService) ApplyStoredPlanWithAdmission(ctx context.Context, id identity.PlanID, actor rollout.Identity, authorize func(config.Target) error, started func(rollout.Rollout) context.Context) (*rollout.Rollout, error) {
 	if actor.Kind == "" || actor.Name == "" {
 		return nil, identity.ErrInvalidPrincipal
 	}
@@ -153,9 +171,6 @@ func (s DeploymentService) ApplyStoredPlan(ctx context.Context, id identity.Plan
 	if err != nil {
 		return nil, err
 	}
-	if err := p.CheckApplicable(s.clock.Now(), env.Revision); err != nil {
-		return nil, err
-	}
 	rel, err := s.repos.Releases().Get(ctx, p.ReleaseID)
 	if err != nil {
 		return nil, err
@@ -168,6 +183,19 @@ func (s DeploymentService) ApplyStoredPlan(ctx context.Context, id identity.Plan
 		return nil, ErrPolicyRefused
 	}
 	if err := authorize(cfg.Spec.Target); err != nil {
+		return nil, err
+	}
+	// A prior admission is immutable. Authorize the recorded target before
+	// returning it, even when the plan has since expired.
+	if prior, err := s.Engine.Status(ctx, string(id)); err == nil {
+		if prior.TargetRef != cfg.Spec.Target.Ref {
+			return nil, plan.ErrPlanStale
+		}
+		return &prior, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if err := p.CheckApplicable(s.clock.Now(), env.Revision); err != nil {
 		return nil, err
 	}
 	if !p.Policy.Allowed {
@@ -186,7 +214,7 @@ func (s DeploymentService) ApplyStoredPlan(ctx context.Context, id identity.Plan
 	}
 
 	return s.ApplyConfig(ctx, engine.ApplyRequest{
-		Config: cfg, Initiator: actor, StoredPlanID: id,
+		Config: cfg, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
 		ExpectedPlan: &engine.Plan{
 			TargetRef: cfg.Spec.Target.Ref,
 			Desired:   pt.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},

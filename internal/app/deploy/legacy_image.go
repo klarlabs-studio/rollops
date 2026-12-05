@@ -77,16 +77,12 @@ func (s DeploymentService) legacyConfig(ctx context.Context, env environment.Env
 		return nil, "", ErrUnsupportedPlan
 	}
 
-	stage := env.Name
-	if env.Kind == environment.KindProduction {
-		stage = "prod"
-	}
 	return &config.Config{
 		APIVersion: config.SchemaVersion, Kind: config.Kind,
 		Metadata: config.Metadata{Name: binding.Name, Labels: map[string]string{engine.LabelVersion: rel.Version}},
 		Spec: config.Spec{
 			Target: config.Target{
-				Kind: binding.Driver, Ref: options["ref"], Env: stage, Criticality: criticality,
+				Kind: binding.Driver, Ref: options["ref"], Env: EnvironmentStage(env), Criticality: criticality,
 				Spec: map[string]any{
 					"resource": options["resource"], "namespace": options["namespace"],
 					"manifest": options["manifest"], "image": image,
@@ -139,4 +135,12 @@ func singleImageDeployment(manifest, namespace, resource string) bool {
 		doc.Metadata.Namespace == namespace && doc.Metadata.Name != "" &&
 		"deployment/"+doc.Metadata.Name == resource && len(pod.Containers) == 1 &&
 		pod.Containers[0].Name != ""
+}
+
+// EnvironmentStage is the engine and RBAC stage for a typed environment.
+func EnvironmentStage(env environment.Environment) string {
+	if env.Kind == environment.KindProduction {
+		return "prod"
+	}
+	return env.Name
 }

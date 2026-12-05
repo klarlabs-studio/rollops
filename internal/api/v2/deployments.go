@@ -1,0 +1,434 @@
+package v2
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"slices"
+	"strconv"
+	"time"
+
+	"go.klarlabs.de/rollops/internal/api/v2/page"
+	pb "go.klarlabs.de/rollops/internal/api/v2/rollopsv2"
+	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/config"
+	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/event"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
+	"go.klarlabs.de/rollops/internal/domain/policy"
+	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/security"
+)
+
+func (s *Service) targetAuthorization(ctx context.Context, perm security.Permission) func(config.Target) error {
+	return func(t config.Target) error {
+		return s.permit(ctx, perm, security.Scope{Env: t.Env, TargetRef: t.Ref})
+	}
+}
+
+func environmentScope(e environment.Environment) security.Scope {
+	if len(e.Targets) != 1 {
+		return security.Scope{}
+	}
+	ref, _ := e.Targets[0].Config["ref"].Resolve(nil)
+	return security.Scope{Env: deploy.EnvironmentStage(e), TargetRef: ref}
+}
+
+func (s *Service) planScope(ctx context.Context, p plan.DeploymentPlan, ref string) (security.Scope, error) {
+	e, err := s.repos.Environments().Get(ctx, p.EnvironmentID)
+	if err != nil {
+		return security.Scope{}, err
+	}
+	if e.Revision != p.BaseRevision {
+		// Current bindings cannot confer access to a deployment admitted by a
+		// previous revision. A grant on the recorded target still applies.
+		return security.Scope{TargetRef: ref}, nil
+	}
+	scope := environmentScope(e)
+	if ref != "" {
+		scope.TargetRef = ref
+	}
+	return scope, nil
+}
+
+func (s *Service) CreatePlan(ctx context.Context, req *pb.CreatePlanRequest) (*pb.Plan, error) {
+	e, err := parseID(req.GetEnvironmentId(), identity.ParseEnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	r, err := parseID(req.GetReleaseId(), identity.ParseReleaseID)
+	if err != nil {
+		return nil, err
+	}
+	strategy, ok := strategies[req.GetStrategy()]
+	if !ok {
+		return nil, errInvalid
+	}
+	env, err := s.repos.Environments().Get(ctx, e)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.permit(ctx, security.PermPlan, environmentScope(env)); err != nil {
+		return nil, err
+	}
+	return replay(ctx, s, "CreatePlan", req.GetIdempotencyKey(), fingerprint(string(e), string(r), string(strategy)), false,
+		func(ctx context.Context) (keyedResult[*pb.Plan], error) {
+			p, err := s.deploy.PlanDeploymentAuthorized(ctx, deploy.PlanCommand{
+				EnvironmentID: e, ReleaseID: r, Strategy: strategy, Actor: principal(caller(ctx)), Lifetime: 30 * time.Minute,
+			}, s.targetAuthorization(ctx, security.PermPlan), nil)
+			return keyedResult[*pb.Plan]{string(p.ID), planView(p)}, err
+		}, func(ctx context.Context, id string) (*pb.Plan, error) {
+			p, err := s.authorizedPlan(ctx, identity.PlanID(id), security.PermPlan)
+			return planView(p), err
+		})
+}
+
+func (s *Service) authorizedPlan(ctx context.Context, id identity.PlanID, perm security.Permission) (plan.DeploymentPlan, error) {
+	p, err := s.repos.Plans().Get(ctx, id)
+	if err != nil {
+		return p, err
+	}
+	scope, err := s.planScope(ctx, p, "")
+	if err != nil {
+		return p, err
+	}
+	return p, s.permit(ctx, perm, scope)
+}
+
+func (s *Service) GetPlan(ctx context.Context, req *pb.GetPlanRequest) (*pb.Plan, error) {
+	id, err := parseID(req.GetId(), identity.ParsePlanID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.authorizedPlan(ctx, id, security.PermStatus)
+	return planView(p), err
+}
+
+func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.Deployment, error) {
+	id, err := parseID(req.GetPlanId(), identity.ParsePlanID)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := parseDigest(req.GetPlanHash())
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.authorizedPlan(ctx, id, security.PermApply)
+	if err != nil {
+		return nil, err
+	}
+	if hash != p.Hash {
+		return nil, plan.ErrPlanStale
+	}
+	return replay(ctx, s, "ApplyPlan", req.GetIdempotencyKey(), fingerprint(string(id), hash.String(), req.GetDetail()), false,
+		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
+			r, err := s.startApply(ctx, id)
+			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r)}, err
+		}, func(ctx context.Context, _ string) (*pb.Deployment, error) {
+			r, err := s.engine.Status(ctx, string(id))
+			return deploymentView(p, r), err
+		})
+}
+
+type admission struct {
+	rollout rollout.Rollout
+	err     error
+}
+
+func (s *Service) startApply(ctx context.Context, id identity.PlanID) (rollout.Rollout, error) {
+	// During admission the remote deadline still applies. From the moment the
+	// rollout is durable the daemon owns execution, including on disconnect.
+	s.workerMu.Lock()
+	if s.closed || s.lifetime.Err() != nil {
+		s.workerMu.Unlock()
+		return rollout.Rollout{}, context.Canceled
+	}
+	result := make(chan admission, 1)
+	admitted := make(chan struct{})
+	admitCtx, cancel := context.WithCancel(ctx)
+	stopLifetime := context.AfterFunc(s.lifetime, cancel)
+	actor := caller(ctx)
+	s.workers.Go(func() {
+		defer cancel()
+		defer stopLifetime()
+		r, err := s.deploy.ApplyStoredPlanWithAdmission(admitCtx, id, actor, s.targetAuthorization(admitCtx, security.PermApply),
+			func(r rollout.Rollout) context.Context {
+				result <- admission{rollout: r}
+				close(admitted)
+				return s.lifetime
+			})
+		select {
+		case <-admitted:
+			if err != nil {
+				slog.Warn("deployment execution did not complete", "plan_id", id)
+			}
+			return
+		default:
+			response := admission{err: err}
+			if r != nil {
+				response.rollout = *r
+			}
+			result <- response
+		}
+	})
+	s.workerMu.Unlock()
+	start := <-result
+	return start.rollout, start.err
+}
+
+func (s *Service) ReviewPlan(ctx context.Context, req *pb.ReviewPlanRequest) (*pb.Approval, error) {
+	id, err := parseID(req.GetPlanId(), identity.ParsePlanID)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := parseDigest(req.GetPlanHash())
+	if err != nil || req.Granted == nil || !req.GetGranted() && req.GetReason() == "" {
+		return nil, errInvalid
+	}
+	if _, err := s.authorizedPlan(ctx, id, security.PermApprove); err != nil {
+		return nil, err
+	}
+	who := caller(ctx)
+	actor := principal(who)
+	actor.Claims = make(map[string]string)
+	decision := policy.ApprovalDenied
+	if req.GetGranted() {
+		decision = policy.ApprovalGranted
+	}
+	return replay(ctx, s, "ReviewPlan", req.GetIdempotencyKey(), fingerprint(string(id), hash.String(), string(decision), req.GetReason()), false,
+		func(ctx context.Context) (keyedResult[*pb.Approval], error) {
+			a, err := s.deploy.RecordApproval(ctx, deploy.ApprovalCommand{
+				PlanID: id, Hash: hash, Actor: actor, Decision: decision, Reason: req.GetReason(),
+			}, func(t config.Target) error {
+				roles := s.policy.AuthorizingRoles(who, security.PermApprove, security.Scope{Env: t.Env, TargetRef: t.Ref})
+				if len(roles) == 0 {
+					return s.targetAuthorization(ctx, security.PermApprove)(t)
+				}
+				data, err := json.Marshal(roles)
+				if err == nil {
+					actor.Claims["approval_roles"] = string(data)
+				}
+				return err
+			})
+			return keyedResult[*pb.Approval]{string(a.ID), approvalView(a)}, err
+		}, func(ctx context.Context, result string) (*pb.Approval, error) {
+			reviews, err := s.repos.Approvals().ListForPlan(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			for _, review := range reviews {
+				if string(review.ID) == result {
+					return approvalView(review), nil
+				}
+			}
+			return nil, port.ErrNotFound
+		})
+}
+
+func (s *Service) getDeployment(ctx context.Context, raw string, perm security.Permission) (plan.DeploymentPlan, rollout.Rollout, error) {
+	dep, err := parseID(raw, identity.ParseDeploymentID)
+	if err != nil {
+		return plan.DeploymentPlan{}, rollout.Rollout{}, err
+	}
+	id, err := identity.PlanIDForDeployment(dep)
+	if err != nil {
+		return plan.DeploymentPlan{}, rollout.Rollout{}, err
+	}
+	p, err := s.repos.Plans().Get(ctx, id)
+	if err != nil {
+		return p, rollout.Rollout{}, err
+	}
+	r, err := s.engine.Status(ctx, string(id))
+	if err != nil {
+		return p, r, err
+	}
+	scope, err := s.planScope(ctx, p, r.TargetRef)
+	if err != nil {
+		return p, r, err
+	}
+	return p, r, s.permit(ctx, perm, scope)
+}
+
+func (s *Service) GetDeployment(ctx context.Context, req *pb.GetDeploymentRequest) (*pb.Deployment, error) {
+	p, r, err := s.getDeployment(ctx, req.GetId(), security.PermStatus)
+	return deploymentView(p, r), err
+}
+
+func (s *Service) ListDeployments(ctx context.Context, req *pb.ListDeploymentsRequest) (*pb.ListDeploymentsResponse, error) {
+	id, err := parseID(req.GetEnvironmentId(), identity.ParseEnvironmentID)
+	if err != nil {
+		return nil, err
+	}
+	env, err := s.repos.Environments().Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.permit(ctx, security.PermStatus, environmentScope(env)); err != nil {
+		return nil, err
+	}
+	rs, err := s.engine.List(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]*pb.Deployment, 0)
+	for _, r := range rs {
+		id, err := identity.ParsePlanID(r.ID)
+		if err != nil {
+			continue
+		}
+		p, err := s.repos.Plans().Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if p.EnvironmentID != env.ID {
+			continue
+		}
+		scope, err := s.planScope(ctx, p, r.TargetRef)
+		if err != nil {
+			return nil, err
+		}
+		if s.permit(ctx, security.PermStatus, scope) != nil {
+			continue
+		}
+		items = append(items, deploymentView(p, r))
+	}
+	slices.SortFunc(items, func(a, b *pb.Deployment) int {
+		if a.GetId() < b.GetId() {
+			return -1
+		}
+		if a.GetId() > b.GetId() {
+			return 1
+		}
+		return 0
+	})
+	results, next, err := listPage(items, req.GetPage(), (*pb.Deployment).GetId, func(d *pb.Deployment) *pb.Deployment { return d })
+	return &pb.ListDeploymentsResponse{Deployments: results, NextPageToken: next}, err
+}
+
+func (s *Service) ListDeploymentEvents(ctx context.Context, req *pb.ListDeploymentEventsRequest) (*pb.ListDeploymentEventsResponse, error) {
+	p, _, err := s.getDeployment(ctx, req.GetDeploymentId(), security.PermStatus)
+	if err != nil {
+		return nil, err
+	}
+	wanted := pageRequest(req.GetPage())
+	if wanted.Size < 0 {
+		return nil, errInvalid
+	}
+	after, err := eventCursor(wanted, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	events, err := s.deploy.Timeline(ctx, p.ID, port.Page{After: after, Limit: wanted.Fetch()})
+	if err != nil {
+		return nil, err
+	}
+	paged := page.Trim(events, wanted, func(e event.Event) string {
+		return string(p.ID) + ":" + strconv.FormatUint(e.Sequence, 10)
+	})
+	return &pb.ListDeploymentEventsResponse{Events: convert(paged.Items, eventView), NextPageToken: paged.Next}, nil
+}
+
+func eventCursor(wanted page.Request, id identity.PlanID) (uint64, error) {
+	start, err := wanted.Start()
+	if err != nil {
+		return 0, errInvalid
+	}
+	if start == "" {
+		return 0, nil
+	}
+	prefix := string(id) + ":"
+	if len(start) <= len(prefix) || start[:len(prefix)] != prefix {
+		return 0, errInvalid
+	}
+	value, err := strconv.ParseUint(start[len(prefix):], 10, 64)
+	if err != nil || value == 0 {
+		return 0, errInvalid
+	}
+	return value, nil
+}
+
+func (s *Service) action(ctx context.Context, operation, deployment, reason, key string, perm security.Permission,
+	run func(context.Context, plan.DeploymentPlan, rollout.Rollout, rollout.Identity) (rollout.Rollout, error),
+) (*pb.Deployment, error) {
+	p, r, err := s.getDeployment(ctx, deployment, perm)
+	if err != nil {
+		return nil, err
+	}
+	return replay(ctx, s, operation, key, fingerprint(deployment, reason), false,
+		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
+			result, err := run(ctx, p, r, caller(ctx))
+			return keyedResult[*pb.Deployment]{deployment, deploymentView(p, result)}, err
+		}, func(ctx context.Context, id string) (*pb.Deployment, error) {
+			p, r, err := s.getDeployment(ctx, id, perm)
+			return deploymentView(p, r), err
+		})
+}
+
+func (s *Service) CancelDeployment(ctx context.Context, req *pb.CancelDeploymentRequest) (*pb.Deployment, error) {
+	return s.action(ctx, "CancelDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermApply,
+		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
+			return s.engine.CancelAdmitted(ctx, p.ID, actor, req.GetReason())
+		})
+}
+
+func (s *Service) PromoteDeployment(ctx context.Context, req *pb.PromoteDeploymentRequest) (*pb.Deployment, error) {
+	return s.action(ctx, "PromoteDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermPromote,
+		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
+			return s.engine.PromoteAdmitted(ctx, p.ID, actor, req.GetReason())
+		})
+}
+
+func (s *Service) RollbackDeployment(ctx context.Context, req *pb.RollbackDeploymentRequest) (*pb.Deployment, error) {
+	return s.action(ctx, "RollbackDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermRollback,
+		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
+			return s.engine.RollbackAdmitted(ctx, p.ID, actor, req.GetReason(), func(previous identity.PlanID) error {
+				prior, err := s.repos.Plans().Get(ctx, previous)
+				if err != nil {
+					return err
+				}
+				if prior.EnvironmentID != p.EnvironmentID {
+					return errConflict
+				}
+				return nil
+			})
+		})
+}
+
+func (s *Service) VerifyDeployment(ctx context.Context, req *pb.VerifyDeploymentRequest) (*pb.VerifyDeploymentResponse, error) {
+	p, r, err := s.getDeployment(ctx, req.GetDeploymentId(), security.PermPromote)
+	if err != nil {
+		return nil, err
+	}
+	projected := deploymentView(p, r)
+	return replay(ctx, s, "VerifyDeployment", req.GetIdempotencyKey(), fingerprint(r.ID), false,
+		func(ctx context.Context) (keyedResult[*pb.VerifyDeploymentResponse], error) {
+			run, err := s.deploy.VerifyDeployment(ctx, p.ID, principal(caller(ctx)))
+			return keyedResult[*pb.VerifyDeploymentResponse]{string(run.ID), &pb.VerifyDeploymentResponse{
+				Deployment: projected, Run: verificationView(run),
+			}}, err
+		}, func(ctx context.Context, id string) (*pb.VerifyDeploymentResponse, error) {
+			run, err := s.deploy.VerificationRun(ctx, identity.VerificationRunID(id))
+			return &pb.VerifyDeploymentResponse{Deployment: projected, Run: verificationView(run)}, err
+		})
+}
+
+func (s *Service) GetVerificationRun(ctx context.Context, req *pb.GetVerificationRunRequest) (*pb.VerificationRun, error) {
+	id, err := parseID(req.GetId(), identity.ParseVerificationRunID)
+	if err != nil {
+		return nil, err
+	}
+	run, err := s.deploy.VerificationRun(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	dep, err := identity.DeploymentIDForPlan(run.PlanID)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := s.getDeployment(ctx, string(dep), security.PermStatus); err != nil {
+		return nil, err
+	}
+	return verificationView(run), nil
+}

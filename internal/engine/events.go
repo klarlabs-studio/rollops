@@ -11,6 +11,19 @@ import (
 	"go.klarlabs.de/rollops/internal/rollout"
 )
 
+type commandReasonKey struct{}
+
+func withCommandReason(ctx context.Context, reason string) context.Context {
+	return context.WithValue(ctx, commandReasonKey{}, reason)
+}
+
+func commandMetadata(ctx context.Context) map[string]string {
+	if reason, _ := ctx.Value(commandReasonKey{}).(string); reason != "" {
+		return map[string]string{"reason": reason}
+	}
+	return nil
+}
+
 func (e *Engine) saveTransition(ctx context.Context, r rollout.Rollout, actor rollout.Identity, kind event.Type) error {
 	return e.saveTransitionChecked(ctx, r, actor, kind, nil)
 }
@@ -65,7 +78,7 @@ func (e *Engine) saveTransitionChecked(ctx context.Context, r rollout.Rollout, a
 		}
 		record, err := event.New(identity.NewGenerator(), identity.NewFixedClock(r.UpdatedAt), principal, event.Event{
 			Type: kind, AggregateType: event.AggregateDeployment, AggregateID: string(deploymentID),
-			CorrelationID: previous.CorrelationID, CausationID: previous.ID,
+			CorrelationID: previous.CorrelationID, CausationID: previous.ID, Metadata: commandMetadata(ctx),
 		})
 		if err != nil {
 			return err

@@ -1,12 +1,7 @@
 # Protos
 
-Regenerate Go stubs after editing `.proto`:
+Run `make proto` after editing a schema. This regenerates the checked-in Go
+and gRPC stubs for v1 in `internal/grpcapi/rollopsv1/` and v2 in
+`internal/api/v2/rollopsv2/`.
 
-```sh
-protoc --proto_path=proto \
-  --go_out=. --go_opt=module=go.klarlabs.de/rollops \
-  --go-grpc_out=. --go-grpc_opt=module=go.klarlabs.de/rollops \
-  proto/rollops/v1/rollops.proto
-```
-
-Generated code lives in `internal/grpcapi/rollopsv1/` and is checked in.
+See the [v2 daemon API guide](../docs/api-v2.md) for the HTTP and gRPC workflow.

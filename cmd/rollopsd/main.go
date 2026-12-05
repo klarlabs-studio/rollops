@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"go.klarlabs.de/rollops/internal/api"
+	apiv2 "go.klarlabs.de/rollops/internal/api/v2"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/boot"
@@ -187,7 +188,9 @@ func run(args []string) error {
 	// configured; the browser UI (above) shares this listener but is gated by
 	// server TLS + OIDC/session auth only, because browsers can't present client
 	// certs. See requireClientCertIfConfigured.
-	top.Handle("/", requireClientCertIfConfigured(api.New(eng, httpAuth, policy).Handler(), tlsCfg))
+	v2 := apiv2.New(ctx, eng, db, policy)
+	defer func() { stop(); v2.Wait() }()
+	top.Handle("/", requireClientCertIfConfigured(api.New(eng, httpAuth, policy).WithV2(v2).Handler(), tlsCfg))
 
 	// Fail closed on plaintext exposure: a non-loopback bind ships bearer tokens
 	// and the UI password in cleartext. Native TLS is required for any
@@ -323,7 +326,7 @@ func run(args []string) error {
 			}
 			grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tc)))
 		}
-		gs := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithDeployments(deploy.New(eng, db)), grpcOpts...)
+		gs := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithDeployments(deploy.New(eng, db)).WithV2(v2, httpAuth), grpcOpts...)
 		go func() {
 			<-ctx.Done()
 			gs.GracefulStop()
@@ -367,6 +370,9 @@ func scheduleLoop(ctx context.Context, eng *engine.Engine) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
+			if err := eng.RecoverStoredDeployments(ctx); err != nil {
+				fmt.Fprintln(os.Stderr, "rollopsd: recovering interrupted deployments failed")
+			}
 			// Surface fire failures: a schedule that silently fails to fire is an
 			// invisible missed deployment.
 			if fired, err := eng.FireDueSchedules(ctx, now.UTC()); err != nil {

@@ -17,6 +17,7 @@ const (
 func DefaultRBACPolicy() *Policy {
 	policy := NewPolicy()
 	policy.DefineRole(Role{Name: RoleAdmin, Grants: []Grant{
+		{Perm: PermManageCatalog},
 		{Perm: PermPlan},
 		{Perm: PermApply},
 		{Perm: PermApprove},

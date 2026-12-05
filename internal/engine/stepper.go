@@ -10,6 +10,7 @@ import (
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/event"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/notify"
 	"go.klarlabs.de/rollops/internal/progressive"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -339,6 +340,9 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 	}
 	_, _ = lc.Send(rollout.EventError)
 	r.Phase = lc.Phase()
+	if _, err := identity.ParsePlanID(r.ID); err == nil {
+		r.Phase = rollout.PhaseFailed
+	}
 	r.UpdatedAt = e.now()
 	// The rollout row and its history are the durable record; the audit line
 	// below only reaches the container log, which rotates within hours.
