@@ -25,10 +25,13 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 			"and its CEL expressions have nowhere to land")
 	add(s.Rollback.HealthCheck != nil, "spec.rollback.healthCheck",
 		"register a matching credential-free HTTP probe in ROLLOPS_HTTP_PROBES or review a replacement check")
+	add(s.Rollback.SmokeTest != nil, "spec.rollback.smokeTest",
+		"register a unique matching command in ROLLOPS_SMOKE_COMMANDS or review a replacement check")
 	remaining := s.Rollback
 	remaining.HealthCheck = nil
+	remaining.SmokeTest = nil
 	add(remaining != (config.Rollback{}), "spec.rollback",
-		"review automatic rollback, smoke tests and database hooks separately from the target's health check")
+		"review automatic rollback and database hooks separately from the target's health check")
 	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
 		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
 	add(s.FeatureFlags != nil, "spec.featureFlags", unrepresented)

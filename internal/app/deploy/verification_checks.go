@@ -22,6 +22,13 @@ func bindVerificationChecks(cfg *config.Config, binding environment.TargetBindin
 	if !probe.IsZero() {
 		changes = append(changes, plan.Change{Path: httpProbeDigestPath, To: probe.String()})
 	}
+	command, err := bindCommandCheck(cfg, binding.CommandCheck)
+	if err != nil {
+		return nil, err
+	}
+	if !command.IsZero() {
+		changes = append(changes, plan.Change{Path: commandCheckDigestPath, To: command.String()})
+	}
 	return changes, nil
 }
 
@@ -29,7 +36,7 @@ func verificationChecksMatch(reviewed, current []plan.Change) bool {
 	var reviewedCount int
 	for _, change := range reviewed {
 		switch change.Path {
-		case prometheusDigestPath, httpProbeDigestPath:
+		case prometheusDigestPath, httpProbeDigestPath, commandCheckDigestPath:
 			if reviewedCount == len(current) || change != current[reviewedCount] {
 				return false
 			}

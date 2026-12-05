@@ -51,6 +51,9 @@ const FailureCauseCanaryAnalysis = "canary-analysis"
 // FailureCauseCanaryHTTP means a reviewed canary HTTP probe returned an unexpected status.
 const FailureCauseCanaryHTTP = "canary-http"
 
+// FailureCauseCanaryCommand means a reviewed smoke command returned an unexpected exit code.
+const FailureCauseCanaryCommand = "canary-command"
+
 // The vocabulary of §16.3. The pipeline phase is deliberately absent until
 // there is a pipeline; an event type is public surface the moment it is
 // persisted, and one written early is one that must be tolerated forever.
