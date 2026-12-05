@@ -658,6 +658,12 @@ receipts atomically. Rollops reuses the saved request when the provider's
 response is lost. An external edit invalidates the plan before apply or
 blocks further changes after admission.
 
+The published Flagsmith plugin exposes the RolloutConfig `apply_flag` tool.
+For a v1 deployment, choose a provider that advertises both `inspect_flag`
+and `apply_reviewed_flag`. A provider needs an atomic revision check and
+durable replay receipt in its backing service before it can advertise these
+tools. See the [Flagsmith plugin](https://github.com/klarlabs-studio/rollops-plugin-flagsmith).
+
 When converting a configuration, pass `--feature-flag-provider checkout-prod`
 to `rollops migrate config`. The preview keeps the flag coordinates, stage
 and SHA-256 pin. Complete its `flagProviderRegistration` with the local
