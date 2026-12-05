@@ -857,6 +857,12 @@ workload. The inline path supports a single-container Deployment. Its container 
 or the effective `spec.target.spec.image` override, must name a repository and
 carry a full SHA-256 digest.
 
+For inline manifests with sidecars or supporting objects, pin the effective
+images in the manifest, remove any `spec.target.spec.image` override, and copy
+the exact inline YAML bytes to a local file. Use `--manifest-artifact` to seal
+those bytes as a manifest bundle. The preview checks the bound workload and
+namespace and requires the file to match the inline manifest byte for byte.
+
 A rollout using `spec.target.spec.manifestFrom.path` can also migrate as a
 manifest bundle. The path must be relative to the rollout file's directory
 and stay inside it. The YAML must match the target namespace and workload

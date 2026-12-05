@@ -19,7 +19,31 @@ import (
 
 // UsesManifestSnapshot reports whether a rendered manifest can replace the source.
 func UsesManifestSnapshot(target config.Target) bool {
-	return kustomizeSource(target) != "" || remoteBundleSource(target) != ""
+	return kustomizeSource(target) != "" || remoteBundleSource(target) != "" || inlineManifest(target) != ""
+}
+
+func inlineManifest(target config.Target) string {
+	if target.Kind != "kubernetes" {
+		return ""
+	}
+	manifest, _ := target.Spec["manifest"].(string)
+	return manifest
+}
+
+func inlineManifestBinding(target config.Target, opts Options, manifest string) (environment.TargetBinding, artifact.Artifact, []Loss) {
+	const field = "spec.target.spec.manifest"
+	if _, hasOverride := target.Spec["image"]; hasOverride {
+		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
+			{Field: "spec.target.spec.image", Reason: "pin the effective images in the inline manifest before extracting the bundle"},
+		}
+	}
+	binding, bundle, losses := manifestArtifactBinding(target, opts.ConfigRoot, opts.ManifestArtifactPath, "manifest", field)
+	if len(losses) == 0 && bundle.Digest != digest.Of([]byte(manifest)) {
+		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
+			{Field: field, Reason: "copy the exact inline manifest bytes to the supplied file"},
+		}
+	}
+	return binding, bundle, losses
 }
 
 func remoteBundleSource(target config.Target) string {

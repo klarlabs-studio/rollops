@@ -129,6 +129,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	kustomize := kustomizeSource(t)
 	remoteBundle := remoteBundleSource(t)
 	chart, chartSource := helmSource(t)
+	inline := inlineManifest(t)
 	switch {
 	case t.Kind == "plugin":
 		binding, releaseArtifact, targetLosses = pluginBinding(t, opts)
@@ -142,6 +143,8 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		binding, releaseArtifact, targetLosses = helmArchiveBinding(t, opts, chart, chartSource)
 	case t.Kind == "kubernetes" && referenced && opts.ConfigRoot != "":
 		binding, releaseArtifact, targetLosses = manifestBinding(t, opts.ConfigRoot)
+	case inline != "" && opts.ConfigRoot != "" && opts.ManifestArtifactPath != "":
+		binding, releaseArtifact, targetLosses = inlineManifestBinding(t, opts, inline)
 	default:
 		binding, releaseArtifact, targetLosses = targetBinding(t)
 	}

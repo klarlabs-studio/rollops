@@ -205,6 +205,65 @@ func TestMigrationPreviewRegistersReferencedManifest(t *testing.T) {
 	}
 }
 
+func TestMigrationPreviewSealsExactInlineManifest(t *testing.T) {
+	manifest := `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: payments}
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: registry.example.com/app@sha256:` + strings.Repeat("a", 64) + `
+        - name: sidecar
+          image: registry.example.com/sidecar@sha256:` + strings.Repeat("b", 64) + "\n"
+	for _, tc := range []struct {
+		name, staged, extraOption string
+		wantArtifact              bool
+	}{
+		{name: "exact", staged: manifest, wantArtifact: true},
+		{name: "different sidecar", staged: strings.Replace(manifest, strings.Repeat("b", 64), strings.Repeat("c", 64), 1)},
+		{name: "image override", staged: manifest, extraOption: "      image: registry.example.com/app:mutable\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "rollops.yaml")
+			cfg := `apiVersion: rollops.klarlabs.de/v1
+kind: RolloutConfig
+metadata: {name: payments}
+spec:
+  target:
+    kind: kubernetes
+    ref: payments/prod/web
+    criticality: medium
+    env: prod
+    spec:
+      namespace: payments
+      resource: deployment/web
+` + tc.extraOption + "      manifest: |\n        " + strings.ReplaceAll(strings.TrimSuffix(manifest, "\n"), "\n", "\n        ") + "\n  strategy: {type: rolling}\n"
+			if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "deployment.yaml"), []byte(tc.staged), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			app := &cli.App{Out: &out}
+			if err := app.Run(t.Context(), []string{"migrate", "config", path, "--manifest-artifact", "deployment.yaml", "--version", "1.0",
+				"--source-repository", "https://github.com/example/payments", "--source-revision", strings.Repeat("b", 40)}); err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(out.Bytes(), []byte(`"artifact":`)) != tc.wantArtifact ||
+				bytes.Contains(out.Bytes(), []byte(`"plan":`)) != tc.wantArtifact || strings.Contains(out.String(), "registry.example.com/sidecar") {
+				t.Fatalf("unexpected inline migration preview: %s", &out)
+			}
+			if tc.wantArtifact && !strings.Contains(out.String(), digest.Of([]byte(manifest)).String()) {
+				t.Fatalf("preview did not seal the original manifest: %s", &out)
+			}
+		})
+	}
+}
+
 func testMigrationPreviewManifest(t *testing.T, source, artifact, strategy string, markerOnly bool) {
 	t.Helper()
 	dir := t.TempDir()

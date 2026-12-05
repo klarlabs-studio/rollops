@@ -65,7 +65,7 @@ func (a *App) migrationPreview(raw []string) error {
 	}
 	manifest := args.flags["--manifest-artifact"]
 	if manifest != "" && (len(docs) != 1 || !migrate.UsesManifestSnapshot(docs[0].Config.Spec.Target)) {
-		return invalid("--manifest-artifact requires one Kubernetes rollout with a Kustomize, OCI bundle or bucket source")
+		return invalid("--manifest-artifact requires one Kubernetes rollout with an inline, Kustomize, OCI bundle or bucket manifest source")
 	}
 	helm := args.flags["--helm-artifact"]
 	if helm != "" && (len(docs) != 1 || !migrate.UsesHelm(docs[0].Config.Spec.Target)) {
