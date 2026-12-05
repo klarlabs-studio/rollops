@@ -225,6 +225,32 @@ the reason on the deployment timeline. Use `rollops resume "$deployment_id"`
 after restoring health observation. Resume starts a fresh bake for the
 current step.
 
+To opt in to automatic rollback, create a canary plan with
+`--automatic-rollback true` (HTTP `automaticRollback`, gRPC and MCP
+`automatic_rollback`). The caller needs `rollouts.plan` and
+`rollouts.rollback`. The plan must include a distinct, previously promoted
+release. Its hash binds the automatic rollback setting and the exact restore
+operation. Grant the worker `rollouts.rollback` for the intended target in
+`ROLLOPS_POLICY_FILE`:
+
+```yaml
+roles:
+  - name: checkout-canary-rollback
+    grants:
+      - perm: rollouts.rollback
+        env: prod
+        targetRef: checkout/prod/app
+bindings:
+  - subject: system:canary-rollback
+    roles: [checkout-canary-rollback]
+```
+
+A definitive unhealthy observation can start the restore. The worker checks
+the current environment revision, target state, policy, and reviewed baseline
+before writing. The timeline attributes the rollback to the worker. Rollops
+verifies the restored release before marking it rolled back. If the daemon
+stops after the health failure, it reevaluates that failure on restart.
+
 Use `get <id>` or `list <project-id>` with `environment`, `artifact`, and
 `release`. `project list` needs no project ID. List commands and timeline
 accept `--page-size` and `--page-token`. Pass `--idempotency-key` to replay

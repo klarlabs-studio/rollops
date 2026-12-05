@@ -18,8 +18,8 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 		}
 		return ops.getPlan(ctx, a.position[1])
 	}
-	usage := command + " <environment-id> --release <release-id> --strategy rolling|canary"
-	if err := a.check(1, usage, "--release", "--strategy", "--idempotency-key"); err != nil {
+	usage := command + " <environment-id> --release <release-id> --strategy rolling|canary [--automatic-rollback true|false]"
+	if err := a.check(1, usage, "--release", "--strategy", "--automatic-rollback", "--idempotency-key"); err != nil {
 		return nil, err
 	}
 	if _, err := identity.ParseEnvironmentID(a.position[0]); err != nil {
@@ -29,8 +29,13 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 	if strategy == pb.Strategy_STRATEGY_UNSPECIFIED || a.flags["--release"] == "" {
 		return nil, invalid("usage: rollops " + usage)
 	}
+	automatic := a.flags["--automatic-rollback"]
+	if automatic != "" && automatic != "true" && automatic != "false" {
+		return nil, invalid("--automatic-rollback must be true or false")
+	}
 	return invoke(ctx, ops, &pb.CreatePlanRequest{
 		EnvironmentId: a.position[0], ReleaseId: a.flags["--release"], Strategy: strategy, IdempotencyKey: a.key(),
+		AutomaticRollback: automatic == "true",
 	}, pb.RollOpsServer.CreatePlan, pb.RollOpsClient.CreatePlan)
 }
 
@@ -103,8 +108,11 @@ func (ops *TypedOperations) waitForApply(ctx context.Context, d *pb.Deployment) 
 			d = current
 		}
 	}
-	if d.GetStatus() == pb.DeploymentStatus_DEPLOYMENT_STATUS_FAILED {
-		return nil, &commandError{Code: "EXECUTION_FAILED", Message: "deployment failed; inspect its timeline", ResourceID: d.GetId()}
+	switch d.GetStatus() {
+	case pb.DeploymentStatus_DEPLOYMENT_STATUS_FAILED,
+		pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLING_BACK,
+		pb.DeploymentStatus_DEPLOYMENT_STATUS_ROLLED_BACK:
+		return nil, &commandError{Code: "EXECUTION_FAILED", Message: "deployment failed. Inspect its timeline.", ResourceID: d.GetId()}
 	}
 	return d, nil
 }

@@ -225,7 +225,7 @@ func run(args []string) error {
 	}
 
 	// Reconcile tick: fire due schedules.
-	go scheduleLoop(ctx, eng, deploy.New(eng, db))
+	go scheduleLoop(ctx, eng, deploy.New(eng, db), catalog)
 
 	// Cluster registry for RolloutSet cluster generators (multi-cluster Phase 2).
 	// Must be set before the watcher loads configs.
@@ -365,7 +365,7 @@ func run(args []string) error {
 	return nil
 }
 
-func scheduleLoop(ctx context.Context, eng *engine.Engine, deployments deploy.DeploymentService) {
+func scheduleLoop(ctx context.Context, eng *engine.Engine, deployments deploy.DeploymentService, catalog *catalogapi.Service) {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {
@@ -379,6 +379,7 @@ func scheduleLoop(ctx context.Context, eng *engine.Engine, deployments deploy.De
 			if err := deployments.RecoverStoredRollbacks(ctx); err != nil {
 				fmt.Fprintln(os.Stderr, "rollopsd: recovering interrupted rollbacks failed")
 			}
+			catalog.RecoverAutomaticRollbacks(ctx)
 			// Surface fire failures: a schedule that silently fails to fire is an
 			// invisible missed deployment.
 			if fired, err := eng.FireDueSchedules(ctx, now.UTC()); err != nil {

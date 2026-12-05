@@ -3584,8 +3584,11 @@ type CreatePlanRequest struct {
 	// idempotency_key lets a retry return the plan the first call created instead
 	// of building a second one against a world that has since moved.
 	IdempotencyKey string `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// automatic_rollback authorizes the reviewed restore after a definitive
+	// canary health failure. It requires a distinct promoted baseline.
+	AutomaticRollback bool `protobuf:"varint,5,opt,name=automatic_rollback,json=automaticRollback,proto3" json:"automatic_rollback,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CreatePlanRequest) Reset() {
@@ -3644,6 +3647,13 @@ func (x *CreatePlanRequest) GetIdempotencyKey() string {
 		return x.IdempotencyKey
 	}
 	return ""
+}
+
+func (x *CreatePlanRequest) GetAutomaticRollback() bool {
+	if x != nil {
+		return x.AutomaticRollback
+	}
+	return false
 }
 
 type GetPlanRequest struct {
@@ -5684,13 +5694,14 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"expires_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x12\n" +
-	"\x04hash\x18\r \x01(\tR\x04hash\"\xb4\x01\n" +
+	"\x04hash\x18\r \x01(\tR\x04hash\"\xe3\x01\n" +
 	"\x11CreatePlanRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1d\n" +
 	"\n" +
 	"release_id\x18\x02 \x01(\tR\treleaseId\x120\n" +
 	"\bstrategy\x18\x03 \x01(\x0e2\x14.rollops.v1.StrategyR\bstrategy\x12'\n" +
-	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\" \n" +
+	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\x12-\n" +
+	"\x12automatic_rollback\x18\x05 \x01(\bR\x11automaticRollback\" \n" +
 	"\x0eGetPlanRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"N\n" +
 	"\aTrigger\x12+\n" +

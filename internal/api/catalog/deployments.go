@@ -74,11 +74,26 @@ func (s *Service) CreatePlan(ctx context.Context, req *pb.CreatePlanRequest) (*p
 	if err := s.permit(ctx, security.PermPlan, environmentScope(env)); err != nil {
 		return nil, err
 	}
-	return replay(ctx, s, "CreatePlan", req.GetIdempotencyKey(), fingerprint(string(e), string(r), string(strategy)), false,
+	fingerprintParts := []string{string(e), string(r), string(strategy)}
+	if req.GetAutomaticRollback() {
+		if err := s.permit(ctx, security.PermRollback, environmentScope(env)); err != nil {
+			return nil, err
+		}
+		fingerprintParts = append(fingerprintParts, "automatic-rollback")
+	}
+	return replay(ctx, s, "CreatePlan", req.GetIdempotencyKey(), fingerprint(fingerprintParts...), false,
 		func(ctx context.Context) (keyedResult[*pb.Plan], error) {
 			p, err := s.deploy.PlanDeploymentAuthorized(ctx, deploy.PlanCommand{
-				EnvironmentID: e, ReleaseID: r, Strategy: strategy, Actor: principal(caller(ctx)), Lifetime: 30 * time.Minute,
-			}, s.targetAuthorization(ctx, security.PermPlan), nil)
+				EnvironmentID: e, ReleaseID: r, Strategy: strategy, AutomaticRollback: req.GetAutomaticRollback(), Actor: principal(caller(ctx)), Lifetime: 30 * time.Minute,
+			}, func(t config.Target) error {
+				if err := s.targetAuthorization(ctx, security.PermPlan)(t); err != nil {
+					return err
+				}
+				if req.GetAutomaticRollback() {
+					return s.targetAuthorization(ctx, security.PermRollback)(t)
+				}
+				return nil
+			}, nil)
 			return keyedResult[*pb.Plan]{string(p.ID), planView(p)}, err
 		}, func(ctx context.Context, id string) (*pb.Plan, error) {
 			p, err := s.authorizedPlan(ctx, identity.PlanID(id), security.PermPlan)
@@ -129,7 +144,8 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r)}, err
 		}, func(ctx context.Context, _ string) (*pb.Deployment, error) {
 			r, err := s.engine.Status(ctx, string(id))
-			if err == nil && r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying {
+			if err == nil && r.Strategy == rollout.StrategyCanary &&
+				(r.Phase == rollout.PhaseDeploying || r.Phase == rollout.PhaseFailed && p.Rollback.Automatic) {
 				r, err = s.startApply(ctx, id)
 			}
 			return deploymentView(p, r), err
@@ -178,6 +194,9 @@ func (s *Service) startApply(ctx context.Context, id identity.PlanID) (rollout.R
 		if err != nil && s.lifetime.Err() == nil {
 			slog.Warn("deployment execution did not complete", "plan_id", id)
 		}
+		if err != nil || r != nil && r.Phase == rollout.PhaseFailed {
+			s.tryAutomaticRollback(s.lifetime, id)
+		}
 	})
 	s.workerMu.Unlock()
 	start := <-result
@@ -198,6 +217,7 @@ func (s *Service) startCanary(id identity.PlanID) {
 		if err := s.engine.WaitStoredCanary(s.lifetime, id); err != nil && s.lifetime.Err() == nil {
 			slog.Warn("deployment execution did not complete", "plan_id", id)
 		}
+		s.tryAutomaticRollback(s.lifetime, id)
 	})
 }
 
