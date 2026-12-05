@@ -368,6 +368,14 @@ func mustWatch(t *testing.T, err error) {
 	}
 }
 
+func TestLoadDesiredReleaseExample(t *testing.T) {
+	desired, err := loadDesiredRelease("../../examples/v1", "desired-release.example.json")
+	mustWatch(t, err)
+	if desired.Strategy != "rolling" {
+		t.Fatalf("example strategy = %q, want rolling", desired.Strategy)
+	}
+}
+
 func TestLoadDesiredRelease(t *testing.T) {
 	const id = "rel_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003"
 	const document = `{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":"` + id + `"}`

@@ -44,7 +44,8 @@ clusterissuers.cert-manager.io "rollopsd-selfsigned" is forbidden: User
 ```
 
 The watch ConfigMap maps a Git file to a registered v1 environment. Commit a
-`DesiredRelease` JSON file with the exact catalog release ID before enabling
+[`DesiredRelease` JSON file](../examples/v1/desired-release.example.json)
+with the exact catalog release ID before enabling
 the watch. For a private repository, mount Git credentials from a Secret.
 
 ```json

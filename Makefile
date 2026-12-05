@@ -26,7 +26,7 @@ dist: ui-build
 		os=$${platform%/*}; arch=$${platform#*/}; \
 		name=rollops_$(VERSION)_$${os}_$${arch}; \
 		stage=$$(mktemp -d); \
-		mkdir -p "$$stage/$$name/bin" "$$stage/$$name/docs" "$$stage/$$name/deploy/systemd" "$$stage/$$name/scripts" "$$stage/$$name/examples"; \
+		mkdir -p "$$stage/$$name/bin" "$$stage/$$name/docs" "$$stage/$$name/deploy/systemd" "$$stage/$$name/scripts" "$$stage/$$name/examples/v1"; \
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o "$$stage/$$name/bin/rollops" ./cmd/rollops; \
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o "$$stage/$$name/bin/rollopsd" ./cmd/rollopsd; \
 		cp README.md CHANGELOG.md LICENSE "$$stage/$$name/"; \
@@ -35,7 +35,7 @@ dist: ui-build
 		cp -R proto "$$stage/$$name/"; \
 		cp deploy/systemd/rollopsd.service deploy/systemd/rollopsd.env.example "$$stage/$$name/deploy/systemd/"; \
 		cp scripts/install-systemd.sh "$$stage/$$name/scripts/"; \
-		cp examples/*.yaml "$$stage/$$name/examples/"; \
+		cp examples/v1/*.json "$$stage/$$name/examples/v1/"; \
 		tar -C "$$stage" -czf "$(DISTDIR)/$$name.tar.gz" "$$name"; \
 		rm -rf "$$stage"; \
 	done
@@ -51,7 +51,8 @@ dist-check: dist
 	for archive in $(DISTDIR)/rollops_*.tar.gz; do \
 		name=$$(basename "$$archive" .tar.gz); \
 		tar -tzf "$$archive" "$$name/docs/api-v1.md" "$$name/docs/adr/0008-first-v1-cutover.md" \
-			"$$name/docs/architecture/rollops-next.md" "$$name/proto/rollops/v1/catalog.proto" >/dev/null; \
+			"$$name/docs/architecture/rollops-next.md" "$$name/proto/rollops/v1/catalog.proto" \
+			"$$name/examples/v1/desired-release.example.json" >/dev/null; \
 	done
 
 test:
@@ -80,7 +81,7 @@ ui-typecheck:
 	cd $(UI_DIR) && npm run typecheck
 
 examples-check:
-	$(GO) test ./internal/config -run 'TestLoad_AllExamples|TestParse_Example'
+	$(GO) test ./internal/config ./internal/reconcile -run 'TestLoad_AllExamples|TestParse_Example|TestLoadDesiredReleaseExample'
 
 package-check:
 	bash -n scripts/install-systemd.sh

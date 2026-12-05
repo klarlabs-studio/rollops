@@ -59,8 +59,8 @@ archives:
       - deploy/systemd/rollopsd.service
       - deploy/systemd/rollopsd.env.example
       - scripts/install-systemd.sh
-      - src: examples/*.yaml
-        dst: examples
+      - src: examples/v1/*.json
+        dst: examples/v1
 
 checksum:
   name_template: checksums.txt

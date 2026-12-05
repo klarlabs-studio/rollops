@@ -129,9 +129,9 @@ and pin signed images. See boot / security docs; example comment in
 
 ## 7. Mixed infrastructure
 
-Kubernetes is one target, not the universe. A side-by-side SSH + Kubernetes
-pair lives under [examples/hetero/](../examples/hetero/). Plan both with the
-same agent loop.
+Use the same agent loop for releases targeting Kubernetes, SSH, or FTP.
+The [v1 migration guide](api-v1.md#preview-a-legacy-config-migration) covers
+binding existing targets to catalog environments.
 
 ## Cluster
 
