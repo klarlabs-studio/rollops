@@ -567,6 +567,13 @@ target, including after a daemon restart. When Git declares a different
 release, remove the old activation ID or replace it with the ID of the new
 release's scheduled deployment.
 
+Use `dependsOn` to list prerequisite target refs in a `DesiredRelease`.
+The watch waits until each target's current v1 deployment is promoted.
+Grant the watch's system principal status access to each prerequisite.
+A newer unverified deployment pauses dependent watches until it is promoted.
+The watcher holds the prerequisite target leases during the dependent check
+and repair. Keep the dependency graph acyclic.
+
 Reconciliation creates one plan for a drift incident. It uses the same
 plan, admission, approval, and verification checks as an interactive
 deployment. A repair waits while another deployment owns the target or
@@ -708,7 +715,9 @@ service using its scoped system identity and the usual approval policy.
 The desired release template includes the deployment strategy. If the
 preview reports `gitops.requiresScheduledDeployment`, review and queue the
 returned plan with its scheduled start, then put the resulting deployment ID
-in `desiredRelease.activateAfterDeployment` before enabling the watch.
+in `desiredRelease.activateAfterDeployment` before enabling the watch. A RolloutConfig's
+`spec.dependsOn` is carried into `desiredRelease.dependsOn`. Move the
+prerequisite targets to v1 and promote them before enabling dependents.
 
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact

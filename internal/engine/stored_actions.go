@@ -293,6 +293,15 @@ func previousStoredBaseline(history []rollout.Rollout, desired string) (rollout.
 	return rollout.Rollout{}, false
 }
 
+// LatestTargetRollout returns the same current deployment used for controls.
+func (e *Engine) LatestTargetRollout(ctx context.Context, ref string) (rollout.Rollout, bool, error) {
+	history, err := e.targetHistory(ctx, ref)
+	if err != nil || len(history) == 0 {
+		return rollout.Rollout{}, false, err
+	}
+	return history[0], true, nil
+}
+
 func (e *Engine) targetHistory(ctx context.Context, ref string) ([]rollout.Rollout, error) {
 	rs, err := e.store.ListRollouts(ctx, 0)
 	if err != nil {
