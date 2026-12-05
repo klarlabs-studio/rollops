@@ -46,3 +46,4 @@ listed here rather than above because §41 does not name them.
 | ---------------------------------------------------- | ------- | -------- |
 | Shape of `TargetBinding`, `PolicyBinding`, lifecycle  | R2      | ADR-0002 |
 | What a `DesiredState` holds for a release             | R7, R11 | ADR-0007 |
+| First v1 cutover across rollout entry points          | R8, R14, Phase G | ADR-0008 |

@@ -9,8 +9,8 @@ import (
 func TestManifestBuilder(t *testing.T) {
 	m := NewManifest("acme/exotic", "1.2.0").
 		Capability(CapabilityTarget, "deploy").
-		Tool(ToolApply, "apply", true).
-		Tool(ToolObserve, "observe", false).
+		Tool("apply", "apply", true).
+		Tool("observe", "observe", false).
 		Done().
 		Safety(Safety{NetworkHosts: []string{"api:443"}, RiskClass: RiskActive}).
 		Build()
@@ -31,8 +31,8 @@ func TestManifestBuilder(t *testing.T) {
 func TestManifestBuilder_ToolRisk(t *testing.T) {
 	m := NewManifest("p", "1").
 		Capability(CapabilityTarget, "deploy").
-		ToolRisk(ToolApply, "apply", true, RiskInvasive).
-		Tool(ToolObserve, "observe", false).
+		ToolRisk("apply", "apply", true, RiskInvasive).
+		Tool("observe", "observe", false).
 		Done().
 		Build()
 	tools := m.Capabilities[0].Tools

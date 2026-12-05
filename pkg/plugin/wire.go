@@ -21,13 +21,6 @@ const (
 	CapabilityMetricProvider = "metricprovider"
 )
 
-// target capability tools.
-const (
-	ToolApply   = "apply"
-	ToolObserve = "observe"
-	ToolHealth  = "health"
-)
-
 // featureflag capability tool.
 const ToolApplyFlag = "apply_flag"
 
@@ -36,31 +29,6 @@ const ToolSetWeight = "set_weight"
 
 // metricprovider capability tool.
 const ToolQueryMetric = "query_metric"
-
-// ApplyInput is the target.apply payload.
-type ApplyInput struct {
-	Kind     string `json:"kind"`
-	Spec     []byte `json:"spec"`
-	Checksum string `json:"checksum"`
-}
-
-// ApplyOutput is the target.apply result.
-type ApplyOutput struct {
-	Changed bool   `json:"changed"`
-	Detail  string `json:"detail"`
-}
-
-// ObserveOutput is the target.observe result.
-type ObserveOutput struct {
-	Value string            `json:"value"`
-	Meta  map[string]string `json:"meta"`
-}
-
-// HealthOutput is the target.health result.
-type HealthOutput struct {
-	State  int    `json:"state"` // pkg/target.HealthState
-	Reason string `json:"reason"`
-}
 
 // FlagChange is the featureflag.apply_flag payload.
 type FlagChange struct {
