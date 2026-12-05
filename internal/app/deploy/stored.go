@@ -252,6 +252,8 @@ func deploymentOperation(target string, a artifact.Artifact) plan.PlannedOperati
 		id, summary, digestPath = "release-file", "Deploy the verified release file", "artifact.digest"
 	case artifact.KindManifestBundle:
 		id, summary, digestPath = "release-manifest", "Deploy the verified Kubernetes manifest bundle", "artifact.digest"
+	case artifact.KindHelmChart:
+		id, summary, digestPath = "release-chart", "Deploy the verified Helm chart", "artifact.digest"
 	}
 	return plan.PlannedOperation{
 		ID: id, Target: target, Kind: plan.OperationApply, Summary: summary,

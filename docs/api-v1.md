@@ -128,6 +128,14 @@ in the binding namespace. Omit the namespace to inherit the binding. Use
 Kubernetes Secret references for sensitive values. Rollback reapplies the
 prior bundle. Objects omitted by that bundle are retained.
 
+For a packaged Helm chart, register the `.tgz` with kind
+`ARTIFACT_KIND_HELM_CHART` and use the same Kubernetes binding. Set a literal
+`releaseName` to override the default workload name. The chart uses its
+packaged values and dependencies. Rendered objects must meet the same scope
+and digest rules as manifest bundles. Rollops records both the archive digest
+and the rendered manifest digest, and refuses apply if rendering produces
+different bytes. Rollback reapplies the earlier admitted manifest snapshot.
+
 For rolling file deployments, bind one `ssh` or `ftp` target with literal
 `ref`, `host`, and destination `deployPath`. Optional settings include
 `port`, `user`, and a separate `stampPath`. SSH requires a pinned

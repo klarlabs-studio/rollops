@@ -12,8 +12,9 @@ import (
 )
 
 type releaseManifestScope struct {
-	namespace string
-	resource  string
+	namespace    string
+	resource     string
+	chartRelease string
 }
 
 type releaseContainer struct{ Image string }

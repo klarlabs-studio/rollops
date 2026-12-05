@@ -107,7 +107,7 @@ func newTarget(cfg config.Target, conf security.Confinement) (*Target, error) {
 	}
 	t := &Target{cl: cl, run: execRunner, ignore: parseIgnore(s), meta: meta(cfg.Ref), reapEnabled: s.boolVal("reapOnDelete")}
 	if s.boolVal("releaseManifest") {
-		t.releaseScope = &releaseManifestScope{namespace: s.str("namespace"), resource: s.str("resource")}
+		t.releaseScope = &releaseManifestScope{namespace: s.str("namespace"), resource: s.str("resource"), chartRelease: s.str("chartRelease")}
 	}
 	return t, nil
 }
@@ -174,7 +174,19 @@ func (t *Target) Plan(ctx context.Context, req targetv1.PlanRequest) (targetv1.P
 	if err := req.Validate(); err != nil {
 		return targetv1.PlanResult{}, err
 	}
-	manifest, err := t.desired(ctx, "Plan", req.Desired)
+	desired := req.Desired
+	if t.releaseScope != nil && t.releaseScope.chartRelease != "" && len(desired.Rendered) == 0 {
+		rendered, err := t.renderReleaseChart(ctx, desired.Spec)
+		if err != nil {
+			kind := targetv1.KindOf(err)
+			if kind == targetv1.KindInternal {
+				kind = targetv1.KindInvalid
+			}
+			return targetv1.PlanResult{}, targetv1.Failf(kind, "Plan", err, "render verified Helm chart failed")
+		}
+		desired.Rendered = rendered
+	}
+	manifest, err := t.desired(ctx, "Plan", desired)
 	if err != nil {
 		return targetv1.PlanResult{}, err
 	}
