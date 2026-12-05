@@ -104,6 +104,12 @@ func TestLossesPreventDeployment(t *testing.T) {
 		}},
 		{"spec.continueOnFailure", func(c *config.Config, _ *migrate.Options) { c.Spec.ContinueOnFailure = true }},
 		{"spec.rollback", func(c *config.Config, _ *migrate.Options) { c.Spec.Rollback.Auto = true }},
+		{"spec.strategy.steps", func(c *config.Config, _ *migrate.Options) {
+			c.Spec.Strategy = config.Strategy{Type: "canary", Steps: []config.StrategyStep{{Weight: 25, Pause: "2minutes"}}}
+		}},
+		{"spec.strategy.steps", func(c *config.Config, _ *migrate.Options) {
+			c.Spec.Strategy = config.Strategy{Type: "canary", Steps: []config.StrategyStep{{Weight: 50}, {Weight: 25}}}
+		}},
 		{"spec.risk", func(c *config.Config, _ *migrate.Options) { c.Spec.Risk.Threshold = 0.1 }},
 		{"release.source", func(_ *config.Config, o *migrate.Options) { o.SourceRevision = "main" }},
 		{"release.source", func(_ *config.Config, o *migrate.Options) {
@@ -121,7 +127,7 @@ func TestLossesPreventDeployment(t *testing.T) {
 			if !slices.ContainsFunc(b.Losses, func(l migrate.Loss) bool { return l.Field == tt.field }) {
 				t.Fatalf("missing loss %q in %+v", tt.field, b.Losses)
 			}
-			if b.Artifact != nil || b.Release != nil || slices.ContainsFunc(b.Environments, func(e environment.Environment) bool { return e.CanDeploy() }) {
+			if b.Artifact != nil || b.Release != nil || b.Strategy != "" || slices.ContainsFunc(b.Environments, func(e environment.Environment) bool { return e.CanDeploy() }) {
 				t.Fatalf("lossy config produced deployable output: %+v", b)
 			}
 		})
@@ -138,7 +144,7 @@ func TestShippedExamples(t *testing.T) {
 		"hetero/ssh.yaml":                        "spec.target.kind",
 		"kubernetes-rollout.example.yaml":        "spec.target.spec.context",
 		"manifest-from.example.yaml":             "spec.target.spec.manifestFrom",
-		"rollout-config.example.yaml":            "spec.strategy.steps",
+		"rollout-config.example.yaml":            "spec.environments",
 		"rolloutset-list.example.yaml":           "spec.target.kind",
 	}
 	const root = "../../../examples"

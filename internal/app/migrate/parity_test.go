@@ -29,12 +29,16 @@ func TestMigrationPlanParity(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name      string
+		strategy  deployment.Strategy
 		configure func(*config.Config)
 	}{
-		{name: "inline digest", configure: func(*config.Config) {}},
-		{name: "override digest", configure: func(c *config.Config) {
+		{name: "inline digest", strategy: deployment.StrategyRolling, configure: func(*config.Config) {}},
+		{name: "override digest", strategy: deployment.StrategyRolling, configure: func(c *config.Config) {
 			c.Spec.Target.Spec["image"] = image
 			c.Spec.Target.Spec["manifest"] = strings.ReplaceAll(manifest, image, "old.example.com/payments/api:old")
+		}},
+		{name: "canary with implicit completion", strategy: deployment.StrategyCanary, configure: func(c *config.Config) {
+			c.Spec.Strategy = config.Strategy{Type: "canary", Steps: []config.StrategyStep{{Weight: 25, Pause: "2m"}}}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,8 +50,8 @@ func TestMigrationPlanParity(t *testing.T) {
 			tc.configure(&cfg)
 			bundle, err := migrate.TranslateRolloutConfig(cfg, options())
 			requireOK(t, err)
-			if len(bundle.Losses) > 0 {
-				t.Fatalf("unexpected migration losses: %v", bundle.Losses)
+			if len(bundle.Losses) > 0 || bundle.Strategy != tc.strategy {
+				t.Fatalf("unexpected migration strategy %q or losses %v", bundle.Strategy, bundle.Losses)
 			}
 			probe := &planProbe{}
 			reg := target.NewRegistry()
@@ -76,7 +80,7 @@ func TestMigrationPlanParity(t *testing.T) {
 			rel, err := svc.CreateRelease(ctx, actor, *bundle.Release)
 			requireOK(t, err)
 			migrated, err := deploy.New(eng, db).PlanDeployment(ctx, deploy.PlanCommand{
-				EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: deployment.StrategyRolling, Actor: actor, Lifetime: time.Hour,
+				EnvironmentID: env.ID, ReleaseID: rel.ID, Strategy: bundle.Strategy, Actor: actor, Lifetime: time.Hour,
 			}, nil)
 			requireOK(t, err)
 
@@ -98,6 +102,11 @@ func TestMigrationPlanParity(t *testing.T) {
 			changes := migrated.Operations[0].Diff.Changes
 			if legacy.Action != "create" || changes[0].From != legacy.ObservedDigest() || changes[1].To != art.Digest.String() {
 				t.Fatalf("unexpected legacy action or migrated diff: %s, %+v", legacy.Action, changes)
+			}
+			if tc.strategy == deployment.StrategyCanary {
+				if len(changes) != 6 || changes[2].To != "25" || changes[3].To != "2m0s" || changes[4].To != "100" || changes[5].To != "0s" {
+					t.Fatalf("unexpected migrated canary steps: %+v", changes)
+				}
 			}
 		})
 	}

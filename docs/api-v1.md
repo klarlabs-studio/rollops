@@ -234,19 +234,22 @@ The command runs without a database, daemon, cluster, or image registry
 connection. Continue to use the rollout file with `rollops rollout`
 and GitOps.
 
-A deployable item requires a rolling Kubernetes rollout, an explicit
-target environment that preserves its RBAC scope (use `prod` for
-production), a namespace and a matching inline single-container
-Deployment. The container image, or the effective `spec.target.spec.image`
-override, must name a repository and carry a full SHA-256 digest. Supply the HTTPS repository
-without credentials and the full Git commit that **built the image**.
+A deployable item requires a rolling Kubernetes rollout or health-gated
+Kubernetes canary bake, an explicit target environment that preserves its RBAC
+scope (use `prod` for production), a namespace and a matching inline
+single-container Deployment. The container image, or the effective `spec.target.spec.image`
+override, must name a repository and carry a full SHA-256 digest. Supply the
+HTTPS repository without credentials and the full Git commit that **built the
+image**.
 Use `--version` when `metadata.labels.rollops.version` is absent.
+For canary bakes, the preview preserves the configured weights and pauses
+and makes the terminal 100% step explicit.
 
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact
-and release are emitted only for an item with no losses. The report
-covers settings such as cluster overrides, Helm and external manifest
-sources, progressive strategy or promotion, risk and rollback settings,
+and release templates and the plan template are emitted only for an item with
+no losses. The report covers settings such as cluster overrides, Helm and external manifest
+sources, traffic routing, promotion stages, risk and rollback settings,
 verification overrides, hooks, and legacy metadata labels. Keep using the
 v1 path for behavior that requires those settings. For a `RolloutSet`,
 apply source and version flags to the set only if those build facts are
@@ -256,7 +259,9 @@ For a loss-free item, create the project using `project.name`, then add
 the returned `projectId` to the environment, artifact, and release request
 templates. Register the artifact and put its returned ID in
 `release.artifacts[0].artifactId`. The resulting JSON files work with the
-catalog commands above. Run a typed plan to review the resulting operations.
+catalog commands above. Add the new environment and release IDs to the
+`plan` template for HTTP or gRPC, or pass them and the strategy to
+`rollops plan` to review the resulting operations.
 The rendered Deployment is preserved for supported inputs. The typed plan
 has its own hash, and its normalized spec can yield a different checksum
 than a legacy plan.

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -22,7 +23,7 @@ func TestMigrationPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := string(input)
+	cfg := strings.Replace(string(input), "type: rolling", "type: canary\n    steps: [{weight: 25, pause: 2m}]", 1)
 	cfg = strings.ReplaceAll(cfg, "      context: minikube\n", "")
 	cfg = strings.Replace(cfg, "    criticality: medium", "    criticality: medium\n    env: prod", 1)
 	cfg = strings.Replace(cfg, "registry.k8s.io/pause:3.9", "registry.k8s.io/pause@sha256:"+strings.Repeat("a", 64), 1)
@@ -50,6 +51,7 @@ func TestMigrationPreview(t *testing.T) {
 			Environments []json.RawMessage
 			Artifact     json.RawMessage
 			Release      json.RawMessage
+			Plan         json.RawMessage
 			Losses       []json.RawMessage
 		}
 	}
@@ -70,9 +72,11 @@ func TestMigrationPreview(t *testing.T) {
 	env := new(pb.CreateEnvironmentRequest)
 	artifact := new(pb.RegisterArtifactRequest)
 	release := new(pb.CreateReleaseRequest)
+	plan := new(pb.CreatePlanRequest)
 	for _, err := range []error{
 		protojson.Unmarshal(item.Project, project), protojson.Unmarshal(item.Environments[0], env),
 		protojson.Unmarshal(item.Artifact, artifact), protojson.Unmarshal(item.Release, release),
+		protojson.Unmarshal(item.Plan, plan),
 	} {
 		if err != nil {
 			t.Fatal(err)
@@ -83,6 +87,11 @@ func TestMigrationPreview(t *testing.T) {
 		release.GetVersion() != "1.0" || release.GetSource().GetRevision() != strings.Repeat("b", 40) ||
 		len(release.GetArtifacts()) != 1 || release.GetArtifacts()[0].GetRole() != "app" {
 		t.Fatalf("unexpected templates: %s", raw)
+	}
+	steps := env.GetTargets()[0].GetCanarySteps()
+	if plan.GetStrategy() != pb.Strategy_STRATEGY_CANARY || len(steps) != 2 ||
+		steps[0].GetWeight() != 25 || steps[0].GetPause().AsDuration() != 2*time.Minute || steps[1].GetWeight() != 100 {
+		t.Fatalf("unexpected canary templates: %s", raw)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != cfg {

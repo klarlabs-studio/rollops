@@ -25,14 +25,18 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 	if _, err := identity.ParseEnvironmentID(a.position[0]); err != nil {
 		return nil, invalid("an environment ID is required (for a config file use rollops rollout plan)")
 	}
-	strategyName := "STRATEGY_" + strings.ToUpper(strings.ReplaceAll(a.flags["--strategy"], "-", "_"))
-	strategy := pb.Strategy(pb.Strategy_value[strategyName])
+	strategy := catalogStrategy(a.flags["--strategy"])
 	if strategy == pb.Strategy_STRATEGY_UNSPECIFIED || a.flags["--release"] == "" {
 		return nil, invalid("usage: rollops " + usage)
 	}
 	return invoke(ctx, ops, &pb.CreatePlanRequest{
 		EnvironmentId: a.position[0], ReleaseId: a.flags["--release"], Strategy: strategy, IdempotencyKey: a.key(),
 	}, pb.RollOpsServer.CreatePlan, pb.RollOpsClient.CreatePlan)
+}
+
+func catalogStrategy(strategy string) pb.Strategy {
+	key := "STRATEGY_" + strings.ToUpper(strings.ReplaceAll(strategy, "-", "_"))
+	return pb.Strategy(pb.Strategy_value[key])
 }
 
 func (ops *TypedOperations) getPlan(ctx context.Context, id string) (*pb.Plan, error) {
