@@ -138,3 +138,15 @@ func TestApplyPolicyFile_BindsBuiltInAgentDeploy(t *testing.T) {
 		t.Error("agent-deploy must still not approve")
 	}
 }
+
+func TestLocalPolicyRequiresExplicitAdminBinding(t *testing.T) {
+	policy := LocalRBACPolicy()
+	actor := rollout.Identity{Kind: "human", Name: "admin"}
+	if err := policy.Authorize(actor, PermFreeze, Scope{}); err == nil {
+		t.Fatal("the local account name alone granted freeze")
+	}
+	policy.Bind("human:admin", RoleAdmin)
+	if err := policy.Authorize(actor, PermFreeze, Scope{}); err != nil {
+		t.Fatalf("the explicit admin binding denied freeze: %v", err)
+	}
+}

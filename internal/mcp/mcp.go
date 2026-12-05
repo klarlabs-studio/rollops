@@ -11,6 +11,7 @@ import (
 	mcpserver "go.klarlabs.de/mcp"
 
 	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -534,6 +535,14 @@ func (t *Tools) Freeze(ctx context.Context, in FreezeInput) (FreezeOutput, error
 	id, err := t.caller(ctx)
 	if err != nil {
 		return FreezeOutput{}, err
+	}
+	if t.catalog != nil {
+		state, err := t.catalog.SetFreeze(catalogapi.WithCaller(ctx, id),
+			&pb.SetFreezeRequest{Active: &in.Active, Reason: in.Reason})
+		if err != nil {
+			return FreezeOutput{}, err
+		}
+		return FreezeOutput{Active: state.GetActive(), Reason: state.GetReason()}, nil
 	}
 	if err := t.policy.Authorize(id, security.PermFreeze, security.Scope{}); err != nil {
 		return FreezeOutput{}, err

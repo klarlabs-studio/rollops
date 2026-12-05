@@ -51,6 +51,7 @@ type Backend interface {
 
 type deploymentCommands interface {
 	ListPendingSchedules(context.Context) ([]catalog.PendingSchedule, error)
+	SetFreeze(context.Context, *pb.SetFreezeRequest) (*pb.FreezeState, error)
 	RollbackDeployment(context.Context, *pb.RollbackDeploymentRequest) (*pb.Deployment, error)
 	PromoteDeployment(context.Context, *pb.PromoteDeploymentRequest) (*pb.Deployment, error)
 	CancelDeployment(context.Context, *pb.CancelDeploymentRequest) (*pb.Deployment, error)
@@ -295,21 +296,35 @@ func (s *Server) apiFreeze(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if err := s.authorize(id, security.PermFreeze, security.Scope{}); err != nil {
-		writeErr(w, http.StatusForbidden, "forbidden")
-		return
-	}
 	var body struct {
-		Active bool   `json:"active"`
+		Active *bool  `json:"active"`
 		Reason string `json:"reason"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if _, _, err := s.be.Freeze(r.Context(), body.Active, id, body.Reason); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+	if s.catalog != nil {
+		_, err := s.catalog.SetFreeze(catalog.WithCaller(r.Context(), id),
+			&pb.SetFreezeRequest{Active: body.Active, Reason: body.Reason})
+		if err != nil {
+			code, message := catalog.HTTPErrorDetails(err)
+			writeErr(w, code, message)
+			return
+		}
+	} else {
+		if err := s.authorize(id, security.PermFreeze, security.Scope{}); err != nil {
+			writeErr(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		if body.Active == nil {
+			writeErr(w, http.StatusBadRequest, "active is required")
+			return
+		}
+		if _, _, err := s.be.Freeze(r.Context(), *body.Active, id, body.Reason); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

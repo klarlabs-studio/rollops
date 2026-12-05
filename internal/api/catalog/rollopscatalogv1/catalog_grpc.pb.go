@@ -48,6 +48,7 @@ const (
 	RollOps_RollbackDeployment_FullMethodName   = "/rollops.v1.RollOps/RollbackDeployment"
 	RollOps_VerifyDeployment_FullMethodName     = "/rollops.v1.RollOps/VerifyDeployment"
 	RollOps_GetVerificationRun_FullMethodName   = "/rollops.v1.RollOps/GetVerificationRun"
+	RollOps_SetFreeze_FullMethodName            = "/rollops.v1.RollOps/SetFreeze"
 	RollOps_ListDeploymentEvents_FullMethodName = "/rollops.v1.RollOps/ListDeploymentEvents"
 )
 
@@ -119,6 +120,8 @@ type RollOpsClient interface {
 	// GetVerificationRun returns what one verification concluded. This is where a
 	// timeline entry leads — the completion event carries the run id.
 	GetVerificationRun(ctx context.Context, in *GetVerificationRunRequest, opts ...grpc.CallOption) (*VerificationRun, error)
+	// SetFreeze engages or lifts the persisted emergency deployment freeze.
+	SetFreeze(ctx context.Context, in *SetFreezeRequest, opts ...grpc.CallOption) (*FreezeState, error)
 	// ListDeploymentEvents returns a page of one deployment's events, oldest
 	// first.
 	ListDeploymentEvents(ctx context.Context, in *ListDeploymentEventsRequest, opts ...grpc.CallOption) (*ListDeploymentEventsResponse, error)
@@ -382,6 +385,16 @@ func (c *rollOpsClient) GetVerificationRun(ctx context.Context, in *GetVerificat
 	return out, nil
 }
 
+func (c *rollOpsClient) SetFreeze(ctx context.Context, in *SetFreezeRequest, opts ...grpc.CallOption) (*FreezeState, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FreezeState)
+	err := c.cc.Invoke(ctx, RollOps_SetFreeze_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *rollOpsClient) ListDeploymentEvents(ctx context.Context, in *ListDeploymentEventsRequest, opts ...grpc.CallOption) (*ListDeploymentEventsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListDeploymentEventsResponse)
@@ -460,6 +473,8 @@ type RollOpsServer interface {
 	// GetVerificationRun returns what one verification concluded. This is where a
 	// timeline entry leads — the completion event carries the run id.
 	GetVerificationRun(context.Context, *GetVerificationRunRequest) (*VerificationRun, error)
+	// SetFreeze engages or lifts the persisted emergency deployment freeze.
+	SetFreeze(context.Context, *SetFreezeRequest) (*FreezeState, error)
 	// ListDeploymentEvents returns a page of one deployment's events, oldest
 	// first.
 	ListDeploymentEvents(context.Context, *ListDeploymentEventsRequest) (*ListDeploymentEventsResponse, error)
@@ -547,6 +562,9 @@ func (UnimplementedRollOpsServer) VerifyDeployment(context.Context, *VerifyDeplo
 }
 func (UnimplementedRollOpsServer) GetVerificationRun(context.Context, *GetVerificationRunRequest) (*VerificationRun, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetVerificationRun not implemented")
+}
+func (UnimplementedRollOpsServer) SetFreeze(context.Context, *SetFreezeRequest) (*FreezeState, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetFreeze not implemented")
 }
 func (UnimplementedRollOpsServer) ListDeploymentEvents(context.Context, *ListDeploymentEventsRequest) (*ListDeploymentEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListDeploymentEvents not implemented")
@@ -1022,6 +1040,24 @@ func _RollOps_GetVerificationRun_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RollOps_SetFreeze_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetFreezeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).SetFreeze(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_SetFreeze_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).SetFreeze(ctx, req.(*SetFreezeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RollOps_ListDeploymentEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListDeploymentEventsRequest)
 	if err := dec(in); err != nil {
@@ -1146,6 +1182,10 @@ var RollOps_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetVerificationRun",
 			Handler:    _RollOps_GetVerificationRun_Handler,
+		},
+		{
+			MethodName: "SetFreeze",
+			Handler:    _RollOps_SetFreeze_Handler,
 		},
 		{
 			MethodName: "ListDeploymentEvents",

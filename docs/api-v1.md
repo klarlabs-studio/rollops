@@ -58,6 +58,16 @@ from the bearer token. Requests do not include an actor.
    use `:resume` to recheck the deployed release without reapplying it.
    Both actions record the caller and accept a reason.
 
+## Engage or lift an emergency freeze
+
+Use `rollops freeze [reason...]` and `rollops unfreeze` to set the global
+deployment switch. Both accept `--output json`. Over HTTP, send
+`POST /v1/freeze` with an explicit `active` boolean and an optional `reason`.
+The gRPC method is `rollops.v1.RollOps/SetFreeze`. The console and MCP
+`rollouts.freeze` tool use the same authorization. All callers, including the
+in-process CLI when a policy file is configured, need unscoped
+`rollouts.freeze`. Rollops persists the state and records the issuing principal.
+
 ## Schedule a reviewed deployment
 
 Add `scheduledFor` (an RFC 3339 timestamp) to the create-plan request, or

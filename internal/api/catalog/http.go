@@ -19,6 +19,7 @@ import (
 // Catalog requests are authenticated even when the path or method is unknown.
 func (s *Service) HTTP(fallback http.Handler, identify func(*http.Request) (rollout.Identity, bool)) http.Handler {
 	routes := newRouteTable()
+	routes.add("POST", "/v1/freeze", "", endpoint(http.StatusOK, s.SetFreeze, func(*http.Request, *pb.SetFreezeRequest) error { return nil }))
 	routes.add("GET", "/v1/projects", "", endpoint(http.StatusOK, s.ListProjects, func(r *http.Request, p *pb.ListProjectsRequest) error {
 		return queryPage(r, &p.Page)
 	}))
