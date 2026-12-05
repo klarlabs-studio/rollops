@@ -991,28 +991,17 @@ Conformance **MUST** cover:
 • rollback behavior when declared;
 • drift behavior when declared.
 
-### 9.6 Legacy target compatibility
+### 9.6 Target v1
 
-Provide an adapter:
+The Go SDK is in `pkg/target/v1`. Every target runs `pkg/conformance/v1`
+against a disposable fixture. Kubernetes, SSH, and FTP implement Target v1
+directly.
 
-```text
-Legacy Target → v1adapter → Typed Target v1
-```
-
-Do not force all target implementations to migrate in one release.
-
-The Go SDK is in `pkg/target/v1`. Native targets run `pkg/conformance/v1`
-against a disposable fixture. Legacy targets can use `SuiteForV1` to run
-the same checks through `pkg/target/v1adapter`. The adapter serializes replay
-of a key within one binding. After a process restart, it relies on the legacy
-provider's convergence behaviour.
-
-Typed plugins can register their target with `plugin.NewTargetV1Server`. The
-plugin manifest declares the capability ceiling, and the typed service
-reports the capabilities available at runtime. The rollout engine uses the
-resolved binding for built-in targets and plugins. Kubernetes, SSH, and FTP
-implement typed v1 directly. Target plugins using the generic tool service use
-the adapter.
+Target plugins register with `plugin.NewTargetV1Server` or
+`plugin.ServeTargetV1`. The plugin manifest declares the capability ceiling,
+and the typed service reports the capabilities available at runtime. The
+rollout engine uses the resolved binding for built-in targets and plugins.
+[ADR-0008](../adr/0008-first-v1-cutover.md) records the first v1 cutover.
 
 SSH and FTP keep their payload and checksum marker paths. They clear an existing
 stamp before replacing its payload and commit the new checksum after the
@@ -1024,15 +1013,6 @@ Routine rollout planning reads the fingerprint without waiting for readiness.
 Readiness gates observe health independently and preserve probe failures as
 typed errors. Batch preflight requests server-side admission without running
 a live diff. Local rendering resolves paths relative to the rollout config.
-
-Deprecation sequence:
-
-1. introduce typed v1 alongside the legacy interface;
-2. first-party targets implement the typed interface;
-3. conformance supports both;
-4. plugin manifest advertises contract version;
-5. warn when using the legacy interface;
-6. remove the legacy interface only at a major-version boundary.
 
 ────────
 

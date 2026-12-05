@@ -182,7 +182,7 @@ func TestNoTypedToolsAreAdvertisedGenerically(t *testing.T) {
 		}
 	}
 	if _, err := srv.InvokeTool(context.Background(), &rollopspluginv1.InvokeToolRequest{
-		Capability: pub.CapabilityTarget, Tool: pub.ToolApply,
+		Capability: pub.CapabilityTarget, Tool: "apply",
 	}); err == nil {
 		t.Error("apply was reachable through the generic service")
 	}
