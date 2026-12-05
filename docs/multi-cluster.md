@@ -162,12 +162,10 @@ Placeholders: `name`, `kubeconfig`, `context`, `cluster.name`,
 
 ## Plan and doctor
 
-`rollops rollout plan path/to/set.yaml` and `rollops doctor path/to/set.yaml` expand the
-set the same way the watcher does and preview **all** generated targets
-(MCP/HTTP/gRPC `plan` too). `rollops rollout apply` of a `RolloutSet` is refused —
-reconcile applies each generated config. For cluster generators, set
-`ROLLOPS_CLUSTERS` in the one-shot environment as well as on the daemon.
-`doctor` reports the registry size when that env is set.
+Use `rollops migrate config path/to/set.yaml` to expand the set and review the
+proposed v1 bindings for each target. Run `rollops doctor path/to/set.yaml` to
+validate the original documents and check the available render tools. Set
+`ROLLOPS_CLUSTERS` locally for cluster generators.
 
 ## Fleet status
 

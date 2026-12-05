@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +12,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/api"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/cli"
@@ -26,6 +27,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func TestPlanApprovalsPersistAndReplay(t *testing.T) {
@@ -148,35 +150,44 @@ func TestStoredApprovalThroughLocalAndDaemonCLI(t *testing.T) {
 				t.Fatalf("plan policy omitted guardrails or risk: %+v", p.Policy)
 			}
 			actor := rollout.Identity{Kind: "human", Name: "felix"}
-			local := cli.EngineOps{Engine: eng, Actor: actor, Deployments: &svc}
-			var ops cli.Operations = local
+			rbac := security.LocalRBACPolicy()
+			rbac.Bind("human:felix", security.RoleAdmin)
+			rbac.DefineRole(security.Role{Name: "op", Grants: []security.Grant{{Perm: security.PermApprove}}})
+			rbac.Bind("human:felix", "op")
+			rbac.Bind("agent:viewer", security.RoleAgent)
+			service := catalogapi.New(ctx, eng, db, rbac)
+			ops := cli.InProcess(service, actor)
 			wrongHash := digest.Of([]byte("previous revision")).String()
+			granted := true
+			review := &pb.ReviewPlanRequest{PlanId: string(p.ID), PlanHash: wrongHash, Granted: &granted}
 			if daemon {
-				server := serverFor(eng, &svc)
-				server.auth.(api.TokenAuth)["t-viewer"] = rollout.Identity{Kind: "human", Name: "viewer"}
-				server.policy.Bind("human:viewer", "viewer")
-				rpc := dialServer(t, server)
-				denied := &Client{rpc: rpc, token: "t-viewer"}
-				if _, err := denied.ReviewStoredPlan(ctx, string(p.ID), p.Hash.String(), true); status.Code(err) != codes.PermissionDenied {
+				addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{
+					"t-felix": actor, "t-viewer": {Kind: "agent", Name: "viewer"},
+				}))
+				denied := dialCatalog(t, addr, "t-viewer")
+				if _, err := denied.Catalog().ReviewPlan(ctx, review); status.Code(err) != codes.PermissionDenied {
 					t.Fatalf("viewer approval = %v, want PermissionDenied", err)
 				}
-				remote := &Client{rpc: rpc, token: "t-felix"}
-				if _, err := remote.ReviewStoredPlan(ctx, string(p.ID), wrongHash, true); status.Code(err) != codes.FailedPrecondition {
+				remote := dialCatalog(t, addr, "t-felix").Catalog()
+				if _, err := remote.ReviewPlan(ctx, review); status.Code(err) != codes.FailedPrecondition {
 					t.Fatalf("stale approval = %v, want FailedPrecondition", err)
 				}
-				ops = remote
-			} else if _, err := local.ReviewStoredPlan(ctx, string(p.ID), wrongHash, true); !errors.Is(err, plan.ErrPlanStale) {
+				ops = cli.Remote(remote)
+			} else if _, err := service.ReviewPlan(catalogapi.WithCaller(ctx, actor), review); !errors.Is(err, plan.ErrPlanStale) {
 				t.Fatalf("stale approval = %v, want plan.ErrPlanStale", err)
 			}
 			var output bytes.Buffer
-			cliApp := &cli.App{Ops: ops, Out: &output, Actor: actor}
-			mustDeploy(t, cliApp.Run(ctx, []string{"rollout", "approve", "--plan-id", string(p.ID), "--plan-hash", p.Hash.String()}))
+			cliApp := &cli.App{Typed: ops, Out: &output}
+			mustDeploy(t, cliApp.Run(ctx, []string{"review", string(p.ID), "--plan-hash", p.Hash.String(), "--decision", "grant", "--output", "json"}))
+			var approved pb.Approval
+			mustDeploy(t, protojson.Unmarshal(output.Bytes(), &approved))
 			a, err := db.Approvals().ListForPlan(ctx, p.ID)
 			mustDeploy(t, err)
-			if len(a) != 1 || string(a[0].ID) != strings.TrimSpace(output.String()) || len(target.applied) != 0 {
+			if len(a) != 1 || string(a[0].ID) != approved.GetId() || len(target.applied) != 0 {
 				t.Fatalf("stored approvals = %+v, output = %q, writes = %d", a, output.String(), len(target.applied))
 			}
-			mustDeploy(t, cliApp.Run(ctx, []string{"rollout", "apply", "--plan-id", string(p.ID)}))
+			mustDeploy(t, cliApp.Run(ctx, []string{"deploy", "--plan-id", string(p.ID), "--plan-hash", p.Hash.String()}))
+			service.Wait()
 			if len(target.applied) != 1 {
 				t.Fatalf("target writes after approval = %d", len(target.applied))
 			}

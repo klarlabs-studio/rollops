@@ -98,7 +98,6 @@ proto:
 	protoc --proto_path=proto \
 		--go_out=. --go_opt=module=$(MODULE) \
 		--go-grpc_out=. --go-grpc_opt=module=$(MODULE) \
-		proto/rollops/v1/rollops.proto \
 		proto/rollops/v1/catalog.proto \
 		proto/rollops/plugin/v1/plugin.proto \
 		proto/rollops/target/v1/target.proto

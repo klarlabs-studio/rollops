@@ -20,13 +20,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/api"
-	"go.klarlabs.de/rollops/internal/config"
-	"go.klarlabs.de/rollops/internal/engine"
-	"go.klarlabs.de/rollops/internal/grpcapi/rollopsv1"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/security"
-	"go.klarlabs.de/rollops/internal/store/sqlite"
-	itarget "go.klarlabs.de/rollops/internal/target"
-	"go.klarlabs.de/rollops/internal/testtarget"
 )
 
 // mtlsCA is a tiny in-memory CA that issues server and client leaf certs, used
@@ -101,21 +97,15 @@ func mustParse(t *testing.T, der []byte) *x509.Certificate {
 	return c
 }
 
-func newTestServer(t *testing.T) *Server {
+const missingPlanID = "pln_00000000-0000-0000-0000-000000000000"
+
+func newTestServer(t *testing.T, opts ...grpc.ServerOption) *grpc.Server {
 	t.Helper()
-	db, err := sqlite.Open(t.TempDir() + "/g.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	reg := itarget.NewRegistry()
-	reg.Register("fake", testtarget.Factory("fake", func(config.Target) (testtarget.Double, error) { return fakeTarget{}, nil }))
-	eng := engine.New(db, reg)
-	pol := security.NewPolicy()
-	pol.DefineRole(security.Role{Name: "op", Grants: []security.Grant{{Perm: security.PermStatus}}})
-	pol.Bind("human:felix", "op")
-	auth := api.TokenAuth{"t-felix": {Kind: "human", Name: "felix"}}
-	return New(eng, auth, pol)
+	db, _, eng := deploymentEngine(t)
+	policy := security.LocalRBACPolicy()
+	policy.Bind("human:felix", security.RoleAdmin)
+	svc := catalogapi.New(t.Context(), eng, db, policy)
+	return NewGRPCServer(svc, api.TokenAuth{"t-felix": {Kind: "human", Name: "felix"}}, opts...)
 }
 
 // TestGRPC_MTLS_RejectsWithoutClientCert proves that when the gRPC server is
@@ -138,7 +128,7 @@ func TestGRPC_MTLS_RejectsWithoutClientCert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gs := NewGRPCServer(newTestServer(t), grpc.Creds(credentials.NewTLS(serverTLS)))
+	gs := newTestServer(t, grpc.Creds(credentials.NewTLS(serverTLS)))
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
 	addr := lis.Addr().String()
@@ -156,9 +146,9 @@ func TestGRPC_MTLS_RejectsWithoutClientCert(t *testing.T) {
 		defer func() { _ = conn.Close() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_, err = rollopsv1.NewRolloutServiceClient(conn).Status(ctx, &rollopsv1.StatusRequest{Id: "x"})
-		if err == nil {
-			t.Fatal("expected a transport error without a client certificate")
+		_, err = pb.NewRollOpsClient(conn).GetPlan(ctx, &pb.GetPlanRequest{Id: missingPlanID})
+		if status.Code(err) != codes.Unavailable {
+			t.Fatalf("missing client certificate = %v, want Unavailable", err)
 		}
 	})
 
@@ -178,11 +168,9 @@ func TestGRPC_MTLS_RejectsWithoutClientCert(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer t-felix"))
-		// Not-found (unknown id) or OK both prove the TLS layer let us through;
-		// only a transport/handshake failure would be reported as Unavailable.
-		_, err = rollopsv1.NewRolloutServiceClient(conn).Status(ctx, &rollopsv1.StatusRequest{Id: "unknown"})
-		if status.Code(err) == codes.Unavailable {
-			t.Fatalf("valid client cert should complete the handshake, got transport error: %v", err)
+		_, err = pb.NewRollOpsClient(conn).GetPlan(ctx, &pb.GetPlanRequest{Id: missingPlanID})
+		if status.Code(err) != codes.NotFound {
+			t.Fatalf("valid client certificate: GetPlan = %v, want NotFound", err)
 		}
 	})
 }

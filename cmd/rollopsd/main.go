@@ -336,7 +336,7 @@ func run(args []string) error {
 			}
 			grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tc)))
 		}
-		gs := grpcapi.NewGRPCServer(grpcapi.New(eng, auth, policy).WithDeployments(deploy.New(eng, db)).WithCatalog(catalog, httpAuth), grpcOpts...)
+		gs := grpcapi.NewGRPCServer(catalog, httpAuth, grpcOpts...)
 		go func() {
 			<-ctx.Done()
 			gs.GracefulStop()

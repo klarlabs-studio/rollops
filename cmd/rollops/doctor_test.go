@@ -27,7 +27,7 @@ func TestDoctorUsesV1DaemonAuthentication(t *testing.T) {
 	t.Cleanup(service.Wait)
 	bootstrap := api.TokenAuth{"bootstrap": {Kind: "human", Name: "admin"}}
 	v1Only := api.TokenAuth{"v1-token": {Kind: "human", Name: "operator"}}
-	server := grpcapi.NewGRPCServer(grpcapi.New(eng, bootstrap, policy).WithCatalog(service, api.ChainAuth{bootstrap, v1Only}))
+	server := grpcapi.NewGRPCServer(service, api.ChainAuth{bootstrap, v1Only})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -31,7 +31,6 @@ import (
 )
 
 type releaseTarget struct {
-	fakeTarget
 	checksum atomic.Value
 }
 
@@ -43,6 +42,10 @@ func (t *releaseTarget) Apply(_ context.Context, manifest rollout.Manifest) (tar
 func (t *releaseTarget) Observe(context.Context) (rollout.Fingerprint, error) {
 	checksum, _ := t.checksum.Load().(string)
 	return rollout.Fingerprint{Value: checksum}, nil
+}
+
+func (*releaseTarget) Health(context.Context) (targetv1.HealthStatus, error) {
+	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
 func TestReleaseCLI(t *testing.T) {
@@ -69,14 +72,14 @@ func TestReleaseCLI(t *testing.T) {
 			svc := catalogapi.New(ctx, eng, db, policy)
 			t.Cleanup(svc.Wait)
 			var out, stderr bytes.Buffer
-			app := &App{Out: &out, Actor: actor, Ops: EngineOps{Engine: eng, Actor: actor}, Typed: InProcess(svc, actor)}
+			app := &App{Out: &out, Typed: InProcess(svc, actor)}
 			reviewOps := InProcess(svc, reviewer)
 			if mode == "daemon" {
 				lis, err := net.Listen("tcp", "127.0.0.1:0")
 				if err != nil {
 					t.Fatal(err)
 				}
-				server := grpcapi.NewGRPCServer(grpcapi.New(eng, api.TokenAuth{"authorized": actor, "reviewer": reviewer}, policy).WithCatalog(svc))
+				server := grpcapi.NewGRPCServer(svc, api.TokenAuth{"authorized": actor, "reviewer": reviewer})
 				go func() { _ = server.Serve(lis) }()
 				t.Cleanup(server.Stop)
 				client, err := grpcapi.Dial(lis.Addr().String(), "authorized")
@@ -84,7 +87,7 @@ func TestReleaseCLI(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = client.Close() })
-				app.Ops, app.Typed = client, Remote(client.Catalog())
+				app.Typed = Remote(client.Catalog())
 				reviewClient, err := grpcapi.Dial(lis.Addr().String(), "reviewer")
 				if err != nil {
 					t.Fatal(err)
@@ -183,7 +186,7 @@ func TestReleaseCLI(t *testing.T) {
 			}
 			runReleaseLifecycle(t, ctx, app, command, &out, &stderr, id, ref, reviewOps)
 			if err := app.Run(context.Background(), []string{"rollout", "status", "missing"}); err == nil {
-				t.Fatal("legacy status accepted missing rollout")
+				t.Fatal("retired rollout status accepted a request")
 			}
 		})
 	}
