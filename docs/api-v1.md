@@ -166,8 +166,8 @@ agents can inspect and plan. Grant `catalog.manage` to agents allowed to
 create releases. Grant `rollouts.apply`, `rollouts.promote`, or
 `rollouts.rollback` to agents allowed to perform those actions, scoped to
 the appropriate targets. Verify uses `rollouts.promote`. Cancel, pause, and
-resume use `rollouts.apply`. Emergency freeze uses `rollouts.freeze`. A permitted reviewer records plan approvals via HTTP or
-gRPC.
+resume use `rollouts.apply`. Emergency freeze uses `rollouts.freeze`. A permitted
+reviewer can record plan approvals through any v1 API.
 
 | Workflow | Tools |
 | --- | --- |

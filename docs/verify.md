@@ -83,9 +83,10 @@ auto-rollback.
 | CLI      | `rollops rollout verify <rollout-id>`               |
 | HTTP API | `POST /v1/verify` `{"id": "<rollout-id>"}`  |
 | gRPC     | `RolloutService.Verify`                     |
-| MCP      | `rollouts.verify`                           |
 
-All four run the identical engine code path.
+These commands run the same engine checks. The v1 MCP tool
+`rollops.verify_deployment` takes a deployment ID and records the verification
+run for that deployment.
 
 ## Relationship to `promote`
 
@@ -123,7 +124,6 @@ The bypass is **never silent**. It is recorded twice:
 | CLI      | `rollops rollout promote <id> --force` (or `-f`)       |
 | HTTP API | `POST /v1/promote` `{"id": "...", "force": true}` |
 | gRPC     | `RolloutService.Promote` with `force: true`    |
-| MCP      | `rollouts.promote` with `force: true`          |
 
 This mirrors `rollback --force`, which overrides the migration
 backward-compatibility gate the same way.

@@ -303,7 +303,6 @@ func run(args []string) error {
 		// client at the transport; the bearer token proves WHICH caller. Fail-closed:
 		// with no token map or an unresolved token the request is rejected before any
 		// tool runs.
-		tools := mcp.NewTools(eng, policy).WithCatalog(catalog)
 		mcpOpts := mcp.AuthServeOptions(mcpAuth)
 		if tlsCfg != nil {
 			tc, err := tlsCfg.ServerTLS(tlsCfg.HasClientCA())
@@ -315,7 +314,7 @@ func run(args []string) error {
 		go func() {
 			fmt.Fprintf(os.Stderr, "rollopsd: MCP serving on %s (per-caller bearer auth, %d token(s), TLS=%s mTLS=%s)\n",
 				mcpAddr, mcpAuth.Len(), onOff(tlsCfg != nil), onOff(tlsCfg.HasClientCA()))
-			_ = mcpserver.ServeHTTP(ctx, mcp.NewServer(tools), mcpAddr, mcpOpts...)
+			_ = mcpserver.ServeHTTP(ctx, mcp.NewServer(catalog), mcpAddr, mcpOpts...)
 		}()
 	}
 
