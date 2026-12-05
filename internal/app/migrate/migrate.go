@@ -51,6 +51,7 @@ type Bundle struct {
 	Release      *release.Release
 	Strategy     deployment.Strategy
 	ScheduledFor time.Time
+	GitOpsMode   config.CatalogMode
 	Losses       []Loss
 }
 
@@ -131,6 +132,12 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	if binding.CommandCheck != nil {
 		remaining.Rollback.SmokeTest = nil
 	}
+	// The catalog watch repairs through the rolling planner. Keep reporting a
+	// loss when activation would replace a canary or bypass a reviewed start time.
+	driftRepair := remaining.Verification == "full" && strategy == deployment.StrategyRolling && strings.TrimSpace(remaining.Schedule) == ""
+	if driftRepair {
+		remaining.Verification = ""
+	}
 	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil)...)
 
 	if raw := strings.TrimSpace(cfg.Spec.Schedule); raw != "" {
@@ -156,6 +163,9 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		out.Environments[0].Targets = []environment.TargetBinding{binding}
 		out.Artifact = &releaseArtifact
 		out.Strategy = strategy
+		if driftRepair {
+			out.GitOpsMode = config.CatalogReconcile
+		}
 		out.Release = &release.Release{
 			Version: version, Source: source, Artifacts: []release.Artifact{{Role: "app"}},
 		}

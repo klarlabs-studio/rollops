@@ -525,6 +525,16 @@ Use `--version` when `metadata.labels.rollops.version` is absent.
 For canary bakes, the preview preserves the configured weights and pauses
 and makes the terminal 100% step explicit.
 
+For an unscheduled rolling deployment with `spec.verification: full`, the
+preview also emits `items[].gitops`. Once you register the release, put its
+ID in the `desiredRelease.releaseId` field and commit that desired release
+object to the watched Git repository. Point the watch's `path` at that file,
+set `catalogEnvironmentId` to the registered environment ID, and copy
+`gitops.catalogMode` to the watch entry. The watcher then plans and admits
+repairs through the v1 GitOps service, using its scoped system identity and
+the usual approval policy. A scheduled or canary rollout using full
+verification still requires a manual migration decision.
+
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact
 and release templates and the plan template are emitted only for an item with

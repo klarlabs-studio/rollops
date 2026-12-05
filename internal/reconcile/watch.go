@@ -20,16 +20,6 @@ import (
 
 var ErrNotLeader = errors.New("watch: not reconcile leader")
 
-// CatalogMode controls how a typed desired-release watch responds to drift.
-type CatalogMode string
-
-const (
-	CatalogOff       CatalogMode = "off"
-	CatalogDetect    CatalogMode = "detect"
-	CatalogAlert     CatalogMode = "alert"
-	CatalogReconcile CatalogMode = "reconcile"
-)
-
 // RepoSpec declares one watched repo: where it lives, how to authenticate, the
 // config location within it, and the identity reconciles are attributed to.
 type RepoSpec struct {
@@ -40,7 +30,7 @@ type RepoSpec struct {
 	Initiator rollout.Identity
 	// CatalogEnvironment binds a DesiredRelease watch to an operator-selected environment.
 	CatalogEnvironment identity.EnvironmentID
-	CatalogMode        CatalogMode
+	CatalogMode        config.CatalogMode
 }
 
 // Watcher watches N repos and reconciles each on every tick — the always-on
@@ -172,9 +162,9 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 			continue
 		}
 		switch s.CatalogMode {
-		case CatalogOff:
+		case config.CatalogOff:
 			continue
-		case "", CatalogDetect, CatalogAlert, CatalogReconcile:
+		case "", config.CatalogDetect, config.CatalogAlert, config.CatalogReconcile:
 		default:
 			return nil, fmt.Errorf("watch: repo %q has an invalid catalogMode", s.Name)
 		}
@@ -188,7 +178,7 @@ func NewWatcher(ctx context.Context, rec *Reconciler, baseDir string, specs []Re
 	}
 	cloned := 0
 	for _, s := range specs {
-		if s.CatalogMode == CatalogOff {
+		if s.CatalogMode == config.CatalogOff {
 			continue
 		}
 		s.Ref = s.Ref.WithDefaults()

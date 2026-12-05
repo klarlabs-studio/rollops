@@ -124,12 +124,18 @@ type catalogRequest struct{ proto.Message }
 
 func (r catalogRequest) MarshalJSON() ([]byte, error) { return protojson.Marshal(r.Message) }
 
+type migrationGitOps struct {
+	CatalogMode    config.CatalogMode    `json:"catalogMode"`
+	DesiredRelease config.DesiredRelease `json:"desiredRelease"`
+}
+
 type migrationItem struct {
 	Project      catalogRequest   `json:"project"`
 	Environments []catalogRequest `json:"environments"`
 	Artifact     *catalogRequest  `json:"artifact,omitempty"`
 	Release      *catalogRequest  `json:"release,omitempty"`
 	Plan         *catalogRequest  `json:"plan,omitempty"`
+	GitOps       *migrationGitOps `json:"gitops,omitempty"`
 	Losses       []migrate.Loss   `json:"losses"`
 }
 
@@ -210,6 +216,11 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 			proposal.ScheduledFor = timestamppb.New(bundle.ScheduledFor)
 		}
 		item.Plan = &catalogRequest{proposal}
+		if bundle.GitOpsMode != "" {
+			item.GitOps = &migrationGitOps{CatalogMode: bundle.GitOpsMode, DesiredRelease: config.DesiredRelease{
+				APIVersion: config.SchemaVersion, Kind: config.KindDesiredRelease,
+			}}
+		}
 	}
 	return item, nil
 }

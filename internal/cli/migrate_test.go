@@ -176,6 +176,7 @@ spec:
       resource: deployment/web
       manifestFrom: {path: deployment.yaml}
   strategy: {type: rolling}
+  verification: full
 `)
 	manifest := []byte(`# internal-manifest-comment
 apiVersion: apps/v1
@@ -205,6 +206,14 @@ spec:
 			Artifact json.RawMessage
 			Plan     json.RawMessage
 			Losses   []json.RawMessage
+			GitOps   struct {
+				CatalogMode    string
+				DesiredRelease struct {
+					APIVersion string
+					Kind       string
+					ReleaseID  string
+				}
+			}
 		}
 	}
 	if err := json.Unmarshal(out.Bytes(), &document); err != nil {
@@ -213,6 +222,11 @@ spec:
 	if len(document.Items) != 1 || len(document.Items[0].Losses) != 0 ||
 		len(document.Items[0].Plan) == 0 || strings.Contains(out.String(), "internal-manifest-comment") {
 		t.Fatalf("unexpected migration preview: %s", &out)
+	}
+	gitops := document.Items[0].GitOps
+	if gitops.CatalogMode != "reconcile" || gitops.DesiredRelease.APIVersion != config.SchemaVersion ||
+		gitops.DesiredRelease.Kind != "DesiredRelease" || gitops.DesiredRelease.ReleaseID != "" {
+		t.Fatalf("unexpected GitOps config templates: %+v", gitops)
 	}
 	reg := new(pb.RegisterArtifactRequest)
 	if err := protojson.Unmarshal(document.Items[0].Artifact, reg); err != nil {
