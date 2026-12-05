@@ -17,9 +17,46 @@ import (
 	"go.klarlabs.de/rollops/internal/target/kubernetes"
 )
 
-// UsesKustomize reports whether an existing spec identifies a Kustomize source.
-func UsesKustomize(target config.Target) bool {
-	return kustomizeSource(target) != ""
+// UsesManifestSnapshot reports whether a rendered manifest can replace the source.
+func UsesManifestSnapshot(target config.Target) bool {
+	return kustomizeSource(target) != "" || remoteBundleSource(target) != ""
+}
+
+func remoteBundleSource(target config.Target) string {
+	if target.Kind != "kubernetes" || target.Spec["manifestFrom"] != nil {
+		return ""
+	}
+	for _, key := range []string{"oci", "bucket"} {
+		if _, present := target.Spec[key]; present {
+			return key
+		}
+	}
+	return ""
+}
+
+func remoteBundleBinding(target config.Target, opts Options, key string) (environment.TargetBinding, artifact.Artifact, []Loss) {
+	field := "spec.target.spec." + key
+	locator := "ref"
+	if key == "bucket" {
+		locator = "url"
+	}
+	source, _ := target.Spec[key].(map[string]any)
+	reference, _ := source[locator].(string)
+	if strings.TrimSpace(reference) == "" {
+		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
+			{Field: field + "." + locator, Reason: "identify the source of the supplied manifest snapshot"},
+		}
+	}
+	for name := range source {
+		switch name {
+		case locator, "path", "render", "file":
+		default:
+			return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
+				{Field: field, Reason: "review the unsupported source options before producing the manifest artifact"},
+			}
+		}
+	}
+	return manifestSnapshotBinding(target, opts, key, field)
 }
 
 func kustomizeSource(target config.Target) string {
@@ -42,9 +79,13 @@ func kustomizeBinding(target config.Target, opts Options, sourceKey string) (env
 	if sourceKey == "manifestFrom" {
 		field += ".kustomize"
 	}
+	return manifestSnapshotBinding(target, opts, sourceKey, field)
+}
+
+func manifestSnapshotBinding(target config.Target, opts Options, sourceKey, field string) (environment.TargetBinding, artifact.Artifact, []Loss) {
 	if opts.ManifestArtifactPath == "" {
 		return environment.TargetBinding{}, artifact.Artifact{}, []Loss{
-			{Field: field, Reason: "render the overlay and supply the reviewed manifest with --manifest-artifact"},
+			{Field: field, Reason: "render the selected source and supply the reviewed manifest with --manifest-artifact"},
 		}
 	}
 	return manifestArtifactBinding(target, opts.ConfigRoot, opts.ManifestArtifactPath, sourceKey, field)

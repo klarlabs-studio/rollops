@@ -196,6 +196,8 @@ func TestMigrationPreviewRegistersReferencedManifest(t *testing.T) {
 		{name: "local", source: "manifestFrom: {path: deployment.yaml}", strategy: "canary", markerOnly: true},
 		{name: "referenced Kustomize", source: "manifestFrom: {kustomize: https://unreachable.invalid/overlay}", artifact: "./deployment.yaml", strategy: "rolling"},
 		{name: "flat Kustomize", source: "kustomize: {path: private/overlay}", artifact: "deployment.yaml", strategy: "rolling"},
+		{name: "OCI bundle", source: "oci: {ref: registry.invalid/private/manifests:old, render: manifest, file: app.yaml}", artifact: "deployment.yaml", strategy: "rolling"},
+		{name: "bucket bundle", source: "bucket: {url: s3://private-source/desired-state, path: overlays/prod}", artifact: "deployment.yaml", strategy: "rolling"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testMigrationPreviewManifest(t, tc.source, tc.artifact, tc.strategy, tc.markerOnly)

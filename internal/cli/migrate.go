@@ -64,8 +64,8 @@ func (a *App) migrationPreview(raw []string) error {
 		return invalid("--file-artifact requires one SSH, FTP or file-artifact plugin rollout")
 	}
 	manifest := args.flags["--manifest-artifact"]
-	if manifest != "" && (len(docs) != 1 || !migrate.UsesKustomize(docs[0].Config.Spec.Target)) {
-		return invalid("--manifest-artifact requires one Kubernetes rollout with a Kustomize source")
+	if manifest != "" && (len(docs) != 1 || !migrate.UsesManifestSnapshot(docs[0].Config.Spec.Target)) {
+		return invalid("--manifest-artifact requires one Kubernetes rollout with a Kustomize, OCI bundle or bucket source")
 	}
 	helm := args.flags["--helm-artifact"]
 	if helm != "" && (len(docs) != 1 || !migrate.UsesHelm(docs[0].Config.Spec.Target)) {

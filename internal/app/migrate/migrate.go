@@ -37,7 +37,7 @@ type Options struct {
 	ConfigRoot           string              // resolves local artifact paths beside the configuration file
 	FileArtifactPath     string              // explicitly supplied release payload for a file target
 	HelmArtifactPath     string              // explicitly supplied package with the effective chart values
-	ManifestArtifactPath string              // explicitly supplied render of a Kustomize overlay
+	ManifestArtifactPath string              // explicitly supplied render of an external manifest source
 	PrometheusEndpoint   string              // operator-configured endpoint for catalog verification
 	HTTPProbeEndpoints   map[string]string   // operator-configured, validated HTTP probe URLs
 	TCPProbeEndpoints    map[string]string   // operator-configured TCP service addresses
@@ -127,12 +127,15 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	var targetLosses []Loss
 	_, referenced := t.Spec["manifestFrom"]
 	kustomize := kustomizeSource(t)
+	remoteBundle := remoteBundleSource(t)
 	chart, chartSource := helmSource(t)
 	switch {
 	case t.Kind == "plugin":
 		binding, releaseArtifact, targetLosses = pluginBinding(t, opts)
 	case t.Kind == "ssh" || t.Kind == "ftp":
 		binding, releaseArtifact, targetLosses = fileBinding(t, opts)
+	case remoteBundle != "" && opts.ConfigRoot != "":
+		binding, releaseArtifact, targetLosses = remoteBundleBinding(t, opts, remoteBundle)
 	case kustomize != "" && opts.ConfigRoot != "":
 		binding, releaseArtifact, targetLosses = kustomizeBinding(t, opts, kustomize)
 	case chartSource != "" && opts.ConfigRoot != "":

@@ -866,6 +866,12 @@ the rendered bytes and the same scope, image pin, and staging requirements
 as a local manifest bundle. Publish a new artifact and release whenever
 the overlay changes. The preview does not fetch the overlay or run Kustomize.
 
+For `manifestFrom.oci` or `manifestFrom.bucket`, obtain the effective manifest
+from an approved source in your build and pass the resulting file through the
+same `--manifest-artifact` flag. The preview accepts only the local file and
+stores its digest, size, and `file:` locator. Stage those exact bytes before
+planning. When the source changes, publish a new artifact and release.
+
 For a single Helm rollout, set the Helm namespace explicitly to the target
 namespace. A local `.tgz` referenced by `manifestFrom.helm` can migrate
 as-is when it requires no external values, repository, or version override.
