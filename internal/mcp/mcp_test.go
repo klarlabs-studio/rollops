@@ -14,6 +14,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
 	"go.klarlabs.de/rollops/internal/testtarget"
+	"go.klarlabs.de/rollops/internal/version"
 	pt "go.klarlabs.de/rollops/pkg/target"
 )
 
@@ -282,6 +283,9 @@ spec:
 func TestNewServer_RegistersTools(t *testing.T) {
 	tl := newTools(t)
 	srv := NewServer(tl)
+	if info := srv.Info(); info.Name != "rollops" || info.Version != version.Version {
+		t.Errorf("MCP server info is %q %q, want rollops %s", info.Name, info.Version, version.Version)
+	}
 	for _, name := range []string{
 		"rollouts.plan", "rollouts.apply", "rollouts.rollback", "rollouts.status",
 		"rollouts.list", "rollouts.history", "rollouts.drift", "rollouts.fleet",
