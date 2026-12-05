@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/app/catalog"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/event"
@@ -22,6 +24,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	itarget "go.klarlabs.de/rollops/internal/target"
@@ -125,6 +128,74 @@ func TestWatchObservesDeclaredCatalogRelease(t *testing.T) {
 	mustWatch(t, err)
 	if len(fake.applied) != 0 || len(rows) != 0 {
 		t.Fatalf("observation mutated deployment: %d applies, %d history rows", len(fake.applied), len(rows))
+	}
+
+	spec.CatalogMode = CatalogReconcile
+	w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+	mustWatch(t, err)
+	if o := tick(); o.Err == nil || len(fake.applied) != 0 {
+		t.Fatalf("read-only principal attempted repair: %+v", o)
+	}
+	role := security.Role{Name: "repair"}
+	for _, perm := range []security.Permission{security.PermPlan, security.PermApply, security.PermPromote} {
+		role.Grants = append(role.Grants, security.Grant{Perm: perm, Scope: security.Scope{Env: "prod", TargetRef: target}})
+	}
+	policy.DefineRole(role)
+	policy.Bind("system:gitops:catalog", role.Name)
+	if o := tick(); o.Err != nil {
+		t.Fatalf("authorized repair: %+v", o)
+	}
+	if len(fake.applied) != 1 || fake.fp.Value != d.String() {
+		t.Fatalf("repair wrote %d times, live fingerprint %q", len(fake.applied), fake.fp.Value)
+	}
+	w, err = NewWatcher(ctx, New(eng, nil), t.TempDir(), []RepoSpec{spec}, WithCatalogDrift(deploy.New(eng, db), policy))
+	mustWatch(t, err)
+	if o := tick(); o.Err != nil || o.Outcome.Drift || len(fake.applied) != 1 {
+		t.Fatalf("restarted watcher repeated repair: %+v, writes %d", o, len(fake.applied))
+	}
+	chain, err := db.Events().ForCorrelation(ctx, events[3].ID, port.Page{})
+	mustWatch(t, err)
+	started, completed := 0, 0
+	for _, e := range chain {
+		if e.Type == event.ReconcileStarted {
+			started++
+		}
+		if e.Type == event.ReconcileDone {
+			completed++
+			if e.Principal.ID != "gitops:catalog" || e.Principal.Type != identity.PrincipalSystem {
+				t.Fatalf("repair attributed to %+v", e.Principal)
+			}
+		}
+	}
+	if started != 1 || completed != 1 {
+		t.Fatalf("incident contains %d started and %d completed reconcile events", started, completed)
+	}
+
+	userPayload := []byte("a newer candidate from an operator")
+	userDigest := digest.Of(userPayload)
+	mustWatch(t, os.WriteFile(filepath.Join(staging, string(p.ID), "pending"), userPayload, 0600))
+	userArtifact, err := cat.RegisterArtifact(ctx, by, artifact.Artifact{
+		ProjectID: p.ID, Kind: artifact.KindFile, Digest: userDigest, Locator: "file:pending", Size: int64(len(userPayload)),
+	})
+	mustWatch(t, err)
+	userRelease, err := cat.CreateRelease(ctx, by, release.Release{
+		ProjectID: p.ID, Version: "1.1.0", Source: rel.Source,
+		Artifacts: []release.Artifact{{ArtifactID: userArtifact.ID, Role: "app"}},
+	})
+	mustWatch(t, err)
+	svc := deploy.New(eng, db)
+	userPlan, err := svc.PlanDeployment(ctx, deploy.PlanCommand{
+		EnvironmentID: env.ID, ReleaseID: userRelease.ID, Actor: by, Strategy: deployment.StrategyRolling, Lifetime: time.Hour,
+	}, nil)
+	mustWatch(t, err)
+	user := rollout.Identity{Kind: string(by.Type), Name: by.ID}
+	pending, err := svc.ApplyStoredPlan(ctx, userPlan.ID, user, func(config.Target) error { return nil })
+	mustWatch(t, err)
+	if pending.Phase != rollout.PhaseVerifying {
+		t.Fatalf("operator deployment phase = %v", pending.Phase)
+	}
+	if o := tick(); o.Err != nil || len(fake.applied) != 2 || fake.fp.Value != userDigest.String() {
+		t.Fatalf("watch replaced a deployment awaiting verification: %+v, writes %d, fingerprint %s", o, len(fake.applied), fake.fp.Value)
 	}
 }
 
