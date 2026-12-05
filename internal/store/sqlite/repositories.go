@@ -348,10 +348,14 @@ func insertTargets(ctx context.Context, q querier, e environment.Environment) er
 		if err != nil {
 			return err
 		}
+		probe, err := json.Marshal(t.HTTPProbe)
+		if err != nil {
+			return err
+		}
 		if _, err := q.ExecContext(ctx,
-			`INSERT INTO target_bindings (environment_id, name, driver, config, labels, position, canary_steps, prometheus_check)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			e.ID, t.Name, t.Driver, config, labels, i, string(steps), string(check),
+			`INSERT INTO target_bindings (environment_id, name, driver, config, labels, position, canary_steps, prometheus_check, http_probe)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			e.ID, t.Name, t.Driver, config, labels, i, string(steps), string(check), string(probe),
 		); err != nil {
 			return wrap("insert target binding", err)
 		}
@@ -364,18 +368,18 @@ func insertTargets(ctx context.Context, q querier, e environment.Environment) er
 // written with rather than one sorted by name.
 func withTargets(ctx context.Context, q querier, e environment.Environment) (environment.Environment, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT name, driver, config, labels, canary_steps, prometheus_check FROM target_bindings
+		`SELECT name, driver, config, labels, canary_steps, prometheus_check, http_probe FROM target_bindings
 		 WHERE environment_id = ? ORDER BY position`, e.ID)
 	if err != nil {
 		return environment.Environment{}, wrap("load target bindings", err)
 	}
 	e.Targets, err = collect(rows, func(sc scanner) (environment.TargetBinding, error) {
 		var (
-			t              environment.TargetBinding
-			config, labels string
-			steps, check   []byte
+			t                   environment.TargetBinding
+			config, labels      string
+			steps, check, probe []byte
 		)
-		if err := sc.Scan(&t.Name, &t.Driver, &config, &labels, &steps, &check); err != nil {
+		if err := sc.Scan(&t.Name, &t.Driver, &config, &labels, &steps, &check, &probe); err != nil {
 			return environment.TargetBinding{}, err
 		}
 		if t.Config, err = decodeRefMap(config); err != nil {
@@ -389,6 +393,9 @@ func withTargets(ctx context.Context, q querier, e environment.Environment) (env
 		}
 		if err := json.Unmarshal(check, &t.Prometheus); err != nil {
 			return environment.TargetBinding{}, wrap("decode target binding Prometheus check", err)
+		}
+		if err := json.Unmarshal(probe, &t.HTTPProbe); err != nil {
+			return environment.TargetBinding{}, wrap("decode target binding HTTP probe", err)
 		}
 		return t, nil
 	})

@@ -305,6 +305,13 @@ message PrometheusCheck {
   int32 failure_limit = 5;
 }
 
+// HTTPProbe checks the HTTP status from a named, operator-configured endpoint.
+message HTTPProbe {
+  string endpoint = 1;
+  int32 expect_status = 2;
+  google.protobuf.Duration timeout = 3;
+}
+
 // TargetSpec declares a binding to a deployment substrate.
 //
 // driver is a plain string rather than an enum. It names a plugin resolved
@@ -317,6 +324,7 @@ message TargetSpec {
   map<string, string> labels = 4;
   repeated CanaryStep canary_steps = 5;
   PrometheusCheck prometheus = 6;
+  HTTPProbe http_probe = 7;
 }
 
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
@@ -333,6 +341,7 @@ message TargetBinding {
   map<string, string> labels = 4;
   repeated CanaryStep canary_steps = 5;
   bool prometheus_configured = 6;
+  bool http_probe_configured = 7;
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is

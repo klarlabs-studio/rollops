@@ -56,10 +56,11 @@ func (a *App) migrationPreview(raw []string) error {
 	if file != "" && (len(docs) != 1 || (docs[0].Config.Spec.Target.Kind != "ssh" && docs[0].Config.Spec.Target.Kind != "ftp")) {
 		return invalid("--file-artifact requires one SSH or FTP rollout")
 	}
+	probeEndpoints, _ := config.HTTPProbeEndpoints(os.Getenv(config.HTTPProbeEnv))
 	opts := migrate.Options{
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
-		FileArtifactPath: file, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv),
+		FileArtifactPath: file, PrometheusEndpoint: os.Getenv(config.PrometheusEndpointEnv), HTTPProbeEndpoints: probeEndpoints,
 	}
 	document := struct {
 		APIVersion string          `json:"apiVersion"`
@@ -168,6 +169,10 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 						Name: m.Name, Query: m.Query, Aggregation: m.Aggregation,
 					})
 				}
+			}
+			if probe := t.HTTPProbe; probe != nil {
+				target.HttpProbe = &pb.HTTPProbe{Endpoint: probe.Endpoint, ExpectStatus: int32(probe.ExpectStatus),
+					Timeout: durationpb.New(probe.Timeout)}
 			}
 			req.Targets = append(req.Targets, target)
 		}

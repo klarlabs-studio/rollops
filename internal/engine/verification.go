@@ -26,6 +26,7 @@ var ErrVerificationFailed = errors.New("verification failed")
 const (
 	GateHealth   = "health"
 	GateSmoke    = "smoke"
+	GateHTTP     = "http"
 	GateAnalysis = "analysis"
 )
 
@@ -69,13 +70,19 @@ type postDeployVerification struct {
 	analysisNote string
 }
 
+// smokeCheckSnapshot retains the old command fields and can carry an admitted HTTP probe.
+type smokeCheckSnapshot struct {
+	config.SmokeTest
+	HTTP *config.HTTPProbe `json:"http,omitempty"`
+}
+
 // captureVerificationChecks saves the descriptors used for this deployment.
 func captureVerificationChecks(r *rollout.Rollout, cfg *config.Config) {
 	if an := cfg.Spec.Analysis; len(r.Analysis) == 0 && an != nil {
 		r.Analysis, _ = json.Marshal(an)
 	}
-	if st := cfg.Spec.Rollback.SmokeTest; len(r.SmokeTest) == 0 && st != nil && len(st.Command) > 0 {
-		r.SmokeTest, _ = json.Marshal(st)
+	if st := cfg.Spec.Rollback.SmokeTest; len(r.SmokeTest) == 0 && st != nil && (len(st.Command) > 0 || st.HTTP != nil) {
+		r.SmokeTest, _ = json.Marshal(smokeCheckSnapshot{SmokeTest: *st, HTTP: st.HTTP})
 	}
 }
 
@@ -87,13 +94,18 @@ func (e *Engine) verifyRollout(ctx context.Context, r rollout.Rollout) (postDepl
 	}}
 	smoke := rolloutCheck{name: GateSmoke, skipDetail: "no smoke test configured"}
 	if len(r.SmokeTest) > 0 {
-		var st config.SmokeTest
+		var st smokeCheckSnapshot
 		if err := json.Unmarshal(r.SmokeTest, &st); err != nil {
 			return postDeployVerification{}, errors.New("smoke test descriptor unreadable")
 		}
-		if len(st.Command) > 0 {
+		switch {
+		case st.HTTP != nil:
+			smoke = rolloutCheck{name: GateHTTP, run: func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
+				return runHTTPProbe(ctx, *st.HTTP)
+			}}
+		case len(st.Command) > 0:
 			smoke.run = func(ctx context.Context, _ verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
-				return e.verifySmoke(ctx, st)
+				return e.verifySmoke(ctx, st.SmokeTest)
 			}
 		}
 	}

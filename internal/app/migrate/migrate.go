@@ -28,9 +28,10 @@ type Options struct {
 	Version            string
 	SourceRepository   string
 	SourceRevision     string
-	ConfigRoot         string // resolves local artifact paths beside the configuration file
-	FileArtifactPath   string // explicitly supplied release payload for an SSH or FTP target
-	PrometheusEndpoint string // operator-configured endpoint for catalog verification
+	ConfigRoot         string            // resolves local artifact paths beside the configuration file
+	FileArtifactPath   string            // explicitly supplied release payload for an SSH or FTP target
+	PrometheusEndpoint string            // operator-configured endpoint for catalog verification
+	HTTPProbeEndpoints map[string]string // operator-configured, validated HTTP probe URLs
 }
 
 // Loss identifies an unrepresented field or a missing prerequisite. Reasons
@@ -119,7 +120,12 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	binding.CanarySteps = steps
 	out.Losses = append(out.Losses, strategyLosses...)
 	binding.Prometheus = translatePrometheusCheck(cfg.Spec.Analysis, opts.PrometheusEndpoint)
-	out.Losses = append(out.Losses, specLosses(cfg.Spec, binding.Prometheus != nil)...)
+	binding.HTTPProbe = translateHTTPProbe(cfg.Spec.Rollback.HealthCheck, opts.HTTPProbeEndpoints)
+	remaining := cfg.Spec
+	if binding.HTTPProbe != nil {
+		remaining.Rollback.HealthCheck = nil
+	}
+	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil)...)
 
 	source := provenance.SourceRevision{
 		Provider: provenance.ProviderGit, Repository: opts.SourceRepository, Revision: opts.SourceRevision,

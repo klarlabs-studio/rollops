@@ -49,6 +49,13 @@ func (s *Service) CreateEnvironment(ctx context.Context, req *pb.CreateEnvironme
 			}
 			parts = append(parts, target.GetName(), string(encoded))
 		}
+		if probe := target.GetHttpProbe(); probe != nil {
+			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(probe)
+			if err != nil {
+				return nil, errInvalid
+			}
+			parts = append(parts, target.GetName(), "httpProbe", string(encoded))
+		}
 	}
 	return replay(ctx, s, "CreateEnvironment", req.GetIdempotencyKey(), fingerprint(parts...), true,
 		func(ctx context.Context) (keyedResult[*pb.Environment], error) {

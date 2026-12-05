@@ -25,9 +25,12 @@ func specLosses(s config.Spec, analysisTranslated bool) []Loss {
 	add(s.Risk != (config.Risk{}), "spec.risk",
 		"risk is computed from the plan and gated by policy, so a declared threshold "+
 			"and its CEL expressions have nowhere to land")
-	add(s.Rollback != (config.Rollback{}), "spec.rollback",
-		"a rollback is a recorded intent in the release model, not a configured "+
-			"automatic reaction with its own probes")
+	add(s.Rollback.HealthCheck != nil, "spec.rollback.healthCheck",
+		"register a matching credential-free HTTP probe in ROLLOPS_HTTP_PROBES or review a replacement check")
+	remaining := s.Rollback
+	remaining.HealthCheck = nil
+	add(remaining != (config.Rollback{}), "spec.rollback",
+		"review automatic rollback, smoke tests and database hooks separately from the target's health check")
 	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
 		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
 	add(s.FeatureFlags != nil, "spec.featureFlags", unrepresented)

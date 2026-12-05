@@ -30,7 +30,13 @@ func TestMigrationPreview(t *testing.T) {
 	cfg = strings.Replace(cfg, "        kind: Deployment", "        kind: Deployment # private-comment", 1)
 	const metricsEndpoint = "https://metrics.example.com/prometheus"
 	t.Setenv(config.PrometheusEndpointEnv, metricsEndpoint)
+	const probeURL = "https://checkout.example.com/ready"
+	t.Setenv(config.HTTPProbeEnv, `{"checkout-ready":"`+probeURL+`"}`)
 	cfg += `
+  rollback:
+    healthCheck:
+      http: ` + probeURL + `
+      timeout: 2s
   analysis:
     provider: prometheus
     address: ` + metricsEndpoint + `
@@ -51,7 +57,7 @@ func TestMigrationPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := out.String()
-	if strings.Contains(raw, "private-comment") || strings.Contains(raw, metricsEndpoint) {
+	if strings.Contains(raw, "private-comment") || strings.Contains(raw, metricsEndpoint) || strings.Contains(raw, probeURL) {
 		t.Fatal("the output contained manifest comments or the operator endpoint")
 	}
 	var document struct {
@@ -108,6 +114,10 @@ func TestMigrationPreview(t *testing.T) {
 	if check.GetCount() != 2 || check.GetInterval().AsDuration() != 5*time.Second || check.GetCondition() != "errors < 0.02" ||
 		len(check.GetMetrics()) != 1 || check.GetMetrics()[0].GetQuery() != "pause_error_ratio" {
 		t.Fatalf("unexpected Prometheus migration request: %v", check)
+	}
+	probe := env.GetTargets()[0].GetHttpProbe()
+	if probe.GetEndpoint() != "checkout-ready" || probe.GetExpectStatus() != 200 || probe.GetTimeout().AsDuration() != 2*time.Second {
+		t.Fatalf("unexpected HTTP probe migration request: %v", probe)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != cfg {
