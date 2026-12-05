@@ -27,9 +27,12 @@ spec:
     # kubeconfig / context optional — defaults to in-cluster
 ```
 
-The `HTTPRoute` must already list both services as `backendRefs` under one or
-more rules; Rollops matches them by name and sets each `weight`. It never creates
-or deletes the route — only shifts weights.
+Each rule that references one of the configured Services must have exactly two
+`backendRefs`, one for each Service in the `HTTPRoute` namespace. The two
+weights represent the whole traffic split for that rule. Rules that reference
+neither Service keep their existing weights. Rollops changes both weights in
+one patch that checks the observed route resource version. A concurrent edit
+causes the patch to fail before either weight changes.
 
 Either router is independent of, and composable with, the feature-flag coupling
 (`featureFlags`): traffic routing shifts *network* traffic at the mesh/ingress
