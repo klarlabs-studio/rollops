@@ -35,6 +35,7 @@ type GatewayExposure struct {
 	Weights    []GatewayWeights `json:"weights"`
 }
 
+// Matches reports whether both observations identify the same route state.
 func (s GatewayExposure) Matches(other GatewayExposure) bool {
 	return s.Layout == other.Layout && s.Generation == other.Generation && slices.Equal(s.Weights, other.Weights)
 }
@@ -53,9 +54,16 @@ func validGatewayWeights(weights []GatewayWeights) bool {
 	return true
 }
 
+// ReviewedGateway manages a reviewed Gateway route and observes its workload.
+type ReviewedGateway interface {
+	InspectExposure(context.Context, Change) (GatewayExposure, error)
+	InspectWorkload(context.Context, Change, string) (string, error)
+	SetReviewedExposure(context.Context, Change, GatewayExposure, []GatewayWeights, string) (GatewayExposure, error)
+}
+
 // NewReviewedGateway opens a Gateway route in the workload's Kubernetes
 // context. Observations and conditional updates use that same context.
-func NewReviewedGateway(kubeconfig, kubeContext string) *gatewayRouter {
+func NewReviewedGateway(kubeconfig, kubeContext string) ReviewedGateway {
 	return newGatewayRouter(kubeconfig, kubeContext)
 }
 
