@@ -269,7 +269,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	case "plugin":
 		return a.plugin(ctx, rest)
 	case "migrate":
-		return a.migrate(rest)
+		return a.migrate(ctx, rest)
 	case "version", "--version":
 		return a.version()
 	case "help", "-h", "--help":
@@ -864,7 +864,8 @@ Use rollops rollout <operation> for RolloutConfig commands, including
 
   doctor [config.yaml]                   check local and daemon readiness
   plugin <operation>                     manage plugins
-  migrate config <file>                  preview legacy configuration translation
+  migrate config <file>                  preview RolloutConfig translation
+  migrate state <database>               inventory unfinished original rollout work
   version                                print build version
 `)
 	return nil

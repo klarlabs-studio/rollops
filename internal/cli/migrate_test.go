@@ -15,6 +15,8 @@ import (
 	"go.klarlabs.de/rollops/internal/cli"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/digest"
+	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
 )
 
 func TestMigrationPreview(t *testing.T) {
@@ -445,5 +447,30 @@ spec:
 	if !req.GetScheduledFor().AsTime().Equal(start) || !req.GetAutomaticRollback() || item.GitOps.CatalogMode != "reconcile" ||
 		!item.GitOps.DesiredRelease.AutomaticRollback || !item.GitOps.DesiredRelease.ContinueOnFailure || !item.GitOps.CatalogMarkerOnly || !item.GitOps.RequiresScheduledDeployment {
 		t.Fatalf("schedule or watch handoff missing from preview: %s", &out)
+	}
+}
+
+func TestMigrationStateInventory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollops.db")
+	db, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	now := time.Now().UTC()
+	if err := db.SaveRollout(t.Context(), rollout.Rollout{ID: "ro-awaiting", TargetRef: "acme/prod/api",
+		Phase: rollout.PhaseAwaitingApproval, Strategy: rollout.StrategyRolling, CreatedAt: now, UpdatedAt: now,
+		Note: "private-failure-note"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	app := &cli.App{Out: &out}
+	if err := app.Run(t.Context(), []string{"migrate", "state", path, "--output", "json"}); err != nil {
+		t.Fatal(err)
+	}
+	var report sqlite.V1CutoverInventory
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.ExecutionReady || len(report.ActiveRollouts) != 1 ||
+		report.ActiveRollouts[0].ID != "ro-awaiting" || strings.Contains(out.String(), "private-failure-note") {
+		t.Fatalf("state inventory = %s, error = %v", out.String(), err)
 	}
 }

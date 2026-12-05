@@ -863,6 +863,17 @@ approval, matching the original sensitivity-only policy. Plans bind the exact
 registered rule by digest. An altered or missing registration requires a new
 plan. The expression stays in operator configuration.
 
+## Inspect state before upgrading to v1
+
+Run `rollops migrate state /path/to/rollops.db` with a local database or its
+SQLite backup. The command reads the original schema and committed WAL data
+without applying migrations. It reports unfinished original rollout IDs,
+including those awaiting approval, and queued original schedules. It omits
+saved manifests and notes. `execution_ready` is true once both lists are empty.
+Check the inventory against a final snapshot after the previous daemon has
+stopped admitting work. Then use the translated configuration to review fresh
+v1 plans. Existing transitions remain available through `target-history`.
+
 ## Preview a legacy config migration
 
 The preview carries the `spec.risk` threshold and history into
