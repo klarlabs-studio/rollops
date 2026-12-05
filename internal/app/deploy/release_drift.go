@@ -16,6 +16,7 @@ import (
 // DriftObservation describes the result of a catalog drift check.
 type DriftObservation struct {
 	Drifted    bool
+	Strategy   deployment.Strategy
 	MarkerOnly bool
 	Transition event.Type
 	Incident   identity.EventID
@@ -25,7 +26,7 @@ type DriftObservation struct {
 // ObserveDesiredRelease checks an explicitly declared catalog release and
 // records drift transitions. It coordinates with deployment and rollback on
 // the same target lease. A busy target can be observed on a later tick.
-func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID identity.EnvironmentID, releaseID identity.ReleaseID,
+func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID identity.EnvironmentID, desired config.DesiredRelease,
 	actor identity.Principal, authorize func(config.Target) error, markerOnly bool) (DriftObservation, error) {
 	if err := actor.Validate(); err != nil {
 		return DriftObservation{}, err
@@ -37,18 +38,22 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 	if err != nil {
 		return DriftObservation{}, err
 	}
-	rel, err := s.repos.Releases().Get(ctx, releaseID)
+	rel, err := s.repos.Releases().Get(ctx, desired.ReleaseID)
 	if err != nil {
 		return DriftObservation{}, err
 	}
-	cfg, artifact, err := s.releaseConfig(ctx, env, rel, deployment.StrategyRolling)
+	strategy := desired.Strategy
+	if strategy == "" {
+		strategy = deployment.StrategyRolling
+	}
+	cfg, artifact, err := s.releaseConfig(ctx, env, rel, strategy)
 	if err != nil {
 		return DriftObservation{}, err
 	}
 	if err := authorize(cfg.Spec.Target); err != nil {
 		return DriftObservation{}, err
 	}
-	observation := DriftObservation{MarkerOnly: markerOnly}
+	observation := DriftObservation{MarkerOnly: markerOnly, Strategy: strategy}
 	err = s.Engine.WithTargetLease(ctx, cfg.Spec.Target.Ref, func() error {
 		if _, active, err := s.Engine.InFlight(ctx, cfg.Spec.Target.Ref); err != nil || active {
 			return err
@@ -63,7 +68,7 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 		}
 		observation.Drifted = result.Drifted
 		observation.Target = config.Target{Ref: cfg.Spec.Target.Ref, Env: cfg.Spec.Target.Env}
-		payload := releaseDriftPayload{ReleaseID: rel.ID, Target: cfg.Spec.Target.Ref, Expected: result.Expected, Observed: result.Observed, MarkerOnly: markerOnly}
+		payload := releaseDriftPayload{ReleaseID: rel.ID, Target: cfg.Spec.Target.Ref, Expected: result.Expected, Observed: result.Observed, MarkerOnly: markerOnly, Strategy: driftEventStrategy(strategy)}
 		observation.Transition, observation.Incident, err = s.recordDriftTransition(ctx, env.ID, actor, payload, result.Drifted)
 		return err
 	})
@@ -71,11 +76,20 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 }
 
 type releaseDriftPayload struct {
-	ReleaseID  identity.ReleaseID `json:"releaseId"`
-	Target     string             `json:"target"`
-	Expected   string             `json:"expected"`
-	Observed   string             `json:"observed"`
-	MarkerOnly bool               `json:"markerOnly,omitempty"`
+	ReleaseID  identity.ReleaseID  `json:"releaseId"`
+	Target     string              `json:"target"`
+	Expected   string              `json:"expected"`
+	Observed   string              `json:"observed"`
+	MarkerOnly bool                `json:"markerOnly,omitempty"`
+	Strategy   deployment.Strategy `json:"strategy,omitempty"`
+}
+
+// Keep the event payload for the default rolling strategy stable for existing watches.
+func driftEventStrategy(strategy deployment.Strategy) deployment.Strategy {
+	if strategy == deployment.StrategyRolling {
+		return ""
+	}
+	return strategy
 }
 
 func (s DeploymentService) recordDriftTransition(ctx context.Context, envID identity.EnvironmentID, by identity.Principal,

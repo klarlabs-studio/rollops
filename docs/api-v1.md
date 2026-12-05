@@ -505,6 +505,10 @@ drift events without logging each transition, or `off` to disable the watch.
 To let the daemon repair drift, set `"catalogMode": "reconcile"` on the
 watch entry. Grant its system principal `rollouts.plan`, `rollouts.apply`,
 and `rollouts.promote` for the same environment and target.
+The optional `strategy` field in the desired release defaults to `rolling`.
+Set `"strategy": "canary"` to use the environment binding's reviewed
+canary steps. The daemon saves bake progress and resumes it after a restart.
+Promotion uses the same scoped gates after the final bake.
 
 Reconciliation creates one plan for a drift incident. It uses the same
 plan, admission, approval, and verification checks as an interactive
@@ -613,7 +617,7 @@ creating that plan and review the pinned rollback operations. Custom rollback
 triggers, database hooks, and automatic rollback during GitOps repair still
 require a migration decision.
 
-For an unscheduled rolling deployment with `spec.verification: full` or
+For an unscheduled rolling or canary deployment with `spec.verification: full` or
 `shallow`, the preview also emits `items[].gitops`. A shallow watch adds
 `catalogMarkerOnly: true`. Once you register the release, put its
 ID in the `desiredRelease.releaseId` field and commit that desired release
@@ -622,8 +626,8 @@ set `catalogEnvironmentId` to the registered environment ID, and copy
 `gitops.catalogMode` and `gitops.catalogMarkerOnly` (when present) to the
 watch entry. The watcher plans and admits repairs through the v1 GitOps
 service using its scoped system identity and the usual approval policy.
-A scheduled or canary rollout using either repair mode still requires a
-manual migration decision.
+The desired release template includes the deployment strategy. A scheduled
+rollout using either repair mode still requires a manual migration decision.
 
 Review `items[].losses` before migrating. An item with losses contains
 project and environment names for review. Deployment bindings, artifact

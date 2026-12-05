@@ -237,7 +237,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 		item.Plan = &catalogRequest{proposal}
 		if bundle.GitOpsMode != "" {
 			item.GitOps = &migrationGitOps{CatalogMode: bundle.GitOpsMode, CatalogMarkerOnly: bundle.GitOpsMarkerOnly, DesiredRelease: config.DesiredRelease{
-				APIVersion: config.SchemaVersion, Kind: config.KindDesiredRelease,
+				APIVersion: config.SchemaVersion, Kind: config.KindDesiredRelease, Strategy: bundle.Strategy,
 			}}
 		}
 	}
