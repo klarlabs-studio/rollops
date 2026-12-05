@@ -17,6 +17,7 @@ const (
 	StrategyCanary    Strategy = "canary"
 	StrategyBlueGreen Strategy = "blue_green"
 	StrategyRecreate  Strategy = "recreate"
+	StrategyDirect    Strategy = "direct"
 )
 
 // Valid reports whether s is a rollout strategy the system knows. It is
@@ -24,7 +25,7 @@ const (
 // to check it without restating the list.
 func (s Strategy) Valid() bool {
 	switch s {
-	case StrategyRolling, StrategyCanary, StrategyBlueGreen, StrategyRecreate:
+	case StrategyRolling, StrategyCanary, StrategyBlueGreen, StrategyRecreate, StrategyDirect:
 		return true
 	}
 	return false

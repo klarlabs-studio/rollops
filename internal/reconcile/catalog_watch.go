@@ -145,9 +145,9 @@ func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 		}
 	}
 	switch desired.Strategy {
-	case "", deployment.StrategyRolling, deployment.StrategyCanary:
+	case "", deployment.StrategyRolling, deployment.StrategyCanary, deployment.StrategyDirect:
 		return desired, nil
 	default:
-		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires rolling or canary strategy")
+		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires a rolling, direct, or canary strategy")
 	}
 }

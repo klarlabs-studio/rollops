@@ -80,3 +80,12 @@ func TestGate_BadSensitiveExpr(t *testing.T) {
 		t.Fatal("malformed sensitive expression should error")
 	}
 }
+
+func TestDirectCutoverPreservesFullCutoverRisk(t *testing.T) {
+	signals := Signals{Criticality: "critical", Environment: "prod", ChangeType: "code", BlastRadius: 2, Strategy: "blue-green"}
+	full := Score(signals, DefaultWeights())
+	signals.Strategy = "direct"
+	if score := Score(signals, DefaultWeights()); score != full {
+		t.Fatalf("direct cutover score %v, want the full cutover score %v", score, full)
+	}
+}

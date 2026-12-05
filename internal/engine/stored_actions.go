@@ -90,7 +90,7 @@ func (e *Engine) controlProgressive(ctx context.Context, id identity.PlanID, act
 	action audit.Action, before, after rollout.Phase, run func(context.Context, rollout.Rollout, rollout.Identity) (rollout.Rollout, error)) (rollout.Rollout, error) {
 	ctx = withCommandReason(ctx, reason)
 	return e.ControlCurrentStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
-		supported := r.Strategy == rollout.StrategyCanary || action == "resume" && r.Strategy == rollout.StrategyRolling
+		supported := r.Strategy == rollout.StrategyCanary || action == "resume" && (r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect)
 		if !supported || len(r.StepperSnap) == 0 {
 			return r, ErrDeploymentState
 		}
@@ -153,7 +153,7 @@ func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, d
 	authorize func(rollout.Rollout) error, validate func(identity.PlanID, string) error) (rollout.Rollout, error) {
 	return e.controlAdmittedRollback(ctx, id, deployedChecksum, validate,
 		func(r rollout.Rollout, prior rollout.Rollout) (rollout.Rollout, error) {
-			if r.Strategy == rollout.StrategyRolling {
+			if r.Strategy == rollout.StrategyRolling || r.Strategy == rollout.StrategyDirect {
 				return e.observeAndRestoreRolling(ctx, id, r, prior, deployedChecksum, actor, authorize)
 			}
 			if r.Phase != rollout.PhaseFailed || r.Strategy != rollout.StrategyCanary {

@@ -47,5 +47,5 @@ func (s DeploymentService) AutoRollbackDeployment(ctx context.Context, id identi
 }
 
 func supportsAutomaticRollback(strategy deployment.Strategy) bool {
-	return strategy == deployment.StrategyCanary || strategy == deployment.StrategyRolling
+	return strategy == deployment.StrategyCanary || strategy == deployment.StrategyRolling || strategy == deployment.StrategyDirect
 }

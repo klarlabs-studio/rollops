@@ -245,11 +245,11 @@ func TestTypedTools(t *testing.T) {
 		t.Fatalf("HTTP replay returned %d %s, expected MCP release %v", rec.Code, rec.Body, created["id"])
 	}
 	testCall("reader", "list_releases", map[string]any{"project_id": project.GetId(), "page_size": 1}, http.StatusOK, "")
-	planArgs := map[string]any{"environment_id": env.GetId(), "release_id": created["id"], "strategy": "STRATEGY_ROLLING", "idempotency_key": "plan"}
+	planArgs := map[string]any{"environment_id": env.GetId(), "release_id": created["id"], "strategy": "STRATEGY_DIRECT", "idempotency_key": "plan"}
 	planned := testCall("deployer", "plan_deployment", planArgs, http.StatusOK, "")
 	planID, hash := planned["id"].(string), planned["hash"].(string)
 	explained := testCall("reader", "explain_plan", map[string]any{"plan_id": planID}, http.StatusOK, "")
-	if explained["hash"] != hash || explained["approval_required"] != true {
+	if explained["hash"] != hash || explained["approval_required"] != true || explained["strategy"] != "STRATEGY_DIRECT" {
 		t.Fatalf("explanation = %v", explained)
 	}
 	planTimeline := testCall("reader", "get_timeline", map[string]any{"plan_id": planID}, http.StatusOK, "")

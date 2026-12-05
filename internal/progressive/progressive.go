@@ -28,7 +28,7 @@ type Plan struct {
 
 // PlanFor resolves a config strategy into concrete steps. Canary uses the
 // configured steps (defaulting to 10→50→100 if none); rolling ramps in quarters;
-// blue-green is a single 100% cutover after the green stack is healthy.
+// direct and blue-green use one 100% cutover.
 func PlanFor(s config.Strategy) Plan {
 	switch s.Type {
 	case "canary":
@@ -38,8 +38,8 @@ func PlanFor(s config.Strategy) Plan {
 		}
 		steps = ensureFull(steps)
 		return Plan{Strategy: "canary", Steps: steps}
-	case "blue-green":
-		return Plan{Strategy: "blue-green", Steps: []Step{{Weight: 100}}}
+	case "blue-green", "direct":
+		return Plan{Strategy: s.Type, Steps: []Step{{Weight: 100}}}
 	default: // rolling
 		return Plan{Strategy: "rolling", Steps: []Step{{Weight: 25}, {Weight: 50}, {Weight: 75}, {Weight: 100}}}
 	}

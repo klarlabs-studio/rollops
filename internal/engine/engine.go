@@ -2277,6 +2277,8 @@ func strategyFrom(c *config.Config) rollout.Strategy {
 		return rollout.StrategyCanary
 	case "blue-green":
 		return rollout.StrategyBlueGreen
+	case "direct":
+		return rollout.StrategyDirect
 	default:
 		return rollout.StrategyRolling
 	}

@@ -262,8 +262,16 @@ func targetStrategy(cfg config.Config) (deployment.Strategy, []deployment.Canary
 			return deployment.StrategyRolling, nil, nil
 		}
 		return "", nil, []Loss{{Field: "spec.strategy.steps", Reason: "remove or explicitly translate steps from a rolling strategy"}}
+	case "blue-green":
+		if cfg.Spec.TrafficRouting != nil {
+			return "", nil, []Loss{{Field: "spec.strategy.type", Reason: "review the routed blue-green topology and cutover explicitly"}}
+		}
+		if len(s.Steps) != 0 {
+			return "", nil, []Loss{{Field: "spec.strategy.steps", Reason: "remove or explicitly translate steps from a single cutover"}}
+		}
+		return deployment.StrategyDirect, nil, nil
 	default:
-		reason := "the typed planner supports rolling and health-gated canary bakes"
+		reason := "the typed planner supports direct cutovers, rolling and health-gated canary bakes"
 		if honest := cfg.HonestStrategy(); honest != "" {
 			reason += "; existing behavior is " + honest
 		}
