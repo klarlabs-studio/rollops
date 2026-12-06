@@ -26,6 +26,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 	"go.klarlabs.de/rollops/internal/target"
 )
@@ -53,13 +54,14 @@ func TestPlanRetirementUsesTheStoredDeploymentAndPolicy(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	commands := filepath.Join(dir, "commands")
 	t.Setenv("ROLLOPS_TEST_KUBECTL_COMMANDS", commands)
+	t.Setenv("ROLLOPS_TEST_KUBECTL_VERSION", "42")
 	const ref = "shop/prod/app"
 	owner := digest.Of([]byte("rollops.release.owner.v1\x00" + ref + "\x00shop\x00deployment/app"))
 	script := fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> "$ROLLOPS_TEST_KUBECTL_COMMANDS"
 case "$*" in
   *"get namespace shop"*) printf namespace-uid ;;
-  *"get deployments app"*) printf '%%s\n' '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"app","namespace":"shop","uid":"workload-uid","resourceVersion":"42","annotations":{"rollops.klarlabs.de/owner":"%s"}}}' ;;
+  *"get deployments app"*) printf '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"app","namespace":"shop","uid":"workload-uid","resourceVersion":"%%s","annotations":{"rollops.klarlabs.de/owner":"%s"}}}\n' "$ROLLOPS_TEST_KUBECTL_VERSION" ;;
   *) exit 99 ;;
 esac
 `, strings.TrimPrefix(owner.String(), "sha256:"))
@@ -95,7 +97,7 @@ spec:
 		Artifacts: []release.Artifact{{ArtifactID: a.ID, Role: "app"}},
 	})
 	must(err)
-	eng := engine.New(db, target.NewRegistry())
+	eng := engine.New(db, target.NewRegistry(), engine.WithGuardrails(&security.Guardrails{Freeze: security.NewFreeze()}))
 	svc := New(eng, db)
 	prior, err := plan.New(svc.ids, svc.clock, actor, time.Hour, plan.DeploymentPlan{
 		ProjectID: p.ID, EnvironmentID: env.ID, ReleaseID: rel.ID, BaseRevision: env.Revision,
@@ -148,6 +150,10 @@ spec:
 	if created.Type != event.DeploymentPlanCreated {
 		t.Fatalf("unexpected plan event: %+v", created)
 	}
+	admission := RetirementAdmission{PlanID: stored.ID, Hash: stored.Hash, Actor: actor}
+	if _, err := svc.AdmitRetirement(ctx, admission, authorize); !errors.Is(err, ErrPolicyRefused) {
+		t.Fatalf("unapproved retirement admission returned %v", err)
+	}
 	reviewer := identity.Principal{ID: "reviewer", Type: identity.PrincipalHuman}
 	approval, err := svc.RecordApproval(ctx, ApprovalCommand{
 		PlanID: stored.ID, Hash: stored.Hash, Actor: reviewer, Decision: policy.ApprovalGranted,
@@ -162,13 +168,6 @@ spec:
 		t.Fatalf("changed namespace identity returned %v", err)
 	}
 	writeRegistry("namespace-uid")
-	newer := active
-	newer.ID = "newer-deployment"
-	newer.CreatedAt = active.CreatedAt.Add(time.Minute)
-	must(db.SaveRollout(ctx, newer))
-	if _, err := svc.PlanRetirement(ctx, cmd, authorize); !errors.Is(err, plan.ErrPlanStale) {
-		t.Fatalf("superseded deployment returned %v", err)
-	}
 	log, err := os.ReadFile(commands)
 	must(err)
 	if strings.Count(string(log), "get ") != 2 || strings.Contains(string(log), "delete") {
@@ -180,7 +179,68 @@ spec:
 	}); !errors.Is(err, engine.ErrTargetBusy) {
 		t.Fatalf("held lease did not block review: %v", err)
 	}
+	wrongHash := admission
+	wrongHash.Hash = prior.Hash
+	if _, err := svc.AdmitRetirement(ctx, wrongHash, authorize); !errors.Is(err, plan.ErrPlanStale) {
+		t.Fatalf("retirement with the wrong plan hash returned %v", err)
+	}
+	operator := rollout.Identity{Kind: "human", Name: actor.ID}
+	_, _, err = eng.Freeze(ctx, true, operator, "test freeze")
+	must(err)
+	if _, err := svc.AdmitRetirement(ctx, admission, authorize); !errors.Is(err, security.ErrFrozen) {
+		t.Fatalf("retirement during a freeze returned %v", err)
+	}
+	_, _, err = eng.Freeze(ctx, false, operator, "")
+	must(err)
+	t.Setenv("ROLLOPS_TEST_KUBECTL_VERSION", "43")
+	if _, err := svc.AdmitRetirement(ctx, admission, authorize); !errors.Is(err, plan.ErrPlanStale) {
+		t.Fatalf("retirement with a changed resource version returned %v", err)
+	}
+	must(eng.CheckTargetDeployable(ctx, ref))
+	t.Setenv("ROLLOPS_TEST_KUBECTL_VERSION", "42")
+	admitted, err := svc.AdmitRetirement(ctx, admission, authorize)
+	must(err)
+	if admitted.PlanID != stored.ID || admitted.PreviousPlanID != prior.ID || admitted.Hash != stored.Hash || admitted.AdmittedAt.IsZero() {
+		t.Fatalf("unexpected retirement intent: %+v", admitted)
+	}
+	admittedEvent, err := db.Events().LatestForAggregate(ctx, event.AggregatePlan, string(stored.ID))
+	must(err)
+	if admittedEvent.Type != event.DeploymentOperationStarted || admittedEvent.Metadata["operation"] != string(plan.OperationRetire) {
+		t.Fatalf("unexpected retirement event: %+v", admittedEvent)
+	}
+	replayed, err := svc.AdmitRetirement(ctx, admission, authorize)
+	must(err)
+	if replayed != admitted {
+		t.Fatalf("retirement replay returned %+v, want %+v", replayed, admitted)
+	}
+	if _, err := svc.AdmitRetirement(ctx, admission, func(config.Target) error { return denied }); !errors.Is(err, denied) {
+		t.Fatalf("retirement replay skipped authorization: %v", err)
+	}
+	if _, err := svc.RecordApproval(ctx, ApprovalCommand{
+		PlanID: stored.ID, Hash: stored.Hash, Actor: identity.Principal{ID: "second-reviewer", Type: identity.PrincipalHuman},
+		Decision: policy.ApprovalDenied, Reason: "workload still needed",
+	}, authorize); !errors.Is(err, ErrApprovalClosed) {
+		t.Fatalf("new approval after retirement admission returned %v", err)
+	}
+	afterReplay, err := db.Events().LatestForAggregate(ctx, event.AggregatePlan, string(stored.ID))
+	must(err)
+	if afterReplay.ID != admittedEvent.ID {
+		t.Fatalf("retirement replay duplicated the audit event: %+v", afterReplay)
+	}
+	newer := active
+	newer.ID = "newer-deployment"
+	newer.CreatedAt = active.CreatedAt.Add(time.Minute)
+	must(db.SaveRollout(ctx, newer))
+	if _, err := svc.PlanRetirement(ctx, cmd, authorize); !errors.Is(err, plan.ErrPlanStale) {
+		t.Fatalf("superseded deployment returned %v", err)
+	}
 	if _, err := svc.PlanRetirement(context.Background(), RetirementCommand{DeploymentID: id}, authorize); !errors.Is(err, identity.ErrInvalidPrincipal) {
 		t.Fatalf("unauthenticated retirement returned %v", err)
 	}
+	log, err = os.ReadFile(commands)
+	must(err)
+	if got := strings.Count(string(log), "get "); got != 6 || strings.Contains(string(log), "delete") {
+		t.Fatalf("admission unexpectedly contacted or changed the target: %s", log)
+	}
+
 }

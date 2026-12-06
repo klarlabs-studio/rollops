@@ -24,6 +24,7 @@ const (
 	ActionApprove  Action = "approve"
 	ActionReject   Action = "reject"
 	ActionPromote  Action = "promote"
+	ActionRetire   Action = "retire"
 	ActionRollback Action = "rollback"
 	ActionDrift    Action = "drift"
 	ActionSchedule Action = "schedule"

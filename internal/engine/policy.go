@@ -25,12 +25,23 @@ func (e *Engine) PlanPolicy(ctx context.Context, req ApplyRequest) (policy.Decis
 }
 
 func (e *Engine) applyPolicy(ctx context.Context, req ApplyRequest) (policy.Decision, error) {
+	return e.runtimeDeploymentPolicy(ctx, req, audit.ActionApply)
+}
+
+// RetirementPolicy evaluates the current guardrails, risk and governance for
+// removal. The stored plan's approval is evaluated by the application.
+func (e *Engine) RetirementPolicy(ctx context.Context, req ApplyRequest) (policy.Decision, error) {
+	req.NeedsApproval = true
+	return e.runtimeDeploymentPolicy(ctx, req, audit.ActionRetire)
+}
+
+func (e *Engine) runtimeDeploymentPolicy(ctx context.Context, req ApplyRequest, action audit.Action) (policy.Decision, error) {
 	floor := false
 	if e.guardrails != nil {
 		var err error
 		floor, err = e.guardrails.CheckApply(ctx, req.Initiator, floorInput(req))
 		if err != nil {
-			e.record(audit.Entry{Action: audit.ActionApply, TargetRef: req.Config.Spec.Target.Ref,
+			e.record(audit.Entry{Action: action, TargetRef: req.Config.Spec.Target.Ref,
 				Actor: req.Initiator, Detail: "blocked: " + err.Error()})
 			return policy.Decision{}, err
 		}
@@ -40,9 +51,9 @@ func (e *Engine) applyPolicy(ctx context.Context, req ApplyRequest) (policy.Deci
 		return policy.Decision{}, err
 	}
 	err = e.checkGovernance(ctx, governance.Request{
-		Action: "apply", TargetRef: req.Config.Spec.Target.Ref, Actor: req.Initiator,
+		Action: string(action), TargetRef: req.Config.Spec.Target.Ref, Actor: req.Initiator,
 		Environment: governanceEnvironment(req.Config, req), Version: req.Config.Metadata.Labels[LabelVersion],
-	}, audit.Entry{Action: audit.ActionApply, TargetRef: req.Config.Spec.Target.Ref, Actor: req.Initiator})
+	}, audit.Entry{Action: action, TargetRef: req.Config.Spec.Target.Ref, Actor: req.Initiator})
 	if err != nil {
 		return policy.Decision{}, err
 	}

@@ -14,6 +14,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/policy"
+	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/store"
 )
 
@@ -75,7 +76,7 @@ func (s DeploymentService) RecordApproval(ctx context.Context, cmd ApprovalComma
 	err = s.Engine.WithTargetLease(ctx, cfg.Spec.Target.Ref, func() error {
 		return s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
 			var err error
-			saved, err = s.recordPlanAnswer(ctx, p, cmd)
+			saved, err = s.recordPlanAnswer(ctx, p, cfg.Spec.Target.Ref, cmd)
 			return err
 		})
 	})
@@ -85,7 +86,7 @@ func (s DeploymentService) RecordApproval(ctx context.Context, cmd ApprovalComma
 	return saved, nil
 }
 
-func (s DeploymentService) recordPlanAnswer(ctx context.Context, p plan.DeploymentPlan, cmd ApprovalCommand) (policy.Approval, error) {
+func (s DeploymentService) recordPlanAnswer(ctx context.Context, p plan.DeploymentPlan, targetRef string, cmd ApprovalCommand) (policy.Approval, error) {
 	subject := planSubject(p)
 	prior, err := s.repos.Approvals().ListForPlan(ctx, p.ID)
 	if err != nil {
@@ -116,6 +117,14 @@ func (s DeploymentService) recordPlanAnswer(ctx context.Context, p plan.Deployme
 			err = ErrApprovalClosed
 		}
 		return policy.Approval{}, err
+	}
+	if len(p.Operations) == 1 && p.Operations[0].Kind == plan.OperationRetire {
+		if err := s.Engine.CheckTargetDeployable(ctx, targetRef); err != nil {
+			if errors.Is(err, engine.ErrTargetRetired) {
+				return policy.Approval{}, ErrApprovalClosed
+			}
+			return policy.Approval{}, err
+		}
 	}
 	id, err := identity.NewApprovalID(s.ids)
 	if err != nil {
