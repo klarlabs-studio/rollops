@@ -69,11 +69,12 @@ type OperationKind string
 const (
 	OperationApply    OperationKind = "apply"
 	OperationRollback OperationKind = "rollback"
+	OperationRetire   OperationKind = "retire"
 )
 
 func (k OperationKind) valid() bool {
 	switch k {
-	case OperationApply, OperationRollback:
+	case OperationApply, OperationRollback, OperationRetire:
 		return true
 	}
 	return false
@@ -231,6 +232,19 @@ func (p DeploymentPlan) Validate() error {
 	if err := p.Policy.Validate(); err != nil {
 		return fmt.Errorf("plan: %w", err)
 	}
+	for _, op := range p.Operations {
+		if op.Kind == OperationRetire {
+			if len(p.Operations) != 1 || op.Reversible || p.Strategy != deployment.StrategyDirect ||
+				!p.ScheduledFor.IsZero() || !p.Rollback.isZero() {
+				return errors.New("plan: retirement requires one immediate, irreversible operation")
+			}
+			if !slices.ContainsFunc(p.Policy.Requirements, func(r policy.Requirement) bool {
+				return r.Type == policy.RequireApproval
+			}) {
+				return errors.New("plan: retirement requires approval")
+			}
+		}
+	}
 	if !p.Rollback.isZero() {
 		// A rollback onto the release being deployed is not a rollback.
 		if p.Rollback.FromRelease != p.ReleaseID || p.Rollback.ToRelease == "" || p.Rollback.ToRelease == p.ReleaseID {
@@ -238,6 +252,11 @@ func (p DeploymentPlan) Validate() error {
 		}
 		if err := validateOperations(p.Rollback.Operations); err != nil {
 			return fmt.Errorf("plan: rollback: %w", err)
+		}
+		for _, op := range p.Rollback.Operations {
+			if op.Kind == OperationRetire {
+				return errors.New("plan: retirement cannot be used as a rollback operation")
+			}
 		}
 	}
 	if err := p.CreatedBy.Validate(); err != nil {

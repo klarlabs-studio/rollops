@@ -218,14 +218,22 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	created, err := event.New(s.ids, s.clock, cmd.Actor, event.Event{
+	if err := s.savePlan(ctx, p, incident, record); err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	return p, nil
+}
+
+func (s DeploymentService) savePlan(ctx context.Context, p plan.DeploymentPlan, incident identity.EventID,
+	record func(context.Context, plan.DeploymentPlan) error) error {
+	created, err := event.New(s.ids, s.clock, p.CreatedBy, event.Event{
 		Type: event.DeploymentPlanCreated, AggregateType: event.AggregatePlan, AggregateID: string(p.ID),
 		CorrelationID: incident, CausationID: incident,
 	})
 	if err != nil {
-		return plan.DeploymentPlan{}, err
+		return err
 	}
-	if err := s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
+	return s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
 		if err := s.repos.Plans().Create(ctx, p); err != nil {
 			return err
 		}
@@ -236,10 +244,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 			return record(ctx, p)
 		}
 		return nil
-	}); err != nil {
-		return plan.DeploymentPlan{}, err
-	}
-	return p, nil
+	})
 }
 
 // ApplyStoredPlan admits a persisted plan to the existing rollout engine. Its
@@ -285,6 +290,10 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	if err := authorize(cfg.Spec.Target); err != nil {
 		return nil, err
 	}
+	// This admission path can only execute a deployment operation.
+	if len(p.Operations) != 1 || p.Operations[0].Kind != plan.OperationApply {
+		return nil, ErrUnsupportedPlan
+	}
 	// A prior admission is immutable. Authorize the recorded target before
 	// returning it, even when the plan has since expired.
 	if prior, err := s.Engine.Status(ctx, string(id)); err == nil {
@@ -306,7 +315,7 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 		return nil, ErrPolicyRefused
 	}
 	// The engine adapter executes exactly this operation shape.
-	if p.ProjectID != env.ProjectID || len(p.Operations) != 1 ||
+	if p.ProjectID != env.ProjectID ||
 		p.Rollback.Automatic && (!supportsAutomaticRollback(p.Strategy) || p.Rollback.ToRelease == "") {
 		return nil, ErrUnsupportedPlan
 	}
