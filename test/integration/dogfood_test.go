@@ -18,9 +18,11 @@ import (
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/provenance"
@@ -221,6 +223,13 @@ func verifyDogfoodRetirement(t *testing.T, ctx context.Context, kubectl func(...
 	authorize := func(config.Target) error { return nil }
 	id, err := identity.DeploymentIDForPlan(identity.PlanID(active.ID))
 	mustDogfood(t, err)
+	previous, err := db.Plans().Get(ctx, identity.PlanID(active.ID))
+	mustDogfood(t, err)
+	deploymentPlan := deploy.PlanCommand{
+		EnvironmentID: previous.EnvironmentID, ReleaseID: previous.ReleaseID, Strategy: deployment.StrategyRolling, Actor: actor, Lifetime: time.Minute,
+	}
+	stale, err := svc.PlanDeploymentAuthorized(ctx, deploymentPlan, authorize, nil)
+	mustDogfood(t, err)
 	p, err := svc.PlanRetirement(ctx, deploy.RetirementCommand{DeploymentID: id, Actor: actor, Lifetime: time.Minute}, authorize)
 	mustDogfood(t, err)
 	_, err = svc.RecordApproval(ctx, deploy.ApprovalCommand{PlanID: p.ID, Hash: p.Hash, Actor: reviewer, Decision: policy.ApprovalGranted}, authorize)
@@ -228,6 +237,10 @@ func verifyDogfoodRetirement(t *testing.T, ctx context.Context, kubectl func(...
 	cmd := deploy.RetirementAdmission{PlanID: p.ID, Hash: p.Hash, Actor: actor}
 	_, err = svc.AdmitRetirement(ctx, cmd, authorize)
 	mustDogfood(t, err)
+	deploymentPlan.ReactivatesRetirement = p.ID
+	if _, err := svc.PlanDeploymentAuthorized(ctx, deploymentPlan, authorize, nil); !errors.Is(err, engine.ErrTargetRetired) {
+		t.Fatalf("pending retirement allowed reactivation planning: %v", err)
+	}
 	kubectl("get", "deployment", "web", "-n", ns)
 	mustDogfood(t, db.Close())
 
@@ -265,6 +278,26 @@ func verifyDogfoodRetirement(t *testing.T, ctx context.Context, kubectl func(...
 		}
 		assertAbsent()
 	}
+
+	reactivation, err := svc.PlanDeploymentAuthorized(ctx, deploymentPlan, authorize, nil)
+	mustDogfood(t, err)
+	operator := rollout.Identity{Kind: string(actor.Type), Name: actor.ID}
+	if _, err := svc.ApplyStoredPlan(ctx, reactivation.ID, operator, authorize); !errors.Is(err, deploy.ErrPolicyRefused) {
+		t.Fatalf("unapproved reactivation executed: %v", err)
+	}
+	assertAbsent()
+	_, err = svc.RecordApproval(ctx, deploy.ApprovalCommand{PlanID: reactivation.ID, Hash: reactivation.Hash, Actor: reviewer, Decision: policy.ApprovalGranted}, authorize)
+	mustDogfood(t, err)
+	_, err = svc.ApplyStoredPlan(ctx, reactivation.ID, operator, authorize)
+	mustDogfood(t, err)
+	kubectl("rollout", "status", "deployment/web", "-n", ns, "--timeout=15s")
+	if _, err := svc.ApplyStoredPlan(ctx, stale.ID, operator, authorize); !errors.Is(err, plan.ErrPlanStale) {
+		t.Fatalf("deployment reviewed before retirement remained admissible after reactivation: %v", err)
+	}
+	if receipt, err := svc.ExecuteRetirement(ctx, cmd, authorize); err != nil || receipt.CompletedAt.IsZero() {
+		t.Fatalf("retirement replay after reactivation = %+v, %v", receipt, err)
+	}
+	kubectl("get", "deployment", "web", "-n", ns)
 }
 
 func mustDogfood(t *testing.T, err error) {

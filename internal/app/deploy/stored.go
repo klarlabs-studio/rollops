@@ -61,13 +61,14 @@ func New(eng *engine.Engine, repos Repositories) DeploymentService {
 
 // PlanCommand asks what would happen if a release were deployed.
 type PlanCommand struct {
-	AutomaticRollback bool
-	EnvironmentID     identity.EnvironmentID
-	ReleaseID         identity.ReleaseID
-	Strategy          deployment.Strategy
-	Actor             identity.Principal
-	Lifetime          time.Duration
-	ScheduledFor      time.Time
+	AutomaticRollback     bool
+	EnvironmentID         identity.EnvironmentID
+	ReleaseID             identity.ReleaseID
+	Strategy              deployment.Strategy
+	Actor                 identity.Principal
+	Lifetime              time.Duration
+	ScheduledFor          time.Time
+	ReactivatesRetirement identity.PlanID
 }
 
 // PolicyRequest describes the proposal for additional deployment constraints.
@@ -102,6 +103,10 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	if !cmd.ScheduledFor.IsZero() && !cmd.ScheduledFor.After(s.clock.Now()) {
 		return plan.DeploymentPlan{}, plan.ErrInvalidSchedule
 	}
+	reactivating := cmd.ReactivatesRetirement != ""
+	if reactivating && (cmd.AutomaticRollback || !cmd.ScheduledFor.IsZero()) {
+		return plan.DeploymentPlan{}, ErrUnsupportedPlan
+	}
 	if cmd.AutomaticRollback && !supportsAutomaticRollback(cmd.Strategy) {
 		return plan.DeploymentPlan{}, ErrUnsupportedPlan
 	}
@@ -121,6 +126,10 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		if err := authorize(cfg.Spec.Target); err != nil {
 			return plan.DeploymentPlan{}, err
 		}
+	}
+	fence, err := s.retirementChange(ctx, env.ID, cfg.Spec.Target.Ref, cmd.ReactivatesRetirement)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
 	}
 	checks, err := bindPlanChecks(cfg, env.Targets[0])
 	if err != nil {
@@ -169,7 +178,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		return plan.DeploymentPlan{}, err
 	}
 	needsPruneApproval := false
-	if pruneEnabled {
+	if pruneEnabled && !reactivating {
 		reviewed, err := s.reviewKubernetesPrune(ctx, env, cfg.Spec.Target, *observed)
 		if err != nil {
 			return plan.DeploymentPlan{}, err
@@ -181,6 +190,9 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		checks = append(checks, change)
 		needsPruneApproval = len(reviewed) > 0
 	}
+	if fence.Path != "" {
+		checks = append(checks, fence)
+	}
 	operation := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checks)
 	operation.Diff.Changes[0].From = observed.ObservedDigest()
 	operation.Diff.Changes[0].To = observed.Desired.Checksum
@@ -188,15 +200,18 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		operation.Diff.Changes = append(operation.Diff.Changes, releaseRepairChange())
 	}
 	operations := []plan.PlannedOperation{operation}
-	rollback, err := s.reviewRollbackBaseline(ctx, env, rel.ID, *observed)
-	if err != nil {
-		return plan.DeploymentPlan{}, err
+	var rollback plan.RollbackPlan
+	if !reactivating {
+		rollback, err = s.reviewRollbackBaseline(ctx, env, rel.ID, *observed)
+		if err != nil {
+			return plan.DeploymentPlan{}, err
+		}
 	}
 	if cmd.AutomaticRollback && rollback.ToRelease == "" {
 		return plan.DeploymentPlan{}, ErrUnsupportedPlan
 	}
 	rollback.Automatic = cmd.AutomaticRollback
-	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: catalogRisk(cfg, database), NeedsApproval: needsPruneApproval})
+	decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: catalogRisk(cfg, database), NeedsApproval: needsPruneApproval || reactivating})
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -321,6 +336,14 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	}
 	op := p.Operations[0]
 	changes := op.Diff.Changes
+	reactivates := p.ReactivatesRetirement()
+	fence, err := s.retirementChange(ctx, env.ID, cfg.Spec.Target.Ref, reactivates)
+	if err != nil {
+		return nil, err
+	}
+	if fence != reviewedRetirementChange(changes) {
+		return nil, plan.ErrPlanStale
+	}
 	checks, err := bindPlanChecks(cfg, env.Targets[0])
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", plan.ErrPlanStale, err)
@@ -347,11 +370,15 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	if err != nil {
 		return nil, plan.ErrPlanStale
 	}
+	pruneEnabled = pruneEnabled && reactivates == ""
 	reviewedPrune, pruneChanges, err := readPruneChange(changes, pruneEnabled)
 	if err != nil {
 		return nil, err
 	}
 	checks = append(checks, pruneChanges...)
+	if fence.Path != "" {
+		checks = append(checks, fence)
+	}
 	want := deploymentOperation(env.Targets[0].Name, a, cfg.Spec.Strategy, checks)
 	repair := len(changes) == len(want.Diff.Changes)+1 && changes[len(changes)-1] == releaseRepairChange()
 	if repair {
@@ -397,7 +424,8 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	return s.Engine.Apply(ctx, engine.ApplyRequest{
 		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
 		CheckRollbackBaseline: checkRollback, RequireSettledTarget: checkCurrent != nil, ReviewedFlag: reviewedFlag, ReviewedGateway: reviewedGateway,
-		ReviewedDatabase: database, ReviewedPrune: reviewedPrune, NeedsApproval: len(reviewedPrune) > 0,
+		ReviewedDatabase: database, ReviewedPrune: reviewedPrune,
+		NeedsApproval: len(reviewedPrune) > 0 || reactivates != "", ReactivatesRetirement: reactivates,
 		Planned: true, Risk: catalogRisk(cfg, database),
 		ExpectedPlan: &engine.Plan{
 			TargetRef:  cfg.Spec.Target.Ref,
@@ -415,6 +443,19 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 			}
 			if err := p.CheckApplicable(s.clock.Now(), current.Revision); err != nil {
 				return err
+			}
+			currentFence, err := s.retirementChange(ctx, env.ID, cfg.Spec.Target.Ref, reactivates)
+			if err != nil {
+				return err
+			}
+			if currentFence != fence {
+				return plan.ErrPlanStale
+			}
+			if reactivates != "" {
+				if err := authorize(cfg.Spec.Target); err != nil {
+					return err
+				}
+				return s.admitReactivation(ctx, p, cfg.Spec.Target.Ref, reactivates)
 			}
 			if checkCurrent != nil {
 				return checkCurrent(ctx, cfg.Spec.Target)

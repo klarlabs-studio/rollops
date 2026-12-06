@@ -198,6 +198,14 @@ func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmi
 	intents := db.Retirements()
 	var result deployment.RetirementIntent
 	err = s.Engine.WithRetirementLease(ctx, target.Ref, func(ctx context.Context) error {
+		saved, err := intents.Get(ctx, p.ID)
+		if err == nil && saved.TargetRef == target.Ref && saved.Hash == p.Hash && !saved.CompletedAt.IsZero() {
+			result = saved
+			return nil
+		}
+		if err != nil && !errors.Is(err, port.ErrNotFound) {
+			return err
+		}
 		current, err := intents.Active(ctx, target.Ref)
 		if err == nil && current.PlanID == p.ID && current.Hash == p.Hash {
 			result = current

@@ -908,6 +908,9 @@ type ApplyRequest struct {
 	CheckRollbackBaseline func(context.Context, Plan) error
 	// StoredPlanID correlates a persisted plan with one legacy rollout record.
 	StoredPlanID identity.PlanID
+	// ReactivatesRetirement names a completed fence this stored plan may clear
+	// atomically with admission through CheckPlanRevision.
+	ReactivatesRetirement identity.PlanID
 	// OnAdmitted runs after the deployment and its first event are committed.
 	// An asynchronous caller can supply a daemon-owned execution context.
 	OnAdmitted func(rollout.Rollout) context.Context
@@ -949,7 +952,10 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	}
 	needApproval := !decision.Satisfied()
 
-	release, ok, err := e.acquireTarget(ctx, ref)
+	if req.ReactivatesRetirement != "" && req.StoredPlanID == "" {
+		return nil, ErrStoredPlanApproval
+	}
+	release, ok, err := e.acquireDeploymentTarget(ctx, ref, req.ReactivatesRetirement)
 	if err != nil {
 		return nil, err
 	}

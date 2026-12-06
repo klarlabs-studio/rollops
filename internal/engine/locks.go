@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/store"
 )
 
@@ -50,11 +51,15 @@ func (k *keyedLocks) TryAcquire(key string) (release func(), ok bool) {
 
 // acquireTarget locks a target for deployment and its runtime controls.
 func (e *Engine) acquireTarget(ctx context.Context, targetRef string) (func(), bool, error) {
+	return e.acquireDeploymentTarget(ctx, targetRef, "")
+}
+
+func (e *Engine) acquireDeploymentTarget(ctx context.Context, targetRef string, reactivates identity.PlanID) (func(), bool, error) {
 	release, ok, err := e.acquireTargetLease(ctx, targetRef)
 	if err != nil || !ok {
 		return nil, ok, err
 	}
-	if err := e.CheckTargetDeployable(ctx, targetRef); err != nil {
+	if err := e.checkRetirementFence(ctx, targetRef, reactivates); err != nil {
 		release()
 		return nil, false, err
 	}
@@ -64,17 +69,26 @@ func (e *Engine) acquireTarget(ctx context.Context, targetRef string) (func(), b
 // CheckTargetDeployable reports whether deployment and reconciliation can
 // act. Callers hold the target lease for decisions that survive this read.
 func (e *Engine) CheckTargetDeployable(ctx context.Context, targetRef string) error {
+	return e.checkRetirementFence(ctx, targetRef, "")
+}
+
+func (e *Engine) checkRetirementFence(ctx context.Context, targetRef string, reactivates identity.PlanID) error {
 	st, ok := e.store.(interface {
 		Retirements() port.RetirementRepository
 	})
 	if !ok {
+		if reactivates != "" {
+			return ErrTargetRetired
+		}
 		return nil
 	}
-	_, err := st.Retirements().Active(ctx, targetRef)
+	active, err := st.Retirements().Active(ctx, targetRef)
 	switch {
-	case errors.Is(err, port.ErrNotFound):
+	case errors.Is(err, port.ErrNotFound) && reactivates == "":
 		return nil
-	case err == nil:
+	case err == nil && active.PlanID == reactivates && !active.CompletedAt.IsZero():
+		return nil
+	case err == nil || errors.Is(err, port.ErrNotFound):
 		return ErrTargetRetired
 	default:
 		return err
