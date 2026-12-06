@@ -5,6 +5,7 @@ Use this before tagging an OSS release.
 ## Local Gate
 
 ```sh
+(cd internal/ui/web && npm ci)
 make release-check
 ```
 

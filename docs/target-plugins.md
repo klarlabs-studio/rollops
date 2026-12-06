@@ -93,9 +93,9 @@ published releases. Each release has per-platform download URLs, SHA-256
 pins, and optional cosign identity. The JSON file is reviewed in Git and
 served over HTTPS.
 
-The v1 index includes CloudWatch and Datadog. For traffic routing, use the
-[built-in Gateway API integration](api-v1.md#reviewed-gateway-traffic).
-[Reviewed feature flags](feature-flags.md) require a compatible provider.
+The v1 index includes CloudWatch, Datadog, and OpenFeature. Use OpenFeature
+for [reviewed feature flags](feature-flags.md) and the [built-in Gateway API
+integration](api-v1.md#reviewed-gateway-traffic) for traffic routing.
 
 Search the index and install by name:
 
@@ -106,7 +106,7 @@ rollops plugin search metric          # match name, description, or capability
 rollops plugin info cloudwatch         # every version, artifact, pin, cosign id
 
 rollops plugin install cloudwatch                 # latest, current OS/arch
-rollops plugin install cloudwatch --version v0.1.0 # pin a version
+rollops plugin install cloudwatch --version v1.0.0 # pin a version
 
 rollops plugin list                   # installed plugins + their sha256 pins
 

@@ -67,14 +67,11 @@ jobs:
           images: ghcr.io/klarlabs-studio/rollopsd
           tags: |
             type=ref,event=tag
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
-          # amd64 only for now: the Dockerfile hard-codes the amd64 kubectl URL,
-          # so an arm64 image would carry the wrong kubectl. Make kubectl's arch
-          # TARGETARCH-driven before enabling linux/arm64 here.
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           build-args: VERSION=${{ github.ref_name }}
           tags: ${{ steps.meta.outputs.tags }}
