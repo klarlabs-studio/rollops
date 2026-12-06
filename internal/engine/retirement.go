@@ -6,28 +6,23 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
-	"go.klarlabs.de/rollops/internal/target/kubernetes"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // ReviewReleaseRetirement verifies the saved manifest against its digest and
 // destination before passing its inventory to Kubernetes. The caller holds the
 // target lease and has checked scope and the active deployment.
-func (e *Engine) ReviewReleaseRetirement(ctx context.Context, cfg *config.Config, active rollout.Rollout) (kubernetes.ManifestRetirement, error) {
+func (e *Engine) ReviewReleaseRetirement(ctx context.Context, cfg *config.Config, active rollout.Rollout) (targetv1.RetirementReview, error) {
 	if err := validateRetirementRelease(cfg, active); err != nil {
-		return kubernetes.ManifestRetirement{}, err
+		return targetv1.RetirementReview{}, err
 	}
-	review, err := kubernetes.ReviewManifestRetirement(ctx, cfg.Spec.Target, active.Desired.Rendered)
-	if ctx.Err() != nil {
-		return kubernetes.ManifestRetirement{}, ctx.Err()
+	bound, err := e.build(ctx, cfg.Spec.Target)
+	if err != nil {
+		return targetv1.RetirementReview{}, retirementFailure(ctx, err)
 	}
-	switch {
-	case errors.Is(err, kubernetes.ErrPruneChanged), errors.Is(err, kubernetes.ErrPrunePending):
-		return kubernetes.ManifestRetirement{}, errors.Join(ErrDeploymentState, err)
-	case err != nil:
-		return kubernetes.ManifestRetirement{}, errors.Join(ErrTargetUnavailable, errors.New("could not review Kubernetes workload retirement"))
-	default:
-		return review, nil
-	}
+	defer closeTarget(bound)
+	review, err := bound.ReviewRetirement(ctx, desiredOf(active.Desired))
+	return review, retirementFailure(ctx, err)
 }
 
 // WithRetirementLease bounds review and removal to a single lease interval.
@@ -41,22 +36,34 @@ func (e *Engine) WithRetirementLease(ctx context.Context, ref string, fn func(co
 // caller has already authorized the exact plan, persisted intent and acquired
 // the retirement lease.
 func (e *Engine) ApplyReleaseRetirement(ctx context.Context, cfg *config.Config, active rollout.Rollout,
-	approved kubernetes.ManifestRetirement) error {
+	approved targetv1.RetirementReview) error {
 	if err := validateRetirementRelease(cfg, active); err != nil {
 		return err
 	}
-	err := kubernetes.ApplyManifestRetirement(ctx, cfg.Spec.Target, active.Desired.Rendered, approved)
+	bound, err := e.build(ctx, cfg.Spec.Target)
+	if err != nil {
+		return retirementFailure(ctx, err)
+	}
+	defer closeTarget(bound)
+	return retirementFailure(ctx, bound.Retire(ctx, targetv1.RetirementRequest{
+		Desired: desiredOf(active.Desired), Approved: approved,
+	}))
+}
+
+func retirementFailure(ctx context.Context, err error) error {
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case errors.Is(err, kubernetes.ErrPruneChanged):
-		return errors.Join(ErrDeploymentState, kubernetes.ErrPruneChanged)
-	case errors.Is(err, kubernetes.ErrPrunePending):
-		return errors.Join(ErrTargetUnavailable, kubernetes.ErrPrunePending)
-	case err != nil:
-		return errors.Join(ErrTargetUnavailable, errors.New("could not confirm Kubernetes workload retirement"))
-	default:
+	case err == nil:
 		return nil
+	}
+	switch targetv1.KindOf(err) {
+	case targetv1.KindUnsupported:
+		return ErrUnsupported
+	case targetv1.KindConflict, targetv1.KindInvalid:
+		return ErrDeploymentState
+	default:
+		return errors.Join(ErrTargetUnavailable, errors.New("could not confirm workload retirement"))
 	}
 }
 

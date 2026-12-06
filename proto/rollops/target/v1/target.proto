@@ -9,7 +9,7 @@ option go_package = "go.klarlabs.de/rollops/pkg/target/rollopstargetv1;rollopsta
 // JSON-in-bytes because the wire is what a third party implements: a field the
 // wire does not name is a field the host and the plugin can disagree about.
 //
-// Every method here is mandatory, including the three the host treats as
+// Every method here is mandatory, including the methods the host treats as
 // optional capabilities. A method that is simply absent cannot be observed
 // across a process boundary, so a target that cannot do one of them answers
 // with the UNSUPPORTED error kind naming the capability. What a target may do
@@ -53,10 +53,15 @@ service Target {
   // fingerprint comparison (drift).
   rpc DetectDrift(DetectDriftRequest) returns (DetectDriftResponse);
 
-  // Prune removes the resources this target owns. It is the only destructive
-  // method here and MUST be scoped to resources the target marked as its own
+  // Prune removes resources and MUST be scoped to resources the target marked as its own
   // (prune).
   rpc Prune(PruneRequest) returns (PruneResponse);
+
+  // ReviewRetirement reads the owned resources from the original desired state.
+  rpc ReviewRetirement(ReviewRetirementRequest) returns (RetirementReview);
+
+  // Retire removes exactly the approved resource identities and revisions.
+  rpc Retire(RetirementRequest) returns (RetirementResponse);
 }
 
 // DesiredState is what the target should converge on. Spec is opaque to
@@ -234,3 +239,35 @@ message PruneRequest {}
 message PruneResponse {
   int32 removed = 1;
 }
+
+
+// RetirementResource identifies a resource without exposing its contents.
+message RetirementResource {
+  string api_version = 1;
+  string kind = 2;
+  string namespace = 3;
+  string name = 4;
+}
+
+message ReviewedRetirementResource {
+  RetirementResource object = 1;
+  string uid = 2;
+  string resource_version = 3;
+}
+
+message ReviewRetirementRequest {
+  DesiredState desired = 1;
+}
+
+message RetirementReview {
+  repeated ReviewedRetirementResource present = 1;
+  repeated RetirementResource absent = 2;
+  repeated RetirementResource retained = 3;
+}
+
+message RetirementRequest {
+  DesiredState desired = 1;
+  RetirementReview approved = 2;
+}
+
+message RetirementResponse {}

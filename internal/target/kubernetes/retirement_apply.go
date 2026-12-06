@@ -5,18 +5,8 @@ import (
 	"maps"
 	"slices"
 
-	"go.klarlabs.de/rollops/internal/config"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
-
-// ApplyManifestRetirement converges an admitted inventory against its original
-// rendered release. It expects the caller to hold the durable target fence.
-func ApplyManifestRetirement(ctx context.Context, target config.Target, rendered []byte, approved ManifestRetirement) error {
-	cluster, err := releasePruneCluster(target)
-	if err != nil {
-		return err
-	}
-	return cluster.applyManifestRetirement(ctx, cluster.run, rendered, approved)
-}
 
 type retirementObject struct {
 	ReviewedPrune
@@ -25,7 +15,7 @@ type retirementObject struct {
 }
 
 func (k *kubectlCluster) applyManifestRetirement(ctx context.Context, run func(context.Context, []byte, ...string) (string, error),
-	rendered []byte, approved ManifestRetirement) error {
+	rendered []byte, approved targetv1.RetirementReview) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -76,7 +66,7 @@ func (k *kubectlCluster) applyManifestRetirement(ctx context.Context, run func(c
 	return ctx.Err()
 }
 
-func (k *kubectlCluster) retirementObjects(rendered []byte, approved ManifestRetirement) ([]retirementObject, error) {
+func (k *kubectlCluster) retirementObjects(rendered []byte, approved targetv1.RetirementReview) ([]retirementObject, error) {
 	scope := releaseManifestScope{namespace: k.namespace, resource: k.resource}
 	inventory, err := scope.inventory(rendered)
 	if err != nil || k.namespaceUID == "" || k.pruneOwner == "" ||
@@ -106,7 +96,7 @@ func (k *kubectlCluster) retirementObjects(rendered []byte, approved ManifestRet
 	for _, key := range retirementKeys(inventory, k.resource) {
 		object := inventory[key]
 		binding, ok := reviewed[object]
-		if !ok || !object.validNames(k.namespace) {
+		if !ok || !validPruneNames(object, k.namespace) {
 			return nil, ErrPruneChanged
 		}
 		if retainedRetirementObject(object) {
@@ -160,7 +150,7 @@ func retirementResource(object PruneObject, namespace string, root bool) (string
 		name, found := retirementWorkloads[object.APIVersion+"/"+object.Kind]
 		return name, found
 	}
-	return object.resourceName(namespace)
+	return pruneResourceName(object, namespace)
 }
 
 func (live livePruneState) retainsRetirementClaims() bool {

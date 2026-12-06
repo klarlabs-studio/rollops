@@ -13,6 +13,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/security"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // ErrPruneChanged reports when a cleanup operation no longer matches review.
@@ -29,19 +30,10 @@ func releaseOwner(ref, namespace, workload string) string {
 }
 
 // PruneObject identifies a namespaced resource from a release.
-type PruneObject struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	Namespace  string `json:"namespace"`
-	Name       string `json:"name"`
-}
+type PruneObject = targetv1.RetirementResource
 
 // ReviewedPrune pins the exact live incarnation and revision approved for deletion.
-type ReviewedPrune struct {
-	Object          PruneObject `json:"object"`
-	UID             string      `json:"uid"`
-	ResourceVersion string      `json:"resourceVersion"`
-}
+type ReviewedPrune = targetv1.ReviewedRetirementResource
 
 var pruneResourceNames = map[string]string{
 	"v1/ConfigMap":                           "configmaps",
@@ -53,12 +45,12 @@ var pruneResourceNames = map[string]string{
 	"policy/v1/PodDisruptionBudget":          "poddisruptionbudgets",
 }
 
-func (o PruneObject) resourceName(namespace string) (string, bool) {
+func pruneResourceName(o PruneObject, namespace string) (string, bool) {
 	resource := pruneResourceNames[o.APIVersion+"/"+o.Kind]
-	return resource, resource != "" && o.validNames(namespace)
+	return resource, resource != "" && validPruneNames(o, namespace)
 }
 
-func (o PruneObject) validNames(namespace string) bool {
+func validPruneNames(o PruneObject, namespace string) bool {
 	if namespace != o.Namespace || len(namespace) > 63 ||
 		!conditionDomainLabel.MatchString(namespace) || len(o.Name) > 253 {
 		return false
@@ -88,7 +80,7 @@ func (scope releaseManifestScope) pruneCandidates(prior, desired []byte) ([]Prun
 			continue
 		}
 		object := before[key]
-		if _, allowed := object.resourceName(scope.namespace); !allowed {
+		if _, allowed := pruneResourceName(object, scope.namespace); !allowed {
 			return nil, ErrPruneChanged
 		}
 		candidates = append(candidates, object)
@@ -136,7 +128,7 @@ func validPruneIdentity(value string) bool {
 
 func inspectReviewedObject(ctx context.Context, run func(context.Context, []byte, ...string) (string, error),
 	namespace, owner string, reviewed ReviewedPrune) (string, bool, error) {
-	resource, ok := reviewed.Object.resourceName(namespace)
+	resource, ok := pruneResourceName(reviewed.Object, namespace)
 	if !ok || owner == "" || !validPruneIdentity(reviewed.UID) || !validPruneIdentity(reviewed.ResourceVersion) {
 		return "", false, ErrPruneChanged
 	}
@@ -271,7 +263,7 @@ func (k *kubectlCluster) reviewPruneObjects(ctx context.Context, run func(contex
 	objects []PruneObject) ([]ReviewedPrune, error) {
 	var reviewed []ReviewedPrune
 	for _, object := range objects {
-		resource, allowed := object.resourceName(k.namespace)
+		resource, allowed := pruneResourceName(object, k.namespace)
 		if !allowed {
 			return nil, ErrPruneChanged
 		}

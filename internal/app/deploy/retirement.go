@@ -18,7 +18,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
-	"go.klarlabs.de/rollops/internal/target/kubernetes"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // RetirementCommand identifies the active deployment to review for removal.
@@ -353,7 +353,7 @@ func (s DeploymentService) completeRetirement(ctx context.Context, intents port.
 		return plan.ErrPlanStale
 	}
 	diff := p.Operations[0].Diff.Changes
-	var approved kubernetes.ManifestRetirement
+	var approved targetv1.RetirementReview
 	if diff[1].Path != manifestChecksumPath || diff[1].From != active.Desired.Checksum ||
 		diff[2].Path != retirementInventoryPath || diff[2].Sensitive || json.Unmarshal([]byte(diff[2].From), &approved) != nil {
 		return ErrUnsupportedPlan

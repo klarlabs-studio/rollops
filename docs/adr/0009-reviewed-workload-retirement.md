@@ -19,7 +19,10 @@ identifies the active deployment, its immutable release, the environment
 revision, and the bound target. It records exact live identities and revisions
 for objects eligible for removal, as well as objects observed absent or
 protected. The planner uses the promoted deployment's saved rendered
-inventory and requires a driver-declared retirement capability. An environment
+inventory and requires the driver-declared v1 `retirement` capability. The
+same target contract carries reviewed identities over the plugin wire protocol.
+Kubernetes declares the capability only for an owned manifest or Helm binding
+to a registered namespace and a supported workload kind. An environment
 binding or live selector alone cannot establish deletion authority.
 
 Kubernetes review for an owned manifest bundle or Helm release starts with the

@@ -19,6 +19,7 @@ const (
 	CapabilityNativeRollback      Capability = "rollback"
 	CapabilityDriftDetection      Capability = "drift"
 	CapabilityPrune               Capability = "prune"
+	CapabilityRetirement          Capability = "retirement"
 	CapabilityTrafficSplitting    Capability = "traffic-splitting"
 	CapabilityHealthObservation   Capability = "health-observation"
 	CapabilityFileArtifact        Capability = "file-artifact"
@@ -33,6 +34,7 @@ type Capabilities struct {
 	NativeRollback      bool
 	DriftDetection      bool
 	Prune               bool
+	Retirement          bool
 	TrafficSplitting    bool
 	HealthObservation   bool
 	// FileArtifact accepts the verified release file in DesiredState.Spec.
@@ -48,6 +50,7 @@ func AllCapabilities() []Capability {
 		CapabilityNativeRollback,
 		CapabilityDriftDetection,
 		CapabilityPrune,
+		CapabilityRetirement,
 		CapabilityTrafficSplitting,
 		CapabilityHealthObservation,
 		CapabilityFileArtifact,
@@ -68,6 +71,8 @@ func (c *Capabilities) field(name Capability) *bool {
 		return &c.DriftDetection
 	case CapabilityPrune:
 		return &c.Prune
+	case CapabilityRetirement:
+		return &c.Retirement
 	case CapabilityTrafficSplitting:
 		return &c.TrafficSplitting
 	case CapabilityHealthObservation:

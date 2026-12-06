@@ -1342,6 +1342,327 @@ func (x *PruneResponse) GetRemoved() int32 {
 	return 0
 }
 
+// RetirementResource identifies a resource without exposing its contents.
+type RetirementResource struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ApiVersion    string                 `protobuf:"bytes,1,opt,name=api_version,json=apiVersion,proto3" json:"api_version,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Namespace     string                 `protobuf:"bytes,3,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Name          string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetirementResource) Reset() {
+	*x = RetirementResource{}
+	mi := &file_rollops_target_v1_target_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetirementResource) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetirementResource) ProtoMessage() {}
+
+func (x *RetirementResource) ProtoReflect() protoreflect.Message {
+	mi := &file_rollops_target_v1_target_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetirementResource.ProtoReflect.Descriptor instead.
+func (*RetirementResource) Descriptor() ([]byte, []int) {
+	return file_rollops_target_v1_target_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *RetirementResource) GetApiVersion() string {
+	if x != nil {
+		return x.ApiVersion
+	}
+	return ""
+}
+
+func (x *RetirementResource) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *RetirementResource) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *RetirementResource) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type ReviewedRetirementResource struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Object          *RetirementResource    `protobuf:"bytes,1,opt,name=object,proto3" json:"object,omitempty"`
+	Uid             string                 `protobuf:"bytes,2,opt,name=uid,proto3" json:"uid,omitempty"`
+	ResourceVersion string                 `protobuf:"bytes,3,opt,name=resource_version,json=resourceVersion,proto3" json:"resource_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ReviewedRetirementResource) Reset() {
+	*x = ReviewedRetirementResource{}
+	mi := &file_rollops_target_v1_target_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviewedRetirementResource) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviewedRetirementResource) ProtoMessage() {}
+
+func (x *ReviewedRetirementResource) ProtoReflect() protoreflect.Message {
+	mi := &file_rollops_target_v1_target_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviewedRetirementResource.ProtoReflect.Descriptor instead.
+func (*ReviewedRetirementResource) Descriptor() ([]byte, []int) {
+	return file_rollops_target_v1_target_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ReviewedRetirementResource) GetObject() *RetirementResource {
+	if x != nil {
+		return x.Object
+	}
+	return nil
+}
+
+func (x *ReviewedRetirementResource) GetUid() string {
+	if x != nil {
+		return x.Uid
+	}
+	return ""
+}
+
+func (x *ReviewedRetirementResource) GetResourceVersion() string {
+	if x != nil {
+		return x.ResourceVersion
+	}
+	return ""
+}
+
+type ReviewRetirementRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Desired       *DesiredState          `protobuf:"bytes,1,opt,name=desired,proto3" json:"desired,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReviewRetirementRequest) Reset() {
+	*x = ReviewRetirementRequest{}
+	mi := &file_rollops_target_v1_target_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviewRetirementRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviewRetirementRequest) ProtoMessage() {}
+
+func (x *ReviewRetirementRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rollops_target_v1_target_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviewRetirementRequest.ProtoReflect.Descriptor instead.
+func (*ReviewRetirementRequest) Descriptor() ([]byte, []int) {
+	return file_rollops_target_v1_target_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ReviewRetirementRequest) GetDesired() *DesiredState {
+	if x != nil {
+		return x.Desired
+	}
+	return nil
+}
+
+type RetirementReview struct {
+	state         protoimpl.MessageState        `protogen:"open.v1"`
+	Present       []*ReviewedRetirementResource `protobuf:"bytes,1,rep,name=present,proto3" json:"present,omitempty"`
+	Absent        []*RetirementResource         `protobuf:"bytes,2,rep,name=absent,proto3" json:"absent,omitempty"`
+	Retained      []*RetirementResource         `protobuf:"bytes,3,rep,name=retained,proto3" json:"retained,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetirementReview) Reset() {
+	*x = RetirementReview{}
+	mi := &file_rollops_target_v1_target_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetirementReview) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetirementReview) ProtoMessage() {}
+
+func (x *RetirementReview) ProtoReflect() protoreflect.Message {
+	mi := &file_rollops_target_v1_target_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetirementReview.ProtoReflect.Descriptor instead.
+func (*RetirementReview) Descriptor() ([]byte, []int) {
+	return file_rollops_target_v1_target_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *RetirementReview) GetPresent() []*ReviewedRetirementResource {
+	if x != nil {
+		return x.Present
+	}
+	return nil
+}
+
+func (x *RetirementReview) GetAbsent() []*RetirementResource {
+	if x != nil {
+		return x.Absent
+	}
+	return nil
+}
+
+func (x *RetirementReview) GetRetained() []*RetirementResource {
+	if x != nil {
+		return x.Retained
+	}
+	return nil
+}
+
+type RetirementRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Desired       *DesiredState          `protobuf:"bytes,1,opt,name=desired,proto3" json:"desired,omitempty"`
+	Approved      *RetirementReview      `protobuf:"bytes,2,opt,name=approved,proto3" json:"approved,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetirementRequest) Reset() {
+	*x = RetirementRequest{}
+	mi := &file_rollops_target_v1_target_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetirementRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetirementRequest) ProtoMessage() {}
+
+func (x *RetirementRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rollops_target_v1_target_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetirementRequest.ProtoReflect.Descriptor instead.
+func (*RetirementRequest) Descriptor() ([]byte, []int) {
+	return file_rollops_target_v1_target_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *RetirementRequest) GetDesired() *DesiredState {
+	if x != nil {
+		return x.Desired
+	}
+	return nil
+}
+
+func (x *RetirementRequest) GetApproved() *RetirementReview {
+	if x != nil {
+		return x.Approved
+	}
+	return nil
+}
+
+type RetirementResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetirementResponse) Reset() {
+	*x = RetirementResponse{}
+	mi := &file_rollops_target_v1_target_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetirementResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetirementResponse) ProtoMessage() {}
+
+func (x *RetirementResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rollops_target_v1_target_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetirementResponse.ProtoReflect.Descriptor instead.
+func (*RetirementResponse) Descriptor() ([]byte, []int) {
+	return file_rollops_target_v1_target_proto_rawDescGZIP(), []int{27}
+}
+
 var File_rollops_target_v1_target_proto protoreflect.FileDescriptor
 
 const file_rollops_target_v1_target_proto_rawDesc = "" +
@@ -1427,7 +1748,27 @@ const file_rollops_target_v1_target_proto_rawDesc = "" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\"\x0e\n" +
 	"\fPruneRequest\")\n" +
 	"\rPruneResponse\x12\x18\n" +
-	"\aremoved\x18\x01 \x01(\x05R\aremoved*|\n" +
+	"\aremoved\x18\x01 \x01(\x05R\aremoved\"{\n" +
+	"\x12RetirementResource\x12\x1f\n" +
+	"\vapi_version\x18\x01 \x01(\tR\n" +
+	"apiVersion\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1c\n" +
+	"\tnamespace\x18\x03 \x01(\tR\tnamespace\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\"\x98\x01\n" +
+	"\x1aReviewedRetirementResource\x12=\n" +
+	"\x06object\x18\x01 \x01(\v2%.rollops.target.v1.RetirementResourceR\x06object\x12\x10\n" +
+	"\x03uid\x18\x02 \x01(\tR\x03uid\x12)\n" +
+	"\x10resource_version\x18\x03 \x01(\tR\x0fresourceVersion\"T\n" +
+	"\x17ReviewRetirementRequest\x129\n" +
+	"\adesired\x18\x01 \x01(\v2\x1f.rollops.target.v1.DesiredStateR\adesired\"\xdd\x01\n" +
+	"\x10RetirementReview\x12G\n" +
+	"\apresent\x18\x01 \x03(\v2-.rollops.target.v1.ReviewedRetirementResourceR\apresent\x12=\n" +
+	"\x06absent\x18\x02 \x03(\v2%.rollops.target.v1.RetirementResourceR\x06absent\x12A\n" +
+	"\bretained\x18\x03 \x03(\v2%.rollops.target.v1.RetirementResourceR\bretained\"\x8f\x01\n" +
+	"\x11RetirementRequest\x129\n" +
+	"\adesired\x18\x01 \x01(\v2\x1f.rollops.target.v1.DesiredStateR\adesired\x12?\n" +
+	"\bapproved\x18\x02 \x01(\v2#.rollops.target.v1.RetirementReviewR\bapproved\"\x14\n" +
+	"\x12RetirementResponse*|\n" +
 	"\vHealthState\x12\x1c\n" +
 	"\x18HEALTH_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14HEALTH_STATE_HEALTHY\x10\x01\x12\x19\n" +
@@ -1436,7 +1777,7 @@ const file_rollops_target_v1_target_proto_rawDesc = "" +
 	"\bPlanMode\x12\x12\n" +
 	"\x0ePLAN_MODE_FULL\x10\x00\x12\x19\n" +
 	"\x15PLAN_MODE_RENDER_ONLY\x10\x01\x12\x17\n" +
-	"\x13PLAN_MODE_PREFLIGHT\x10\x022\xfc\x05\n" +
+	"\x13PLAN_MODE_PREFLIGHT\x10\x022\xb8\a\n" +
 	"\x06Target\x12h\n" +
 	"\x0fGetCapabilities\x12).rollops.target.v1.GetCapabilitiesRequest\x1a*.rollops.target.v1.GetCapabilitiesResponse\x12P\n" +
 	"\aInspect\x12!.rollops.target.v1.InspectRequest\x1a\".rollops.target.v1.InspectResponse\x12G\n" +
@@ -1446,7 +1787,9 @@ const file_rollops_target_v1_target_proto_rawDesc = "" +
 	"\bRollback\x12\".rollops.target.v1.RollbackRequest\x1a#.rollops.target.v1.RollbackResponse\x12P\n" +
 	"\aPromote\x12!.rollops.target.v1.PromoteRequest\x1a\".rollops.target.v1.PromoteResponse\x12\\\n" +
 	"\vDetectDrift\x12%.rollops.target.v1.DetectDriftRequest\x1a&.rollops.target.v1.DetectDriftResponse\x12J\n" +
-	"\x05Prune\x12\x1f.rollops.target.v1.PruneRequest\x1a .rollops.target.v1.PruneResponseBCZAgo.klarlabs.de/rollops/pkg/target/rollopstargetv1;rollopstargetv1b\x06proto3"
+	"\x05Prune\x12\x1f.rollops.target.v1.PruneRequest\x1a .rollops.target.v1.PruneResponse\x12c\n" +
+	"\x10ReviewRetirement\x12*.rollops.target.v1.ReviewRetirementRequest\x1a#.rollops.target.v1.RetirementReview\x12U\n" +
+	"\x06Retire\x12$.rollops.target.v1.RetirementRequest\x1a%.rollops.target.v1.RetirementResponseBCZAgo.klarlabs.de/rollops/pkg/target/rollopstargetv1;rollopstargetv1b\x06proto3"
 
 var (
 	file_rollops_target_v1_target_proto_rawDescOnce sync.Once
@@ -1461,70 +1804,87 @@ func file_rollops_target_v1_target_proto_rawDescGZIP() []byte {
 }
 
 var file_rollops_target_v1_target_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_rollops_target_v1_target_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_rollops_target_v1_target_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_rollops_target_v1_target_proto_goTypes = []any{
-	(HealthState)(0),                // 0: rollops.target.v1.HealthState
-	(PlanMode)(0),                   // 1: rollops.target.v1.PlanMode
-	(*DesiredState)(nil),            // 2: rollops.target.v1.DesiredState
-	(*TargetError)(nil),             // 3: rollops.target.v1.TargetError
-	(*Resource)(nil),                // 4: rollops.target.v1.Resource
-	(*HealthStatus)(nil),            // 5: rollops.target.v1.HealthStatus
-	(*GetCapabilitiesRequest)(nil),  // 6: rollops.target.v1.GetCapabilitiesRequest
-	(*GetCapabilitiesResponse)(nil), // 7: rollops.target.v1.GetCapabilitiesResponse
-	(*InspectRequest)(nil),          // 8: rollops.target.v1.InspectRequest
-	(*InspectResponse)(nil),         // 9: rollops.target.v1.InspectResponse
-	(*PlanRequest)(nil),             // 10: rollops.target.v1.PlanRequest
-	(*PlanResponse)(nil),            // 11: rollops.target.v1.PlanResponse
-	(*ApplyRequest)(nil),            // 12: rollops.target.v1.ApplyRequest
-	(*ApplyResponse)(nil),           // 13: rollops.target.v1.ApplyResponse
-	(*ObserveRequest)(nil),          // 14: rollops.target.v1.ObserveRequest
-	(*ObserveResponse)(nil),         // 15: rollops.target.v1.ObserveResponse
-	(*RollbackRequest)(nil),         // 16: rollops.target.v1.RollbackRequest
-	(*RollbackResponse)(nil),        // 17: rollops.target.v1.RollbackResponse
-	(*PromoteRequest)(nil),          // 18: rollops.target.v1.PromoteRequest
-	(*PromoteResponse)(nil),         // 19: rollops.target.v1.PromoteResponse
-	(*DetectDriftRequest)(nil),      // 20: rollops.target.v1.DetectDriftRequest
-	(*DetectDriftResponse)(nil),     // 21: rollops.target.v1.DetectDriftResponse
-	(*PruneRequest)(nil),            // 22: rollops.target.v1.PruneRequest
-	(*PruneResponse)(nil),           // 23: rollops.target.v1.PruneResponse
-	nil,                             // 24: rollops.target.v1.DesiredState.LabelsEntry
-	nil,                             // 25: rollops.target.v1.InspectResponse.MetaEntry
-	nil,                             // 26: rollops.target.v1.ObserveResponse.MetaEntry
+	(HealthState)(0),                   // 0: rollops.target.v1.HealthState
+	(PlanMode)(0),                      // 1: rollops.target.v1.PlanMode
+	(*DesiredState)(nil),               // 2: rollops.target.v1.DesiredState
+	(*TargetError)(nil),                // 3: rollops.target.v1.TargetError
+	(*Resource)(nil),                   // 4: rollops.target.v1.Resource
+	(*HealthStatus)(nil),               // 5: rollops.target.v1.HealthStatus
+	(*GetCapabilitiesRequest)(nil),     // 6: rollops.target.v1.GetCapabilitiesRequest
+	(*GetCapabilitiesResponse)(nil),    // 7: rollops.target.v1.GetCapabilitiesResponse
+	(*InspectRequest)(nil),             // 8: rollops.target.v1.InspectRequest
+	(*InspectResponse)(nil),            // 9: rollops.target.v1.InspectResponse
+	(*PlanRequest)(nil),                // 10: rollops.target.v1.PlanRequest
+	(*PlanResponse)(nil),               // 11: rollops.target.v1.PlanResponse
+	(*ApplyRequest)(nil),               // 12: rollops.target.v1.ApplyRequest
+	(*ApplyResponse)(nil),              // 13: rollops.target.v1.ApplyResponse
+	(*ObserveRequest)(nil),             // 14: rollops.target.v1.ObserveRequest
+	(*ObserveResponse)(nil),            // 15: rollops.target.v1.ObserveResponse
+	(*RollbackRequest)(nil),            // 16: rollops.target.v1.RollbackRequest
+	(*RollbackResponse)(nil),           // 17: rollops.target.v1.RollbackResponse
+	(*PromoteRequest)(nil),             // 18: rollops.target.v1.PromoteRequest
+	(*PromoteResponse)(nil),            // 19: rollops.target.v1.PromoteResponse
+	(*DetectDriftRequest)(nil),         // 20: rollops.target.v1.DetectDriftRequest
+	(*DetectDriftResponse)(nil),        // 21: rollops.target.v1.DetectDriftResponse
+	(*PruneRequest)(nil),               // 22: rollops.target.v1.PruneRequest
+	(*PruneResponse)(nil),              // 23: rollops.target.v1.PruneResponse
+	(*RetirementResource)(nil),         // 24: rollops.target.v1.RetirementResource
+	(*ReviewedRetirementResource)(nil), // 25: rollops.target.v1.ReviewedRetirementResource
+	(*ReviewRetirementRequest)(nil),    // 26: rollops.target.v1.ReviewRetirementRequest
+	(*RetirementReview)(nil),           // 27: rollops.target.v1.RetirementReview
+	(*RetirementRequest)(nil),          // 28: rollops.target.v1.RetirementRequest
+	(*RetirementResponse)(nil),         // 29: rollops.target.v1.RetirementResponse
+	nil,                                // 30: rollops.target.v1.DesiredState.LabelsEntry
+	nil,                                // 31: rollops.target.v1.InspectResponse.MetaEntry
+	nil,                                // 32: rollops.target.v1.ObserveResponse.MetaEntry
 }
 var file_rollops_target_v1_target_proto_depIdxs = []int32{
-	24, // 0: rollops.target.v1.DesiredState.labels:type_name -> rollops.target.v1.DesiredState.LabelsEntry
+	30, // 0: rollops.target.v1.DesiredState.labels:type_name -> rollops.target.v1.DesiredState.LabelsEntry
 	0,  // 1: rollops.target.v1.HealthStatus.state:type_name -> rollops.target.v1.HealthState
 	4,  // 2: rollops.target.v1.InspectResponse.resources:type_name -> rollops.target.v1.Resource
-	25, // 3: rollops.target.v1.InspectResponse.meta:type_name -> rollops.target.v1.InspectResponse.MetaEntry
+	31, // 3: rollops.target.v1.InspectResponse.meta:type_name -> rollops.target.v1.InspectResponse.MetaEntry
 	1,  // 4: rollops.target.v1.PlanRequest.mode:type_name -> rollops.target.v1.PlanMode
 	2,  // 5: rollops.target.v1.PlanRequest.desired:type_name -> rollops.target.v1.DesiredState
 	2,  // 6: rollops.target.v1.ApplyRequest.desired:type_name -> rollops.target.v1.DesiredState
 	5,  // 7: rollops.target.v1.ObserveResponse.health:type_name -> rollops.target.v1.HealthStatus
-	26, // 8: rollops.target.v1.ObserveResponse.meta:type_name -> rollops.target.v1.ObserveResponse.MetaEntry
+	32, // 8: rollops.target.v1.ObserveResponse.meta:type_name -> rollops.target.v1.ObserveResponse.MetaEntry
 	2,  // 9: rollops.target.v1.DetectDriftRequest.desired:type_name -> rollops.target.v1.DesiredState
-	6,  // 10: rollops.target.v1.Target.GetCapabilities:input_type -> rollops.target.v1.GetCapabilitiesRequest
-	8,  // 11: rollops.target.v1.Target.Inspect:input_type -> rollops.target.v1.InspectRequest
-	10, // 12: rollops.target.v1.Target.Plan:input_type -> rollops.target.v1.PlanRequest
-	12, // 13: rollops.target.v1.Target.Apply:input_type -> rollops.target.v1.ApplyRequest
-	14, // 14: rollops.target.v1.Target.Observe:input_type -> rollops.target.v1.ObserveRequest
-	16, // 15: rollops.target.v1.Target.Rollback:input_type -> rollops.target.v1.RollbackRequest
-	18, // 16: rollops.target.v1.Target.Promote:input_type -> rollops.target.v1.PromoteRequest
-	20, // 17: rollops.target.v1.Target.DetectDrift:input_type -> rollops.target.v1.DetectDriftRequest
-	22, // 18: rollops.target.v1.Target.Prune:input_type -> rollops.target.v1.PruneRequest
-	7,  // 19: rollops.target.v1.Target.GetCapabilities:output_type -> rollops.target.v1.GetCapabilitiesResponse
-	9,  // 20: rollops.target.v1.Target.Inspect:output_type -> rollops.target.v1.InspectResponse
-	11, // 21: rollops.target.v1.Target.Plan:output_type -> rollops.target.v1.PlanResponse
-	13, // 22: rollops.target.v1.Target.Apply:output_type -> rollops.target.v1.ApplyResponse
-	15, // 23: rollops.target.v1.Target.Observe:output_type -> rollops.target.v1.ObserveResponse
-	17, // 24: rollops.target.v1.Target.Rollback:output_type -> rollops.target.v1.RollbackResponse
-	19, // 25: rollops.target.v1.Target.Promote:output_type -> rollops.target.v1.PromoteResponse
-	21, // 26: rollops.target.v1.Target.DetectDrift:output_type -> rollops.target.v1.DetectDriftResponse
-	23, // 27: rollops.target.v1.Target.Prune:output_type -> rollops.target.v1.PruneResponse
-	19, // [19:28] is the sub-list for method output_type
-	10, // [10:19] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	24, // 10: rollops.target.v1.ReviewedRetirementResource.object:type_name -> rollops.target.v1.RetirementResource
+	2,  // 11: rollops.target.v1.ReviewRetirementRequest.desired:type_name -> rollops.target.v1.DesiredState
+	25, // 12: rollops.target.v1.RetirementReview.present:type_name -> rollops.target.v1.ReviewedRetirementResource
+	24, // 13: rollops.target.v1.RetirementReview.absent:type_name -> rollops.target.v1.RetirementResource
+	24, // 14: rollops.target.v1.RetirementReview.retained:type_name -> rollops.target.v1.RetirementResource
+	2,  // 15: rollops.target.v1.RetirementRequest.desired:type_name -> rollops.target.v1.DesiredState
+	27, // 16: rollops.target.v1.RetirementRequest.approved:type_name -> rollops.target.v1.RetirementReview
+	6,  // 17: rollops.target.v1.Target.GetCapabilities:input_type -> rollops.target.v1.GetCapabilitiesRequest
+	8,  // 18: rollops.target.v1.Target.Inspect:input_type -> rollops.target.v1.InspectRequest
+	10, // 19: rollops.target.v1.Target.Plan:input_type -> rollops.target.v1.PlanRequest
+	12, // 20: rollops.target.v1.Target.Apply:input_type -> rollops.target.v1.ApplyRequest
+	14, // 21: rollops.target.v1.Target.Observe:input_type -> rollops.target.v1.ObserveRequest
+	16, // 22: rollops.target.v1.Target.Rollback:input_type -> rollops.target.v1.RollbackRequest
+	18, // 23: rollops.target.v1.Target.Promote:input_type -> rollops.target.v1.PromoteRequest
+	20, // 24: rollops.target.v1.Target.DetectDrift:input_type -> rollops.target.v1.DetectDriftRequest
+	22, // 25: rollops.target.v1.Target.Prune:input_type -> rollops.target.v1.PruneRequest
+	26, // 26: rollops.target.v1.Target.ReviewRetirement:input_type -> rollops.target.v1.ReviewRetirementRequest
+	28, // 27: rollops.target.v1.Target.Retire:input_type -> rollops.target.v1.RetirementRequest
+	7,  // 28: rollops.target.v1.Target.GetCapabilities:output_type -> rollops.target.v1.GetCapabilitiesResponse
+	9,  // 29: rollops.target.v1.Target.Inspect:output_type -> rollops.target.v1.InspectResponse
+	11, // 30: rollops.target.v1.Target.Plan:output_type -> rollops.target.v1.PlanResponse
+	13, // 31: rollops.target.v1.Target.Apply:output_type -> rollops.target.v1.ApplyResponse
+	15, // 32: rollops.target.v1.Target.Observe:output_type -> rollops.target.v1.ObserveResponse
+	17, // 33: rollops.target.v1.Target.Rollback:output_type -> rollops.target.v1.RollbackResponse
+	19, // 34: rollops.target.v1.Target.Promote:output_type -> rollops.target.v1.PromoteResponse
+	21, // 35: rollops.target.v1.Target.DetectDrift:output_type -> rollops.target.v1.DetectDriftResponse
+	23, // 36: rollops.target.v1.Target.Prune:output_type -> rollops.target.v1.PruneResponse
+	27, // 37: rollops.target.v1.Target.ReviewRetirement:output_type -> rollops.target.v1.RetirementReview
+	29, // 38: rollops.target.v1.Target.Retire:output_type -> rollops.target.v1.RetirementResponse
+	28, // [28:39] is the sub-list for method output_type
+	17, // [17:28] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_rollops_target_v1_target_proto_init() }
@@ -1538,7 +1898,7 @@ func file_rollops_target_v1_target_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rollops_target_v1_target_proto_rawDesc), len(file_rollops_target_v1_target_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   25,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

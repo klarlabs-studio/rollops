@@ -111,7 +111,7 @@ spec:
 		Artifacts: []release.Artifact{{ArtifactID: a.ID, Role: "app"}},
 	})
 	must(err)
-	eng := engine.New(db, target.NewRegistry(), engine.WithGuardrails(&security.Guardrails{Freeze: security.NewFreeze()}))
+	eng := engine.New(db, target.Builtin(), engine.WithGuardrails(&security.Guardrails{Freeze: security.NewFreeze()}))
 	svc := New(eng, db)
 	prior, err := plan.New(svc.ids, svc.clock, actor, time.Hour, plan.DeploymentPlan{
 		ProjectID: p.ID, EnvironmentID: env.ID, ReleaseID: rel.ID, BaseRevision: env.Revision,
@@ -297,7 +297,7 @@ spec:
 	must(db.Close())
 	db, err = sqlite.Open(dbPath)
 	must(err)
-	eng = engine.New(db, target.NewRegistry())
+	eng = engine.New(db, target.Builtin())
 	svc = New(eng, db)
 	if _, err := svc.ExecuteRetirement(ctx, admission, authorize); !errors.Is(err, engine.ErrTargetUnavailable) {
 		t.Fatalf("reopened retirement with a pending resource returned %v", err)

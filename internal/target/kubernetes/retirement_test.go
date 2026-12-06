@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func TestReviewManifestRetirement(t *testing.T) {
@@ -103,7 +105,7 @@ metadata: {name: old}
 				}
 				return
 			}
-			want := ManifestRetirement{
+			want := targetv1.RetirementReview{
 				Present: []ReviewedPrune{
 					{Object: PruneObject{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "shop", Name: "app"}, UID: "original-uid", ResourceVersion: "821"},
 					{Object: PruneObject{APIVersion: "v1", Kind: "ConfigMap", Namespace: "shop", Name: "old"}, UID: "original-uid", ResourceVersion: "821"},

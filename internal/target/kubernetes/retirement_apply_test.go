@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 func TestApplyManifestRetirement(t *testing.T) {
@@ -34,7 +36,7 @@ metadata: {name: missing}
 		"\"kind\":\"ConfigMap\"", "\"kind\":\"Deployment\"", "\"name\":\"old\"", "\"name\":\"app\"").
 		Replace(livePruneObject(owner, "root-uid", "123"))
 	config := livePruneObject(owner, "config-uid", "456")
-	review := ManifestRetirement{
+	review := targetv1.RetirementReview{
 		Present: []ReviewedPrune{
 			{Object: PruneObject{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "shop", Name: "app"}, UID: "root-uid", ResourceVersion: "123"},
 			{Object: PruneObject{APIVersion: "v1", Kind: "ConfigMap", Namespace: "shop", Name: "old"}, UID: "config-uid", ResourceVersion: "456"},

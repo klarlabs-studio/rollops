@@ -158,6 +158,14 @@ func (g *guarded) Prune(ctx context.Context, req targetv1.PruneRequest) (targetv
 	return impl.Prune(ctx, req)
 }
 
+func (g *guarded) ReviewRetirement(ctx context.Context, desired targetv1.DesiredState) (targetv1.RetirementReview, error) {
+	return g.bound.ReviewRetirement(ctx, desired)
+}
+
+func (g *guarded) Retire(ctx context.Context, req targetv1.RetirementRequest) error {
+	return g.bound.Retire(ctx, req)
+}
+
 // optional resolves a subinterface on the decorated target. The binding has
 // already checked the capability by the time this runs, so a miss here means
 // the target declared something it does not implement — an error rather than

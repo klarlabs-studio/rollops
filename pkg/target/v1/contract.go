@@ -58,7 +58,7 @@ type Drifter interface {
 }
 
 // Pruner is optional (CapabilityPrune): remove the resources this target owns.
-// It is the only destructive method in this package. It MUST be scoped to
+// It MUST be scoped to
 // resources the target marked as its own — pruning too little is the problem
 // it solves, pruning too much is worse.
 type Pruner interface {

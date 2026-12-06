@@ -20,6 +20,19 @@ func TestKubernetesDeletionRequiresReviewedPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("SDK cannot retire an unregistered workload", func(t *testing.T) {
+		bound := targetv1.NewBound(target, target.capabilities())
+		if bound.Can(targetv1.CapabilityRetirement) {
+			t.Fatal("an unregistered workload declared retirement")
+		}
+		if _, err := bound.ReviewRetirement(t.Context(), targetv1.DesiredState{}); targetv1.KindOf(err) != targetv1.KindUnsupported {
+			t.Fatalf("retirement review returned %v", err)
+		}
+		if err := bound.Retire(t.Context(), targetv1.RetirementRequest{}); targetv1.KindOf(err) != targetv1.KindUnsupported {
+			t.Fatalf("retirement returned %v", err)
+		}
+	})
+
 	t.Run("SDK cannot delete by selector", func(t *testing.T) {
 		bound := targetv1.NewBound(target, target.capabilities())
 		if bound.Can(targetv1.CapabilityPrune) {
