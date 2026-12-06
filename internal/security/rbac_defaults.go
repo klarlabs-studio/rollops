@@ -33,6 +33,7 @@ func LocalRBACPolicy() *Policy {
 		{Perm: PermApprove},
 		{Perm: PermPromote},
 		{Perm: PermRollback},
+		{Perm: PermRetire},
 		{Perm: PermStatus},
 		{Perm: PermSchedule},
 		{Perm: PermFreeze},

@@ -8,7 +8,14 @@ ownership. If any object changes before promotion, review a fresh plan.
 
 Deleting a `DesiredRelease` file stops reconciliation of that declaration
 and leaves the live resources in place. In a RolloutConfig conversion, an
-enabled `reapOnDelete` setting appears as a migration loss. Plan any required
-service retirement separately from removing the watch.
+enabled `reapOnDelete` setting appears as a migration loss. Disable it before
+converting the configuration.
 
-See the [v1 API guide](api-v1.md) for target binding and plan configuration.
+For an owned manifest or Helm deployment on a registered Kubernetes namespace,
+use `rollops retire plan <deployment-id>` to review the running workload and its
+inventory. Have another operator approve the exact plan hash, then run
+`rollops retire apply <plan-id> --plan-hash <hash>`. Rollops retains persistent
+volume claims and records a receipt after confirming the workload is removed.
+
+See the [v1 API guide](api-v1.md#reviewed-workload-retirement) for permissions,
+replacement reviews, and recovery.

@@ -9,7 +9,7 @@ is **deny-by-default**: an identity with no matching grant is forbidden.
 - **Permissions**: `rollouts.status`, `rollouts.plan`, `rollouts.apply`
   (also pause/resume/abort of an in-flight canary),
   `rollouts.approve` (gates approve **and** reject), `rollouts.promote`,
-  `rollouts.rollback`, `rollouts.schedule`, `rollouts.freeze`.
+  `rollouts.rollback`, `rollouts.retire`, `rollouts.schedule`, `rollouts.freeze`.
 - **Scope**: `{env, targetRef}`. An empty field on a *grant* is a wildcard. The
   request scope is derived from the config: `env` from `spec.target.env`,
   `targetRef` from `spec.target.ref`.

@@ -19,15 +19,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Target_GetCapabilities_FullMethodName = "/rollops.target.v1.Target/GetCapabilities"
-	Target_Inspect_FullMethodName         = "/rollops.target.v1.Target/Inspect"
-	Target_Plan_FullMethodName            = "/rollops.target.v1.Target/Plan"
-	Target_Apply_FullMethodName           = "/rollops.target.v1.Target/Apply"
-	Target_Observe_FullMethodName         = "/rollops.target.v1.Target/Observe"
-	Target_Rollback_FullMethodName        = "/rollops.target.v1.Target/Rollback"
-	Target_Promote_FullMethodName         = "/rollops.target.v1.Target/Promote"
-	Target_DetectDrift_FullMethodName     = "/rollops.target.v1.Target/DetectDrift"
-	Target_Prune_FullMethodName           = "/rollops.target.v1.Target/Prune"
+	Target_GetCapabilities_FullMethodName  = "/rollops.target.v1.Target/GetCapabilities"
+	Target_Inspect_FullMethodName          = "/rollops.target.v1.Target/Inspect"
+	Target_Plan_FullMethodName             = "/rollops.target.v1.Target/Plan"
+	Target_Apply_FullMethodName            = "/rollops.target.v1.Target/Apply"
+	Target_Observe_FullMethodName          = "/rollops.target.v1.Target/Observe"
+	Target_Rollback_FullMethodName         = "/rollops.target.v1.Target/Rollback"
+	Target_Promote_FullMethodName          = "/rollops.target.v1.Target/Promote"
+	Target_DetectDrift_FullMethodName      = "/rollops.target.v1.Target/DetectDrift"
+	Target_Prune_FullMethodName            = "/rollops.target.v1.Target/Prune"
+	Target_ReviewRetirement_FullMethodName = "/rollops.target.v1.Target/ReviewRetirement"
+	Target_Retire_FullMethodName           = "/rollops.target.v1.Target/Retire"
 )
 
 // TargetClient is the client API for Target service.
@@ -39,7 +41,7 @@ const (
 // JSON-in-bytes because the wire is what a third party implements: a field the
 // wire does not name is a field the host and the plugin can disagree about.
 //
-// Every method here is mandatory, including the three the host treats as
+// Every method here is mandatory, including the methods the host treats as
 // optional capabilities. A method that is simply absent cannot be observed
 // across a process boundary, so a target that cannot do one of them answers
 // with the UNSUPPORTED error kind naming the capability. What a target may do
@@ -75,10 +77,13 @@ type TargetClient interface {
 	// DetectDrift compares live state against desired natively, rather than by
 	// fingerprint comparison (drift).
 	DetectDrift(ctx context.Context, in *DetectDriftRequest, opts ...grpc.CallOption) (*DetectDriftResponse, error)
-	// Prune removes the resources this target owns. It is the only destructive
-	// method here and MUST be scoped to resources the target marked as its own
+	// Prune removes resources and MUST be scoped to resources the target marked as its own
 	// (prune).
 	Prune(ctx context.Context, in *PruneRequest, opts ...grpc.CallOption) (*PruneResponse, error)
+	// ReviewRetirement reads the owned resources from the original desired state.
+	ReviewRetirement(ctx context.Context, in *ReviewRetirementRequest, opts ...grpc.CallOption) (*RetirementReview, error)
+	// Retire removes exactly the approved resource identities and revisions.
+	Retire(ctx context.Context, in *RetirementRequest, opts ...grpc.CallOption) (*RetirementResponse, error)
 }
 
 type targetClient struct {
@@ -179,6 +184,26 @@ func (c *targetClient) Prune(ctx context.Context, in *PruneRequest, opts ...grpc
 	return out, nil
 }
 
+func (c *targetClient) ReviewRetirement(ctx context.Context, in *ReviewRetirementRequest, opts ...grpc.CallOption) (*RetirementReview, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetirementReview)
+	err := c.cc.Invoke(ctx, Target_ReviewRetirement_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *targetClient) Retire(ctx context.Context, in *RetirementRequest, opts ...grpc.CallOption) (*RetirementResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetirementResponse)
+	err := c.cc.Invoke(ctx, Target_Retire_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TargetServer is the server API for Target service.
 // All implementations must embed UnimplementedTargetServer
 // for forward compatibility.
@@ -188,7 +213,7 @@ func (c *targetClient) Prune(ctx context.Context, in *PruneRequest, opts ...grpc
 // JSON-in-bytes because the wire is what a third party implements: a field the
 // wire does not name is a field the host and the plugin can disagree about.
 //
-// Every method here is mandatory, including the three the host treats as
+// Every method here is mandatory, including the methods the host treats as
 // optional capabilities. A method that is simply absent cannot be observed
 // across a process boundary, so a target that cannot do one of them answers
 // with the UNSUPPORTED error kind naming the capability. What a target may do
@@ -224,10 +249,13 @@ type TargetServer interface {
 	// DetectDrift compares live state against desired natively, rather than by
 	// fingerprint comparison (drift).
 	DetectDrift(context.Context, *DetectDriftRequest) (*DetectDriftResponse, error)
-	// Prune removes the resources this target owns. It is the only destructive
-	// method here and MUST be scoped to resources the target marked as its own
+	// Prune removes resources and MUST be scoped to resources the target marked as its own
 	// (prune).
 	Prune(context.Context, *PruneRequest) (*PruneResponse, error)
+	// ReviewRetirement reads the owned resources from the original desired state.
+	ReviewRetirement(context.Context, *ReviewRetirementRequest) (*RetirementReview, error)
+	// Retire removes exactly the approved resource identities and revisions.
+	Retire(context.Context, *RetirementRequest) (*RetirementResponse, error)
 	mustEmbedUnimplementedTargetServer()
 }
 
@@ -264,6 +292,12 @@ func (UnimplementedTargetServer) DetectDrift(context.Context, *DetectDriftReques
 }
 func (UnimplementedTargetServer) Prune(context.Context, *PruneRequest) (*PruneResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Prune not implemented")
+}
+func (UnimplementedTargetServer) ReviewRetirement(context.Context, *ReviewRetirementRequest) (*RetirementReview, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReviewRetirement not implemented")
+}
+func (UnimplementedTargetServer) Retire(context.Context, *RetirementRequest) (*RetirementResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Retire not implemented")
 }
 func (UnimplementedTargetServer) mustEmbedUnimplementedTargetServer() {}
 func (UnimplementedTargetServer) testEmbeddedByValue()                {}
@@ -448,6 +482,42 @@ func _Target_Prune_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Target_ReviewRetirement_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReviewRetirementRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TargetServer).ReviewRetirement(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Target_ReviewRetirement_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TargetServer).ReviewRetirement(ctx, req.(*ReviewRetirementRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Target_Retire_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetirementRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TargetServer).Retire(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Target_Retire_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TargetServer).Retire(ctx, req.(*RetirementRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Target_ServiceDesc is the grpc.ServiceDesc for Target service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -490,6 +560,14 @@ var Target_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Prune",
 			Handler:    _Target_Prune_Handler,
+		},
+		{
+			MethodName: "ReviewRetirement",
+			Handler:    _Target_ReviewRetirement_Handler,
+		},
+		{
+			MethodName: "Retire",
+			Handler:    _Target_Retire_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

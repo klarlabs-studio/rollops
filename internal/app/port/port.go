@@ -12,8 +12,11 @@ package port
 import (
 	"context"
 	"errors"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/domain/artifact"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
@@ -128,4 +131,23 @@ type PlanRepository interface {
 	// caller's decision, because a plan is also fetched to be explained, and
 	// refusing to show a tampered plan would hide the evidence.
 	Get(ctx context.Context, id identity.PlanID) (plan.DeploymentPlan, error)
+}
+
+// RetirementRepository persists the target fence around reviewed workload removal.
+type RetirementRepository interface {
+	// Admit records the first intent for a target or succeeds its current pending
+	// intent if the approved plan hash, environment revision, and prior deployment still match.
+	Admit(ctx context.Context, intent deployment.RetirementIntent) (bool, error)
+	// Get returns an admitted retirement, including an intent superseded by a new review.
+	Get(ctx context.Context, id identity.PlanID) (deployment.RetirementIntent, error)
+	// Active keeps returning the fence after verified removal until it is reactivated.
+	Active(ctx context.Context, targetRef string) (deployment.RetirementIntent, error)
+	// Complete records the first confirmed removal for the admitted plan.
+	Complete(ctx context.Context, id identity.PlanID, hash digest.Digest, at time.Time) (bool, error)
+	// Reactivate clears a completed current fence in the transaction that admits
+	// the explicitly reviewed deployment. The retirement remains in history.
+	Reactivate(ctx context.Context, retirement, deploymentPlan identity.PlanID, hash digest.Digest, targetRef string) (bool, error)
+	// Generation returns the last reactivated retirement, or the empty ID if
+	// there has never been a reactivation for this target.
+	Generation(ctx context.Context, targetRef string) (identity.PlanID, error)
 }

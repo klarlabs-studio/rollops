@@ -75,6 +75,13 @@ service RollOps {
   // RollbackDeployment returns a deployment to the release it replaced.
   rpc RollbackDeployment(RollbackDeploymentRequest) returns (Deployment);
 
+  // CreateRetirementPlan reviews the live inventory of a promoted deployment.
+  rpc CreateRetirementPlan(CreateRetirementPlanRequest) returns (Plan);
+  // ExecuteRetirement executes or resumes the exact approved plan.
+  rpc ExecuteRetirement(ExecuteRetirementRequest) returns (Retirement);
+  // GetRetirement reads a durable retirement receipt, including pending work.
+  rpc GetRetirement(GetRetirementRequest) returns (Retirement);
+
   // VerifyDeployment runs the environment's checks and returns what they found.
   // A failing verdict is a successful call: the question was answered.
   rpc VerifyDeployment(VerifyDeploymentRequest) returns (VerifyDeploymentResponse);
@@ -104,6 +111,31 @@ service RollOps {
   // ListTargetDrift reports recorded desired-versus-observed state for the fleet.
   // It requires unscoped status permission and performs no live target calls.
   rpc ListTargetDrift(ListTargetDriftRequest) returns (ListTargetDriftResponse);
+}
+
+message CreateRetirementPlanRequest {
+  string deployment_id = 1;
+  string supersedes_plan_id = 2;
+  string idempotency_key = 3;
+}
+
+message ExecuteRetirementRequest {
+  string plan_id = 1;
+  string plan_hash = 2;
+}
+
+message GetRetirementRequest {
+  string plan_id = 1;
+}
+
+message Retirement {
+  string plan_id = 1;
+  string plan_hash = 2;
+  string deployment_id = 3;
+  string target_ref = 4;
+  string supersedes_plan_id = 5;
+  google.protobuf.Timestamp admitted_at = 6;
+  google.protobuf.Timestamp completed_at = 7;
 }
 
 // SetFreezeRequest sets the global switch. Active must be explicitly supplied.
@@ -742,6 +774,9 @@ message Plan {
 
   // When set, applying the plan queues its execution for this instant.
   google.protobuf.Timestamp scheduled_for = 14;
+
+  // The completed retirement this reviewed deployment would reactivate.
+  optional string reactivates_retirement_plan_id = 15;
 }
 
 message CreatePlanRequest {
@@ -763,6 +798,10 @@ message CreatePlanRequest {
 
   // Review an exact future start time as part of this plan.
   google.protobuf.Timestamp scheduled_for = 6;
+
+  // Reactivate the binding fenced by this completed retirement plan.
+  // Requires independent approval and immediate deployment.
+  string reactivates_retirement_plan_id = 7;
 }
 
 message GetPlanRequest {

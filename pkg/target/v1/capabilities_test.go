@@ -90,6 +90,7 @@ func TestOverclaimsAreReportedInOneStableOrder(t *testing.T) {
 		NativeRollback:      true,
 		DriftDetection:      true,
 		Prune:               true,
+		Retirement:          true,
 		TrafficSplitting:    true,
 		HealthObservation:   true,
 		FileArtifact:        true,

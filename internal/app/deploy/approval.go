@@ -117,6 +117,18 @@ func (s DeploymentService) recordPlanAnswer(ctx context.Context, p plan.Deployme
 		}
 		return policy.Approval{}, err
 	}
+	if len(p.Operations) == 1 && p.Operations[0].Kind == plan.OperationRetire {
+		db, ok := s.repos.(retirementRepositories)
+		if !ok {
+			return policy.Approval{}, ErrUnsupportedPlan
+		}
+		if _, err := db.Retirements().Get(ctx, p.ID); !errors.Is(err, port.ErrNotFound) {
+			if err == nil {
+				err = ErrApprovalClosed
+			}
+			return policy.Approval{}, err
+		}
+	}
 	id, err := identity.NewApprovalID(s.ids)
 	if err != nil {
 		return policy.Approval{}, err

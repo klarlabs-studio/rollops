@@ -28,7 +28,7 @@ func kubernetesReapLosses(target config.Target) []Loss {
 		return []Loss{{Field: field, Reason: "supply a boolean Kubernetes teardown setting"}}
 	}
 	if enabled {
-		return []Loss{{Field: field, Reason: "review target teardown separately before migrating a configuration that removes resources when its declaration disappears"}}
+		return []Loss{{Field: field, Reason: "declaration removal leaves workloads running in v1. Disable reapOnDelete and use rollops retire plan for an owned manifest or Helm deployment on a registered namespace"}}
 	}
 	return nil
 }

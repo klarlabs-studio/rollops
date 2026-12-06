@@ -60,7 +60,7 @@ func classify(err error) failure {
 	case errors.Is(err, deploy.ErrPolicyRefused), errors.Is(err, security.ErrFrozen), errors.Is(err, engine.ErrGovernanceDenied):
 		return failure{"POLICY_DENIED", "policy denied the operation", http.StatusForbidden, codes.PermissionDenied}
 	case errors.Is(err, port.ErrAlreadyExists), errors.Is(err, port.ErrRevisionConflict), errors.Is(err, errConflict),
-		errors.Is(err, deploy.ErrApprovalConflict), errors.Is(err, deploy.ErrApprovalClosed), errors.Is(err, engine.ErrTargetBusy), errors.Is(err, engine.ErrDeploymentState):
+		errors.Is(err, deploy.ErrApprovalConflict), errors.Is(err, deploy.ErrApprovalClosed), errors.Is(err, engine.ErrTargetBusy), errors.Is(err, engine.ErrDeploymentState), errors.Is(err, engine.ErrTargetRetired):
 		return failure{"CONFLICT", "the request conflicts with existing state", http.StatusConflict, codes.Aborted}
 	case errors.Is(err, deploy.ErrArtifactContent):
 		return failure{"ARTIFACT_UNAVAILABLE", "the staged artifact could not be verified against its registered digest and size", http.StatusUnprocessableEntity, codes.FailedPrecondition}

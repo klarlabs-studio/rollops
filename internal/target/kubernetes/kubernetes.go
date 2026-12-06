@@ -118,8 +118,7 @@ func meta(name string) targetv1.Metadata {
 // Metadata identifies this target.
 func (t *Target) Metadata() targetv1.Metadata { return t.meta }
 
-// capabilities is what this target can do, and it is the same answer for every
-// instance: the substrate is kubectl, not configuration.
+// capabilities reports the operations supported by this bound Kubernetes target.
 //
 // NativeRollback is false because kubectl has no rollback this target could
 // drive — `kubectl rollout undo` returns a Deployment to its previous
@@ -130,6 +129,7 @@ func (t *Target) capabilities() targetv1.Capabilities {
 	return targetv1.Capabilities{
 		DriftDetection:    true,
 		HealthObservation: true,
+		Retirement:        t.retirementCluster() != nil,
 	}
 }
 

@@ -95,7 +95,7 @@ func TestTypedTools(t *testing.T) {
 	}
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "review_plan", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift", "list_recent_target_activity",
+		"apply_plan", "review_plan", "plan_retirement", "execute_retirement", "get_retirement", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift", "list_recent_target_activity",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -313,6 +313,8 @@ func TestTypedTools(t *testing.T) {
 		t.Fatalf("plan timeline before admission = %v", planTimeline)
 	}
 	testCall("reader", "get_timeline", map[string]any{"plan_id": planID, "deployment_id": "another"}, http.StatusOK, "INVALID_ARGUMENT")
+	testCall("deployer", "execute_retirement", map[string]any{"plan_id": planID, "plan_hash": hash}, http.StatusOK, "FORBIDDEN")
+	testCall("reader", "get_retirement", map[string]any{"plan_id": planID}, http.StatusOK, "NOT_FOUND")
 	apply := map[string]any{"plan_id": planID, "plan_hash": hash, "idempotency_key": "apply"}
 	testCall("reader", "apply_plan", apply, http.StatusOK, "FORBIDDEN")
 	pending := testCall("deployer", "apply_plan", apply, http.StatusOK, "APPROVAL_REQUIRED")
@@ -338,6 +340,7 @@ func TestTypedTools(t *testing.T) {
 		t.Fatalf("deployment actor = %v", admitted["actor"])
 	}
 	deploymentArgs := map[string]any{"deployment_id": admitted["id"]}
+	testCall("deployer", "plan_retirement", deploymentArgs, http.StatusOK, "FORBIDDEN")
 	for deadline := time.Now().Add(3 * time.Second); ; {
 		current := testCall("reader", "get_deployment", deploymentArgs, http.StatusOK, "")
 		if current["status"] == "DEPLOYMENT_STATUS_VERIFYING" && eng.WithTargetLease(t.Context(), ref, func() error { return nil }) == nil {

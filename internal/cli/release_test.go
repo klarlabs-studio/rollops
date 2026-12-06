@@ -101,6 +101,16 @@ func TestReleaseCLI(t *testing.T) {
 				stderr.Reset()
 				return app.Run(ctx, append(args, "--output", "json"))
 			}
+			for _, args := range [][]string{
+				{"retire", "plan", "malformed"},
+				{"retire", "apply", "malformed", "--plan-hash", "malformed"},
+				{"retire", "status", "malformed"},
+			} {
+				result, ok := command(args...).(*commandError)
+				if !ok || result.Code != "INVALID_ARGUMENT" {
+					t.Fatalf("%v returned %v", args, result)
+				}
+			}
 			now := time.Now().UTC()
 			original := rollout.Rollout{ID: "original", TargetRef: ref, Phase: rollout.PhasePromoted,
 				Strategy: rollout.StrategyRolling, Initiator: actor, CreatedAt: now, UpdatedAt: now}

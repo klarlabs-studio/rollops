@@ -188,6 +188,7 @@ func CheckCapabilitiesAreTruthful(ctx context.Context, tgt targetv1.Target, desi
 	drifter, hasDrift := tgt.(targetv1.Drifter)
 	promoter, hasPromote := tgt.(targetv1.Promoter)
 	pruner, hasPrune := tgt.(targetv1.Pruner)
+	retirer, hasRetirement := tgt.(targetv1.Retirer)
 
 	probes := []struct {
 		cap         targetv1.Capability
@@ -209,6 +210,10 @@ func CheckCapabilitiesAreTruthful(ctx context.Context, tgt targetv1.Target, desi
 		}},
 		{targetv1.CapabilityPrune, hasPrune, func() error {
 			_, err := pruner.Prune(ctx, targetv1.PruneRequest{})
+			return err
+		}},
+		{targetv1.CapabilityRetirement, hasRetirement, func() error {
+			_, err := retirer.ReviewRetirement(ctx, desired)
 			return err
 		}},
 	}
@@ -445,6 +450,14 @@ func contextVerbs(ctx context.Context, tgt targetv1.Target, desired targetv1.Des
 		vs = append(vs, verb{"Prune", func(c context.Context) error {
 			_, err := p.Prune(c, targetv1.PruneRequest{})
 			return err
+		}})
+	}
+	if r, ok := tgt.(targetv1.Retirer); ok && caps.Retirement {
+		vs = append(vs, verb{"ReviewRetirement", func(c context.Context) error {
+			_, err := r.ReviewRetirement(c, desired)
+			return err
+		}}, verb{"Retire", func(c context.Context) error {
+			return r.Retire(c, targetv1.RetirementRequest{Desired: desired})
 		}})
 	}
 	return vs, nil

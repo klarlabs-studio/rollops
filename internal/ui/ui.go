@@ -42,6 +42,11 @@ type Backend interface {
 }
 
 type deploymentCommands interface {
+	CreatePlan(context.Context, *pb.CreatePlanRequest) (*pb.Plan, error)
+	ApplyPlan(context.Context, *pb.ApplyPlanRequest) (*pb.Deployment, error)
+	CreateRetirementPlan(context.Context, *pb.CreateRetirementPlanRequest) (*pb.Plan, error)
+	ExecuteRetirement(context.Context, *pb.ExecuteRetirementRequest) (*pb.Retirement, error)
+	GetRetirement(context.Context, *pb.GetRetirementRequest) (*pb.Retirement, error)
 	GetPlan(context.Context, *pb.GetPlanRequest) (*pb.Plan, error)
 	ReviewPlan(context.Context, *pb.ReviewPlanRequest) (*pb.Approval, error)
 	GetDeployment(context.Context, *pb.GetDeploymentRequest) (*pb.Deployment, error)
@@ -132,6 +137,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /ui/api/target", s.apiTarget)
 	mux.HandleFunc("GET /ui/api/plans/{id}", s.apiPlan)
 	mux.HandleFunc("POST /ui/api/plans/{id}/review", s.apiPlanReview)
+	mux.HandleFunc("POST /ui/api/deployments/{id}/retirement-plan", s.apiRetirementPlan)
+	mux.HandleFunc("POST /ui/api/plans/{id}/retirement", s.apiExecuteRetirement)
+	mux.HandleFunc("GET /ui/api/plans/{id}/retirement", s.apiGetRetirement)
+	mux.HandleFunc("POST /ui/api/environments/{id}/reactivation-plan", s.apiReactivationPlan)
+	mux.HandleFunc("POST /ui/api/plans/{id}/reactivate", s.apiExecuteReactivation)
 	mux.HandleFunc("POST /ui/api/deployments/{id}/verify", s.apiVerifyDeployment)
 	mux.HandleFunc("POST /ui/api/promote", s.apiPromote)
 	mux.HandleFunc("POST /ui/api/pause", s.apiPause)

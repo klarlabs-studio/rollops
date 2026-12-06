@@ -58,6 +58,52 @@ from the bearer token. Requests do not include an actor.
    use `:resume` to recheck the deployed release without reapplying it.
    Both actions record the caller and accept a reason.
 
+## Reviewed workload retirement
+
+A promoted manifest or Helm deployment on a registered Kubernetes namespace
+can be retired through a reviewed plan. Removing its GitOps declaration leaves
+the workload running.
+
+| Step | HTTP | gRPC | Permission |
+| --- | --- | --- | --- |
+| Review the live inventory | `POST /v1/deployments/{id}:plan-retirement` | `CreateRetirementPlan` | `rollouts.retire` |
+| Approve the exact plan hash | `POST /v1/deployment-plans/{id}:review` | `ReviewPlan` | `rollouts.approve` |
+| Execute or resume | `POST /v1/deployment-plans/{id}:retire` | `ExecuteRetirement` | `rollouts.retire` |
+| Read the durable receipt | `GET /v1/deployment-plans/{id}/retirement` | `GetRetirement` | `rollouts.status` |
+
+The retirement plan lists exact resource identities and revisions. A different
+human must approve it. Execute sends the reviewed `plan_hash` and returns a
+receipt once the target confirms removal. Kubernetes finalizers can delay
+completion. The receipt is available as soon as intent is admitted and carries
+a completion time when removal is verified. Resend the same plan ID and hash
+to resume after interruption. The binding stays fenced against deployment,
+until a separately reviewed deployment explicitly reactivates it.
+
+If the reviewed live inventory changes, request a new plan with
+`supersedes_plan_id` set to the current pending retirement. The new plan needs
+its own approval. Persistent volume claims are retained.
+
+The CLI uses `rollops retire plan <deployment-id>`, `rollops review`,
+`rollops retire apply <plan-id> --plan-hash <hash>`, and
+`rollops retire status <plan-id>`. Use `--supersedes <plan-id>` when
+planning a replacement. MCP provides `rollops.plan_retirement`,
+`rollops.review_plan`, `rollops.execute_retirement`, and
+`rollops.get_retirement` for the same workflow. In the dashboard, open the promoted
+deployment and choose **Plan retirement**. Share the saved plan ID with the
+reviewer. Reopen that plan to execute it or read its receipt.
+
+To reactivate the binding, create an immediate deployment plan for the
+environment and release with
+`rollops plan <environment-id> --release <release-id> --strategy rolling --reactivates-retirement <completed-plan-id>`.
+A different human approves the new hash with `rollops review`. Submit the
+approved plan with `rollops deploy --plan-id <id> --plan-hash <hash>`.
+The API and MCP accept `reactivates_retirement_plan_id` on the existing
+deployment planning call. Planning requires `rollouts.plan` and
+`rollouts.retire` for the target. Admission requires `rollouts.apply` and
+`rollouts.retire`. In the dashboard, reopen the completed retirement and
+choose **Plan reactivation**. Once reviewed, use **Deploy and reactivate** on
+the new plan. Deployments planned before retirement remain stale.
+
 ## Read fleet status
 
 Use `rollops fleet <group>` to see the latest visible rollout per observed target

@@ -26,6 +26,7 @@ const (
 	PermApprove       Permission = "rollouts.approve" // gates approve + reject (approval authority)
 	PermPromote       Permission = "rollouts.promote"
 	PermRollback      Permission = "rollouts.rollback"
+	PermRetire        Permission = "rollouts.retire"
 	PermSchedule      Permission = "rollouts.schedule"
 	PermFreeze        Permission = "rollouts.freeze"
 )

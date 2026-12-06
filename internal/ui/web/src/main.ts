@@ -10,11 +10,13 @@ import { zoom, zoomIdentity, type ZoomBehavior } from 'd3-zoom';
 import {
   DashboardSchema,
   PlanSchema,
+  RetirementSchema,
   TargetSchema,
   VerifyResponseSchema,
   type Dashboard,
   type Drift,
   type Plan,
+  type Retirement,
   type Rollout,
   type Target,
   type VerificationRun,
@@ -123,6 +125,10 @@ interface State {
   planLoading: boolean;
   reviewReason: string;
   reviewDecision: string;
+  retirement: Retirement | null;
+  retirementError: string;
+  reactivationRelease: string;
+  reactivationAdmitted: boolean;
   verification: VerificationRun | null;
   mode: 'graph' | 'list';
   zt: { x: number; y: number; k: number };
@@ -162,6 +168,10 @@ const App = defineComponent({
       planLoading: false,
       reviewReason: '',
       reviewDecision: '',
+      retirement: null,
+      retirementError: '',
+      reactivationRelease: '',
+      reactivationAdmitted: false,
       verification: null,
       mode: 'graph',
       zt: { x: 0, y: 0, k: 1 },
@@ -279,17 +289,114 @@ const App = defineComponent({
       location.hash = this.plan ? 'plan=' + encodeURIComponent(this.plan.id) : '';
       void this.refresh();
     },
+    resetPlanReview(): void {
+      this.plan = null;
+      this.planError = '';
+      this.reviewReason = '';
+      this.reviewDecision = '';
+      this.retirement = null;
+      this.retirementError = '';
+      this.reactivationRelease = '';
+      this.reactivationAdmitted = false;
+    },
+    async planRetirement(deploymentId: string, supersedesPlanId = ''): Promise<void> {
+      if (this.busy || this.planLoading) return;
+      this.busy = true;
+      this.retirementError = '';
+      try {
+        const response = await this.fetchJSON('/ui/api/deployments/' + encodeURIComponent(deploymentId) + '/retirement-plan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ supersedesPlanId }),
+        });
+        const plan = PlanSchema.parse(response);
+        this.resetPlanReview();
+        this.plan = plan;
+        this.planInput = plan.id;
+        this.back();
+      } catch (e) {
+        this.retirementError = e instanceof Error ? e.message : 'Could not plan retirement';
+        this.flash(this.retirementError, true);
+      } finally {
+        this.busy = false;
+      }
+    },
+    async retirementReceipt(plan: Plan): Promise<void> {
+      if (plan.operations[0]?.kind !== 'retire') return;
+      try {
+        const receipt = RetirementSchema.parse(await this.fetchJSON('/ui/api/plans/' + encodeURIComponent(plan.id) + '/retirement'));
+        if (this.plan?.id === plan.id) this.retirement = receipt;
+      } catch (e) {
+        if ((e as Error & { status?: number }).status !== 404) throw e;
+      }
+    },
+    async executeRetirement(): Promise<void> {
+      const plan = this.plan;
+      if (!plan || this.busy || this.planLoading || this.retirement?.completedAt) return;
+      if (!window.confirm('Retire the resources in plan ' + plan.id + '?')) return;
+      this.busy = true;
+      this.retirementError = '';
+      try {
+        const response = await this.fetchJSON('/ui/api/plans/' + encodeURIComponent(plan.id) + '/retirement', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ planHash: plan.hash }),
+        });
+        this.retirement = RetirementSchema.parse(response);
+      } catch (e) {
+        this.retirementError = e instanceof Error ? e.message : 'Could not execute retirement';
+        try {
+          await this.retirementReceipt(plan);
+        } catch {
+          // The execution error is the actionable result.
+        }
+      } finally {
+        this.busy = false;
+        void this.refresh();
+      }
+    },
+    async planReactivation(): Promise<void> {
+      const plan = this.plan;
+      if (!plan || !this.retirement?.completedAt || this.busy || this.planLoading) return;
+      this.busy = true;
+      this.retirementError = '';
+      try {
+        const response = await this.fetchJSON('/ui/api/environments/' + encodeURIComponent(plan.environmentId) + '/reactivation-plan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            releaseId: this.reactivationRelease.trim() || plan.releaseId,
+            strategy: 'STRATEGY_ROLLING',
+            reactivatesRetirementPlanId: plan.id,
+          }),
+        });
+        const reactivation = PlanSchema.parse(response);
+        this.resetPlanReview();
+        this.plan = reactivation;
+        this.planInput = reactivation.id;
+        this.back();
+      } catch (e) {
+        this.retirementError = e instanceof Error ? e.message : 'Could not plan reactivation';
+      } finally {
+        this.busy = false;
+      }
+    },
+    async executeReactivation(): Promise<void> {
+      const plan = this.plan;
+      if (!plan?.reactivatesRetirementPlanId || this.busy || this.planLoading || this.reactivationAdmitted) return;
+      if (!window.confirm('Deploy the approved reactivation plan ' + plan.id + '?')) return;
+      this.reactivationAdmitted = await this.act('/ui/api/plans/' + encodeURIComponent(plan.id) + '/reactivate',
+        { planHash: plan.hash }, 'Reactivation deployment admitted');
+    },
     async loadPlan(): Promise<void> {
       const id = this.planInput.trim();
       if (!id || this.planLoading || this.busy) return;
-      this.plan = null;
-      this.planError = '';
+      this.resetPlanReview();
       this.planLoading = true;
-      this.reviewReason = '';
-      this.reviewDecision = '';
       location.hash = 'plan=' + encodeURIComponent(id);
       try {
         this.plan = PlanSchema.parse(await this.fetchJSON('/ui/api/plans/' + encodeURIComponent(id)));
+        await this.retirementReceipt(this.plan);
       } catch (e) {
         this.planError = e instanceof Error ? e.message : 'Could not load the plan';
       } finally {

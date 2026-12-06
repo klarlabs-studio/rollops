@@ -108,5 +108,11 @@ func (s DeploymentService) promotedDependency(ctx context.Context, ref string, a
 	if err := authorize(target); err != nil {
 		return false, err
 	}
+	if err := s.Engine.CheckTargetDeployable(ctx, ref); err != nil {
+		if errors.Is(err, engine.ErrTargetRetired) {
+			return false, nil
+		}
+		return false, err
+	}
 	return bound && current.Phase == rollout.PhasePromoted, nil
 }

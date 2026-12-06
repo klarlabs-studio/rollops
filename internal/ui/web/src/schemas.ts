@@ -69,6 +69,7 @@ export const PlanSchema = z.object({
   createdBy: z.object({ id: z.string() }),
   expiresAt: z.string(),
   scheduledFor: z.string().optional(),
+  reactivatesRetirementPlanId: z.string().optional(),
   operations: list(PlannedOperationSchema),
   policy: z.object({
     allowed: z.boolean(),
@@ -86,6 +87,15 @@ export const PlanSchema = z.object({
     operations: list(PlannedOperationSchema),
   }).optional(),
 });
+
+export const RetirementSchema = z.object({
+  planId: z.string(),
+  deploymentId: z.string(),
+  admittedAt: z.string(),
+  completedAt: z.string().optional(),
+});
+
+export type Retirement = z.infer<typeof RetirementSchema>;
 
 export const VerifyResponseSchema = z.object({
   run: z.object({ id: z.string(), deploymentId: z.string(), verdict: z.string() }),

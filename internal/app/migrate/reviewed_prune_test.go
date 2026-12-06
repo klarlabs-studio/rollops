@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/app/migrate"
@@ -105,6 +106,11 @@ func TestTranslateKubernetesReapDisabled(t *testing.T) {
 					return loss.Field == "spec.target.spec.reapOnDelete"
 				}) {
 					t.Fatalf("expected a blocking teardown loss, got %+v", b)
+				}
+				if tc.setting == true && !slices.ContainsFunc(b.Losses, func(loss migrate.Loss) bool {
+					return loss.Field == "spec.target.spec.reapOnDelete" && strings.Contains(loss.Reason, "rollops retire plan")
+				}) {
+					t.Fatalf("enabled teardown did not identify the v1 replacement: %+v", b.Losses)
 				}
 				return
 			}

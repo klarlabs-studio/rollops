@@ -122,6 +122,19 @@ func (s *Service) HTTP(fallback http.Handler, identify func(*http.Request) (roll
 		}
 		return requestKey(r, &p.IdempotencyKey)
 	}))
+	routes.add("POST", "/v1/deployments/{command}", "plan-retirement", endpoint(http.StatusCreated, s.CreateRetirementPlan, func(r *http.Request, p *pb.CreateRetirementPlanRequest) error {
+		if err := bind(&p.DeploymentId, r.PathValue("id")); err != nil {
+			return err
+		}
+		return requestKey(r, &p.IdempotencyKey)
+	}))
+	routes.add("POST", "/v1/deployment-plans/{command}", "retire", endpoint(http.StatusOK, s.ExecuteRetirement, func(r *http.Request, p *pb.ExecuteRetirementRequest) error {
+		return bind(&p.PlanId, r.PathValue("id"))
+	}))
+	routes.add("GET", "/v1/deployment-plans/{id}/retirement", "", endpoint(http.StatusOK, s.GetRetirement, func(r *http.Request, p *pb.GetRetirementRequest) error {
+		p.PlanId = r.PathValue("id")
+		return nil
+	}))
 	routes.add("GET", "/v1/deployments/{id}", "", endpoint(http.StatusOK, s.GetDeployment, func(r *http.Request, p *pb.GetDeploymentRequest) error {
 		p.Id = r.PathValue("id")
 		return nil

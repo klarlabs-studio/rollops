@@ -13,6 +13,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/security"
+	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
 // ErrPruneChanged reports when a cleanup operation no longer matches review.
@@ -28,20 +29,11 @@ func releaseOwner(ref, namespace, workload string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PruneObject identifies a namespaced supporting resource from a release.
-type PruneObject struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	Namespace  string `json:"namespace"`
-	Name       string `json:"name"`
-}
+// PruneObject identifies a namespaced resource from a release.
+type PruneObject = targetv1.RetirementResource
 
 // ReviewedPrune pins the exact live incarnation and revision approved for deletion.
-type ReviewedPrune struct {
-	Object          PruneObject `json:"object"`
-	UID             string      `json:"uid"`
-	ResourceVersion string      `json:"resourceVersion"`
-}
+type ReviewedPrune = targetv1.ReviewedRetirementResource
 
 var pruneResourceNames = map[string]string{
 	"v1/ConfigMap":                           "configmaps",
@@ -53,18 +45,22 @@ var pruneResourceNames = map[string]string{
 	"policy/v1/PodDisruptionBudget":          "poddisruptionbudgets",
 }
 
-func (o PruneObject) resourceName(namespace string) (string, bool) {
+func pruneResourceName(o PruneObject, namespace string) (string, bool) {
 	resource := pruneResourceNames[o.APIVersion+"/"+o.Kind]
-	if resource == "" || namespace != o.Namespace || len(namespace) > 63 ||
+	return resource, resource != "" && validPruneNames(o, namespace)
+}
+
+func validPruneNames(o PruneObject, namespace string) bool {
+	if namespace != o.Namespace || len(namespace) > 63 ||
 		!conditionDomainLabel.MatchString(namespace) || len(o.Name) > 253 {
-		return "", false
+		return false
 	}
 	for component := range strings.SplitSeq(o.Name, ".") {
 		if len(component) > 63 || !conditionDomainLabel.MatchString(component) {
-			return "", false
+			return false
 		}
 	}
-	return resource, true
+	return o.Name != ""
 }
 
 // pruneCandidates compares the immutable rendered inventories of consecutive
@@ -84,7 +80,7 @@ func (scope releaseManifestScope) pruneCandidates(prior, desired []byte) ([]Prun
 			continue
 		}
 		object := before[key]
-		if _, allowed := object.resourceName(scope.namespace); !allowed {
+		if _, allowed := pruneResourceName(object, scope.namespace); !allowed {
 			return nil, ErrPruneChanged
 		}
 		candidates = append(candidates, object)
@@ -99,6 +95,11 @@ type livePruneState struct {
 		Namespace, Name, UID, ResourceVersion string
 		Annotations                           map[string]string
 		DeletionTimestamp                     string
+	}
+	Spec struct {
+		PersistentVolumeClaimRetentionPolicy struct {
+			WhenDeleted, WhenScaled string
+		}
 	}
 }
 
@@ -127,7 +128,7 @@ func validPruneIdentity(value string) bool {
 
 func inspectReviewedObject(ctx context.Context, run func(context.Context, []byte, ...string) (string, error),
 	namespace, owner string, reviewed ReviewedPrune) (string, bool, error) {
-	resource, ok := reviewed.Object.resourceName(namespace)
+	resource, ok := pruneResourceName(reviewed.Object, namespace)
 	if !ok || owner == "" || !validPruneIdentity(reviewed.UID) || !validPruneIdentity(reviewed.ResourceVersion) {
 		return "", false, ErrPruneChanged
 	}
@@ -154,6 +155,13 @@ func removeReviewedObject(ctx context.Context, run func(context.Context, []byte,
 		return err
 	}
 
+	return deleteReviewedObject(ctx, run, resource, owner, reviewed, "Orphan", dryRun)
+}
+
+// deleteReviewedObject sends a conditional delete after the caller validates
+// the resource path and ownership against the live object.
+func deleteReviewedObject(ctx context.Context, run func(context.Context, []byte, ...string) (string, error),
+	resource, owner string, reviewed ReviewedPrune, propagation string, dryRun bool) error {
 	type deleteOptions struct {
 		APIVersion        string            `json:"apiVersion"`
 		Kind              string            `json:"kind"`
@@ -162,7 +170,7 @@ func removeReviewedObject(ctx context.Context, run func(context.Context, []byte,
 		DryRun            []string          `json:"dryRun,omitempty"`
 	}
 	options := deleteOptions{
-		APIVersion: "v1", Kind: "DeleteOptions", PropagationPolicy: "Orphan",
+		APIVersion: "v1", Kind: "DeleteOptions", PropagationPolicy: propagation,
 		Preconditions: map[string]string{"uid": reviewed.UID, "resourceVersion": reviewed.ResourceVersion},
 	}
 	if dryRun {
@@ -176,7 +184,7 @@ func removeReviewedObject(ctx context.Context, run func(context.Context, []byte,
 	if reviewed.Object.APIVersion == "v1" {
 		prefix = "/api/"
 	}
-	path := prefix + reviewed.Object.APIVersion + "/namespaces/" + namespace + "/" + resource + "/" + reviewed.Object.Name
+	path := prefix + reviewed.Object.APIVersion + "/namespaces/" + reviewed.Object.Namespace + "/" + resource + "/" + reviewed.Object.Name
 	_, err = run(ctx, body, "delete", "--raw", path, "-f", "-")
 	if dryRun || ctx.Err() != nil {
 		return errors.Join(err, ctx.Err())
@@ -255,7 +263,7 @@ func (k *kubectlCluster) reviewPruneObjects(ctx context.Context, run func(contex
 	objects []PruneObject) ([]ReviewedPrune, error) {
 	var reviewed []ReviewedPrune
 	for _, object := range objects {
-		resource, allowed := object.resourceName(k.namespace)
+		resource, allowed := pruneResourceName(object, k.namespace)
 		if !allowed {
 			return nil, ErrPruneChanged
 		}

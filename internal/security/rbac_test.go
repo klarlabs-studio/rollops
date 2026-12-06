@@ -82,7 +82,7 @@ func TestAuthorize_ExternalGroupBinding(t *testing.T) {
 func TestDefaultRBACPolicy_AdminHasBootstrapOperations(t *testing.T) {
 	p := DefaultRBACPolicy()
 	admin := rollout.Identity{Kind: "human", Name: "admin"}
-	for _, perm := range []Permission{PermPlan, PermApply, PermApprove, PermRollback, PermStatus, PermSchedule, PermFreeze} {
+	for _, perm := range []Permission{PermPlan, PermApply, PermApprove, PermRollback, PermRetire, PermStatus, PermSchedule, PermFreeze} {
 		if !p.Can(admin, perm, Scope{TargetRef: "svc/prod/api"}) {
 			t.Errorf("admin should have %s", perm)
 		}
@@ -98,7 +98,7 @@ func TestDefaultRBACPolicy_AgentIsPlanAndStatusOnly(t *testing.T) {
 	if !p.Can(agent, PermStatus, Scope{}) {
 		t.Error("agent should read status by default")
 	}
-	for _, perm := range []Permission{PermApply, PermRollback, PermApprove, PermPromote, PermSchedule, PermFreeze} {
+	for _, perm := range []Permission{PermApply, PermRollback, PermRetire, PermApprove, PermPromote, PermSchedule, PermFreeze} {
 		if p.Can(agent, perm, Scope{TargetRef: "svc/prod/api"}) {
 			t.Errorf("agent should not have %s by default", perm)
 		}
@@ -117,7 +117,7 @@ func TestDefaultRBACPolicy_AgentDeployIsOptIn(t *testing.T) {
 			t.Errorf("agent-deploy should grant %s", perm)
 		}
 	}
-	for _, perm := range []Permission{PermApprove, PermFreeze, PermSchedule} {
+	for _, perm := range []Permission{PermApprove, PermRetire, PermFreeze, PermSchedule} {
 		if p.Can(agent, perm, Scope{}) {
 			t.Errorf("agent-deploy must not grant %s", perm)
 		}

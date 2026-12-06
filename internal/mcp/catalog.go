@@ -42,12 +42,13 @@ type createReleaseArgs struct {
 }
 
 type planArgs struct {
-	EnvironmentID     string     `json:"environment_id" jsonschema:"required"`
-	ReleaseID         string     `json:"release_id" jsonschema:"required"`
-	Strategy          string     `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN|STRATEGY_DIRECT"`
-	IdempotencyKey    string     `json:"idempotency_key,omitempty"`
-	AutomaticRollback bool       `json:"automatic_rollback,omitempty"`
-	ScheduledFor      *time.Time `json:"scheduled_for,omitempty" jsonschema:"RFC3339 future start time"`
+	ReactivatesRetirementPlanID string     `json:"reactivates_retirement_plan_id,omitempty" jsonschema:"Completed retirement plan ID for reviewed reactivation"`
+	EnvironmentID               string     `json:"environment_id" jsonschema:"required"`
+	ReleaseID                   string     `json:"release_id" jsonschema:"required"`
+	Strategy                    string     `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN|STRATEGY_DIRECT"`
+	IdempotencyKey              string     `json:"idempotency_key,omitempty"`
+	AutomaticRollback           bool       `json:"automatic_rollback,omitempty"`
+	ScheduledFor                *time.Time `json:"scheduled_for,omitempty" jsonschema:"RFC3339 future start time"`
 }
 
 type explainArgs struct {
@@ -59,6 +60,17 @@ type applyArgs struct {
 	PlanHash       string `json:"plan_hash" jsonschema:"required"`
 	Detail         string `json:"detail,omitempty"`
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+type planRetirementArgs struct {
+	DeploymentID     string `json:"deployment_id" jsonschema:"required"`
+	SupersedesPlanID string `json:"supersedes_plan_id,omitempty"`
+	IdempotencyKey   string `json:"idempotency_key,omitempty"`
+}
+
+type executeRetirementArgs struct {
+	PlanID   string `json:"plan_id" jsonschema:"required"`
+	PlanHash string `json:"plan_hash" jsonschema:"required"`
 }
 
 type reviewPlanArgs struct {
@@ -155,7 +167,8 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "plan_deployment", "Store a deployment proposal and its policy decision without changing the target", service.CreatePlan,
 		func(a planArgs) *pb.CreatePlanRequest {
 			req := &pb.CreatePlanRequest{EnvironmentId: a.EnvironmentID, ReleaseId: a.ReleaseID,
-				Strategy: pb.Strategy(pb.Strategy_value[a.Strategy]), IdempotencyKey: a.IdempotencyKey, AutomaticRollback: a.AutomaticRollback}
+				Strategy: pb.Strategy(pb.Strategy_value[a.Strategy]), IdempotencyKey: a.IdempotencyKey, AutomaticRollback: a.AutomaticRollback,
+				ReactivatesRetirementPlanId: a.ReactivatesRetirementPlanID}
 			if a.ScheduledFor != nil {
 				req.ScheduledFor = timestamppb.New(*a.ScheduledFor)
 			}
@@ -170,6 +183,18 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "review_plan", "Record an authorized review decision for the exact saved plan and hash", service.ReviewPlan,
 		func(a reviewPlanArgs) *pb.ReviewPlanRequest {
 			return &pb.ReviewPlanRequest{PlanId: a.PlanID, PlanHash: a.PlanHash, Granted: a.Granted, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "plan_retirement", "Store a workload retirement plan with exact live resource identities", service.CreateRetirementPlan,
+		func(a planRetirementArgs) *pb.CreateRetirementPlanRequest {
+			return &pb.CreateRetirementPlanRequest{DeploymentId: a.DeploymentID, SupersedesPlanId: a.SupersedesPlanID, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "execute_retirement", "Execute or resume the exact independently approved retirement plan", service.ExecuteRetirement,
+		func(a executeRetirementArgs) *pb.ExecuteRetirementRequest {
+			return &pb.ExecuteRetirementRequest{PlanId: a.PlanID, PlanHash: a.PlanHash}
+		})
+	registerTypedTool(srv, "get_retirement", "Read the pending or completed workload retirement receipt", service.GetRetirement,
+		func(a explainArgs) *pb.GetRetirementRequest {
+			return &pb.GetRetirementRequest{PlanId: a.PlanID}
 		})
 	registerTypedTool(srv, "get_deployment", "Read the current deployment status", service.GetDeployment,
 		func(a deploymentArgs) *pb.GetDeploymentRequest { return &pb.GetDeploymentRequest{Id: a.DeploymentID} })
