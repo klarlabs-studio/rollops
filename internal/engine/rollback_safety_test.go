@@ -9,31 +9,26 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
-	"go.klarlabs.de/rollops/internal/trafficrouting"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
 )
 
-// TestApply_CrashloopAutoRollsBackToPrior proves Fix A + C: when the deploy's
+// TestApply_CrashloopAutoRollsBackToPrior proves that when the deploy's
 // health gate fails and rollback.auto is set, Apply reverts to the prior good
-// manifest AND resets delivery, instead of leaving the broken version live.
+// manifest.
 func TestApply_CrashloopAutoRollsBackToPrior(t *testing.T) {
 	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}, liveAwareDiff: true}
-	rec := &recordingRouter{}
-	e, db := newEngine(t, fake,
-		WithIDGen(incIDs()),
-		WithTrafficRouterBuilder(func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) { return rec, nil }),
-	)
+	e, db := newEngine(t, fake, WithIDGen(incIDs()))
 	ctx := context.Background()
 
-	// First deploy establishes a healthy prior good manifest (delivery driven up).
-	good, err := e.Apply(ctx, ApplyRequest{Config: loadCrashDelivery(t, "1"), Initiator: rollout.Identity{Kind: "human", Name: "felix"}})
+	// First deploy establishes a healthy prior good manifest.
+	good, err := e.Apply(ctx, ApplyRequest{Config: loadCrashConfig(t, "{x: 1}"), Initiator: rollout.Identity{Kind: "human", Name: "felix"}})
 	if err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
 
 	// Second deploy of a NEW manifest crashes its health gate mid-step.
 	fake.health = targetv1.HealthStatus{State: targetv1.HealthUnhealthy, Reason: "CrashLoopBackOff"}
-	bad, err := e.Apply(ctx, ApplyRequest{Config: loadCrashDelivery(t, "2"), Initiator: rollout.Identity{Kind: "human", Name: "felix"}})
+	bad, err := e.Apply(ctx, ApplyRequest{Config: loadCrashConfig(t, "{x: 2}"), Initiator: rollout.Identity{Kind: "human", Name: "felix"}})
 	if err == nil {
 		t.Fatal("crashing deploy must return an error")
 	}
@@ -47,10 +42,6 @@ func TestApply_CrashloopAutoRollsBackToPrior(t *testing.T) {
 	}
 	if bad.Desired.Checksum != good.Desired.Checksum {
 		t.Errorf("rolled-back desired = %q, want prior good", short(bad.Desired.Checksum))
-	}
-	// Delivery was reset: traffic driven to 0 (stable).
-	if w := lastWeight(rec); w != 0 {
-		t.Errorf("last traffic weight = %d, want 0 (stable) on rollback", w)
 	}
 	got, _ := db.LoadRollout(ctx, bad.ID)
 	if got.Phase != rollout.PhaseRolledBack {
@@ -78,22 +69,11 @@ func TestApply_CrashloopNoPriorFallsBackToMark(t *testing.T) {
 	}
 }
 
-// TestManualRollback_ResetsDeliveryFromPersistedDescriptor proves Fix C for the
-// manual path: workload recovery restores traffic using the stored descriptor
-// and reports that a historical flag requires separate recovery.
-func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
+func TestManualRollback_ReportsUnreviewedDelivery(t *testing.T) {
 	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
-	rec := &recordingRouter{}
-	e, db := newEngine(t, fake,
-		WithTrafficRouterBuilder(func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) { return rec, nil }),
-	)
+	e, db := newEngine(t, fake)
 	ctx := context.Background()
-
-	c, err := config.Load([]byte(canaryDeliveryYAML))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := e.Apply(ctx, ApplyRequest{Config: c, Initiator: rollout.Identity{Kind: "human", Name: "felix"}})
+	r, err := e.Apply(ctx, ApplyRequest{Config: loadConfig(t), Initiator: rollout.Identity{Kind: "human", Name: "felix"}})
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -108,6 +88,22 @@ func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
 		t.Fatalf("historical flag promotion error = %v", err)
 	}
 
+	r.DeliveryFlag = nil
+	r.DeliveryTraffic = []byte(`{"route":"app-route","provider":"gateway"}`)
+	if err := db.SaveRollout(ctx, *r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Verify(ctx, r.ID); !errors.Is(err, errUnreviewedTraffic) {
+		t.Fatalf("historical route verification error = %v", err)
+	}
+	if _, err := e.Promote(ctx, r.ID, r.Initiator, true); !errors.Is(err, errUnreviewedTraffic) {
+		t.Fatalf("historical route promotion error = %v", err)
+	}
+	r.DeliveryFlag = []byte(`{"flag":"checkout","environment":"prod"}`)
+	if err := db.SaveRollout(ctx, *r); err != nil {
+		t.Fatal(err)
+	}
+
 	// Manual rollback: only the prior manifest, no delivery config passed.
 	out, err := e.Rollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, false)
 	if err != nil {
@@ -116,11 +112,9 @@ func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
 	if out.Phase != rollout.PhaseRolledBack {
 		t.Errorf("phase = %q, want rolled-back", out.Phase)
 	}
-	if w := lastWeight(rec); w != 0 {
-		t.Errorf("last traffic weight = %d, want 0 (stable) after manual rollback", w)
-	}
-	if !strings.Contains(out.Note, "feature flag requires separate recovery") {
-		t.Fatalf("historical flag recovery note = %q", out.Note)
+	if !strings.Contains(out.Note, "feature flag requires separate recovery") ||
+		!strings.Contains(out.Note, "traffic route requires separate recovery") {
+		t.Fatalf("historical delivery recovery note = %q", out.Note)
 	}
 }
 
@@ -174,86 +168,6 @@ spec:
 		t.Fatalf("load: %v", err)
 	}
 	return c
-}
-
-// loadCrashDelivery builds a canary config with traffic routing and
-// automatic rollback, parameterised by target spec so successive
-// applies produce distinct manifests.
-func loadCrashDelivery(t *testing.T, x string) *config.Config {
-	t.Helper()
-	yaml := `
-apiVersion: rollops.klarlabs.de/v1
-kind: RolloutConfig
-metadata:
-  name: demo
-spec:
-  target:
-    kind: fake
-    ref: demo/prod/app
-    criticality: medium
-    spec: {x: ` + x + `}
-  strategy:
-    type: canary
-    steps:
-      - weight: 50
-      - weight: 100
-  rollback:
-    auto: true
-  trafficRouting:
-    plugin: /unused/in/test
-    sha256: deadbeef
-    route: app-route
-    namespace: prod
-    stableService: app-stable
-    canaryService: app-canary
-`
-	c, err := config.Load([]byte(yaml))
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	return c
-}
-
-const canaryDeliveryYAML = `
-apiVersion: rollops.klarlabs.de/v1
-kind: RolloutConfig
-metadata:
-  name: demo
-spec:
-  target:
-    kind: fake
-    ref: demo/prod/app
-    criticality: medium
-    spec: {x: 1}
-  strategy:
-    type: canary
-    steps:
-      - weight: 50
-      - weight: 100
-  trafficRouting:
-    plugin: /unused/in/test
-    sha256: deadbeef
-    route: app-route
-    namespace: prod
-    stableService: app-stable
-    canaryService: app-canary
-`
-
-// incIDs returns a rollout-id generator that yields a fresh id per call, so a
-// test that performs multiple applies gets distinct rollout rows (the default
-// test idgen returns a constant, which would overwrite the prior rollout).
-func incIDs() func() string {
-	n := 0
-	return func() string { n++; return fmt.Sprintf("ro-%d", n) }
-}
-
-func lastWeight(r *recordingRouter) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.applied) == 0 {
-		return -1
-	}
-	return r.applied[len(r.applied)-1].Weight
 }
 
 // TestApply_AutoRollbackRefusesABaselineThatWasNotLive is the 2026-09-19

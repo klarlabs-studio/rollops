@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -625,3 +626,11 @@ func TestDriftReport_AssertsRolledBackBaseline(t *testing.T) {
 
 // Compile-time guard: the engine must satisfy whatever the callers expect.
 var _ = func() *Engine { return New(nil, nil) }
+
+// incIDs returns a rollout-id generator that yields a fresh id per call, so a
+// test that performs multiple applies gets distinct rollout rows (the default
+// test idgen returns a constant, which would overwrite the prior rollout).
+func incIDs() func() string {
+	n := 0
+	return func() string { n++; return fmt.Sprintf("ro-%d", n) }
+}

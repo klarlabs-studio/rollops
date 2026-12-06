@@ -17,26 +17,11 @@ const ContractTargetVersion = 1
 const (
 	CapabilityTarget         = "target"
 	CapabilityFeatureFlag    = "featureflag"
-	CapabilityTrafficRouter  = "trafficrouter"
 	CapabilityMetricProvider = "metricprovider"
 )
 
-// trafficrouter capability tool.
-const ToolSetWeight = "set_weight"
-
 // metricprovider capability tool.
 const ToolQueryMetric = "query_metric"
-
-// TrafficChange is the trafficrouter.set_weight payload: shift Weight percent of
-// traffic to the canary backend, the remainder to the stable backend, on the
-// named route.
-type TrafficChange struct {
-	Route         string `json:"route"`         // router object name (e.g. Gateway API HTTPRoute)
-	Namespace     string `json:"namespace"`     // router object namespace
-	StableService string `json:"stableService"` // backend receiving (100-weight)%
-	CanaryService string `json:"canaryService"` // backend receiving weight%
-	Weight        int    `json:"weight"`        // canary traffic percentage 0..100
-}
 
 // MetricQuery is the metricprovider.query_metric payload: a single provider-
 // specific query string resolving to one scalar value.

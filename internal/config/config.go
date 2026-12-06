@@ -105,16 +105,11 @@ type FeatureFlags struct {
 	When        string `yaml:"when,omitempty" json:"when,omitempty"` // step | promote | both (default both)
 }
 
-// TrafficRouting couples a rollout to a traffic-router provider plugin: as the
-// canary advances through its weight steps, the router shifts that percentage of
-// live traffic to the canary backend (the rest to the stable backend). The
-// provider is a gRPC plugin declaring the "trafficrouter" capability, launched
-// like a target plugin (sha256-pinned binary). This turns weighted steps into
-// real network-level traffic shifting (Gateway API, Istio, NGINX, …).
+// TrafficRouting describes route settings from a RolloutConfig migration input.
+// Reviewed catalog deployments use the environment's Gateway traffic binding.
 type TrafficRouting struct {
-	// Provider selects a built-in router ("gateway" = Gateway API HTTPRoute);
-	// empty means a plugin (Plugin + SHA256). Built-in routers need no plugin
-	// binary, so canary traffic shifting works out of the box.
+	// Provider identifies the original router. The built-in Gateway API router
+	// uses "gateway". Plugin identifies a separately installed router.
 	Provider      string `yaml:"provider,omitempty" json:"provider,omitempty"`
 	Plugin        string `yaml:"plugin,omitempty" json:"plugin,omitempty"` // path to the traffic-router plugin binary
 	SHA256        string `yaml:"sha256,omitempty" json:"sha256,omitempty"` // required pin (plugin mode)
