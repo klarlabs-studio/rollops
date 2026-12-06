@@ -29,9 +29,10 @@ jobs:
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: rollops-smoke
-      - name: Deploy and restore a release from Git
+      - name: Deploy, restore, and retire a release from Git
         shell: bash
         run: |
           kubectl get --raw=/readyz
-          go test -tags integration -count=1 -timeout=3m -json -run '^TestDogfood_GitToClusterReconcile$' ./test/integration | tee "$RUNNER_TEMP/gitops-smoke.json"
+          go test -tags integration -count=1 -timeout=4m -json -run '^TestDogfood_GitToCluster(Reconcile|Retirement)$' ./test/integration | tee "$RUNNER_TEMP/gitops-smoke.json"
           jq -se 'any(.[]; .Action == "pass" and .Test == "TestDogfood_GitToClusterReconcile")' "$RUNNER_TEMP/gitops-smoke.json"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestDogfood_GitToClusterRetirement")' "$RUNNER_TEMP/gitops-smoke.json"
