@@ -7,6 +7,7 @@ import (
 	"go.klarlabs.de/rollops/internal/app/migrate"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 )
 
 func TestTranslateFeatureFlagRequiresExplicitReviewedProvider(t *testing.T) {
@@ -22,12 +23,18 @@ func TestTranslateFeatureFlagRequiresExplicitReviewedProvider(t *testing.T) {
 	}
 
 	opts.FeatureFlagProvider = "payments-prod"
+	unpinned, err := migrate.TranslateRolloutConfig(cfg, opts)
+	if err != nil || len(unpinned.Losses) != 1 || unpinned.Losses[0].Field != "spec.featureFlags" || unpinned.Artifact != nil {
+		t.Fatalf("unpinned feature flag: %+v, %v", unpinned, err)
+	}
+
+	opts.FeatureFlagSHA256 = digest.Of([]byte("reviewed provider build"))
 	mapped, err := migrate.TranslateRolloutConfig(cfg, opts)
 	if err != nil || len(mapped.Losses) != 0 || mapped.Artifact == nil {
 		t.Fatalf("feature flag did not translate: %+v, %v", mapped, err)
 	}
 	requirement := mapped.FlagProvider
-	if requirement == nil || requirement.Name != opts.FeatureFlagProvider || requirement.SHA256 != cfg.Spec.FeatureFlags.SHA256 ||
+	if requirement == nil || requirement.Name != opts.FeatureFlagProvider || requirement.SHA256 != strings.TrimPrefix(opts.FeatureFlagSHA256.String(), "sha256:") ||
 		requirement.TargetRef != cfg.Spec.Target.Ref || requirement.Flag != cfg.Spec.FeatureFlags.Flag || requirement.Environment != cfg.Spec.FeatureFlags.Environment {
 		t.Fatalf("registration requirements: %+v", requirement)
 	}

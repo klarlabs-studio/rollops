@@ -16,6 +16,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/name"
 	"go.klarlabs.de/rollops/internal/domain/project"
@@ -29,7 +30,8 @@ import (
 // Options supplies release facts the legacy config may lack. A revision must
 // identify the source that built the image, which can differ from config Git.
 type Options struct {
-	FeatureFlagProvider  string // explicitly selected reviewed provider registration
+	FeatureFlagProvider  string        // explicitly selected reviewed provider registration
+	FeatureFlagSHA256    digest.Digest // checksum of the reviewed provider executable
 	AutomaticRollback    bool
 	Version              string
 	SourceRepository     string
@@ -177,7 +179,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 			remaining.TrafficRouting = nil
 		}
 	}
-	flag, flagProvider := translateFeatureFlag(remaining.FeatureFlags, opts.FeatureFlagProvider, t.Ref, strategy)
+	flag, flagProvider := translateFeatureFlag(remaining.FeatureFlags, opts.FeatureFlagProvider, opts.FeatureFlagSHA256, t.Ref, strategy)
 	if flagProvider != nil {
 		binding.FeatureFlag = flag
 		remaining.FeatureFlags = nil

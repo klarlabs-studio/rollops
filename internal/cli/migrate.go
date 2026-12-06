@@ -23,10 +23,11 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
+	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 )
 
-const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>] [--automatic-rollback true|false] [--feature-flag-provider <name>]"
+const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>] [--automatic-rollback true|false] [--feature-flag-provider <name> --feature-flag-sha256 <hex>]"
 
 const migrationStateUsage = "migrate state <database>"
 
@@ -75,7 +76,7 @@ func (a *App) migrationPreview(raw []string) error {
 	if err != nil {
 		return err
 	}
-	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact", "--helm-artifact", "--automatic-rollback", "--feature-flag-provider"); err != nil {
+	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact", "--helm-artifact", "--automatic-rollback", "--feature-flag-provider", "--feature-flag-sha256"); err != nil {
 		return err
 	}
 	if args.position[0] != "config" {
@@ -101,9 +102,20 @@ func (a *App) migrationPreview(raw []string) error {
 	if helm != "" && (len(docs) != 1 || !migrate.UsesHelm(docs[0].Config.Spec.Target)) {
 		return invalid("--helm-artifact requires one Kubernetes rollout with a Helm source")
 	}
-	flagProvider := args.flags["--feature-flag-provider"]
-	if flagProvider != "" && (len(docs) != 1 || docs[0].Config.Spec.FeatureFlags == nil) {
-		return invalid("--feature-flag-provider requires one rollout with a feature flag")
+	flagProvider, hasFlagProvider := args.flags["--feature-flag-provider"]
+	flagSHA256, hasFlagSHA256 := args.flags["--feature-flag-sha256"]
+	if hasFlagProvider != hasFlagSHA256 {
+		return invalid("--feature-flag-provider and --feature-flag-sha256 must be used together")
+	}
+	var flagPin digest.Digest
+	if hasFlagProvider {
+		if len(docs) != 1 || docs[0].Config.Spec.FeatureFlags == nil {
+			return invalid("--feature-flag-provider requires one rollout with a feature flag")
+		}
+		flagPin, err = digest.Parse("sha256:" + flagSHA256)
+		if err != nil {
+			return invalid("--feature-flag-sha256 must have 64 lowercase hex characters")
+		}
 	}
 	probeEndpoints, _ := config.HTTPProbeEndpoints(os.Getenv(config.HTTPProbeEnv))
 	tcpEndpoints, _ := config.TCPProbeEndpoints(os.Getenv(config.TCPProbeEnv))
@@ -112,8 +124,8 @@ func (a *App) migrationPreview(raw []string) error {
 	databaseCommands, _ := config.ParseDatabaseCommands(os.Getenv(config.DatabaseCommandsEnv))
 	clusters, _ := config.LoadClustersFile(os.Getenv(config.ClusterRegistryEnv))
 	opts := migrate.Options{
-		Clusters:          clusters,
-		AutomaticRollback: automatic == "true", FeatureFlagProvider: flagProvider,
+		Clusters: clusters, AutomaticRollback: automatic == "true",
+		FeatureFlagProvider: flagProvider, FeatureFlagSHA256: flagPin,
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
 		FileArtifactPath: file, ManifestArtifactPath: manifest, HelmArtifactPath: helm,

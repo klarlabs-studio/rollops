@@ -1,3 +1,4 @@
+// Package deploy coordinates reviewed deployment planning and execution.
 package deploy
 
 import (
@@ -44,7 +45,16 @@ type Repositories interface {
 	Artifacts() port.ArtifactRepository
 }
 
-// New wires both typed and legacy plans to the same engine.
+// DeploymentService is the application boundary for reviewed deployments.
+type DeploymentService struct {
+	Engine       *engine.Engine
+	repos        Repositories
+	clock        identity.Clock
+	ids          identity.Generator
+	artifactRoot string
+}
+
+// New wires the stored-plan workflow to the rollout engine.
 func New(eng *engine.Engine, repos Repositories) DeploymentService {
 	return DeploymentService{Engine: eng, repos: repos, clock: identity.NewSystemClock(), ids: identity.NewGenerator(), artifactRoot: os.Getenv("ROLLOPS_ARTIFACT_ROOT")}
 }
@@ -375,10 +385,11 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 			return nil
 		}
 	}
-	return s.ApplyConfig(ctx, engine.ApplyRequest{
+	return s.Engine.Apply(ctx, engine.ApplyRequest{
 		Config: cfg, StagedArtifact: staged, Initiator: actor, StoredPlanID: id, OnAdmitted: started,
 		CheckRollbackBaseline: checkRollback, RequireSettledTarget: checkCurrent != nil, ReviewedFlag: reviewedFlag, ReviewedGateway: reviewedGateway,
 		ReviewedDatabase: database, ReviewedPrune: reviewedPrune, NeedsApproval: len(reviewedPrune) > 0,
+		Planned: true, Risk: catalogRisk(cfg, database),
 		ExpectedPlan: &engine.Plan{
 			TargetRef:  cfg.Spec.Target.Ref,
 			Desired:    rollout.Manifest{Kind: cfg.Spec.Target.Kind, Checksum: changes[0].To},
