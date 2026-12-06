@@ -93,6 +93,17 @@ export const template = `
           <button v-if="retirement" type="button" :disabled="busy || planLoading"
             @click="planRetirement(retirement.deploymentId, retirement.planId)">Plan replacement for review</button>
         </div>
+        <form v-if="retirement?.completedAt" class="filter review-actions" @submit.prevent="planReactivation">
+          <label for="reactivation-release">Release ID</label>
+          <input id="reactivation-release" v-model="reactivationRelease" :placeholder="plan.releaseId" :disabled="busy || planLoading">
+          <button type="submit" :disabled="busy || planLoading">Plan reactivation</button>
+        </form>
+      </template>
+      <template v-if="plan.policy.allowed && plan.reactivatesRetirementPlanId">
+        <p v-if="reactivationAdmitted" role="status">Reactivation deployment admitted.</p>
+        <button v-else type="button" class="ok" :disabled="busy || planLoading" @click="executeReactivation">
+          Deploy and reactivate
+        </button>
       </template>
       <p v-if="reviewDecision" role="status">{{ reviewDecision }}</p>
       <div v-else-if="plan.policy.allowed && !retirement" class="filter review-actions">

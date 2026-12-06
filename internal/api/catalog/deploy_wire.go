@@ -62,13 +62,18 @@ var verdicts = map[verifyv1.Verdict]pb.Verdict{
 }
 
 func planView(p plan.DeploymentPlan) *pb.Plan {
-	return &pb.Plan{Id: string(p.ID), ProjectId: string(p.ProjectID), EnvironmentId: string(p.EnvironmentID),
+	view := &pb.Plan{Id: string(p.ID), ProjectId: string(p.ProjectID), EnvironmentId: string(p.EnvironmentID),
 		ReleaseId: string(p.ReleaseID), BaseRevision: uint64(p.BaseRevision), Strategy: enumOf(strategies, p.Strategy),
 		Operations: convert(p.Operations, operationView), Policy: policyView(p.Policy),
 		Rollback: &pb.RollbackPlan{FromRelease: string(p.Rollback.FromRelease), ToRelease: string(p.Rollback.ToRelease),
 			Operations: convert(p.Rollback.Operations, operationView), Automatic: p.Rollback.Automatic},
 		CreatedBy: principalView(p.CreatedBy), CreatedAt: stamp(p.CreatedAt), ExpiresAt: stamp(p.ExpiresAt), Hash: p.Hash.String(),
 		ScheduledFor: stamp(p.ScheduledFor)}
+	if retirement := p.ReactivatesRetirement(); retirement != "" {
+		id := string(retirement)
+		view.ReactivatesRetirementPlanId = &id
+	}
+	return view
 }
 
 func operationView(o plan.PlannedOperation) *pb.PlannedOperation {

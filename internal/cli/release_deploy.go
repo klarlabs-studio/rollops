@@ -19,8 +19,8 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 		}
 		return ops.getPlan(ctx, a.position[1])
 	}
-	usage := command + " <environment-id> --release <release-id> --strategy rolling|direct|canary|blue-green [--automatic-rollback true|false] [--scheduled-for <RFC3339>]"
-	if err := a.check(1, usage, "--release", "--strategy", "--automatic-rollback", "--scheduled-for", "--idempotency-key"); err != nil {
+	usage := command + " <environment-id> --release <release-id> --strategy rolling|direct|canary|blue-green [--automatic-rollback true|false] [--scheduled-for <RFC3339>] [--reactivates-retirement <plan-id>]"
+	if err := a.check(1, usage, "--release", "--strategy", "--automatic-rollback", "--scheduled-for", "--reactivates-retirement", "--idempotency-key"); err != nil {
 		return nil, err
 	}
 	if _, err := identity.ParseEnvironmentID(a.position[0]); err != nil {
@@ -45,6 +45,7 @@ func (ops *TypedOperations) plan(ctx context.Context, command string, a commandA
 	return invoke(ctx, ops, &pb.CreatePlanRequest{
 		EnvironmentId: a.position[0], ReleaseId: a.flags["--release"], Strategy: strategy, IdempotencyKey: a.key(),
 		AutomaticRollback: automatic == "true", ScheduledFor: scheduled,
+		ReactivatesRetirementPlanId: a.flags["--reactivates-retirement"],
 	}, pb.RollOpsServer.CreatePlan, pb.RollOpsClient.CreatePlan)
 }
 

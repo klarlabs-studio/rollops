@@ -52,7 +52,12 @@ can execute or report completion.
 While retirement is active, GitOps, pending schedules, and retries of earlier
 deployment operations cannot recreate the workload. Successful retirement
 leaves the binding retired until a newly authorized deployment explicitly
-reactivates it. The original deployment and its history remain queryable.
+reactivates it. The plan binds the completed retirement ID into its hash and
+requires independent approval. Admission writes the new deployment and its
+reactivation record in the same transaction. The new record changes the
+binding's generation, which prevents plans built against the previous
+generation from applying. The original deployment and its history remain
+queryable.
 
 ## Delivery order
 

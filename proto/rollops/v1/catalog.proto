@@ -774,6 +774,9 @@ message Plan {
 
   // When set, applying the plan queues its execution for this instant.
   google.protobuf.Timestamp scheduled_for = 14;
+
+  // The completed retirement this reviewed deployment would reactivate.
+  optional string reactivates_retirement_plan_id = 15;
 }
 
 message CreatePlanRequest {
@@ -795,6 +798,10 @@ message CreatePlanRequest {
 
   // Review an exact future start time as part of this plan.
   google.protobuf.Timestamp scheduled_for = 6;
+
+  // Reactivate the binding fenced by this completed retirement plan.
+  // Requires independent approval and immediate deployment.
+  string reactivates_retirement_plan_id = 7;
 }
 
 message GetPlanRequest {

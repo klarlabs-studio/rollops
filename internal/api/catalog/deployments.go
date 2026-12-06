@@ -77,6 +77,14 @@ func (s *Service) CreatePlan(ctx context.Context, req *pb.CreatePlanRequest) (*p
 		return nil, err
 	}
 	fingerprintParts := []string{string(e), string(r), string(strategy)}
+	var retirementID identity.PlanID
+	if raw := req.GetReactivatesRetirementPlanId(); raw != "" {
+		retirementID, err = parseID(raw, identity.ParsePlanID)
+		if err != nil {
+			return nil, err
+		}
+		fingerprintParts = append(fingerprintParts, "reactivates-retirement", string(retirementID))
+	}
 	var scheduledFor time.Time
 	if at := req.GetScheduledFor(); at != nil {
 		if at.CheckValid() != nil {
@@ -97,10 +105,15 @@ func (s *Service) CreatePlan(ctx context.Context, req *pb.CreatePlanRequest) (*p
 	return replay(ctx, s, "CreatePlan", req.GetIdempotencyKey(), fingerprint(fingerprintParts...), false,
 		func(ctx context.Context) (keyedResult[*pb.Plan], error) {
 			p, err := s.deploy.PlanDeploymentAuthorized(ctx, deploy.PlanCommand{
-				EnvironmentID: e, ReleaseID: r, Strategy: strategy, AutomaticRollback: req.GetAutomaticRollback(), Actor: principal(caller(ctx)), Lifetime: 30 * time.Minute, ScheduledFor: scheduledFor,
+				EnvironmentID: e, ReleaseID: r, Strategy: strategy, AutomaticRollback: req.GetAutomaticRollback(), Actor: principal(caller(ctx)), Lifetime: 30 * time.Minute, ScheduledFor: scheduledFor, ReactivatesRetirement: retirementID,
 			}, func(t config.Target) error {
 				if err := s.targetAuthorization(ctx, security.PermPlan)(t); err != nil {
 					return err
+				}
+				if retirementID != "" {
+					if err := s.targetAuthorization(ctx, security.PermRetire)(t); err != nil {
+						return err
+					}
 				}
 				if req.GetAutomaticRollback() {
 					return s.targetAuthorization(ctx, security.PermRollback)(t)
@@ -110,6 +123,9 @@ func (s *Service) CreatePlan(ctx context.Context, req *pb.CreatePlanRequest) (*p
 			return keyedResult[*pb.Plan]{string(p.ID), planView(p)}, err
 		}, func(ctx context.Context, id string) (*pb.Plan, error) {
 			p, err := s.authorizedPlan(ctx, identity.PlanID(id), security.PermPlan)
+			if err == nil && retirementID != "" {
+				_, err = s.authorizedPlan(ctx, p.ID, security.PermRetire)
+			}
 			return planView(p), err
 		})
 }
@@ -151,6 +167,11 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 	if hash != p.Hash {
 		return nil, plan.ErrPlanStale
 	}
+	if p.ReactivatesRetirement() != "" {
+		if _, err := s.authorizedPlan(ctx, id, security.PermRetire); err != nil {
+			return nil, err
+		}
+	}
 	if !p.ScheduledFor.IsZero() {
 		return s.applyScheduledPlan(ctx, p, req)
 	}
@@ -160,13 +181,13 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 	}
 	return replay(ctx, s, "ApplyPlan", req.GetIdempotencyKey(), fingerprint(string(id), hash.String(), req.GetDetail()), false,
 		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
-			r, err := s.startApply(ctx, id)
+			r, err := s.startApply(ctx, p)
 			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r, source)}, err
 		}, func(ctx context.Context, _ string) (*pb.Deployment, error) {
 			r, err := s.engine.Status(ctx, string(id))
 			if err == nil && (r.Strategy == rollout.StrategyCanary && r.Phase == rollout.PhaseDeploying ||
 				p.Rollback.Automatic && automaticRollbackActor(r) != "") {
-				r, err = s.startApply(ctx, id)
+				r, err = s.startApply(ctx, p)
 			}
 			return deploymentView(p, r, source), err
 		})
@@ -177,8 +198,17 @@ type admission struct {
 	err     error
 }
 
-func (s *Service) startApply(ctx context.Context, id identity.PlanID) (rollout.Rollout, error) {
-	return s.startApplyAuthorized(ctx, id, s.targetAuthorization(ctx, security.PermApply))
+func (s *Service) startApply(ctx context.Context, p plan.DeploymentPlan) (rollout.Rollout, error) {
+	apply := s.targetAuthorization(ctx, security.PermApply)
+	return s.startApplyAuthorized(ctx, p.ID, func(t config.Target) error {
+		if err := apply(t); err != nil {
+			return err
+		}
+		if p.ReactivatesRetirement() != "" {
+			return s.targetAuthorization(ctx, security.PermRetire)(t)
+		}
+		return nil
+	})
 }
 
 func (s *Service) startApplyAuthorized(ctx context.Context, id identity.PlanID, authorize func(config.Target) error) (rollout.Rollout, error) {

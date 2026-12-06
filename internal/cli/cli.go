@@ -291,6 +291,7 @@ Catalog:
 
 Delivery:
   plan <environment-id> --release <id> --strategy rolling|direct|canary|blue-green
+    [--reactivates-retirement <plan-id>]
   plan show <plan-id>                    inspect a stored plan
   diff <environment-id> --release <id> --strategy rolling|direct|canary|blue-green
   review <plan-id> --plan-hash <hash> --decision grant|deny

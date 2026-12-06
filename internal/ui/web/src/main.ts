@@ -127,6 +127,8 @@ interface State {
   reviewDecision: string;
   retirement: Retirement | null;
   retirementError: string;
+  reactivationRelease: string;
+  reactivationAdmitted: boolean;
   verification: VerificationRun | null;
   mode: 'graph' | 'list';
   zt: { x: number; y: number; k: number };
@@ -168,6 +170,8 @@ const App = defineComponent({
       reviewDecision: '',
       retirement: null,
       retirementError: '',
+      reactivationRelease: '',
+      reactivationAdmitted: false,
       verification: null,
       mode: 'graph',
       zt: { x: 0, y: 0, k: 1 },
@@ -292,6 +296,8 @@ const App = defineComponent({
       this.reviewDecision = '';
       this.retirement = null;
       this.retirementError = '';
+      this.reactivationRelease = '';
+      this.reactivationAdmitted = false;
     },
     async planRetirement(deploymentId: string, supersedesPlanId = ''): Promise<void> {
       if (this.busy || this.planLoading) return;
@@ -348,6 +354,39 @@ const App = defineComponent({
         this.busy = false;
         void this.refresh();
       }
+    },
+    async planReactivation(): Promise<void> {
+      const plan = this.plan;
+      if (!plan || !this.retirement?.completedAt || this.busy || this.planLoading) return;
+      this.busy = true;
+      this.retirementError = '';
+      try {
+        const response = await this.fetchJSON('/ui/api/environments/' + encodeURIComponent(plan.environmentId) + '/reactivation-plan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            releaseId: this.reactivationRelease.trim() || plan.releaseId,
+            strategy: 'STRATEGY_ROLLING',
+            reactivatesRetirementPlanId: plan.id,
+          }),
+        });
+        const reactivation = PlanSchema.parse(response);
+        this.resetPlanReview();
+        this.plan = reactivation;
+        this.planInput = reactivation.id;
+        this.back();
+      } catch (e) {
+        this.retirementError = e instanceof Error ? e.message : 'Could not plan reactivation';
+      } finally {
+        this.busy = false;
+      }
+    },
+    async executeReactivation(): Promise<void> {
+      const plan = this.plan;
+      if (!plan?.reactivatesRetirementPlanId || this.busy || this.planLoading || this.reactivationAdmitted) return;
+      if (!window.confirm('Deploy the approved reactivation plan ' + plan.id + '?')) return;
+      this.reactivationAdmitted = await this.act('/ui/api/plans/' + encodeURIComponent(plan.id) + '/reactivate',
+        { planHash: plan.hash }, 'Reactivation deployment admitted');
     },
     async loadPlan(): Promise<void> {
       const id = this.planInput.trim();

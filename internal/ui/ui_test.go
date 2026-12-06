@@ -371,6 +371,11 @@ func TestRetirementUsesCatalog(t *testing.T) {
 		{"plan passes ID to catalog", "POST", "/ui/api/deployments/invalid/retirement-plan", "{}", privileged, http.StatusBadRequest},
 		{"body cannot replace deployment", "POST", "/ui/api/deployments/invalid/retirement-plan", `{"deploymentId":"other"}`, privileged, http.StatusBadRequest},
 		{"execution passes hash to catalog", "POST", "/ui/api/plans/pln_00000000-0000-7000-8000-000000000000/retirement", `{"planHash":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, viewer, http.StatusNotFound},
+		{"anonymous reactivation", "POST", "/ui/api/environments/invalid/reactivation-plan", "{}", rollout.Identity{}, http.StatusUnauthorized},
+		{"reactivation requires completed retirement", "POST", "/ui/api/environments/invalid/reactivation-plan", "{}", privileged, http.StatusBadRequest},
+		{"reactivation passes environment to catalog", "POST", "/ui/api/environments/invalid/reactivation-plan", `{"reactivatesRetirementPlanId":"pln_00000000-0000-7000-8000-000000000000"}`, privileged, http.StatusBadRequest},
+		{"body cannot replace reactivation environment", "POST", "/ui/api/environments/invalid/reactivation-plan", `{"environmentId":"other","reactivatesRetirementPlanId":"pln_00000000-0000-7000-8000-000000000000"}`, privileged, http.StatusBadRequest},
+		{"reactivate passes plan ID to catalog", "POST", "/ui/api/plans/pln_00000000-0000-7000-8000-000000000000/reactivate", `{"planHash":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, viewer, http.StatusNotFound},
 		{"receipt passes ID to catalog", "GET", "/ui/api/plans/invalid/retirement", "", viewer, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

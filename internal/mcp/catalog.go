@@ -42,12 +42,13 @@ type createReleaseArgs struct {
 }
 
 type planArgs struct {
-	EnvironmentID     string     `json:"environment_id" jsonschema:"required"`
-	ReleaseID         string     `json:"release_id" jsonschema:"required"`
-	Strategy          string     `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN|STRATEGY_DIRECT"`
-	IdempotencyKey    string     `json:"idempotency_key,omitempty"`
-	AutomaticRollback bool       `json:"automatic_rollback,omitempty"`
-	ScheduledFor      *time.Time `json:"scheduled_for,omitempty" jsonschema:"RFC3339 future start time"`
+	ReactivatesRetirementPlanID string     `json:"reactivates_retirement_plan_id,omitempty" jsonschema:"Completed retirement plan ID for reviewed reactivation"`
+	EnvironmentID               string     `json:"environment_id" jsonschema:"required"`
+	ReleaseID                   string     `json:"release_id" jsonschema:"required"`
+	Strategy                    string     `json:"strategy" jsonschema:"required,enum=STRATEGY_RECREATE|STRATEGY_ROLLING|STRATEGY_CANARY|STRATEGY_BLUE_GREEN|STRATEGY_DIRECT"`
+	IdempotencyKey              string     `json:"idempotency_key,omitempty"`
+	AutomaticRollback           bool       `json:"automatic_rollback,omitempty"`
+	ScheduledFor                *time.Time `json:"scheduled_for,omitempty" jsonschema:"RFC3339 future start time"`
 }
 
 type explainArgs struct {
@@ -166,7 +167,8 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "plan_deployment", "Store a deployment proposal and its policy decision without changing the target", service.CreatePlan,
 		func(a planArgs) *pb.CreatePlanRequest {
 			req := &pb.CreatePlanRequest{EnvironmentId: a.EnvironmentID, ReleaseId: a.ReleaseID,
-				Strategy: pb.Strategy(pb.Strategy_value[a.Strategy]), IdempotencyKey: a.IdempotencyKey, AutomaticRollback: a.AutomaticRollback}
+				Strategy: pb.Strategy(pb.Strategy_value[a.Strategy]), IdempotencyKey: a.IdempotencyKey, AutomaticRollback: a.AutomaticRollback,
+				ReactivatesRetirementPlanId: a.ReactivatesRetirementPlanID}
 			if a.ScheduledFor != nil {
 				req.ScheduledFor = timestamppb.New(*a.ScheduledFor)
 			}

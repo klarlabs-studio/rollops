@@ -76,15 +76,15 @@ func (s *Server) apiVerifyDeployment(w http.ResponseWriter, r *http.Request) {
 	writeCatalogResult(w, result, err)
 }
 
-func readRetirementRequest(w http.ResponseWriter, r *http.Request, request proto.Message) bool {
+func readPlanCommand(w http.ResponseWriter, r *http.Request, request proto.Message) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		writeErr(w, http.StatusUnsupportedMediaType, "retirement requires application/json")
+		writeErr(w, http.StatusUnsupportedMediaType, "plan command requires application/json")
 		return false
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil || protojson.Unmarshal(data, request) != nil {
-		writeErr(w, http.StatusBadRequest, "invalid retirement request")
+		writeErr(w, http.StatusBadRequest, "invalid plan command")
 		return false
 	}
 	return true
@@ -96,7 +96,7 @@ func (s *Server) apiRetirementPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request pb.CreateRetirementPlanRequest
-	if !readRetirementRequest(w, r, &request) {
+	if !readPlanCommand(w, r, &request) {
 		return
 	}
 	if request.GetDeploymentId() != "" {
@@ -114,7 +114,7 @@ func (s *Server) apiExecuteRetirement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request pb.ExecuteRetirementRequest
-	if !readRetirementRequest(w, r, &request) {
+	if !readPlanCommand(w, r, &request) {
 		return
 	}
 	if request.GetPlanId() != "" {
@@ -133,6 +133,51 @@ func (s *Server) apiGetRetirement(w http.ResponseWriter, r *http.Request) {
 	}
 	receipt, err := s.catalog.GetRetirement(ctx, &pb.GetRetirementRequest{PlanId: r.PathValue("id")})
 	writeCatalogResult(w, receipt, err)
+}
+
+func (s *Server) apiReactivationPlan(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := s.catalogCaller(w, r)
+	if !ok {
+		return
+	}
+	var request pb.CreatePlanRequest
+	if !readPlanCommand(w, r, &request) {
+		return
+	}
+	if request.GetEnvironmentId() != "" || request.GetReactivatesRetirementPlanId() == "" {
+		writeErr(w, http.StatusBadRequest, "use the environment ID in the path and supply the completed retirement plan ID")
+		return
+	}
+	request.EnvironmentId = r.PathValue("id")
+	p, err := s.catalog.CreatePlan(ctx, &request)
+	writeCatalogResult(w, p, err)
+}
+
+func (s *Server) apiExecuteReactivation(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := s.catalogCaller(w, r)
+	if !ok {
+		return
+	}
+	var request pb.ApplyPlanRequest
+	if !readPlanCommand(w, r, &request) {
+		return
+	}
+	if request.GetPlanId() != "" {
+		writeErr(w, http.StatusBadRequest, "use the plan ID in the path")
+		return
+	}
+	request.PlanId = r.PathValue("id")
+	p, err := s.catalog.GetPlan(ctx, &pb.GetPlanRequest{Id: request.PlanId})
+	if err != nil {
+		writeCatalogResult(w, nil, err)
+		return
+	}
+	if p.GetReactivatesRetirementPlanId() == "" {
+		writeErr(w, http.StatusBadRequest, "a reviewed reactivation plan is required")
+		return
+	}
+	deployment, err := s.catalog.ApplyPlan(ctx, &request)
+	writeCatalogResult(w, deployment, err)
 }
 
 func writeCatalogResult(w http.ResponseWriter, result proto.Message, err error) {

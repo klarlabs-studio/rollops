@@ -60,7 +60,7 @@ func TestCatalogRetirementRequiresScopedAuthorityAndReview(t *testing.T) {
 	rbac := security.DefaultRBACPolicy()
 	for name, grants := range map[string][]security.Grant{
 		"reviewer": {{Perm: security.PermApprove, Scope: security.Scope{TargetRef: ref}}},
-		"deployer": {{Perm: security.PermApply, Scope: security.Scope{TargetRef: ref}}},
+		"deployer": {{Perm: security.PermApply, Scope: security.Scope{TargetRef: ref}}, {Perm: security.PermPlan, Scope: security.Scope{TargetRef: ref}}},
 		"retirer":  {{Perm: security.PermRetire, Scope: security.Scope{TargetRef: ref}}},
 		"outsider": {{Perm: security.PermRetire, Scope: security.Scope{TargetRef: "other/dev/app"}}},
 	} {
@@ -112,6 +112,36 @@ func TestCatalogRetirementRequiresScopedAuthorityAndReview(t *testing.T) {
 		!receipt.GetCompletedAt().AsTime().Equal(history.GetCompletedAt().AsTime()) ||
 		receipt.GetDeploymentId() != string(deploymentID) || driver.writes.Load() != 1 {
 		t.Fatalf("execution or replay did not settle to one receipt: %v, %v, %v, writes=%d", receipt, again, history, driver.writes.Load())
+	}
+
+	restore := &pb.CreatePlanRequest{
+		EnvironmentId: reviewed.GetEnvironmentId(), ReleaseId: reviewed.GetReleaseId(), Strategy: pb.Strategy_STRATEGY_ROLLING,
+		ReactivatesRetirementPlanId: reviewed.GetId(),
+	}
+	var forbidden security.ErrForbidden
+	if _, err := svc.CreatePlan(as("deployer"), restore); !errors.As(err, &forbidden) {
+		t.Fatalf("operator without retirement permission could plan reactivation: %v", err)
+	}
+
+	saved, err := db.Plans().Get(t.Context(), identity.PlanID(reviewed.GetId()))
+	must(t, err)
+	saved.Operations = []plan.PlannedOperation{{
+		ID: "apply", Target: "app", Kind: plan.OperationApply, Summary: "Reactivate workload",
+		Diff: plan.Diff{Changes: []plan.Change{{Path: plan.ReactivatesRetirementPath, From: reviewed.GetId(), To: "active"}}},
+	}}
+	saved, err = plan.New(identity.NewGenerator(), identity.NewSystemClock(), identity.Principal{ID: "author", Type: identity.PrincipalHuman}, time.Hour, saved)
+	must(t, err)
+	must(t, db.Plans().Create(t.Context(), saved))
+	view, err := svc.GetPlan(admin, &pb.GetPlanRequest{Id: string(saved.ID)})
+	must(t, err)
+	if view.GetReactivatesRetirementPlanId() != reviewed.GetId() {
+		t.Fatalf("plan view omitted the reactivation reference: %v", view)
+	}
+	apply := &pb.ApplyPlanRequest{PlanId: string(saved.ID), PlanHash: saved.Hash.String()}
+	for _, name := range []string{"deployer", "retirer", "outsider"} {
+		if _, err := svc.ApplyPlan(as(name), apply); !errors.As(err, &forbidden) {
+			t.Fatalf("%s could apply reactivation without both grants: %v", name, err)
+		}
 	}
 }
 

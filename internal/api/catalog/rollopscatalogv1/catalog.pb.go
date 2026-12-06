@@ -4535,9 +4535,11 @@ type Plan struct {
 	// is still the one they read.
 	Hash string `protobuf:"bytes,13,opt,name=hash,proto3" json:"hash,omitempty"`
 	// When set, applying the plan queues its execution for this instant.
-	ScheduledFor  *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=scheduled_for,json=scheduledFor,proto3" json:"scheduled_for,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ScheduledFor *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=scheduled_for,json=scheduledFor,proto3" json:"scheduled_for,omitempty"`
+	// The completed retirement this reviewed deployment would reactivate.
+	ReactivatesRetirementPlanId *string `protobuf:"bytes,15,opt,name=reactivates_retirement_plan_id,json=reactivatesRetirementPlanId,proto3,oneof" json:"reactivates_retirement_plan_id,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *Plan) Reset() {
@@ -4668,6 +4670,13 @@ func (x *Plan) GetScheduledFor() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Plan) GetReactivatesRetirementPlanId() string {
+	if x != nil && x.ReactivatesRetirementPlanId != nil {
+		return *x.ReactivatesRetirementPlanId
+	}
+	return ""
+}
+
 type CreatePlanRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
@@ -4683,9 +4692,12 @@ type CreatePlanRequest struct {
 	// rolling or canary verification failure. It requires a distinct promoted baseline.
 	AutomaticRollback bool `protobuf:"varint,5,opt,name=automatic_rollback,json=automaticRollback,proto3" json:"automatic_rollback,omitempty"`
 	// Review an exact future start time as part of this plan.
-	ScheduledFor  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=scheduled_for,json=scheduledFor,proto3" json:"scheduled_for,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ScheduledFor *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=scheduled_for,json=scheduledFor,proto3" json:"scheduled_for,omitempty"`
+	// Reactivate the binding fenced by this completed retirement plan.
+	// Requires independent approval and immediate deployment.
+	ReactivatesRetirementPlanId string `protobuf:"bytes,7,opt,name=reactivates_retirement_plan_id,json=reactivatesRetirementPlanId,proto3" json:"reactivates_retirement_plan_id,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *CreatePlanRequest) Reset() {
@@ -4758,6 +4770,13 @@ func (x *CreatePlanRequest) GetScheduledFor() *timestamppb.Timestamp {
 		return x.ScheduledFor
 	}
 	return nil
+}
+
+func (x *CreatePlanRequest) GetReactivatesRetirementPlanId() string {
+	if x != nil {
+		return x.ReactivatesRetirementPlanId
+	}
+	return ""
 }
 
 type GetPlanRequest struct {
@@ -7742,7 +7761,7 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\n" +
 	"operations\x18\x03 \x03(\v2\x1c.rollops.v1.PlannedOperationR\n" +
 	"operations\x12\x1c\n" +
-	"\tautomatic\x18\x04 \x01(\bR\tautomatic\"\xf5\x04\n" +
+	"\tautomatic\x18\x04 \x01(\bR\tautomatic\"\xe2\x05\n" +
 	"\x04Plan\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -7765,7 +7784,9 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x12\n" +
 	"\x04hash\x18\r \x01(\tR\x04hash\x12?\n" +
-	"\rscheduled_for\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\fscheduledFor\"\xa4\x02\n" +
+	"\rscheduled_for\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\fscheduledFor\x12H\n" +
+	"\x1ereactivates_retirement_plan_id\x18\x0f \x01(\tH\x00R\x1breactivatesRetirementPlanId\x88\x01\x01B!\n" +
+	"\x1f_reactivates_retirement_plan_id\"\xe9\x02\n" +
 	"\x11CreatePlanRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1d\n" +
 	"\n" +
@@ -7773,7 +7794,8 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\bstrategy\x18\x03 \x01(\x0e2\x14.rollops.v1.StrategyR\bstrategy\x12'\n" +
 	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\x12-\n" +
 	"\x12automatic_rollback\x18\x05 \x01(\bR\x11automaticRollback\x12?\n" +
-	"\rscheduled_for\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\fscheduledFor\" \n" +
+	"\rscheduled_for\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\fscheduledFor\x12C\n" +
+	"\x1ereactivates_retirement_plan_id\x18\a \x01(\tR\x1breactivatesRetirementPlanId\" \n" +
 	"\x0eGetPlanRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"N\n" +
 	"\aTrigger\x12+\n" +
@@ -8469,6 +8491,7 @@ func file_rollops_v1_catalog_proto_init() {
 		(*Value_Literal)(nil),
 		(*Value_Secret)(nil),
 	}
+	file_rollops_v1_catalog_proto_msgTypes[54].OneofWrappers = []any{}
 	file_rollops_v1_catalog_proto_msgTypes[63].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

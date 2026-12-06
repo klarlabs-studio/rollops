@@ -69,6 +69,7 @@ export const PlanSchema = z.object({
   createdBy: z.object({ id: z.string() }),
   expiresAt: z.string(),
   scheduledFor: z.string().optional(),
+  reactivatesRetirementPlanId: z.string().optional(),
   operations: list(PlannedOperationSchema),
   policy: z.object({
     allowed: z.boolean(),
