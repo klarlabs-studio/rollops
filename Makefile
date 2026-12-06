@@ -31,7 +31,7 @@ dist: ui-build
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o "$$stage/$$name/bin/rollopsd" ./cmd/rollopsd; \
 		cp README.md CHANGELOG.md LICENSE "$$stage/$$name/"; \
 		cp docs/*.md "$$stage/$$name/docs/"; \
-		cp -R docs/adr docs/architecture "$$stage/$$name/docs/"; \
+		cp -R docs/adr docs/architecture docs/brand "$$stage/$$name/docs/"; \
 		cp -R proto "$$stage/$$name/"; \
 		cp deploy/systemd/rollopsd.service deploy/systemd/rollopsd.env.example "$$stage/$$name/deploy/systemd/"; \
 		cp scripts/install-systemd.sh "$$stage/$$name/scripts/"; \
@@ -51,7 +51,8 @@ dist-check: dist
 	for archive in $(DISTDIR)/rollops_*.tar.gz; do \
 		name=$$(basename "$$archive" .tar.gz); \
 		tar -tzf "$$archive" "$$name/docs/api-v1.md" "$$name/docs/adr/0008-first-v1-cutover.md" \
-			"$$name/docs/architecture/rollops-next.md" "$$name/proto/rollops/v1/catalog.proto" \
+			"$$name/docs/architecture/rollops-next.md" \
+			"$$name/docs/brand/rollops-lockup-dark.svg" "$$name/docs/brand/rollops-lockup-light.svg" "$$name/proto/rollops/v1/catalog.proto" \
 			"$$name/examples/v1/desired-release.example.json" >/dev/null; \
 	done
 

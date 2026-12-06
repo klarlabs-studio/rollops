@@ -50,6 +50,8 @@ archives:
         dst: docs/adr
       - src: docs/architecture/*.md
         dst: docs/architecture
+      - src: docs/brand/*.svg
+        dst: docs/brand
       - src: proto/rollops/v1/*.proto
         dst: proto/rollops/v1
       - src: proto/rollops/plugin/v1/*.proto

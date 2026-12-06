@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mattn/go-isatty"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -50,6 +51,8 @@ func run(ctx context.Context, args []string) error {
 	token := os.Getenv("ROLLOPS_TOKEN")
 	app := &cli.App{
 		Out: os.Stdout,
+		Interactive: os.Getenv("TERM") != "dumb" &&
+			(isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())),
 		Doctor: cli.Doctor{
 			DBPath:     dbPath,
 			DaemonAddr: daemonAddr,
