@@ -17,6 +17,8 @@ import (
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
+var errUnreviewedFeatureFlag = fmt.Errorf("%w: feature flags require a reviewed v1 deployment; run rollops migrate config", ErrDeploymentState)
+
 // WithReviewedFlagProviderBuilder overrides the provider loader (test seam).
 func WithReviewedFlagProviderBuilder(build func(context.Context, *config.FeatureFlags) (featureflags.ReviewedProvider, error)) Option {
 	return func(e *Engine) { e.reviewedFlagBuild = build }

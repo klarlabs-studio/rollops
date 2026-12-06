@@ -74,6 +74,9 @@ func (e *Engine) Tick(ctx context.Context, rolloutID string, cfg *config.Config)
 	if err != nil {
 		return nil, err
 	}
+	if len(r.DeliveryFlag) > 0 || cfg.Spec.FeatureFlags != nil {
+		return &r, errUnreviewedFeatureFlag
+	}
 	return e.tickLocked(ctx, r, cfg)
 }
 
@@ -337,9 +340,6 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 			if err := e.driveTraffic(ctx, r.TargetRef, cfg.Spec.TrafficRouting, w); err != nil {
 				return err
 			}
-		}
-		if flagsEnabled(cfg.Spec.FeatureFlags, "step") {
-			e.driveFlag(ctx, r.TargetRef, cfg.Spec.FeatureFlags, w)
 		}
 		return nil
 	}
@@ -651,6 +651,9 @@ func (e *Engine) Resume(ctx context.Context, rolloutID string, by rollout.Identi
 		return r, err
 	}
 	defer release()
+	if len(r.DeliveryFlag) > 0 {
+		return r, errUnreviewedFeatureFlag
+	}
 	return e.resumeProgressive(ctx, r, by)
 }
 
@@ -711,9 +714,8 @@ func (e *Engine) Abort(ctx context.Context, rolloutID string, by rollout.Identit
 		if _, err := lc.Send(rollout.EventRollback); err != nil {
 			return r, err
 		}
-		e.resetDelivery(ctx, &r)
 		r.Phase = lc.Phase()
-		r.Note = "aborted by operator; nothing re-applied because " + r.RollbackBlocked
+		r.Note = appendNote("aborted by operator; nothing re-applied because "+r.RollbackBlocked, e.resetConfigDelivery(ctx, &r))
 		r.UpdatedAt = e.now()
 		if err := e.saveTransition(ctx, r, by, event.DeploymentCancelled); err != nil {
 			return r, err
@@ -739,9 +741,8 @@ func (e *Engine) Abort(ctx context.Context, rolloutID string, by rollout.Identit
 	if _, err := lc.Send(rollout.EventRollback); err != nil {
 		return r, err
 	}
-	e.resetDelivery(ctx, &r)
 	r.Phase = lc.Phase()
-	r.Note = "aborted by operator"
+	r.Note = appendNote("aborted by operator", e.resetConfigDelivery(ctx, &r))
 	r.UpdatedAt = e.now()
 	if err := e.saveTransition(ctx, r, by, event.DeploymentCancelled); err != nil {
 		return r, err

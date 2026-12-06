@@ -21,22 +21,11 @@ const (
 	CapabilityMetricProvider = "metricprovider"
 )
 
-// featureflag capability tool.
-const ToolApplyFlag = "apply_flag"
-
 // trafficrouter capability tool.
 const ToolSetWeight = "set_weight"
 
 // metricprovider capability tool.
 const ToolQueryMetric = "query_metric"
-
-// FlagChange is the featureflag.apply_flag payload.
-type FlagChange struct {
-	Flag        string `json:"flag"`
-	Environment string `json:"environment"`
-	Percentage  int    `json:"percentage"`
-	Disabled    bool   `json:"disabled"`
-}
 
 // TrafficChange is the trafficrouter.set_weight payload: shift Weight percent of
 // traffic to the canary backend, the remainder to the stable backend, on the

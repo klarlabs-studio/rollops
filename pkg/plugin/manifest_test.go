@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 )
 
@@ -59,13 +58,5 @@ func TestServer_RoutesAndRejects(t *testing.T) {
 	mresp, _ := srv.GetManifest(context.Background(), nil)
 	if mresp.GetApiVersion() != APIVersion {
 		t.Errorf("api version = %q", mresp.GetApiVersion())
-	}
-}
-
-func TestFlagChange_JSONShape(t *testing.T) {
-	b, _ := json.Marshal(FlagChange{Flag: "checkout", Environment: "prod", Percentage: 50})
-	var c FlagChange
-	if err := json.Unmarshal(b, &c); err != nil || c.Flag != "checkout" || c.Percentage != 50 {
-		t.Fatalf("round trip = %+v err=%v", c, err)
 	}
 }

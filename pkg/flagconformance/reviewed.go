@@ -1,3 +1,4 @@
+// Package flagconformance checks the reviewed feature flag provider contract.
 package flagconformance
 
 import (
@@ -38,7 +39,7 @@ func checkCanaryAndRestore(t *testing.T, open ReviewedFactory, ref plugin.FlagRe
 	p := open(t)
 	initial := inspectFlag(t, p, ref)
 	current := initial
-	for _, pct := range canaryRange {
+	for _, pct := range []int{0, 1, 25, 50, 100} {
 		value := plugin.FlagValue{Percentage: pct}
 		if current.Value != value {
 			current = commitFlag(t, p, flagUpdate(t, ref, current, strconv.Itoa(pct), value))
