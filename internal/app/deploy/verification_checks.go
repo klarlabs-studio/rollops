@@ -6,17 +6,19 @@ import (
 
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/environment"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 )
 
 const (
+	metricPluginDigestPath        = "verification.metric-plugin.digest"
 	riskConditionDigestPath       = "policy.risk-condition.digest"
 	kubernetesConditionPath       = "verification.kubernetes.condition"
 	kubernetesDriftExclusionsPath = "target.kubernetes.ignoreDifferences"
 	kubernetesClusterPath         = "target.kubernetes.cluster"
 )
 
-func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]plan.Change, error) {
+func bindPlanChecks(cfg *config.Config, envID identity.EnvironmentID, binding environment.TargetBinding) ([]plan.Change, error) {
 	var changes []plan.Change
 	metrics, err := bindPrometheusCheck(cfg, binding.Prometheus)
 	if err != nil {
@@ -24,6 +26,14 @@ func bindPlanChecks(cfg *config.Config, binding environment.TargetBinding) ([]pl
 	}
 	if !metrics.IsZero() {
 		changes = append(changes, plan.Change{Path: prometheusDigestPath, To: metrics.String()})
+	}
+	if check := binding.MetricPlugin; check != nil {
+		a, d, err := config.ResolveMetricPluginCheck(*check, envID, cfg.Spec.Target.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("%w: configure %s: %w", ErrUnsupportedPlan, config.MetricProvidersEnv, err)
+		}
+		cfg.Spec.Analysis = a
+		changes = append(changes, plan.Change{Path: metricPluginDigestPath, To: d.String()})
 	}
 	probe, err := bindHTTPProbe(cfg, binding.HTTPProbe)
 	if err != nil {
@@ -75,7 +85,7 @@ func planChecksMatch(reviewed, current []plan.Change) bool {
 	var reviewedCount int
 	for _, change := range reviewed {
 		switch change.Path {
-		case prometheusDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath, kubernetesConditionPath, kubernetesDriftExclusionsPath, kubernetesClusterPath,
+		case prometheusDigestPath, metricPluginDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath, kubernetesConditionPath, kubernetesDriftExclusionsPath, kubernetesClusterPath,
 			"database.forward.command", "database.forward.digest", "database.forward.when", "database.forward.backward-compatible",
 			"database.reverse.command", "database.reverse.digest":
 			if reviewedCount == len(current) || change != current[reviewedCount] {

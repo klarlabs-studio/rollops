@@ -27,7 +27,7 @@ import (
 	"go.klarlabs.de/rollops/internal/store/sqlite"
 )
 
-const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>] [--automatic-rollback true|false] [--feature-flag-provider <name> --feature-flag-sha256 <hex>]"
+const migrationUsage = "migrate config <file> [--version <version>] [--source-repository <https-url>] [--source-revision <commit>] [--file-artifact <relative-path>] [--manifest-artifact <relative-path>] [--helm-artifact <relative-path>] [--automatic-rollback true|false] [--feature-flag-provider <name> --feature-flag-sha256 <hex>] [--metric-plugin-provider <name>]"
 
 const migrationStateUsage = "migrate state <database>"
 
@@ -76,7 +76,7 @@ func (a *App) migrationPreview(raw []string) error {
 	if err != nil {
 		return err
 	}
-	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact", "--helm-artifact", "--automatic-rollback", "--feature-flag-provider", "--feature-flag-sha256"); err != nil {
+	if err := args.check(2, migrationUsage, "--version", "--source-repository", "--source-revision", "--file-artifact", "--manifest-artifact", "--helm-artifact", "--automatic-rollback", "--feature-flag-provider", "--feature-flag-sha256", "--metric-plugin-provider"); err != nil {
 		return err
 	}
 	if args.position[0] != "config" {
@@ -117,6 +117,12 @@ func (a *App) migrationPreview(raw []string) error {
 			return invalid("--feature-flag-sha256 must have 64 lowercase hex characters")
 		}
 	}
+	metricProvider := args.flags["--metric-plugin-provider"]
+	if _, selected := args.flags["--metric-plugin-provider"]; selected {
+		if len(docs) != 1 || docs[0].Config.Spec.Analysis == nil || docs[0].Config.Spec.Analysis.Plugin == "" {
+			return invalid("--metric-plugin-provider requires one rollout with a metrics plugin")
+		}
+	}
 	probeEndpoints, _ := config.HTTPProbeEndpoints(os.Getenv(config.HTTPProbeEnv))
 	tcpEndpoints, _ := config.TCPProbeEndpoints(os.Getenv(config.TCPProbeEnv))
 	smokeCommands, _ := config.SmokeCommands(os.Getenv(config.SmokeCommandsEnv))
@@ -125,7 +131,7 @@ func (a *App) migrationPreview(raw []string) error {
 	clusters, _ := config.LoadClustersFile(os.Getenv(config.ClusterRegistryEnv))
 	opts := migrate.Options{
 		Clusters: clusters, AutomaticRollback: automatic == "true",
-		FeatureFlagProvider: flagProvider, FeatureFlagSHA256: flagPin,
+		MetricPluginProvider: metricProvider, FeatureFlagProvider: flagProvider, FeatureFlagSHA256: flagPin,
 		Version: args.flags["--version"], SourceRepository: args.flags["--source-repository"],
 		SourceRevision: args.flags["--source-revision"], ConfigRoot: filepath.Dir(args.position[1]),
 		FileArtifactPath: file, ManifestArtifactPath: manifest, HelmArtifactPath: helm,
@@ -200,14 +206,15 @@ type migrationGitOps struct {
 }
 
 type migrationItem struct {
-	Project      catalogRequest                   `json:"project"`
-	Environments []catalogRequest                 `json:"environments"`
-	Artifact     *catalogRequest                  `json:"artifact,omitempty"`
-	Release      *catalogRequest                  `json:"release,omitempty"`
-	Plan         *catalogRequest                  `json:"plan,omitempty"`
-	GitOps       *migrationGitOps                 `json:"gitops,omitempty"`
-	FlagProvider *migrate.FlagProviderRequirement `json:"flagProviderRegistration,omitempty"`
-	Losses       []migrate.Loss                   `json:"losses"`
+	Project        catalogRequest                     `json:"project"`
+	Environments   []catalogRequest                   `json:"environments"`
+	Artifact       *catalogRequest                    `json:"artifact,omitempty"`
+	Release        *catalogRequest                    `json:"release,omitempty"`
+	Plan           *catalogRequest                    `json:"plan,omitempty"`
+	GitOps         *migrationGitOps                   `json:"gitops,omitempty"`
+	FlagProvider   *migrate.FlagProviderRequirement   `json:"flagProviderRegistration,omitempty"`
+	MetricProvider *migrate.MetricProviderRequirement `json:"metricProviderRegistration,omitempty"`
+	Losses         []migrate.Loss                     `json:"losses"`
 }
 
 func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
@@ -215,7 +222,7 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 		Project:      catalogRequest{&pb.CreateProjectRequest{Name: bundle.Project.Name}},
 		Environments: make([]catalogRequest, 0, len(bundle.Environments)),
 		Losses:       bundle.Losses,
-		FlagProvider: bundle.FlagProvider,
+		FlagProvider: bundle.FlagProvider, MetricProvider: bundle.MetricProvider,
 	}
 	for _, env := range bundle.Environments {
 		kind := pb.EnvironmentKind_value["ENVIRONMENT_KIND_"+strings.ToUpper(string(env.Kind))]
@@ -259,6 +266,15 @@ func migrationRequests(bundle migrate.Bundle) (migrationItem, error) {
 					target.Prometheus.Metrics = append(target.Prometheus.Metrics, &pb.PrometheusMetric{
 						Name: m.Name, Query: m.Query, Aggregation: m.Aggregation,
 					})
+				}
+			}
+			if check := t.MetricPlugin; check != nil {
+				target.MetricPlugin = &pb.MetricPluginCheck{
+					Provider: check.Provider, Condition: check.Condition, Interval: durationpb.New(check.Interval),
+					Count: int32(check.Count), FailureLimit: int32(check.FailureLimit),
+				}
+				for _, m := range check.Metrics {
+					target.MetricPlugin.Metrics = append(target.MetricPlugin.Metrics, &pb.PluginMetric{Name: m.Name, Query: m.Query})
 				}
 			}
 			if probe := t.TCPProbe; probe != nil {

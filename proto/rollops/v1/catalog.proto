@@ -405,6 +405,22 @@ message GatewayTraffic {
   string canary_service = 3;
 }
 
+// PluginMetric is a named scalar query used by a CEL condition.
+message PluginMetric {
+  string name = 1;
+  string query = 2;
+}
+
+// MetricPluginCheck gates verification against an operator-registered provider.
+message MetricPluginCheck {
+  string provider = 1;
+  repeated PluginMetric metrics = 2;
+  string condition = 3;
+  google.protobuf.Duration interval = 4;
+  int32 count = 5;
+  int32 failure_limit = 6;
+}
+
 // TargetSpec declares a binding to a deployment substrate.
 //
 // driver is a plain string rather than an enum. It names a plugin resolved
@@ -428,6 +444,7 @@ message TargetSpec {
   string approval_risk_condition = 12;
   FeatureFlagControl feature_flag = 13;
   GatewayTraffic gateway_traffic = 14;
+  MetricPluginCheck metric_plugin = 15;
 }
 
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
@@ -452,6 +469,7 @@ message TargetBinding {
   string approval_risk_condition = 12;
   bool feature_flag_configured = 13;
   bool gateway_traffic_configured = 14;
+  bool metric_plugin_configured = 15;
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is

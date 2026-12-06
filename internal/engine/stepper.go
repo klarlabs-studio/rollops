@@ -77,6 +77,12 @@ func (e *Engine) Tick(ctx context.Context, rolloutID string, cfg *config.Config)
 	if err := requireReviewedDelivery(r, cfg); err != nil {
 		return &r, err
 	}
+	if usesMetricPlugin(cfg.Spec.Analysis) {
+		return &r, errUnreviewedMetricPlugin
+	}
+	if err := checkUnreviewedMetricPlugin(r); err != nil {
+		return &r, err
+	}
 	return e.tickLocked(ctx, r, cfg)
 }
 
@@ -647,6 +653,9 @@ func (e *Engine) Resume(ctx context.Context, rolloutID string, by rollout.Identi
 	}
 	defer release()
 	if err := requireReviewedDelivery(r, nil); err != nil {
+		return r, err
+	}
+	if err := checkUnreviewedMetricPlugin(r); err != nil {
 		return r, err
 	}
 	return e.resumeProgressive(ctx, r, by)

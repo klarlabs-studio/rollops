@@ -7,6 +7,7 @@ import (
 )
 
 func TestPolicy_Validate(t *testing.T) {
+	t.Setenv(AllowedHostsEnv, "")
 	man := func(s pub.Safety) pub.Manifest { return pub.Manifest{Name: "p", Safety: s} }
 
 	// Default policy: network must be allow-listed, active risk ok.
@@ -37,6 +38,21 @@ func TestPolicy_Validate(t *testing.T) {
 	}
 	if err := p.Validate(man(pub.Safety{FilePaths: []string{"/secret"}})); err == nil {
 		t.Error("path outside prefix must be rejected")
+	}
+}
+
+func TestDefaultPolicy_NetworkHostsFromEnv(t *testing.T) {
+	t.Setenv(AllowedHostsEnv, " api.example.com:443 , metrics.example.com ")
+	p := DefaultPolicy()
+	for _, host := range []string{"api.example.com:443", "metrics.example.com"} {
+		m := pub.Manifest{Name: "metric-provider", Safety: pub.Safety{NetworkHosts: []string{host}}}
+		if err := p.Validate(m); err != nil {
+			t.Errorf("allow-listed host %q rejected: %v", host, err)
+		}
+	}
+	m := pub.Manifest{Name: "metric-provider", Safety: pub.Safety{NetworkHosts: []string{"api.example.com:8443"}}}
+	if err := p.Validate(m); err == nil {
+		t.Error("different port must be rejected")
 	}
 }
 

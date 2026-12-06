@@ -498,9 +498,66 @@ output omit queries, conditions, and the endpoint.
 `rollops migrate config` translates existing built-in Prometheus analysis when
 its endpoint matches `ROLLOPS_PROMETHEUS_URL` and its check fits the v1 bounds.
 The local preview includes the queries and condition needed to register the
-environment. Review these as with the source configuration. Plugin providers,
-credential-bearing endpoints, and checks outside the supported bounds are
-reported as migration losses.
+environment. Review these as with the source configuration. Credential-bearing
+endpoints and checks outside the supported bounds are reported as migration
+losses.
+
+### Metric plugin verification
+
+Use a `metricPlugin` check with a scalar `metricprovider` plugin such as
+CloudWatch or Datadog. Register the provider in `ROLLOPS_METRIC_PROVIDERS` on
+the daemon and on any in-process CLI that plans or admits deployments.
+Plugin settings from earlier rollout configs can be translated with
+`rollops migrate config`. An existing rollout with an unreviewed metric plugin
+can be rolled back, and the next deployment must bind the plugin through a
+reviewed plan.
+
+```json
+{
+  "checkout-metrics": {
+    "path": "/opt/rollops/plugins/datadog",
+    "sha256": "<64 lowercase hex characters>",
+    "environmentId": "<catalog environment ID>",
+    "targetRef": "checkout/dev/app"
+  }
+}
+```
+
+Set `path` and `sha256` to the installed executable and its verified checksum.
+Allow the plugin's credential variables by name with
+`ROLLOPS_PLUGIN_ALLOWED_ENV`. For Datadog, set `ROLLOPS_PLUGIN_ALLOWED_HOSTS` to
+include `api.datadoghq.com:443`, as declared by its manifest. This setting
+validates manifest declarations. Configure runtime egress limits separately.
+Each provider alias is scoped
+to one catalog environment and target ref. The target binding can then include
+a check such as:
+
+```json
+{
+  "metricPlugin": {
+    "provider": "checkout-metrics",
+    "metrics": [{"name": "failureRate", "query": "avg:checkout.request.failure_ratio{env:dev}"}],
+    "condition": "failureRate < 0.02",
+    "interval": "5s",
+    "count": 3,
+    "failureLimit": 1
+  }
+}
+```
+
+Use either `metricPlugin` or `prometheus` for the target binding. Plugin checks
+use the same sampling bounds and CEL conditions as Prometheus. Each plugin
+query returns a single number. Planning records a digest without launching
+the plugin. Registration changes before admission invalidate the plan.
+Verification checks the executable against the admitted pin. Environment
+reads show whether the check is configured and omit the query, condition,
+and plugin registration. Missing readings block promotion.
+
+For an existing pinned scalar plugin check, run
+`rollops migrate config <file> --metric-plugin-provider <alias>`.
+The preview includes the v1 check and the provider alias, target ref, and
+checksum for registration. Add the executable path and the environment ID
+after creating the catalog environment.
 
 Use `get <id>` or `list <project-id>` with `environment`, `artifact`, and
 `release`. `project list` needs no project ID. List commands and timeline

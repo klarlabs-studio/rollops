@@ -143,17 +143,48 @@ func (e *Engine) smokeChecks(r rollout.Rollout) ([]rolloutCheck, error) {
 	return checks, nil
 }
 
-func (e *Engine) analysisCheck(r rollout.Rollout, typed bool) (rolloutCheck, error) {
-	check := rolloutCheck{name: GateAnalysis, skipDetail: "no metric analysis configured"}
-	if (!typed && !e.analysis) || len(r.Analysis) == 0 {
-		return check, nil
+var errUnreviewedMetricPlugin = fmt.Errorf("%w: metric plugins require a reviewed v1 deployment; run rollops migrate config", ErrDeploymentState)
+
+func usesMetricPlugin(cfg *config.Analysis) bool {
+	return cfg != nil && cfg.Plugin != ""
+}
+
+func readAnalysisSnapshot(r rollout.Rollout) (*config.Analysis, error) {
+	if len(r.Analysis) == 0 {
+		return nil, nil
 	}
 	var cfg config.Analysis
 	if err := json.Unmarshal(r.Analysis, &cfg); err != nil {
-		return rolloutCheck{}, errors.New("analysis descriptor unreadable")
+		return nil, errors.New("analysis descriptor unreadable")
+	}
+	return &cfg, nil
+}
+
+func checkUnreviewedMetricPlugin(r rollout.Rollout) error {
+	cfg, err := readAnalysisSnapshot(r)
+	if err != nil {
+		return err
+	}
+	if usesMetricPlugin(cfg) {
+		return errUnreviewedMetricPlugin
+	}
+	return nil
+}
+
+func (e *Engine) analysisCheck(r rollout.Rollout, typed bool) (rolloutCheck, error) {
+	check := rolloutCheck{name: GateAnalysis, skipDetail: "no metric analysis configured"}
+	cfg, err := readAnalysisSnapshot(r)
+	if err != nil {
+		return rolloutCheck{}, err
+	}
+	if usesMetricPlugin(cfg) && !typed {
+		return rolloutCheck{}, errUnreviewedMetricPlugin
+	}
+	if cfg == nil || (!typed && !e.analysis) {
+		return check, nil
 	}
 	check.run = func(ctx context.Context, req verifyv1.VerificationRequest) (verifyv1.VerificationResult, error) {
-		return e.runAnalysis(ctx, req, &cfg, typed)
+		return e.runAnalysis(ctx, req, cfg, typed)
 	}
 	return check, nil
 }
@@ -326,25 +357,25 @@ func (e *Engine) runAnalysis(ctx context.Context, req verifyv1.VerificationReque
 	provider := e.metrics
 	var programOptions []cel.ProgramOption
 	if typed {
-		if a.Provider != "prometheus" || a.Plugin != "" {
-			return verificationResult(verifyv1.VerdictError, "analysis has no configured metrics provider"), nil
-		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		provider = analysis.NewBoundedPrometheus(a.Address)
+		provider = nil
 		programOptions = append(programOptions, cel.CostLimit(100000))
-	} else if provider == nil {
+	}
+	if provider == nil {
 		switch {
-		case a.Plugin != "":
+		case typed && usesMetricPlugin(a):
 			p, err := e.metricsBuild(ctx, a)
 			if err != nil {
-				return verifyv1.VerificationResult{}, err
+				return verificationResult(verifyv1.VerdictError, "metric plugin unavailable"), nil
 			}
 			if c, ok := p.(interface{ Close() error }); ok {
 				defer func() { _ = c.Close() }()
 			}
 			provider = p
+		case a.Provider == "prometheus" && typed:
+			provider = analysis.NewBoundedPrometheus(a.Address)
 		case a.Provider == "prometheus":
 			provider = analysis.Prometheus{Addr: a.Address}
 		default:
