@@ -242,8 +242,8 @@ func TestOpeningUpgradesTheLegacySchemaToTheDomainModel(t *testing.T) {
 	defer func() { _ = s.Close() }()
 
 	applied := appliedVersions(t, s.db)
-	if last := applied[len(applied)-1]; last != 31 {
-		t.Errorf("last migration = %d, want 31", last)
+	if last := applied[len(applied)-1]; last != 32 {
+		t.Errorf("last migration = %d, want 32", last)
 	}
 	got, err := s.LoadRollout(t.Context(), saved.ID)
 	if err != nil || got.Phase != saved.Phase || got.RollbackBlocked != saved.RollbackBlocked {
@@ -299,7 +299,7 @@ func TestConcurrentStartupAppliesDomainMigrationOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s.Close() }()
-	want := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31}
+	want := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32}
 	if got := appliedVersions(t, s.db); !slices.Equal(got, want) {
 		t.Fatalf("migration history = %v, want %v", got, want)
 	}

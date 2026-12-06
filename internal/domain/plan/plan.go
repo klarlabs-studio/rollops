@@ -93,6 +93,10 @@ type Change struct {
 	Sensitive bool
 }
 
+// ReactivatesRetirementPath binds a deployment proposal to the completed
+// retirement it is explicitly authorized to clear.
+const ReactivatesRetirementPath = "deployment.reactivates_retirement"
+
 // Diff is the portable description of what an operation would change. It is
 // what makes a plan reviewable without parsing a provider-specific blob.
 type Diff struct {

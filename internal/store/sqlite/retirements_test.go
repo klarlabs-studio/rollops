@@ -136,6 +136,11 @@ func TestRetirementIntentSurvivesRestartAndKeepsItsFence(t *testing.T) {
 	if historical != intent {
 		t.Fatalf("reapproval rewrote the original receipt: %+v", historical)
 	}
+	repo := reopened.Retirements()
+	restore := createPlanOnReopened(t, reopened, clock, ids, candidate, second.PlanID, ref)
+	if ok, err := repo.Reactivate(ctx, second.PlanID, restore.ID, restore.Hash, ref); ok || err != nil {
+		t.Fatalf("reactivated a pending retirement: %v, %v", ok, err)
+	}
 	if finished, err := reopened.Retirements().Complete(ctx, intent.PlanID, intent.Hash, at.Add(time.Minute)); finished || err != nil {
 		t.Fatalf("superseded completion: %v, %v", finished, err)
 	}
@@ -151,4 +156,62 @@ func TestRetirementIntentSurvivesRestartAndKeepsItsFence(t *testing.T) {
 		t.Fatalf("completion released the target fence or rewrote its first result: %+v", active)
 	}
 	assertFenced()
+
+	if got, err := repo.Generation(ctx, ref); err != nil || got != "" {
+		t.Fatalf("generation for a never-reactivated target = %q, %v", got, err)
+	}
+	if ok, err := repo.Reactivate(ctx, intent.PlanID, restore.ID, restore.Hash, ref); ok || err != nil {
+		t.Fatalf("reactivated a superseded retirement: %v, %v", ok, err)
+	}
+	if ok, err := repo.Reactivate(ctx, second.PlanID, restore.ID, initial.Hash, ref); ok || err != nil {
+		t.Fatalf("reactivated with mismatched hash: %v, %v", ok, err)
+	}
+	if err := reopened.WithinTransaction(ctx, func(ctx context.Context) error {
+		if ok, err := repo.Reactivate(ctx, second.PlanID, restore.ID, restore.Hash, ref); !ok || err != nil {
+			t.Fatalf("reactivation in transaction: %v, %v", ok, err)
+		}
+		return errors.New("abort deployment admission")
+	}); err == nil {
+		t.Fatal("transaction unexpectedly succeeded")
+	}
+	assertFenced()
+	if ok, err := repo.Reactivate(ctx, second.PlanID, restore.ID, restore.Hash, ref); !ok || err != nil {
+		t.Fatalf("reactivate completed retirement: %v, %v", ok, err)
+	}
+	if ok, err := repo.Reactivate(ctx, second.PlanID, restore.ID, restore.Hash, ref); ok || err != nil {
+		t.Fatalf("duplicate reactivation: %v, %v", ok, err)
+	}
+	if err := eng.CheckTargetDeployable(ctx, ref); err != nil {
+		t.Fatalf("reactivated target remains fenced: %v", err)
+	}
+	if got, err := repo.Generation(ctx, ref); err != nil || got != second.PlanID {
+		t.Fatalf("generation = %q, %v", got, err)
+	}
+	if historic, err := repo.Get(ctx, second.PlanID); err != nil || historic != active {
+		t.Fatalf("reactivation rewrote completed retirement: %+v, %v", historic, err)
+	}
+}
+
+func createPlanOnReopened(t *testing.T, s *Store, clock identity.Clock, ids identity.Generator, previous plan.DeploymentPlan,
+	retirement identity.PlanID, ref string) plan.DeploymentPlan {
+	t.Helper()
+	ctx := t.Context()
+	p, err := plan.New(ids, clock, previous.CreatedBy, time.Hour, plan.DeploymentPlan{
+		ProjectID: previous.ProjectID, EnvironmentID: previous.EnvironmentID, ReleaseID: previous.ReleaseID, BaseRevision: previous.BaseRevision,
+		Strategy: deployment.StrategyDirect,
+		Policy:   policy.Decision{Allowed: true, Risk: policy.RiskAssessment{Level: policy.RiskLow}, Requirements: []policy.Requirement{{Type: policy.RequireApproval, Count: 1}}},
+		Operations: []plan.PlannedOperation{{ID: "apply", Target: "app", Kind: plan.OperationApply, Summary: "Restore service", Diff: plan.Diff{
+			Changes: []plan.Change{{Path: plan.ReactivatesRetirementPath, From: string(retirement), To: "active"}},
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Plans().Create(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveRollout(ctx, rollout.Rollout{ID: string(p.ID), TargetRef: ref, Phase: rollout.PhaseDeploying, CreatedAt: clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
