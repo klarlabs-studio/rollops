@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **RollOps branding.** The README includes light and dark logo variants. The
+  CLI shows the mark in interactive top-level help.
+
 - **One v1 release workflow.** The CLI, HTTP and gRPC catalog APIs, MCP tools,
   dashboard, and GitOps watcher share the same deployment plans, policy
   decisions, and verification and promotion steps. Kubernetes (including Helm

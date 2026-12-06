@@ -375,3 +375,35 @@ func TestCLI_RetiresTheOriginalRolloutCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestRootHelpTerminalBrand(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		args        []string
+		interactive bool
+		wantMark    bool
+		wantUsage   bool
+	}{
+		{name: "interactive help", args: []string{"--help"}, interactive: true, wantMark: true, wantUsage: true},
+		{name: "interactive without arguments", interactive: true, wantMark: true, wantUsage: true},
+		{name: "redirected help", args: []string{"--help"}, wantUsage: true},
+		{name: "interactive version", args: []string{"--version"}, interactive: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			app := &App{Out: &out, Interactive: tt.interactive}
+			if err := app.Run(t.Context(), tt.args); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.HasPrefix(out.String(), "   ▄▄▄▄▄▄\n"); got != tt.wantMark {
+				t.Errorf("logo shown = %v, want %v", got, tt.wantMark)
+			}
+			if got := strings.Contains(out.String(), "rollops <command> [args]\n"); got != tt.wantUsage {
+				t.Errorf("root usage shown = %v, want %v", got, tt.wantUsage)
+			}
+			if !tt.wantUsage && out.String() != version.String()+"\n" {
+				t.Errorf("version output = %q", out.String())
+			}
+		})
+	}
+}

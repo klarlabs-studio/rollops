@@ -25,6 +25,7 @@ import (
 type App struct {
 	Typed         *TypedOperations
 	Out           io.Writer
+	Interactive   bool // Out is a terminal that can display the help mark.
 	Doctor        Doctor
 	PluginFetcher PluginFetcher                                                          // overrides plugin source retrieval (tests)
 	CosignRun     func(ctx context.Context, name string, args ...string) (string, error) // overrides the cosign runner (tests)
@@ -279,7 +280,21 @@ func specUsesHelm(spec map[string]any) bool {
 	return false
 }
 
+// terminalMark is a 12×12 raster of docs/brand/rollops-mark.svg, using
+// half blocks to keep the proportions in a terminal.
+const terminalMark = `   ▄▄▄▄▄▄
+ ▄██▀▀▀▀██▄
+ ██      ██
+ ██▄    ▄██
+ █████████
+ ▀▀     ▀▀▀
+
+`
+
 func (a *App) usage() error {
+	if a.Interactive {
+		_, _ = fmt.Fprint(a.Out, terminalMark)
+	}
 	_, _ = fmt.Fprint(a.Out, `rollops <command> [args]
 
 Catalog:

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 136 136" role="img" aria-labelledby="rollops-title">
+  <title id="rollops-title">RollOps</title>
+  <rect width="136" height="136" rx="26" fill="#081320"/>
+  <g transform="translate(13 10) scale(.86)">
+  <path fill="#38BDF8" fill-rule="evenodd" d="M64 8 C34 8 10 32 10 62 V123 Q10 128 15 128 H29 Q34 128 34 123 V105 C43 111 53 114 64 114 C69 114 74 113 79 112 L91 126 Q93 128 97 128 H112 Q119 128 115 122 L99 103 C111 93 118 78 118 62 C118 32 94 8 64 8 Z M64 28 C83 28 98 43 98 62 C98 81 83 96 64 96 C45 96 30 81 30 62 C30 43 45 28 64 28 Z"/>
+  </g>
+</svg>

@@ -1,4 +1,9 @@
-# Rollops
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/rollops-lockup-dark.svg">
+    <img alt="RollOps" src="docs/brand/rollops-lockup-light.svg" width="300">
+  </picture>
+</h1>
 
 Rollops is an open-source control plane for shipping software. Register an
 immutable artifact, create a release, and move it through environments with
