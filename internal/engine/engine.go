@@ -83,7 +83,6 @@ type Engine struct {
 	dbRollback           DatabaseRollbackRunner
 	reviewedGatewayBuild func() trafficrouting.ReviewedGateway
 	reviewedFlagBuild    func(context.Context, *config.FeatureFlags) (featureflags.ReviewedProvider, error)
-	flagBuild            func(context.Context, *config.FeatureFlags) (featureflags.Provider, error)   // flag plugin builder (test seam)
 	routerBuild          func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) // traffic-router plugin builder (test seam)
 	metricsBuild         func(context.Context, *config.Analysis) (analysis.MetricsProvider, error)    // metric-provider plugin builder (test seam)
 }
@@ -190,12 +189,6 @@ func WithMetricsProvider(p analysis.MetricsProvider) Option {
 // rollback path remains observability-free.
 func WithMetricAnalysis() Option { return func(e *Engine) { e.analysis = true } }
 
-// WithFlagProviderBuilder overrides how a feature-flag provider is built from
-// config (test seam; default launches the configured flag plugin).
-func WithFlagProviderBuilder(f func(context.Context, *config.FeatureFlags) (featureflags.Provider, error)) Option {
-	return func(e *Engine) { e.flagBuild = f }
-}
-
 // WithTrafficRouterBuilder overrides how a traffic router is built from config
 // (test seam; default launches the configured trafficrouter plugin).
 func WithTrafficRouterBuilder(f func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error)) Option {
@@ -235,40 +228,6 @@ func (e *Engine) driveTraffic(ctx context.Context, ref string, tr *config.Traffi
 	}
 	e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Detail: fmt.Sprintf("trafficrouter %q → canary %d%%", tr.Route, weight)})
 	return nil
-}
-
-// flagsEnabled reports whether feature-flag coupling fires for the given phase
-// ("step" or "promote"), per the config's `when` (default both).
-func flagsEnabled(ff *config.FeatureFlags, phase string) bool {
-	if ff == nil {
-		return false
-	}
-	switch ff.When {
-	case "", "both":
-		return true
-	default:
-		return ff.When == phase
-	}
-}
-
-// driveFlag sets the configured flag's rollout percentage through a freshly
-// launched flag provider, then closes it. Best-effort: a flag failure is
-// logged via audit and never aborts the rollout.
-func (e *Engine) driveFlag(ctx context.Context, ref string, ff *config.FeatureFlags, percentage int) {
-	prov, err := e.flagBuild(ctx, ff)
-	if err != nil {
-		e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Detail: "featureflag build failed: " + err.Error()})
-		return
-	}
-	if c, ok := prov.(interface{ Close() error }); ok {
-		defer func() { _ = c.Close() }()
-	}
-	hook := featureflags.Hook{Provider: prov}
-	if err := hook.Apply(ctx, featureflags.Change{Flag: ff.Flag, Environment: ff.Environment, Percentage: percentage}); err != nil {
-		e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Detail: "featureflag apply failed: " + err.Error()})
-		return
-	}
-	e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Detail: fmt.Sprintf("featureflag %q → %d%%", ff.Flag, percentage)})
 }
 
 // notifyEvent delivers an event best-effort.
@@ -347,7 +306,6 @@ func New(st store.Store, reg *itarget.Registry, opts ...Option) *Engine {
 		dbRollback:           execDBRollback{},
 		owner:                defaultOwner(),
 		leaseTTL:             2 * time.Minute,
-		flagBuild:            featureflags.BuildProvider,
 		reviewedFlagBuild:    featureflags.BuildReviewedProvider,
 		reviewedGatewayBuild: func() trafficrouting.ReviewedGateway { return trafficrouting.NewReviewedGateway("", "") },
 		routerBuild:          trafficrouting.BuildRouter,
@@ -938,6 +896,9 @@ type ApplyRequest struct {
 // approval the rollout halts at awaiting-approval and the target is not touched.
 func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout, error) {
 	cfg := req.Config
+	if cfg.Spec.FeatureFlags != nil {
+		return nil, errUnreviewedFeatureFlag
+	}
 	if cfg.Spec.Schedule != "" {
 		return nil, fmt.Errorf("schedule a reviewed v1 deployment using rollops migrate config")
 	}
@@ -1146,19 +1107,11 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		r.DBMigrateWhen = cfg.Spec.DatabaseMigrateWhen()
 	}
 	r.DBBackwardCompatible = cfg.Spec.DatabaseBackwardCompatible()
-	// Capture the progressive-delivery descriptors (traffic router + coupled
-	// feature flag) so a later rollback — auto, manual, or agent-driven — can
-	// reset delivery (traffic → stable, flag disabled) without the config in
-	// hand. Mirrors the DB-hook capture above; opaque JSON keeps this model
-	// decoupled from the config package.
+	// Capture the router descriptor so config-based workload recovery can
+	// restore stable traffic without the original config.
 	if tr := cfg.Spec.TrafficRouting; tr != nil {
 		if b, mErr := json.Marshal(tr); mErr == nil {
 			r.DeliveryTraffic = b
-		}
-	}
-	if ff := cfg.Spec.FeatureFlags; ff != nil {
-		if b, mErr := json.Marshal(ff); mErr == nil {
-			r.DeliveryFlag = b
 		}
 	}
 	if expected := req.ReviewedFlag; expected != nil {
@@ -1256,6 +1209,9 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior r
 	if _, err := identity.ParsePlanID(r.ID); err == nil {
 		return VerifyOutcome{Rollout: r}, fmt.Errorf("%w: use the deployment verify, promote, or rollback command", ErrDeploymentState)
 	}
+	if len(r.DeliveryFlag) > 0 || c.Spec.FeatureFlags != nil {
+		return VerifyOutcome{Rollout: r}, errUnreviewedFeatureFlag
+	}
 	// A prior loaded from history has no Root (never persisted). Referenced
 	// sources restore their captured Rendered bytes verbatim (no re-render, no
 	// Root); the re-root here only helps inline/flat sources and legacy history
@@ -1306,10 +1262,6 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior r
 	if err != nil {
 		return VerifyOutcome{}, err
 	}
-	// Promotion completes the rollout: drive the coupled flag to 100%.
-	if flagsEnabled(c.Spec.FeatureFlags, "promote") {
-		e.driveFlag(ctx, promoted.TargetRef, c.Spec.FeatureFlags, 100)
-	}
 	e.notifyDeployment(ctx, notify.Promoted, promoted, "")
 	return VerifyOutcome{Rollout: promoted}, nil
 }
@@ -1338,6 +1290,9 @@ func (e *Engine) Approve(ctx context.Context, rolloutID string, by rollout.Ident
 	r, err = e.store.LoadRollout(ctx, rolloutID)
 	if err != nil {
 		return r, err
+	}
+	if len(r.DeliveryFlag) > 0 {
+		return r, errUnreviewedFeatureFlag
 	}
 	// Separation of duties (four-eyes): the approver must differ from the
 	// initiator, so one principal cannot both propose and approve a gated
@@ -1503,6 +1458,9 @@ func (e *Engine) Verify(ctx context.Context, rolloutID string) (VerifyReport, er
 	if err != nil {
 		return VerifyReport{}, err
 	}
+	if flag == nil && len(r.DeliveryFlag) > 0 {
+		return VerifyReport{}, errUnreviewedFeatureFlag
+	}
 	var checks []rolloutCheck
 	if flag != nil {
 		checks = append(checks, e.reviewedFlagCheck(r, flag))
@@ -1558,6 +1516,9 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 		return r, err
 	}
 	defer release()
+	if len(r.DeliveryFlag) > 0 {
+		return r, errUnreviewedFeatureFlag
+	}
 	promoted, err := e.promote(ctx, r, by, force)
 	if errors.Is(err, ErrVerificationFailed) {
 		err = fmt.Errorf("%w; force the promote to override", err)
@@ -1742,8 +1703,7 @@ func (e *Engine) rollbackWithDatabase(ctx context.Context, rolloutID string, pri
 
 // applyRollback is the lock-free rollback core: the backward-compatibility gate,
 // the ROLLBACK lifecycle transition, re-applying the prior manifest, resetting
-// progressive delivery (traffic → stable, coupled flag disabled), the optional
-// reverse database command, and persistence.
+// traffic to stable, the optional reverse database command, and persistence.
 //
 // The caller MUST already hold the target lock: Apply's in-deploy failure path
 // holds it via `defer release()`, and rollbackWithDatabase acquires it first.
@@ -1791,11 +1751,7 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior ro
 	r.Phase = lc.Phase()
 	r.Desired = prior
 	r.UpdatedAt = e.now()
-	// Reset the progressive-delivery plane so a rollback restores stable traffic
-	// and turns the coupled flag off — not just the manifest. Best-effort, driven
-	// from the descriptors persisted at deploy time (auto, manual, and agent
-	// rollback all funnel through here).
-	e.resetDelivery(ctx, r)
+	note = appendNote(note, e.resetConfigDelivery(ctx, r))
 	if db != nil && len(db.Command) > 0 {
 		if err := e.runDatabaseCommand(ctx, db); err != nil {
 			r.Note = appendNote(note, "database rollback: failed: "+err.Error())
@@ -1819,13 +1775,9 @@ func applyRollbackTarget(ctx context.Context, tgt *targetv1.Bound, rolloutID str
 	return nil
 }
 
-// resetDelivery reverts the progressive-delivery side effects of a rollout after
-// a rollback: it shifts all traffic back to the stable backend (canary 0%) and
-// disables the coupled feature flag. Best-effort, mirroring the forward drive —
-// a delivery hiccup is audited but never blocks recovery. The descriptors come
-// from the JSON captured on the rollout at deploy time, so manual and agent
-// rollbacks (which hold no config) restore delivery just like the auto path.
-func (e *Engine) resetDelivery(ctx context.Context, r *rollout.Rollout) {
+// resetConfigDelivery restores traffic for a config-based rollout. An old
+// flag descriptor has no reviewed baseline and requires separate recovery.
+func (e *Engine) resetConfigDelivery(ctx context.Context, r *rollout.Rollout) string {
 	if len(r.DeliveryTraffic) > 0 {
 		var tr config.TrafficRouting
 		if err := json.Unmarshal(r.DeliveryTraffic, &tr); err == nil {
@@ -1833,33 +1785,9 @@ func (e *Engine) resetDelivery(ctx context.Context, r *rollout.Rollout) {
 		}
 	}
 	if len(r.DeliveryFlag) > 0 {
-		var ff config.FeatureFlags
-		if err := json.Unmarshal(r.DeliveryFlag, &ff); err == nil {
-			e.driveFlagDisable(ctx, r.TargetRef, &ff)
-		}
+		return "feature flag requires separate recovery because the rollout has no reviewed flag baseline"
 	}
-}
-
-// driveFlagDisable turns the coupled flag off (Disabled=true) through a freshly
-// launched flag provider, then closes it — the rollback counterpart to
-// driveFlag. Best-effort: a flag failure is audited and never aborts recovery.
-// Disabling is unconditional (independent of the flag's `when`): a flag already
-// at 0% is safe to disable, and a partially rolled-out flag must be turned off.
-func (e *Engine) driveFlagDisable(ctx context.Context, ref string, ff *config.FeatureFlags) {
-	prov, err := e.flagBuild(ctx, ff)
-	if err != nil {
-		e.record(audit.Entry{Action: audit.ActionRollback, TargetRef: ref, Detail: "featureflag build failed: " + err.Error()})
-		return
-	}
-	if c, ok := prov.(interface{ Close() error }); ok {
-		defer func() { _ = c.Close() }()
-	}
-	hook := featureflags.Hook{Provider: prov}
-	if err := hook.Apply(ctx, featureflags.Change{Flag: ff.Flag, Environment: ff.Environment, Disabled: true}); err != nil {
-		e.record(audit.Entry{Action: audit.ActionRollback, TargetRef: ref, Detail: "featureflag disable failed: " + err.Error()})
-		return
-	}
-	e.record(audit.Entry{Action: audit.ActionRollback, TargetRef: ref, Detail: fmt.Sprintf("featureflag %q disabled (rollback)", ff.Flag)})
+	return ""
 }
 
 // runDatabaseCommand runs a database hook (forward migrate or reverse rollback)

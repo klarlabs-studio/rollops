@@ -7,9 +7,10 @@
 //
 // Most authors use a typed wrapper instead of building a manifest by hand:
 // ServeTargetV1 runs a pkg/target/v1.Target as a "target" plugin, and
-// ServeFlagProvider runs a FlagProvider as a "featureflag" plugin. The lower-
-// level NewManifest/NewServer/Serve are there for custom capabilities. Target
-// plugins must pass pkg/conformance.Run; semantics are in docs/target-plugins.md.
+// ServeReviewedFlagProvider runs a ReviewedFlagProvider as a "featureflag"
+// plugin. NewManifest, NewServer, and Serve are available for custom
+// capabilities. Target plugins use pkg/conformance.Run and are documented in
+// docs/target-plugins.md.
 package plugin
 
 import (

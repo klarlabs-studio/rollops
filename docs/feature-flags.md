@@ -53,3 +53,8 @@ the reviewed executable's SHA-256 digest to `rollops migrate config` with
 `--feature-flag-provider <name> --feature-flag-sha256 <hex>`. The offline
 preview validates the flag coordinates and digest format. The deployment
 runtime verifies the executable digest and checks the provider's tools.
+
+RolloutConfig files with flag settings can still be migrated. Start a new
+reviewed deployment to manage that flag. If you recover the workload from an
+older rollout, its rollback output reports that the flag requires separate
+recovery because the rollout has no reviewed flag baseline.

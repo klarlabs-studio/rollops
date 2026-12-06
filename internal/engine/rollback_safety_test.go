@@ -2,12 +2,12 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/config"
-	"go.klarlabs.de/rollops/internal/featureflags"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/trafficrouting"
 	targetv1 "go.klarlabs.de/rollops/pkg/target/v1"
@@ -19,11 +19,9 @@ import (
 func TestApply_CrashloopAutoRollsBackToPrior(t *testing.T) {
 	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}, liveAwareDiff: true}
 	rec := &recordingRouter{}
-	flag := &recordingFlagProvider{}
 	e, db := newEngine(t, fake,
 		WithIDGen(incIDs()),
 		WithTrafficRouterBuilder(func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) { return rec, nil }),
-		WithFlagProviderBuilder(func(context.Context, *config.FeatureFlags) (featureflags.Provider, error) { return flag, nil }),
 	)
 	ctx := context.Background()
 
@@ -50,12 +48,9 @@ func TestApply_CrashloopAutoRollsBackToPrior(t *testing.T) {
 	if bad.Desired.Checksum != good.Desired.Checksum {
 		t.Errorf("rolled-back desired = %q, want prior good", short(bad.Desired.Checksum))
 	}
-	// Delivery was reset: traffic driven to 0 (stable) and the flag disabled.
+	// Delivery was reset: traffic driven to 0 (stable).
 	if w := lastWeight(rec); w != 0 {
 		t.Errorf("last traffic weight = %d, want 0 (stable) on rollback", w)
-	}
-	if !flagDisabled(flag) {
-		t.Error("coupled flag must be disabled on auto-rollback")
 	}
 	got, _ := db.LoadRollout(ctx, bad.ID)
 	if got.Phase != rollout.PhaseRolledBack {
@@ -84,15 +79,13 @@ func TestApply_CrashloopNoPriorFallsBackToMark(t *testing.T) {
 }
 
 // TestManualRollback_ResetsDeliveryFromPersistedDescriptor proves Fix C for the
-// MANUAL path: a rollback with no config in hand still resets traffic to stable
-// and disables the flag, driven from the descriptors persisted at deploy time.
+// manual path: workload recovery restores traffic using the stored descriptor
+// and reports that a historical flag requires separate recovery.
 func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
 	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
 	rec := &recordingRouter{}
-	flag := &recordingFlagProvider{}
-	e, _ := newEngine(t, fake,
+	e, db := newEngine(t, fake,
 		WithTrafficRouterBuilder(func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) { return rec, nil }),
-		WithFlagProviderBuilder(func(context.Context, *config.FeatureFlags) (featureflags.Provider, error) { return flag, nil }),
 	)
 	ctx := context.Background()
 
@@ -104,6 +97,17 @@ func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
+	r.DeliveryFlag = []byte(`{"flag":"checkout","environment":"prod"}`)
+	if err := db.SaveRollout(ctx, *r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Verify(ctx, r.ID); !errors.Is(err, errUnreviewedFeatureFlag) {
+		t.Fatalf("historical flag verification error = %v", err)
+	}
+	if _, err := e.Promote(ctx, r.ID, r.Initiator, true); !errors.Is(err, errUnreviewedFeatureFlag) {
+		t.Fatalf("historical flag promotion error = %v", err)
+	}
+
 	// Manual rollback: only the prior manifest, no delivery config passed.
 	out, err := e.Rollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, false)
 	if err != nil {
@@ -115,8 +119,8 @@ func TestManualRollback_ResetsDeliveryFromPersistedDescriptor(t *testing.T) {
 	if w := lastWeight(rec); w != 0 {
 		t.Errorf("last traffic weight = %d, want 0 (stable) after manual rollback", w)
 	}
-	if !flagDisabled(flag) {
-		t.Error("coupled flag must be disabled after manual rollback")
+	if !strings.Contains(out.Note, "feature flag requires separate recovery") {
+		t.Fatalf("historical flag recovery note = %q", out.Note)
 	}
 }
 
@@ -172,8 +176,8 @@ spec:
 	return c
 }
 
-// loadCrashDelivery builds a canary config with traffic routing + a coupled
-// feature flag and rollback.auto, parameterised by target spec so successive
+// loadCrashDelivery builds a canary config with traffic routing and
+// automatic rollback, parameterised by target spec so successive
 // applies produce distinct manifests.
 func loadCrashDelivery(t *testing.T, x string) *config.Config {
 	t.Helper()
@@ -202,11 +206,6 @@ spec:
     namespace: prod
     stableService: app-stable
     canaryService: app-canary
-  featureFlags:
-    plugin: /unused/in/test
-    sha256: deadbeef
-    flag: checkout
-    environment: prod
 `
 	c, err := config.Load([]byte(yaml))
 	if err != nil {
@@ -238,11 +237,6 @@ spec:
     namespace: prod
     stableService: app-stable
     canaryService: app-canary
-  featureFlags:
-    plugin: /unused/in/test
-    sha256: deadbeef
-    flag: checkout
-    environment: prod
 `
 
 // incIDs returns a rollout-id generator that yields a fresh id per call, so a
@@ -260,17 +254,6 @@ func lastWeight(r *recordingRouter) int {
 		return -1
 	}
 	return r.applied[len(r.applied)-1].Weight
-}
-
-func flagDisabled(r *recordingFlagProvider) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, c := range r.applied {
-		if c.Disabled {
-			return true
-		}
-	}
-	return false
 }
 
 // TestApply_AutoRollbackRefusesABaselineThatWasNotLive is the 2026-09-19

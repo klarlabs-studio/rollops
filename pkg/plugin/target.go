@@ -57,36 +57,6 @@ func NewTargetV1Server(name, version string, t targetv1.Target, caps targetv1.Ca
 	})
 }
 
-// FlagProvider applies a feature-flag change. A flag plugin implements it and
-// passes it to ServeFlagProvider.
-type FlagProvider interface {
-	ApplyFlag(ctx context.Context, c FlagChange) error
-}
-
-// ServeFlagProvider runs a FlagProvider as a Rollops feature-flag plugin,
-// exposing the "featureflag" capability with the apply_flag tool.
-func ServeFlagProvider(name, version string, p FlagProvider, safety Safety) error {
-	m := NewManifest(name, version).
-		Capability(CapabilityFeatureFlag, "Feature-flag provider").
-		Tool(ToolApplyFlag, "Set a flag's rollout percentage / state", true).
-		Done().
-		Safety(safety).
-		Build()
-
-	srv := NewServer(m).
-		HandleTool(CapabilityFeatureFlag, ToolApplyFlag, func(ctx context.Context, in []byte) ([]byte, error) {
-			var c FlagChange
-			if err := json.Unmarshal(in, &c); err != nil {
-				return nil, err
-			}
-			if err := p.ApplyFlag(ctx, c); err != nil {
-				return nil, err
-			}
-			return []byte("{}"), nil
-		})
-	return Serve(srv)
-}
-
 // TrafficRouter shifts traffic between a stable and canary backend. A traffic
 // router plugin implements it and passes it to ServeTrafficRouter.
 type TrafficRouter interface {
