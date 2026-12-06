@@ -87,6 +87,15 @@ export const PlanSchema = z.object({
   }).optional(),
 });
 
+export const RetirementSchema = z.object({
+  planId: z.string(),
+  deploymentId: z.string(),
+  admittedAt: z.string(),
+  completedAt: z.string().optional(),
+});
+
+export type Retirement = z.infer<typeof RetirementSchema>;
+
 export const VerifyResponseSchema = z.object({
   run: z.object({ id: z.string(), deploymentId: z.string(), verdict: z.string() }),
 });

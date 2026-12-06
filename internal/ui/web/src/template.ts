@@ -30,14 +30,14 @@ export const template = `
       <button v-if="query" @click="query=''" title="Clear filter" aria-label="Clear filter">×</button>
     </div>
 
-    <h2>Review a deployment plan</h2>
+    <h2>Review a plan</h2>
     <form class="filter" @submit.prevent="loadPlan">
       <label for="review-plan">Plan ID</label>
       <input id="review-plan" v-model="planInput" placeholder="pln_…" spellcheck="false" :disabled="busy || planLoading" required>
       <button type="submit" :disabled="busy || planLoading">{{ planLoading ? 'Loading…' : 'Load plan' }}</button>
     </form>
     <p v-if="planError" role="alert">{{ planError }}</p>
-    <section v-if="plan" :key="plan.id" class="review-plan" aria-label="Deployment plan">
+    <section v-if="plan" :key="plan.id" class="review-plan" :aria-label="plan.operations[0]?.kind === 'retire' ? 'Workload retirement plan' : 'Deployment plan'">
       <dl>
         <dt>Plan hash</dt><dd class="mono">{{ plan.hash }}</dd>
         <dt>Release</dt><dd class="mono">{{ plan.releaseId }}</dd>
@@ -82,8 +82,20 @@ export const template = `
           </details>
         </template>
       </template>
+      <template v-if="plan.operations[0]?.kind === 'retire'">
+        <p v-if="retirement?.completedAt" role="status">Retirement completed {{ absTime(retirement.completedAt) }}.</p>
+        <p v-else-if="retirement" role="status">Retirement pending since {{ absTime(retirement.admittedAt) }}.</p>
+        <p v-if="retirementError" role="alert">{{ retirementError }}</p>
+        <div v-if="plan.policy.allowed && !retirement?.completedAt" class="actions">
+          <button type="button" class="bad" :disabled="busy || planLoading" @click="executeRetirement">
+            {{ retirement ? 'Resume retirement' : 'Execute approved retirement' }}
+          </button>
+          <button v-if="retirement" type="button" :disabled="busy || planLoading"
+            @click="planRetirement(retirement.deploymentId, retirement.planId)">Plan replacement for review</button>
+        </div>
+      </template>
       <p v-if="reviewDecision" role="status">{{ reviewDecision }}</p>
-      <div v-else-if="plan.policy.allowed" class="filter review-actions">
+      <div v-else-if="plan.policy.allowed && !retirement" class="filter review-actions">
         <label for="review-reason">Reason (required to reject)</label>
         <input id="review-reason" v-model="reviewReason" :disabled="busy">
         <button class="ok" :disabled="busy" @click="reviewPlan(true)">Approve this plan</button>
@@ -191,6 +203,7 @@ export const template = `
         <div class="actions">
           <template v-if="detail.rollout.id.startsWith('dep_')">
           <button v-if="/^(verifying|promoted)$/.test(detail.rollout.phase)" :disabled="busy" @click="verify(detail.rollout.id)">Verify deployment</button>
+          <button v-if="detail.rollout.phase==='promoted'" :disabled="busy || planLoading" @click="planRetirement(detail.rollout.id)">Plan retirement</button>
           <button v-if="detail.rollout.phase==='verifying'" class="ok" :disabled="busy" @click="promote(detail.rollout.id)">✓ Promote</button>
           <button v-if="detail.rollout.phase==='deploying'" :disabled="busy" @click="pause(detail.rollout.id)">Pause canary</button>
           <button v-if="detail.rollout.phase==='paused'" :disabled="busy" @click="resume(detail.rollout.id)">Resume deployment</button>

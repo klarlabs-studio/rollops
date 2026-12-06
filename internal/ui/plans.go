@@ -76,6 +76,65 @@ func (s *Server) apiVerifyDeployment(w http.ResponseWriter, r *http.Request) {
 	writeCatalogResult(w, result, err)
 }
 
+func readRetirementRequest(w http.ResponseWriter, r *http.Request, request proto.Message) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeErr(w, http.StatusUnsupportedMediaType, "retirement requires application/json")
+		return false
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil || protojson.Unmarshal(data, request) != nil {
+		writeErr(w, http.StatusBadRequest, "invalid retirement request")
+		return false
+	}
+	return true
+}
+
+func (s *Server) apiRetirementPlan(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := s.catalogCaller(w, r)
+	if !ok {
+		return
+	}
+	var request pb.CreateRetirementPlanRequest
+	if !readRetirementRequest(w, r, &request) {
+		return
+	}
+	if request.GetDeploymentId() != "" {
+		writeErr(w, http.StatusBadRequest, "use the deployment ID in the path")
+		return
+	}
+	request.DeploymentId = r.PathValue("id")
+	p, err := s.catalog.CreateRetirementPlan(ctx, &request)
+	writeCatalogResult(w, p, err)
+}
+
+func (s *Server) apiExecuteRetirement(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := s.catalogCaller(w, r)
+	if !ok {
+		return
+	}
+	var request pb.ExecuteRetirementRequest
+	if !readRetirementRequest(w, r, &request) {
+		return
+	}
+	if request.GetPlanId() != "" {
+		writeErr(w, http.StatusBadRequest, "use the plan ID in the path")
+		return
+	}
+	request.PlanId = r.PathValue("id")
+	receipt, err := s.catalog.ExecuteRetirement(ctx, &request)
+	writeCatalogResult(w, receipt, err)
+}
+
+func (s *Server) apiGetRetirement(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := s.catalogCaller(w, r)
+	if !ok {
+		return
+	}
+	receipt, err := s.catalog.GetRetirement(ctx, &pb.GetRetirementRequest{PlanId: r.PathValue("id")})
+	writeCatalogResult(w, receipt, err)
+}
+
 func writeCatalogResult(w http.ResponseWriter, result proto.Message, err error) {
 	if err != nil {
 		code, message := catalog.HTTPErrorDetails(err)

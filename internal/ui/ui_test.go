@@ -110,6 +110,9 @@ func TestSPA_ServesIndexAndAssets(t *testing.T) {
 	if rr := do(h, "GET", "/ui/app.js", ""); rr.Code != 200 || !strings.Contains(rr.Body.String(), "Desired from Git") {
 		t.Errorf("app.js bundle lacks desired/live/runtime detail split (%d)", rr.Code)
 	}
+	if rr := do(h, "GET", "/ui/app.js", ""); rr.Code != 200 || !strings.Contains(rr.Body.String(), "Execute approved retirement") {
+		t.Errorf("app.js bundle lacks retirement controls (%d)", rr.Code)
+	}
 	if rr := do(h, "GET", "/ui/app.js", ""); rr.Code != 200 || !strings.Contains(rr.Body.String(), "Timeline") {
 		t.Errorf("app.js bundle lacks rollout timeline (%d)", rr.Code)
 	}
@@ -343,6 +346,40 @@ func TestFreezeUsesCatalog(t *testing.T) {
 	}
 	if state, err := db.LoadFreeze(t.Context()); err != nil || state.Active {
 		t.Fatalf("persisted unfreeze = %+v, %v", state, err)
+	}
+}
+
+func TestRetirementUsesCatalog(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rollops.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	policy := testPolicy()
+	be := &fakeBackend{}
+	eng := engine.New(db, target.Builtin())
+	service := catalog.New(t.Context(), eng, db, policy)
+	t.Cleanup(service.Wait)
+	h := srv(be, WithPolicy(policy), WithCatalog(service))
+
+	for _, tc := range []struct {
+		name, method, path, body string
+		actor                    rollout.Identity
+		want                     int
+	}{
+		{"anonymous", "POST", "/ui/api/deployments/invalid/retirement-plan", "{}", rollout.Identity{}, http.StatusUnauthorized},
+		{"plan passes ID to catalog", "POST", "/ui/api/deployments/invalid/retirement-plan", "{}", privileged, http.StatusBadRequest},
+		{"body cannot replace deployment", "POST", "/ui/api/deployments/invalid/retirement-plan", `{"deploymentId":"other"}`, privileged, http.StatusBadRequest},
+		{"execution passes hash to catalog", "POST", "/ui/api/plans/pln_00000000-0000-7000-8000-000000000000/retirement", `{"planHash":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, viewer, http.StatusNotFound},
+		{"receipt passes ID to catalog", "GET", "/ui/api/plans/invalid/retirement", "", viewer, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := WithIdentity(t.Context(), tc.actor)
+			got := doAsCtx(h, tc.method, tc.path, tc.body, ctx)
+			if got.Code != tc.want {
+				t.Fatalf("status = %d, want %d: %s", got.Code, tc.want, got.Body)
+			}
+		})
 	}
 }
 

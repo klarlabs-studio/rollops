@@ -88,7 +88,9 @@ The CLI uses `rollops retire plan <deployment-id>`, `rollops review`,
 `rollops retire status <plan-id>`. Use `--supersedes <plan-id>` when
 planning a replacement. MCP provides `rollops.plan_retirement`,
 `rollops.review_plan`, `rollops.execute_retirement`, and
-`rollops.get_retirement` for the same workflow.
+`rollops.get_retirement` for the same workflow. In the dashboard, open the promoted
+deployment and choose **Plan retirement**. Share the saved plan ID with the
+reviewer. Reopen that plan to execute it or read its receipt.
 
 ## Read fleet status
 
