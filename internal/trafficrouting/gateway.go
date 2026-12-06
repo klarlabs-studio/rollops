@@ -82,39 +82,6 @@ type patchOp struct {
 	Value any    `json:"value"`
 }
 
-// SetWeight shifts traffic in rules that route exclusively to the configured
-// stable and canary Services. A revision test keeps offsets and weights tied to
-// the exact object that was read.
-func (r *gatewayRouter) SetWeight(ctx context.Context, c Change) error {
-	raw, err := r.run(ctx, nil, "get", "httproute", c.Route, "-n", c.Namespace, "-o", "json")
-	if err != nil {
-		return fmt.Errorf("trafficrouting: gateway: get httproute: %w", err)
-	}
-	var hr httpRoute
-	if err := json.Unmarshal([]byte(raw), &hr); err != nil {
-		return fmt.Errorf("trafficrouting: gateway: parse httproute: %w", err)
-	}
-	if hr.Metadata.ResourceVersion == "" {
-		return fmt.Errorf("trafficrouting: gateway: httproute has no resource version")
-	}
-	pairs, err := gatewayPairs(hr, c)
-	if err != nil {
-		return err
-	}
-	ops := []patchOp{{Op: "test", Path: "/metadata/resourceVersion", Value: hr.Metadata.ResourceVersion}}
-	for _, pair := range pairs {
-		ops = append(ops, pair.patch(GatewayWeights{Stable: 100 - c.Weight, Canary: c.Weight})...)
-	}
-	body, err := json.Marshal(ops)
-	if err != nil {
-		return err
-	}
-	if _, err := r.run(ctx, nil, "patch", "httproute", c.Route, "-n", c.Namespace, "--type=json", "-p", string(body)); err != nil {
-		return fmt.Errorf("trafficrouting: gateway: patch weights: %w", err)
-	}
-	return nil
-}
-
 type gatewayPair struct {
 	rule, stable, canary int
 	weights              GatewayWeights

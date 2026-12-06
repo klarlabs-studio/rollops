@@ -83,8 +83,7 @@ type Engine struct {
 	dbRollback           DatabaseRollbackRunner
 	reviewedGatewayBuild func() trafficrouting.ReviewedGateway
 	reviewedFlagBuild    func(context.Context, *config.FeatureFlags) (featureflags.ReviewedProvider, error)
-	routerBuild          func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error) // traffic-router plugin builder (test seam)
-	metricsBuild         func(context.Context, *config.Analysis) (analysis.MetricsProvider, error)    // metric-provider plugin builder (test seam)
+	metricsBuild         func(context.Context, *config.Analysis) (analysis.MetricsProvider, error) // metric-provider plugin builder (test seam)
 }
 
 // Option configures an Engine.
@@ -189,45 +188,10 @@ func WithMetricsProvider(p analysis.MetricsProvider) Option {
 // rollback path remains observability-free.
 func WithMetricAnalysis() Option { return func(e *Engine) { e.analysis = true } }
 
-// WithTrafficRouterBuilder overrides how a traffic router is built from config
-// (test seam; default launches the configured trafficrouter plugin).
-func WithTrafficRouterBuilder(f func(context.Context, *config.TrafficRouting) (trafficrouting.Router, error)) Option {
-	return func(e *Engine) { e.routerBuild = f }
-}
-
 // WithMetricsProviderBuilder overrides how a metricprovider plugin is built from
 // an analysis config (test seam; default launches the configured plugin).
 func WithMetricsProviderBuilder(f func(context.Context, *config.Analysis) (analysis.MetricsProvider, error)) Option {
 	return func(e *Engine) { e.metricsBuild = f }
-}
-
-// driveTraffic shifts the configured percentage of traffic to the canary backend
-// through a freshly launched traffic-router plugin, then closes it. A routing
-// failure aborts the current step — a canary that did not shift traffic must
-// not bake and promote. Callers that must not fail (rollback reset) ignore the
-// error. Feature-flag apply stays best-effort; it is a different failure domain.
-func (e *Engine) driveTraffic(ctx context.Context, ref string, tr *config.TrafficRouting, weight int) error {
-	if tr == nil {
-		return nil
-	}
-	router, err := e.routerBuild(ctx, tr)
-	if err != nil {
-		e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Detail: "trafficrouter build failed: " + err.Error()})
-		return fmt.Errorf("trafficrouter build: %w", err)
-	}
-	if c, ok := router.(interface{ Close() error }); ok {
-		defer func() { _ = c.Close() }()
-	}
-	hook := trafficrouting.Hook{Router: router}
-	if err := hook.Apply(ctx, trafficrouting.Change{
-		Route: tr.Route, Namespace: tr.Namespace,
-		StableService: tr.StableService, CanaryService: tr.CanaryService, Weight: weight,
-	}); err != nil {
-		e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Detail: "trafficrouter apply failed: " + err.Error()})
-		return fmt.Errorf("trafficrouter apply: %w", err)
-	}
-	e.record(audit.Entry{Action: audit.ActionApply, TargetRef: ref, Detail: fmt.Sprintf("trafficrouter %q → canary %d%%", tr.Route, weight)})
-	return nil
 }
 
 // notifyEvent delivers an event best-effort.
@@ -308,7 +272,6 @@ func New(st store.Store, reg *itarget.Registry, opts ...Option) *Engine {
 		leaseTTL:             2 * time.Minute,
 		reviewedFlagBuild:    featureflags.BuildReviewedProvider,
 		reviewedGatewayBuild: func() trafficrouting.ReviewedGateway { return trafficrouting.NewReviewedGateway("", "") },
-		routerBuild:          trafficrouting.BuildRouter,
 		metricsBuild:         metricplugin.Build,
 		now:                  func() time.Time { return time.Now().UTC() },
 	}
@@ -896,8 +859,8 @@ type ApplyRequest struct {
 // approval the rollout halts at awaiting-approval and the target is not touched.
 func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout, error) {
 	cfg := req.Config
-	if cfg.Spec.FeatureFlags != nil {
-		return nil, errUnreviewedFeatureFlag
+	if err := requireReviewedDelivery(rollout.Rollout{}, cfg); err != nil {
+		return nil, err
 	}
 	if cfg.Spec.Schedule != "" {
 		return nil, fmt.Errorf("schedule a reviewed v1 deployment using rollops migrate config")
@@ -1107,13 +1070,6 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		r.DBMigrateWhen = cfg.Spec.DatabaseMigrateWhen()
 	}
 	r.DBBackwardCompatible = cfg.Spec.DatabaseBackwardCompatible()
-	// Capture the router descriptor so config-based workload recovery can
-	// restore stable traffic without the original config.
-	if tr := cfg.Spec.TrafficRouting; tr != nil {
-		if b, mErr := json.Marshal(tr); mErr == nil {
-			r.DeliveryTraffic = b
-		}
-	}
 	if expected := req.ReviewedFlag; expected != nil {
 		state, err := json.Marshal(reviewedFlagProgress{Review: *expected, Current: expected.Baseline})
 		if err != nil {
@@ -1209,8 +1165,8 @@ func (e *Engine) VerifyOrRollback(ctx context.Context, rolloutID string, prior r
 	if _, err := identity.ParsePlanID(r.ID); err == nil {
 		return VerifyOutcome{Rollout: r}, fmt.Errorf("%w: use the deployment verify, promote, or rollback command", ErrDeploymentState)
 	}
-	if len(r.DeliveryFlag) > 0 || c.Spec.FeatureFlags != nil {
-		return VerifyOutcome{Rollout: r}, errUnreviewedFeatureFlag
+	if err := requireReviewedDelivery(r, c); err != nil {
+		return VerifyOutcome{Rollout: r}, err
 	}
 	// A prior loaded from history has no Root (never persisted). Referenced
 	// sources restore their captured Rendered bytes verbatim (no re-render, no
@@ -1291,8 +1247,8 @@ func (e *Engine) Approve(ctx context.Context, rolloutID string, by rollout.Ident
 	if err != nil {
 		return r, err
 	}
-	if len(r.DeliveryFlag) > 0 {
-		return r, errUnreviewedFeatureFlag
+	if err := requireReviewedDelivery(r, nil); err != nil {
+		return r, err
 	}
 	// Separation of duties (four-eyes): the approver must differ from the
 	// initiator, so one principal cannot both propose and approve a gated
@@ -1469,6 +1425,9 @@ func (e *Engine) Verify(ctx context.Context, rolloutID string) (VerifyReport, er
 	if err != nil {
 		return VerifyReport{}, err
 	}
+	if gateway == nil && len(r.DeliveryTraffic) > 0 {
+		return VerifyReport{}, errUnreviewedTraffic
+	}
 	if gateway != nil {
 		checks = append(checks, e.reviewedGatewayCheck(r.ID, gateway))
 	}
@@ -1516,8 +1475,8 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 		return r, err
 	}
 	defer release()
-	if len(r.DeliveryFlag) > 0 {
-		return r, errUnreviewedFeatureFlag
+	if err := requireReviewedDelivery(r, nil); err != nil {
+		return r, err
 	}
 	promoted, err := e.promote(ctx, r, by, force)
 	if errors.Is(err, ErrVerificationFailed) {
@@ -1751,7 +1710,7 @@ func (e *Engine) applyRollback(ctx context.Context, r *rollout.Rollout, prior ro
 	r.Phase = lc.Phase()
 	r.Desired = prior
 	r.UpdatedAt = e.now()
-	note = appendNote(note, e.resetConfigDelivery(ctx, r))
+	note = appendNote(note, configDeliveryRecovery(*r))
 	if db != nil && len(db.Command) > 0 {
 		if err := e.runDatabaseCommand(ctx, db); err != nil {
 			r.Note = appendNote(note, "database rollback: failed: "+err.Error())
@@ -1773,21 +1732,6 @@ func applyRollbackTarget(ctx context.Context, tgt *targetv1.Bound, rolloutID str
 		return fmt.Errorf("engine: rollback: re-apply: %w: %w", ErrExecutionFailed, err)
 	}
 	return nil
-}
-
-// resetConfigDelivery restores traffic for a config-based rollout. An old
-// flag descriptor has no reviewed baseline and requires separate recovery.
-func (e *Engine) resetConfigDelivery(ctx context.Context, r *rollout.Rollout) string {
-	if len(r.DeliveryTraffic) > 0 {
-		var tr config.TrafficRouting
-		if err := json.Unmarshal(r.DeliveryTraffic, &tr); err == nil {
-			_ = e.driveTraffic(ctx, r.TargetRef, &tr, 0)
-		}
-	}
-	if len(r.DeliveryFlag) > 0 {
-		return "feature flag requires separate recovery because the rollout has no reviewed flag baseline"
-	}
-	return ""
 }
 
 // runDatabaseCommand runs a database hook (forward migrate or reverse rollback)
