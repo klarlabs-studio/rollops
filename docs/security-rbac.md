@@ -27,6 +27,7 @@ daemon, but the Rollops authorization check still happens inside the daemon.
 | `rollouts.approve` | Approve a rollout held by the policy floor or risk gate. |
 | `rollouts.promote` | Promote past the post-deploy gate; also authorizes dry-run `verify` (gates actually run). |
 | `rollouts.rollback` | Roll back a target to the previous desired state. |
+| `rollouts.retire` | Review and execute workload retirement for a target. |
 | `rollouts.schedule` | Create or fire scheduled rollout work. |
 | `rollouts.freeze` | Engage or release the emergency freeze switch. |
 

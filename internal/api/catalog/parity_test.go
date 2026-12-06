@@ -90,6 +90,28 @@ func TestVersionsAndReplay(t *testing.T) {
 			t.Fatalf("previous Status RPC = %v, want Unimplemented", err)
 		}
 	})
+	t.Run("workload retirement uses the v1 catalog verbs", func(t *testing.T) {
+		for _, path := range []string{
+			"/v1/deployments/malformed:plan-retirement",
+			"/v1/deployment-plans/malformed:retire",
+		} {
+			if w := request("POST", path, "admin", "", "{}"); w.Code != http.StatusBadRequest {
+				t.Fatalf("POST %s = %d %s", path, w.Code, w.Body)
+			}
+		}
+		if w := request("GET", "/v1/deployment-plans/malformed/retirement", "admin", "", ""); w.Code != http.StatusBadRequest {
+			t.Fatalf("GET retirement receipt = %d %s", w.Code, w.Body)
+		}
+		if _, err := client.CreateRetirementPlan(ctx, &pb.CreateRetirementPlanRequest{}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("invalid retirement review over gRPC: %v", err)
+		}
+		if _, err := client.ExecuteRetirement(ctx, &pb.ExecuteRetirementRequest{}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("invalid retirement execution over gRPC: %v", err)
+		}
+		if _, err := client.GetRetirement(ctx, &pb.GetRetirementRequest{}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("invalid retirement receipt over gRPC: %v", err)
+		}
+	})
 	t.Run("emergency freeze", func(t *testing.T) {
 		if err := conn.Invoke(ctx, "/rollops.v1.RolloutService/Freeze", new(pb.SetFreezeRequest), new(pb.FreezeState)); status.Code(err) != codes.Unimplemented {
 			t.Fatalf("superseded freeze RPC is still callable: %v", err)

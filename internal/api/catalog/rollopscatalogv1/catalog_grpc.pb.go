@@ -46,6 +46,9 @@ const (
 	RollOps_ResumeDeployment_FullMethodName         = "/rollops.v1.RollOps/ResumeDeployment"
 	RollOps_PromoteDeployment_FullMethodName        = "/rollops.v1.RollOps/PromoteDeployment"
 	RollOps_RollbackDeployment_FullMethodName       = "/rollops.v1.RollOps/RollbackDeployment"
+	RollOps_CreateRetirementPlan_FullMethodName     = "/rollops.v1.RollOps/CreateRetirementPlan"
+	RollOps_ExecuteRetirement_FullMethodName        = "/rollops.v1.RollOps/ExecuteRetirement"
+	RollOps_GetRetirement_FullMethodName            = "/rollops.v1.RollOps/GetRetirement"
 	RollOps_VerifyDeployment_FullMethodName         = "/rollops.v1.RollOps/VerifyDeployment"
 	RollOps_GetVerificationRun_FullMethodName       = "/rollops.v1.RollOps/GetVerificationRun"
 	RollOps_SetFreeze_FullMethodName                = "/rollops.v1.RollOps/SetFreeze"
@@ -118,6 +121,12 @@ type RollOpsClient interface {
 	PromoteDeployment(ctx context.Context, in *PromoteDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
 	// RollbackDeployment returns a deployment to the release it replaced.
 	RollbackDeployment(ctx context.Context, in *RollbackDeploymentRequest, opts ...grpc.CallOption) (*Deployment, error)
+	// CreateRetirementPlan reviews the live inventory of a promoted deployment.
+	CreateRetirementPlan(ctx context.Context, in *CreateRetirementPlanRequest, opts ...grpc.CallOption) (*Plan, error)
+	// ExecuteRetirement executes or resumes the exact approved plan.
+	ExecuteRetirement(ctx context.Context, in *ExecuteRetirementRequest, opts ...grpc.CallOption) (*Retirement, error)
+	// GetRetirement reads a durable retirement receipt, including pending work.
+	GetRetirement(ctx context.Context, in *GetRetirementRequest, opts ...grpc.CallOption) (*Retirement, error)
 	// VerifyDeployment runs the environment's checks and returns what they found.
 	// A failing verdict is a successful call: the question was answered.
 	VerifyDeployment(ctx context.Context, in *VerifyDeploymentRequest, opts ...grpc.CallOption) (*VerifyDeploymentResponse, error)
@@ -381,6 +390,36 @@ func (c *rollOpsClient) RollbackDeployment(ctx context.Context, in *RollbackDepl
 	return out, nil
 }
 
+func (c *rollOpsClient) CreateRetirementPlan(ctx context.Context, in *CreateRetirementPlanRequest, opts ...grpc.CallOption) (*Plan, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Plan)
+	err := c.cc.Invoke(ctx, RollOps_CreateRetirementPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *rollOpsClient) ExecuteRetirement(ctx context.Context, in *ExecuteRetirementRequest, opts ...grpc.CallOption) (*Retirement, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Retirement)
+	err := c.cc.Invoke(ctx, RollOps_ExecuteRetirement_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *rollOpsClient) GetRetirement(ctx context.Context, in *GetRetirementRequest, opts ...grpc.CallOption) (*Retirement, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Retirement)
+	err := c.cc.Invoke(ctx, RollOps_GetRetirement_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *rollOpsClient) VerifyDeployment(ctx context.Context, in *VerifyDeploymentRequest, opts ...grpc.CallOption) (*VerifyDeploymentResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(VerifyDeploymentResponse)
@@ -523,6 +562,12 @@ type RollOpsServer interface {
 	PromoteDeployment(context.Context, *PromoteDeploymentRequest) (*Deployment, error)
 	// RollbackDeployment returns a deployment to the release it replaced.
 	RollbackDeployment(context.Context, *RollbackDeploymentRequest) (*Deployment, error)
+	// CreateRetirementPlan reviews the live inventory of a promoted deployment.
+	CreateRetirementPlan(context.Context, *CreateRetirementPlanRequest) (*Plan, error)
+	// ExecuteRetirement executes or resumes the exact approved plan.
+	ExecuteRetirement(context.Context, *ExecuteRetirementRequest) (*Retirement, error)
+	// GetRetirement reads a durable retirement receipt, including pending work.
+	GetRetirement(context.Context, *GetRetirementRequest) (*Retirement, error)
 	// VerifyDeployment runs the environment's checks and returns what they found.
 	// A failing verdict is a successful call: the question was answered.
 	VerifyDeployment(context.Context, *VerifyDeploymentRequest) (*VerifyDeploymentResponse, error)
@@ -624,6 +669,15 @@ func (UnimplementedRollOpsServer) PromoteDeployment(context.Context, *PromoteDep
 }
 func (UnimplementedRollOpsServer) RollbackDeployment(context.Context, *RollbackDeploymentRequest) (*Deployment, error) {
 	return nil, status.Error(codes.Unimplemented, "method RollbackDeployment not implemented")
+}
+func (UnimplementedRollOpsServer) CreateRetirementPlan(context.Context, *CreateRetirementPlanRequest) (*Plan, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateRetirementPlan not implemented")
+}
+func (UnimplementedRollOpsServer) ExecuteRetirement(context.Context, *ExecuteRetirementRequest) (*Retirement, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExecuteRetirement not implemented")
+}
+func (UnimplementedRollOpsServer) GetRetirement(context.Context, *GetRetirementRequest) (*Retirement, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRetirement not implemented")
 }
 func (UnimplementedRollOpsServer) VerifyDeployment(context.Context, *VerifyDeploymentRequest) (*VerifyDeploymentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyDeployment not implemented")
@@ -1084,6 +1138,60 @@ func _RollOps_RollbackDeployment_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RollOps_CreateRetirementPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateRetirementPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).CreateRetirementPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_CreateRetirementPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).CreateRetirementPlan(ctx, req.(*CreateRetirementPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RollOps_ExecuteRetirement_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExecuteRetirementRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).ExecuteRetirement(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_ExecuteRetirement_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).ExecuteRetirement(ctx, req.(*ExecuteRetirementRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RollOps_GetRetirement_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRetirementRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RollOpsServer).GetRetirement(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RollOps_GetRetirement_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RollOpsServer).GetRetirement(ctx, req.(*GetRetirementRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RollOps_VerifyDeployment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(VerifyDeploymentRequest)
 	if err := dec(in); err != nil {
@@ -1326,6 +1434,18 @@ var RollOps_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RollbackDeployment",
 			Handler:    _RollOps_RollbackDeployment_Handler,
+		},
+		{
+			MethodName: "CreateRetirementPlan",
+			Handler:    _RollOps_CreateRetirementPlan_Handler,
+		},
+		{
+			MethodName: "ExecuteRetirement",
+			Handler:    _RollOps_ExecuteRetirement_Handler,
+		},
+		{
+			MethodName: "GetRetirement",
+			Handler:    _RollOps_GetRetirement_Handler,
 		},
 		{
 			MethodName: "VerifyDeployment",
