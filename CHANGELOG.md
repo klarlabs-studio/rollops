@@ -21,6 +21,9 @@
   Reviewed feature flags require a provider that implements atomic revision
   checks and durable replay. The v1 marketplace lists supported versions.
   Built-in Gateway API routing covers v1 canaries and blue-green deployments.
+- **Daemon images for Linux amd64 and arm64.** The release image carries the
+  matching pinned kubectl binary on each platform. Release candidates use
+  their own version tag and leave the stable image tag in place.
 
 ## v0.34.15 - Clear reconcile status and recoverable preflight holds
 

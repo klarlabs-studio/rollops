@@ -13,8 +13,10 @@ traffic-router plugin, and reconciler shell out to. Build it yourself with the
 repo `Dockerfile`:
 
 ```sh
-docker build --build-arg VERSION=v0.15.0 -t my-registry/rollopsd:v0.15.0 .
-docker push my-registry/rollopsd:v0.15.0
+version=$(git describe --tags --always)
+image="my-registry/rollopsd:$version"
+docker build --build-arg VERSION="$version" -t "$image" .
+docker push "$image"
 ```
 
 ## Manifests
@@ -80,9 +82,14 @@ after upgrading.
 
 ## Apply
 
+Set `image` to the v1 daemon image you built above or to the published image
+for your v1 release, preferably by digest. The repository's Deployment pin is
+used for Rollops self-management.
+
 ```sh
-kubectl apply -f deploy/kubernetes/rollopsd-infra.yaml \
-              -f deploy/kubernetes/rollopsd-deployment.yaml
+kubectl apply -f deploy/kubernetes/rollopsd-infra.yaml
+kubectl set image --local -f deploy/kubernetes/rollopsd-deployment.yaml \
+  "rollopsd=${image:?set image to the selected v1 daemon image}" -o yaml | kubectl apply -f -
 kubectl -n rollops-system rollout status deploy/rollopsd
 kubectl -n rollops-system port-forward svc/rollopsd 8080:80   # open http://localhost:8080
 ```

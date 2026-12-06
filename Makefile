@@ -103,9 +103,10 @@ proto:
 		proto/rollops/plugin/v1/plugin.proto \
 		proto/rollops/target/v1/target.proto
 
-# Run the daemon locally (HTTP :8080, gRPC :8090, UI behind basic auth).
+# Run the daemon on loopback (HTTP 8080, gRPC 8090, UI behind basic auth).
 run-daemon: build
-	ROLLOPS_ADDR=:8080 ROLLOPS_GRPC_ADDR=:8090 \
+	ROLLOPS_ADDR="$${ROLLOPS_ADDR:-127.0.0.1:8080}" \
+	ROLLOPS_GRPC_ADDR="$${ROLLOPS_GRPC_ADDR:-127.0.0.1:8090}" \
 	ROLLOPS_ADMIN_TOKEN=devtoken ROLLOPS_UI_USER=admin ROLLOPS_UI_PASSWORD=dev \
 	./$(BINDIR)/rollopsd
 
