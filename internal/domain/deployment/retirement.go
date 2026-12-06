@@ -13,7 +13,9 @@ type RetirementIntent struct {
 	PlanID         identity.PlanID
 	Hash           digest.Digest
 	PreviousPlanID identity.PlanID
-	TargetRef      string
-	AdmittedAt     time.Time
-	CompletedAt    time.Time
+	// Supersedes is the immediately preceding pending intent, if any.
+	Supersedes  identity.PlanID
+	TargetRef   string
+	AdmittedAt  time.Time
+	CompletedAt time.Time
 }

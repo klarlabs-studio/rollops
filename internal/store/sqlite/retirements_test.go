@@ -122,13 +122,27 @@ func TestRetirementIntentSurvivesRestartAndKeepsItsFence(t *testing.T) {
 	if active != intent {
 		t.Fatalf("after restart got %+v, want %+v", active, intent)
 	}
-	if finished, err := reopened.Retirements().Complete(ctx, second.PlanID, second.Hash, at.Add(time.Minute)); finished || err != nil {
-		t.Fatalf("completion with wrong plan: %v, %v", finished, err)
+	second.Supersedes = intent.PlanID
+	if added, err := reopened.Retirements().Admit(ctx, second); !added || err != nil {
+		t.Fatalf("new review could not replace the pending intent: %v, %v", added, err)
 	}
-	if finished, err := reopened.Retirements().Complete(ctx, intent.PlanID, intent.Hash, at.Add(time.Minute)); !finished || err != nil {
+	superseding, err := reopened.Retirements().Active(ctx, ref)
+	must(err)
+	if superseding != second {
+		t.Fatalf("wrong active review after reapproval: %+v", superseding)
+	}
+	historical, err := reopened.Retirements().Get(ctx, intent.PlanID)
+	must(err)
+	if historical != intent {
+		t.Fatalf("reapproval rewrote the original receipt: %+v", historical)
+	}
+	if finished, err := reopened.Retirements().Complete(ctx, intent.PlanID, intent.Hash, at.Add(time.Minute)); finished || err != nil {
+		t.Fatalf("superseded completion: %v, %v", finished, err)
+	}
+	if finished, err := reopened.Retirements().Complete(ctx, second.PlanID, second.Hash, at.Add(time.Minute)); !finished || err != nil {
 		t.Fatalf("completion: %v, %v", finished, err)
 	}
-	if finished, err := reopened.Retirements().Complete(ctx, intent.PlanID, intent.Hash, at.Add(2*time.Minute)); finished || err != nil {
+	if finished, err := reopened.Retirements().Complete(ctx, second.PlanID, second.Hash, at.Add(2*time.Minute)); finished || err != nil {
 		t.Fatalf("duplicate completion: %v, %v", finished, err)
 	}
 	active, err = reopened.Retirements().Active(ctx, ref)

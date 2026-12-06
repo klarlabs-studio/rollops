@@ -135,9 +135,11 @@ type PlanRepository interface {
 
 // RetirementRepository persists the target fence around reviewed workload removal.
 type RetirementRepository interface {
-	// Admit records the first intent for the target if the app's validated
-	// plan hash, environment revision, and prior deployment still match.
+	// Admit records the first intent for a target or succeeds its current pending
+	// intent if the approved plan hash, environment revision, and prior deployment still match.
 	Admit(ctx context.Context, intent deployment.RetirementIntent) (bool, error)
+	// Get returns an admitted retirement, including an intent superseded by a new review.
+	Get(ctx context.Context, id identity.PlanID) (deployment.RetirementIntent, error)
 	// Active keeps returning the fence after verified removal.
 	Active(ctx context.Context, targetRef string) (deployment.RetirementIntent, error)
 	// Complete records the first confirmed removal for the admitted plan.

@@ -24,8 +24,13 @@ import (
 // RetirementCommand identifies the active deployment to review for removal.
 type RetirementCommand struct {
 	DeploymentID identity.DeploymentID
+	Supersedes   identity.PlanID
 	Actor        identity.Principal
 	Lifetime     time.Duration
+}
+
+type retirementRepositories interface {
+	Retirements() port.RetirementRepository
 }
 
 // PlanRetirement records the inventory of an explicitly selected, promoted
@@ -37,6 +42,10 @@ func (s DeploymentService) PlanRetirement(ctx context.Context, cmd RetirementCom
 	}
 	if authorize == nil {
 		return plan.DeploymentPlan{}, ErrPolicyRefused
+	}
+	db, ok := s.repos.(retirementRepositories)
+	if !ok {
+		return plan.DeploymentPlan{}, ErrUnsupportedPlan
 	}
 	previousID, err := identity.PlanIDForDeployment(cmd.DeploymentID)
 	if err != nil {
@@ -70,11 +79,16 @@ func (s DeploymentService) PlanRetirement(ctx context.Context, cmd RetirementCom
 	}
 
 	var result plan.DeploymentPlan
-	err = s.Engine.WithTargetLease(ctx, target.Ref, func() error {
+	err = s.Engine.WithRetirementLease(ctx, target.Ref, func(ctx context.Context) error {
 		operation, err := s.reviewRetirementOperation(ctx, cmd.DeploymentID, previousID, env, cfg)
 		if err != nil {
 			return err
 		}
+		current, err := db.Retirements().Active(ctx, target.Ref)
+		if err := checkRetirementPredecessor(current, err, previousID, cmd.Supersedes); err != nil {
+			return err
+		}
+		bindRetirementPredecessor(&operation, cmd.Supersedes)
 		decision, err := s.Engine.PlanPolicy(ctx, engine.ApplyRequest{Config: cfg, Risk: catalogRisk(cfg, nil), NeedsApproval: true})
 		if err != nil {
 			return err
@@ -104,6 +118,7 @@ func (s DeploymentService) PlanRetirement(ctx context.Context, cmd RetirementCom
 const (
 	retirementDeploymentPath = "deployment.active"
 	retirementInventoryPath  = "target.kubernetes.retirement"
+	retirementSupersedesPath = "deployment.retirement.supersedes"
 )
 
 // RetirementAdmission identifies the exact reviewed plan presented for admission.
@@ -136,9 +151,7 @@ func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmi
 	if authorize == nil {
 		return deployment.RetirementIntent{}, ErrPolicyRefused
 	}
-	db, ok := s.repos.(interface {
-		Retirements() port.RetirementRepository
-	})
+	db, ok := s.repos.(retirementRepositories)
 	if !ok {
 		return deployment.RetirementIntent{}, ErrUnsupportedPlan
 	}
@@ -172,7 +185,8 @@ func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmi
 		return deployment.RetirementIntent{}, ErrUnsupportedPlan
 	}
 	op := p.Operations[0]
-	if len(op.Diff.Changes) == 0 || op.Diff.Changes[0].Path != retirementDeploymentPath {
+	supersedes, err := retirementPredecessor(op)
+	if err != nil || op.Diff.Changes[0].Path != retirementDeploymentPath {
 		return deployment.RetirementIntent{}, ErrUnsupportedPlan
 	}
 	previous := identity.DeploymentID(op.Diff.Changes[0].From)
@@ -185,10 +199,7 @@ func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmi
 	var result deployment.RetirementIntent
 	err = s.Engine.WithRetirementLease(ctx, target.Ref, func(ctx context.Context) error {
 		current, err := intents.Active(ctx, target.Ref)
-		if err == nil {
-			if current.PlanID != p.ID || current.Hash != p.Hash {
-				return engine.ErrTargetRetired
-			}
+		if err == nil && current.PlanID == p.ID && current.Hash == p.Hash {
 			result = current
 			if !execute || !result.CompletedAt.IsZero() {
 				return nil
@@ -198,7 +209,7 @@ func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmi
 			}
 			return s.completeRetirement(ctx, intents, p, &result, cfg, cmd.Actor)
 		}
-		if !errors.Is(err, port.ErrNotFound) {
+		if err := checkRetirementPredecessor(current, err, previousPlanID, supersedes); err != nil {
 			return err
 		}
 		if err := p.CheckApplicable(s.clock.Now(), env.Revision); err != nil {
@@ -215,11 +226,12 @@ func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmi
 		if err != nil {
 			return err
 		}
+		bindRetirementPredecessor(&reviewed, supersedes)
 		if reviewed.ID != op.ID || reviewed.Target != op.Target || !slices.Equal(reviewed.Diff.Changes, op.Diff.Changes) {
 			return plan.ErrPlanStale
 		}
 		result = deployment.RetirementIntent{
-			PlanID: p.ID, Hash: p.Hash, PreviousPlanID: previousPlanID, TargetRef: target.Ref, AdmittedAt: s.clock.Now().UTC(),
+			PlanID: p.ID, Hash: p.Hash, PreviousPlanID: previousPlanID, TargetRef: target.Ref, Supersedes: supersedes, AdmittedAt: s.clock.Now().UTC(),
 		}
 		if err := s.saveRetirementIntent(ctx, intents, p, result, cmd.Actor, decision); err != nil || !execute {
 			return err
@@ -230,6 +242,39 @@ func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmi
 		return deployment.RetirementIntent{}, err
 	}
 	return result, nil
+}
+
+func checkRetirementPredecessor(current deployment.RetirementIntent, err error, previous, supersedes identity.PlanID) error {
+	switch {
+	case errors.Is(err, port.ErrNotFound):
+		if supersedes != "" {
+			return plan.ErrPlanStale
+		}
+	case err != nil:
+		return err
+	case supersedes == "" || current.PlanID != supersedes || current.PreviousPlanID != previous || !current.CompletedAt.IsZero():
+		return engine.ErrTargetRetired
+	}
+	return nil
+}
+
+func bindRetirementPredecessor(op *plan.PlannedOperation, id identity.PlanID) {
+	if id != "" {
+		op.Diff.Changes = append(op.Diff.Changes, plan.Change{Path: retirementSupersedesPath, From: string(id)})
+	}
+}
+
+func retirementPredecessor(op plan.PlannedOperation) (identity.PlanID, error) {
+	switch len(op.Diff.Changes) {
+	case 3:
+		return "", nil
+	case 4:
+		change := op.Diff.Changes[3]
+		if change.Path == retirementSupersedesPath && change.To == "" && !change.Sensitive {
+			return identity.ParsePlanID(change.From)
+		}
+	}
+	return "", ErrUnsupportedPlan
 }
 
 func (s DeploymentService) saveRetirementIntent(ctx context.Context, intents port.RetirementRepository,
@@ -309,7 +354,7 @@ func (s DeploymentService) completeRetirement(ctx context.Context, intents port.
 	}
 	diff := p.Operations[0].Diff.Changes
 	var approved kubernetes.ManifestRetirement
-	if len(diff) != 3 || diff[1].Path != manifestChecksumPath || diff[1].From != active.Desired.Checksum ||
+	if diff[1].Path != manifestChecksumPath || diff[1].From != active.Desired.Checksum ||
 		diff[2].Path != retirementInventoryPath || diff[2].Sensitive || json.Unmarshal([]byte(diff[2].From), &approved) != nil {
 		return ErrUnsupportedPlan
 	}

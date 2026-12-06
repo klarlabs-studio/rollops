@@ -40,7 +40,11 @@ and reviewed live identities before recording retirement intent. It persists
 that intent before sending any deletion. Kubernetes uses UID and
 resource-version preconditions and confirms removals before recording success.
 Recovery can resume the same retirement. Changes or re-creations with a
-different UID require a new review.
+different UID require a new review. The replacement plan explicitly names the
+current pending retirement, binds that reference into its approval hash, and
+requires its own approval before taking over the existing fence. Superseded
+plans and intent records remain available for audit. Only the current plan
+can execute or report completion.
 
 While retirement is active, GitOps, pending schedules, and retries of earlier
 deployment operations cannot recreate the workload. Successful retirement

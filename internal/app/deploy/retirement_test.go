@@ -250,6 +250,41 @@ spec:
 		t.Fatalf("admission unexpectedly contacted or changed the target: %s", log)
 	}
 
+	t.Setenv("ROLLOPS_TEST_KUBECTL_VERSION", "43")
+	if _, err := svc.ExecuteRetirement(ctx, admission, authorize); !errors.Is(err, engine.ErrDeploymentState) {
+		t.Fatalf("changed inventory used its original approval: %v", err)
+	}
+	if _, err := svc.PlanRetirement(ctx, cmd, authorize); !errors.Is(err, engine.ErrTargetRetired) {
+		t.Fatalf("replacement review without the predecessor returned %v", err)
+	}
+	replacement := cmd
+	replacement.Supersedes = stored.ID
+	next, err := svc.PlanRetirement(ctx, replacement, authorize)
+	must(err)
+	if next.ID == stored.ID || next.Hash == stored.Hash {
+		t.Fatalf("replacement reused the original approval subject: %+v", next)
+	}
+	nextAdmission := RetirementAdmission{PlanID: next.ID, Hash: next.Hash, Actor: actor}
+	if _, err := svc.ExecuteRetirement(ctx, nextAdmission, authorize); !errors.Is(err, ErrPolicyRefused) {
+		t.Fatalf("replacement inherited the original approval: %v", err)
+	}
+	_, err = svc.RecordApproval(ctx, ApprovalCommand{
+		PlanID: next.ID, Hash: next.Hash, Actor: reviewer, Decision: policy.ApprovalGranted,
+	}, authorize)
+	must(err)
+	nextIntent, err := svc.AdmitRetirement(ctx, nextAdmission, authorize)
+	must(err)
+	if nextIntent.Supersedes != admitted.PlanID {
+		t.Fatalf("replacement did not record its predecessor: %+v", nextIntent)
+	}
+	if _, err := svc.ExecuteRetirement(ctx, admission, authorize); !errors.Is(err, engine.ErrTargetRetired) {
+		t.Fatalf("superseded plan could execute: %v", err)
+	}
+	if err := eng.CheckTargetDeployable(ctx, ref); !errors.Is(err, engine.ErrTargetRetired) {
+		t.Fatalf("replacement released the deployment fence: %v", err)
+	}
+	admission, admitted, stored = nextAdmission, nextIntent, next
+
 	t.Setenv("ROLLOPS_TEST_RETIREMENT_PENDING", "true")
 	if _, err := svc.ExecuteRetirement(ctx, admission, authorize); !errors.Is(err, engine.ErrTargetUnavailable) {
 		t.Fatalf("retirement with a pending resource returned %v", err)
