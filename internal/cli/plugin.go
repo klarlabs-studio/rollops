@@ -499,9 +499,7 @@ func (a *App) resolveAndInstall(ctx context.Context, name string, art registry.A
 
 func (a *App) printInstalledPin(dest, sum string) {
 	_, _ = fmt.Fprintf(a.Out, "installed %s\nsha256 %s\n", dest, sum)
-	// Pin it under the spec block matching the plugin's capability —
-	// featureFlags, trafficRouting, analysis, or a plugin target.
-	_, _ = fmt.Fprintf(a.Out, "pin it in the matching rollout spec block, e.g.:\n  <featureFlags|trafficRouting|analysis>:\n    plugin: %s\n    sha256: %s\n", dest, sum)
+
 }
 
 // requireSignature reports whether a missing plugin signature must be a hard
