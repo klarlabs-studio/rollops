@@ -4,6 +4,8 @@ This is the lean single-VPS deployment path: one `rollopsd` process, SQLite
 runtime state, journald logs, and optional UI/MCP/gRPC surfaces behind host or
 reverse-proxy authentication.
 
+Upgrading an existing installation? Follow the [v1 upgrade guide](upgrade-v1.md).
+
 ## Install
 
 Build and install binaries, the unit, and an env template:
