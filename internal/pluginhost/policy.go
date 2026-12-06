@@ -22,6 +22,10 @@ const ConfirmEnv = "ROLLOPS_PLUGIN_CONFIRM"
 // never the daemon's cloud credentials, tokens, or other secrets.
 const AllowedEnvEnv = "ROLLOPS_PLUGIN_ALLOWED_ENV"
 
+// AllowedHostsEnv allow-lists network destinations declared by plugin manifests.
+// Process-level egress enforcement is configured outside Rollops.
+const AllowedHostsEnv = "ROLLOPS_PLUGIN_ALLOWED_HOSTS"
+
 // Policy bounds what a plugin's declared safety requirements may demand. A
 // plugin whose manifest exceeds the policy is rejected before any tool runs —
 // capability-scoped trust rather than full daemon trust.
@@ -44,7 +48,7 @@ type Policy struct {
 // be named in ROLLOPS_PLUGIN_CONFIRM. Operators tighten or loosen via config.
 func DefaultPolicy() Policy {
 	return Policy{
-		AllowedNetworkHosts: nil,                                 // none by default — declare + allow-list to enable
+		AllowedNetworkHosts: splitList(os.Getenv(AllowedHostsEnv)),
 		AllowedEnvVars:      splitList(os.Getenv(AllowedEnvEnv)), // deny by default — allow-list to enable
 		AllowedFilePaths:    []string{"*"},
 		MaxRiskClass:        pub.RiskActive,

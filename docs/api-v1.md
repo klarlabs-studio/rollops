@@ -520,8 +520,11 @@ the daemon and on any in-process CLI that plans or admits deployments.
 ```
 
 Set `path` and `sha256` to the installed executable and its verified checksum.
-Configure credentials through the operator's plugin environment allowlist
-and allow the plugin's documented network hosts. Each provider alias is scoped
+Allow the plugin's credential variables by name with
+`ROLLOPS_PLUGIN_ALLOWED_ENV`. For Datadog, set `ROLLOPS_PLUGIN_ALLOWED_HOSTS` to
+include `api.datadoghq.com:443`, as declared by its manifest. This setting
+validates manifest declarations. Configure runtime egress limits separately.
+Each provider alias is scoped
 to one catalog environment and target ref. The target binding can then include
 a check such as:
 
