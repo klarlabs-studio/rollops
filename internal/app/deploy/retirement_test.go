@@ -40,7 +40,8 @@ func TestPlanRetirementUsesTheStoredDeploymentAndPolicy(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	db, err := sqlite.Open(filepath.Join(dir, "rollops.db"))
+	dbPath := filepath.Join(dir, "rollops.db")
+	db, err := sqlite.Open(dbPath)
 	must(err)
 	t.Cleanup(func() { _ = db.Close() })
 	clusterFile := filepath.Join(dir, "clusters.yaml")
@@ -55,13 +56,26 @@ func TestPlanRetirementUsesTheStoredDeploymentAndPolicy(t *testing.T) {
 	commands := filepath.Join(dir, "commands")
 	t.Setenv("ROLLOPS_TEST_KUBECTL_COMMANDS", commands)
 	t.Setenv("ROLLOPS_TEST_KUBECTL_VERSION", "42")
+	t.Setenv("ROLLOPS_TEST_RETIREMENT_PENDING", "")
+	t.Setenv("ROLLOPS_TEST_RETIRED_FILE", filepath.Join(dir, "retired"))
 	const ref = "shop/prod/app"
 	owner := digest.Of([]byte("rollops.release.owner.v1\x00" + ref + "\x00shop\x00deployment/app"))
 	script := fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> "$ROLLOPS_TEST_KUBECTL_COMMANDS"
 case "$*" in
   *"get namespace shop"*) printf namespace-uid ;;
-  *"get deployments app"*) printf '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"app","namespace":"shop","uid":"workload-uid","resourceVersion":"%%s","annotations":{"rollops.klarlabs.de/owner":"%s"}}}\n' "$ROLLOPS_TEST_KUBECTL_VERSION" ;;
+  *"get deployments app"*)
+    if test -f "$ROLLOPS_TEST_RETIRED_FILE"; then
+      if test -n "$ROLLOPS_TEST_RETIREMENT_PENDING"; then
+        printf '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"app","namespace":"shop","uid":"workload-uid","resourceVersion":"44","deletionTimestamp":"2026-12-06T00:00:00Z","annotations":{"rollops.klarlabs.de/owner":"%[1]s"}}}\n'
+      fi
+      exit 0
+    fi
+    printf '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"app","namespace":"shop","uid":"workload-uid","resourceVersion":"%%s","annotations":{"rollops.klarlabs.de/owner":"%[1]s"}}}\n' "$ROLLOPS_TEST_KUBECTL_VERSION" ;;
+  *"delete --raw /apis/apps/v1/namespaces/shop/deployments/app -f -"*)
+    test -f "$ROLLOPS_TEST_RETIRED_FILE" && exit 99
+    cat > "$ROLLOPS_TEST_RETIRED_FILE"
+    exit 1 ;;
   *) exit 99 ;;
 esac
 `, strings.TrimPrefix(owner.String(), "sha256:"))
@@ -227,13 +241,6 @@ spec:
 	if afterReplay.ID != admittedEvent.ID {
 		t.Fatalf("retirement replay duplicated the audit event: %+v", afterReplay)
 	}
-	newer := active
-	newer.ID = "newer-deployment"
-	newer.CreatedAt = active.CreatedAt.Add(time.Minute)
-	must(db.SaveRollout(ctx, newer))
-	if _, err := svc.PlanRetirement(ctx, cmd, authorize); !errors.Is(err, plan.ErrPlanStale) {
-		t.Fatalf("superseded deployment returned %v", err)
-	}
 	if _, err := svc.PlanRetirement(context.Background(), RetirementCommand{DeploymentID: id}, authorize); !errors.Is(err, identity.ErrInvalidPrincipal) {
 		t.Fatalf("unauthenticated retirement returned %v", err)
 	}
@@ -241,6 +248,52 @@ spec:
 	must(err)
 	if got := strings.Count(string(log), "get "); got != 6 || strings.Contains(string(log), "delete") {
 		t.Fatalf("admission unexpectedly contacted or changed the target: %s", log)
+	}
+
+	t.Setenv("ROLLOPS_TEST_RETIREMENT_PENDING", "true")
+	if _, err := svc.ExecuteRetirement(ctx, admission, authorize); !errors.Is(err, engine.ErrTargetUnavailable) {
+		t.Fatalf("retirement with a pending resource returned %v", err)
+	}
+	pending, err := db.Retirements().Active(ctx, ref)
+	must(err)
+	if pending != admitted {
+		t.Fatalf("pending retirement changed its admission: %+v", pending)
+	}
+	must(db.Close())
+	db, err = sqlite.Open(dbPath)
+	must(err)
+	eng = engine.New(db, target.NewRegistry())
+	svc = New(eng, db)
+	if _, err := svc.ExecuteRetirement(ctx, admission, authorize); !errors.Is(err, engine.ErrTargetUnavailable) {
+		t.Fatalf("reopened retirement with a pending resource returned %v", err)
+	}
+	t.Setenv("ROLLOPS_TEST_RETIREMENT_PENDING", "")
+	finished, err := svc.ExecuteRetirement(ctx, admission, authorize)
+	must(err)
+	if finished.PlanID != admitted.PlanID || finished.CompletedAt.IsZero() {
+		t.Fatalf("retirement did not finish: %+v", finished)
+	}
+	completedEvent, err := db.Events().LatestForAggregate(ctx, event.AggregatePlan, string(stored.ID))
+	must(err)
+	if completedEvent.Type != event.DeploymentOperationCompleted || completedEvent.Metadata["operation"] != string(plan.OperationRetire) {
+		t.Fatalf("unexpected completion event: %+v", completedEvent)
+	}
+	finishedReplay, err := svc.ExecuteRetirement(ctx, admission, authorize)
+	must(err)
+	if finishedReplay != finished {
+		t.Fatalf("completed retry changed the receipt: %+v", finishedReplay)
+	}
+	log, err = os.ReadFile(commands)
+	must(err)
+	if got := strings.Count(string(log), "delete --raw"); got != 1 {
+		t.Fatalf("expected one deletion, calls were %s", log)
+	}
+	newer := active
+	newer.ID = "newer-deployment"
+	newer.CreatedAt = active.CreatedAt.Add(time.Minute)
+	must(db.SaveRollout(ctx, newer))
+	if _, err := svc.PlanRetirement(ctx, cmd, authorize); !errors.Is(err, plan.ErrPlanStale) {
+		t.Fatalf("superseded deployment returned %v", err)
 	}
 
 }

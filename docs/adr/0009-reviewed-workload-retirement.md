@@ -24,9 +24,13 @@ binding or live selector alone cannot establish deletion authority.
 
 Kubernetes review for an owned manifest bundle or Helm release starts with the
 bound workload and the supported namespaced objects in its inventory. Review
-also checks the effect of deleting the workload on its dependents. Persistent
-volume claims and cluster-scoped resources require separate ownership and
-lifecycle decisions. Image-only deployments on pre-existing workloads need a
+checks that manifest claims have an independent lifecycle before admitting
+removal. StatefulSets must retain claims both when deleted and when scaled.
+Review rejects claim owner references to the StatefulSet or its Pods, including
+references left over from an earlier retention policy. The workload is removed
+using Kubernetes foreground garbage collection for its native dependents.
+Supporting resources use orphan propagation. Persistent volume claims and
+cluster-scoped resources require separate ownership and lifecycle decisions. Image-only deployments on pre-existing workloads need a
 reviewed ownership binding before the target can offer retirement.
 
 Execution requires approval of the stored plan and reauthorization under the

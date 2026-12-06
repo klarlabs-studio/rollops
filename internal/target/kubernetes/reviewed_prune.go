@@ -106,7 +106,7 @@ type livePruneState struct {
 	}
 	Spec struct {
 		PersistentVolumeClaimRetentionPolicy struct {
-			WhenDeleted string
+			WhenDeleted, WhenScaled string
 		}
 	}
 }
@@ -163,6 +163,13 @@ func removeReviewedObject(ctx context.Context, run func(context.Context, []byte,
 		return err
 	}
 
+	return deleteReviewedObject(ctx, run, resource, owner, reviewed, "Orphan", dryRun)
+}
+
+// deleteReviewedObject sends a conditional delete after the caller validates
+// the resource path and ownership against the live object.
+func deleteReviewedObject(ctx context.Context, run func(context.Context, []byte, ...string) (string, error),
+	resource, owner string, reviewed ReviewedPrune, propagation string, dryRun bool) error {
 	type deleteOptions struct {
 		APIVersion        string            `json:"apiVersion"`
 		Kind              string            `json:"kind"`
@@ -171,7 +178,7 @@ func removeReviewedObject(ctx context.Context, run func(context.Context, []byte,
 		DryRun            []string          `json:"dryRun,omitempty"`
 	}
 	options := deleteOptions{
-		APIVersion: "v1", Kind: "DeleteOptions", PropagationPolicy: "Orphan",
+		APIVersion: "v1", Kind: "DeleteOptions", PropagationPolicy: propagation,
 		Preconditions: map[string]string{"uid": reviewed.UID, "resourceVersion": reviewed.ResourceVersion},
 	}
 	if dryRun {
@@ -185,7 +192,7 @@ func removeReviewedObject(ctx context.Context, run func(context.Context, []byte,
 	if reviewed.Object.APIVersion == "v1" {
 		prefix = "/api/"
 	}
-	path := prefix + reviewed.Object.APIVersion + "/namespaces/" + namespace + "/" + resource + "/" + reviewed.Object.Name
+	path := prefix + reviewed.Object.APIVersion + "/namespaces/" + reviewed.Object.Namespace + "/" + resource + "/" + reviewed.Object.Name
 	_, err = run(ctx, body, "delete", "--raw", path, "-f", "-")
 	if dryRun || ctx.Err() != nil {
 		return errors.Join(err, ctx.Err())

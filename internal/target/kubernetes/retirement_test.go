@@ -47,7 +47,7 @@ metadata: {name: old}
 		wantReads           []string
 	}{
 		{name: "owned and absent objects", manifest: workload, configState: base,
-			wantReads: []string{"deployments app", "configmaps old", "services app"}},
+			wantReads: []string{"deployments app", "configmaps old", "services app", "persistentvolumeclaims data"}},
 		{name: "unowned object blocks review", manifest: workload, configState: strings.Replace(base, owner, "different-owner", 1),
 			wantReads: []string{"deployments app", "configmaps old"}, wantErr: ErrPruneChanged},
 		{name: "terminating object blocks review", manifest: workload,
@@ -82,7 +82,7 @@ metadata: {name: old}
 					return tt.statefulSetResponse, nil
 				case "configmaps old":
 					return tt.configState, nil
-				case "services app":
+				case "services app", "persistentvolumeclaims data":
 					return "", nil
 				default:
 					t.Fatalf("unexpected resource: %s", read)

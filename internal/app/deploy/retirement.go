@@ -18,6 +18,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/target/kubernetes"
 )
 
 // RetirementCommand identifies the active deployment to review for removal.
@@ -100,7 +101,10 @@ func (s DeploymentService) PlanRetirement(ctx context.Context, cmd RetirementCom
 	return result, nil
 }
 
-const retirementDeploymentPath = "deployment.active"
+const (
+	retirementDeploymentPath = "deployment.active"
+	retirementInventoryPath  = "target.kubernetes.retirement"
+)
 
 // RetirementAdmission identifies the exact reviewed plan presented for admission.
 type RetirementAdmission struct {
@@ -113,6 +117,19 @@ type RetirementAdmission struct {
 // reviewed inventory under the deployment target lease.
 func (s DeploymentService) AdmitRetirement(ctx context.Context, cmd RetirementAdmission,
 	authorize func(config.Target) error) (deployment.RetirementIntent, error) {
+	return s.runRetirement(ctx, cmd, authorize, false)
+}
+
+// ExecuteRetirement converges the reviewed target after recording durable
+// intent. Recovery uses the same approved inventory and returns the receipt
+// once every reviewed removal is confirmed.
+func (s DeploymentService) ExecuteRetirement(ctx context.Context, cmd RetirementAdmission,
+	authorize func(config.Target) error) (deployment.RetirementIntent, error) {
+	return s.runRetirement(ctx, cmd, authorize, true)
+}
+
+func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmission,
+	authorize func(config.Target) error, execute bool) (deployment.RetirementIntent, error) {
 	if err := cmd.Actor.Validate(); err != nil {
 		return deployment.RetirementIntent{}, err
 	}
@@ -166,14 +183,20 @@ func (s DeploymentService) AdmitRetirement(ctx context.Context, cmd RetirementAd
 
 	intents := db.Retirements()
 	var result deployment.RetirementIntent
-	err = s.Engine.WithTargetLease(ctx, target.Ref, func() error {
+	err = s.Engine.WithRetirementLease(ctx, target.Ref, func(ctx context.Context) error {
 		current, err := intents.Active(ctx, target.Ref)
 		if err == nil {
 			if current.PlanID != p.ID || current.Hash != p.Hash {
 				return engine.ErrTargetRetired
 			}
 			result = current
-			return nil
+			if !execute || !result.CompletedAt.IsZero() {
+				return nil
+			}
+			if _, err := s.Engine.RetirementPolicy(ctx, retirementPolicyRequest(cfg, cmd)); err != nil {
+				return err
+			}
+			return s.completeRetirement(ctx, intents, p, &result, cfg, cmd.Actor)
 		}
 		if !errors.Is(err, port.ErrNotFound) {
 			return err
@@ -181,10 +204,7 @@ func (s DeploymentService) AdmitRetirement(ctx context.Context, cmd RetirementAd
 		if err := p.CheckApplicable(s.clock.Now(), env.Revision); err != nil {
 			return err
 		}
-		decision, err := s.Engine.RetirementPolicy(ctx, engine.ApplyRequest{
-			Config: cfg, StoredPlanID: p.ID, Risk: catalogRisk(cfg, nil),
-			Initiator: rollout.Identity{Kind: string(cmd.Actor.Type), Name: cmd.Actor.ID},
-		})
+		decision, err := s.Engine.RetirementPolicy(ctx, retirementPolicyRequest(cfg, cmd))
 		if err != nil {
 			return err
 		}
@@ -201,7 +221,10 @@ func (s DeploymentService) AdmitRetirement(ctx context.Context, cmd RetirementAd
 		result = deployment.RetirementIntent{
 			PlanID: p.ID, Hash: p.Hash, PreviousPlanID: previousPlanID, TargetRef: target.Ref, AdmittedAt: s.clock.Now().UTC(),
 		}
-		return s.saveRetirementIntent(ctx, intents, p, result, cmd.Actor, decision)
+		if err := s.saveRetirementIntent(ctx, intents, p, result, cmd.Actor, decision); err != nil || !execute {
+			return err
+		}
+		return s.completeRetirement(ctx, intents, p, &result, cfg, cmd.Actor)
 	})
 	if err != nil {
 		return deployment.RetirementIntent{}, err
@@ -225,21 +248,7 @@ func (s DeploymentService) saveRetirementIntent(ctx context.Context, intents por
 		if err := s.checkPlanPolicy(ctx, p, decision); err != nil {
 			return err
 		}
-		log := s.repos.Events()
-		previous, err := log.LatestForAggregate(ctx, event.AggregatePlan, string(p.ID))
-		if err != nil {
-			return err
-		}
-		entry, err := event.New(s.ids, s.clock, actor, event.Event{
-			Type: event.DeploymentOperationStarted, AggregateType: event.AggregatePlan, AggregateID: string(p.ID),
-			Metadata:      map[string]string{"operation": string(plan.OperationRetire)},
-			CorrelationID: previous.CorrelationID, CausationID: previous.ID,
-		})
-		if err != nil {
-			return err
-		}
-		_, err = log.Append(ctx, entry)
-		return err
+		return s.appendRetirementEvent(ctx, p.ID, actor, event.DeploymentOperationStarted)
 	})
 }
 
@@ -272,7 +281,73 @@ func (s DeploymentService) reviewRetirementOperation(ctx context.Context, id ide
 		Diff: plan.Diff{Changes: []plan.Change{
 			{Path: retirementDeploymentPath, From: string(id), To: "retired"},
 			{Path: manifestChecksumPath, From: active.Desired.Checksum},
-			{Path: "target.kubernetes.retirement", From: string(inventory), To: "remove reviewed resources"},
+			{Path: retirementInventoryPath, From: string(inventory), To: "remove reviewed resources"},
 		}},
 	}, nil
+}
+
+func retirementPolicyRequest(cfg *config.Config, cmd RetirementAdmission) engine.ApplyRequest {
+	return engine.ApplyRequest{Config: cfg, StoredPlanID: cmd.PlanID, Risk: catalogRisk(cfg, nil),
+		Initiator: rollout.Identity{Kind: string(cmd.Actor.Type), Name: cmd.Actor.ID}}
+}
+
+func (s DeploymentService) completeRetirement(ctx context.Context, intents port.RetirementRepository,
+	p plan.DeploymentPlan, intent *deployment.RetirementIntent, cfg *config.Config, actor identity.Principal) error {
+	env, err := s.repos.Environments().Get(ctx, p.EnvironmentID)
+	if err != nil {
+		return err
+	}
+	if env.Revision != p.BaseRevision {
+		return plan.ErrPlanStale
+	}
+	active, found, err := s.Engine.LatestTargetRollout(ctx, cfg.Spec.Target.Ref)
+	if err != nil {
+		return err
+	}
+	if !found || active.ID != string(intent.PreviousPlanID) || active.Phase != rollout.PhasePromoted {
+		return plan.ErrPlanStale
+	}
+	diff := p.Operations[0].Diff.Changes
+	var approved kubernetes.ManifestRetirement
+	if len(diff) != 3 || diff[1].Path != manifestChecksumPath || diff[1].From != active.Desired.Checksum ||
+		diff[2].Path != retirementInventoryPath || diff[2].Sensitive || json.Unmarshal([]byte(diff[2].From), &approved) != nil {
+		return ErrUnsupportedPlan
+	}
+	if err := s.Engine.ApplyReleaseRetirement(ctx, cfg, active, approved); err != nil {
+		return err
+	}
+	completedAt := s.clock.Now().UTC()
+	err = s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
+		completed, err := intents.Complete(ctx, p.ID, p.Hash, completedAt)
+		if err != nil {
+			return err
+		}
+		if !completed {
+			return plan.ErrPlanStale
+		}
+		return s.appendRetirementEvent(ctx, p.ID, actor, event.DeploymentOperationCompleted)
+	})
+	if err != nil {
+		return err
+	}
+	intent.CompletedAt = completedAt
+	return nil
+}
+
+func (s DeploymentService) appendRetirementEvent(ctx context.Context, id identity.PlanID, actor identity.Principal, kind event.Type) error {
+	log := s.repos.Events()
+	previous, err := log.LatestForAggregate(ctx, event.AggregatePlan, string(id))
+	if err != nil {
+		return err
+	}
+	entry, err := event.New(s.ids, s.clock, actor, event.Event{
+		Type: kind, AggregateType: event.AggregatePlan, AggregateID: string(id),
+		Metadata:      map[string]string{"operation": string(plan.OperationRetire)},
+		CorrelationID: previous.CorrelationID, CausationID: previous.ID,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = log.Append(ctx, entry)
+	return err
 }

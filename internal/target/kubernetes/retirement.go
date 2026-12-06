@@ -2,8 +2,6 @@ package kubernetes
 
 import (
 	"context"
-	"maps"
-	"slices"
 
 	"go.klarlabs.de/rollops/internal/config"
 )
@@ -44,11 +42,9 @@ func (k *kubectlCluster) reviewManifestRetirement(ctx context.Context, run func(
 	if err != nil || k.pruneOwner == "" {
 		return ManifestRetirement{}, ErrPruneChanged
 	}
-	keys := slices.Sorted(maps.Keys(inventory))
-	// Review the workload first, then its supporting objects in stable order.
-	keys = append([]string{k.resource}, slices.DeleteFunc(keys, func(key string) bool { return key == k.resource })...)
 	var review ManifestRetirement
-	for _, key := range keys {
+	var workload ReviewedPrune
+	for _, key := range retirementKeys(inventory, k.resource) {
 		if err := ctx.Err(); err != nil {
 			return ManifestRetirement{}, err
 		}
@@ -56,14 +52,11 @@ func (k *kubectlCluster) reviewManifestRetirement(ctx context.Context, run func(
 		if !object.validNames(k.namespace) {
 			return ManifestRetirement{}, ErrPruneChanged
 		}
-		if object.APIVersion == "v1" && object.Kind == "PersistentVolumeClaim" {
+		if retainedRetirementObject(object) {
 			review.Retained = append(review.Retained, object)
 			continue
 		}
-		resource, allowed := object.resourceName(k.namespace)
-		if key == k.resource {
-			resource, allowed = retirementWorkloads[object.APIVersion+"/"+object.Kind]
-		}
+		resource, allowed := retirementResource(object, k.namespace, key == k.resource)
 		if !allowed {
 			return ManifestRetirement{}, ErrPruneChanged
 		}
@@ -78,15 +71,19 @@ func (k *kubectlCluster) reviewManifestRetirement(ctx context.Context, run func(
 		if live.Metadata.DeletionTimestamp != "" {
 			return ManifestRetirement{}, ErrPrunePending
 		}
-		if object.Kind == "StatefulSet" {
-			policy := live.Spec.PersistentVolumeClaimRetentionPolicy.WhenDeleted
-			if policy != "" && policy != "Retain" {
-				return ManifestRetirement{}, ErrPruneChanged
-			}
+		if !live.retainsRetirementClaims() {
+			return ManifestRetirement{}, ErrPruneChanged
 		}
-		review.Present = append(review.Present, ReviewedPrune{
-			Object: object, UID: live.Metadata.UID, ResourceVersion: live.Metadata.ResourceVersion,
-		})
+		observed := ReviewedPrune{Object: object, UID: live.Metadata.UID, ResourceVersion: live.Metadata.ResourceVersion}
+		if key == k.resource {
+			workload = observed
+		}
+		review.Present = append(review.Present, observed)
+	}
+	if workload.UID != "" {
+		if err := checkRetirementClaims(ctx, run, workload, review.Retained); err != nil {
+			return ManifestRetirement{}, err
+		}
 	}
 	return review, nil
 }
