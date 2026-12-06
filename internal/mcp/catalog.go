@@ -61,6 +61,17 @@ type applyArgs struct {
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
+type planRetirementArgs struct {
+	DeploymentID     string `json:"deployment_id" jsonschema:"required"`
+	SupersedesPlanID string `json:"supersedes_plan_id,omitempty"`
+	IdempotencyKey   string `json:"idempotency_key,omitempty"`
+}
+
+type executeRetirementArgs struct {
+	PlanID   string `json:"plan_id" jsonschema:"required"`
+	PlanHash string `json:"plan_hash" jsonschema:"required"`
+}
+
 type reviewPlanArgs struct {
 	PlanID         string `json:"plan_id" jsonschema:"required"`
 	PlanHash       string `json:"plan_hash" jsonschema:"required"`
@@ -170,6 +181,18 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "review_plan", "Record an authorized review decision for the exact saved plan and hash", service.ReviewPlan,
 		func(a reviewPlanArgs) *pb.ReviewPlanRequest {
 			return &pb.ReviewPlanRequest{PlanId: a.PlanID, PlanHash: a.PlanHash, Granted: a.Granted, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "plan_retirement", "Store a workload retirement plan with exact live resource identities", service.CreateRetirementPlan,
+		func(a planRetirementArgs) *pb.CreateRetirementPlanRequest {
+			return &pb.CreateRetirementPlanRequest{DeploymentId: a.DeploymentID, SupersedesPlanId: a.SupersedesPlanID, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "execute_retirement", "Execute or resume the exact independently approved retirement plan", service.ExecuteRetirement,
+		func(a executeRetirementArgs) *pb.ExecuteRetirementRequest {
+			return &pb.ExecuteRetirementRequest{PlanId: a.PlanID, PlanHash: a.PlanHash}
+		})
+	registerTypedTool(srv, "get_retirement", "Read the pending or completed workload retirement receipt", service.GetRetirement,
+		func(a explainArgs) *pb.GetRetirementRequest {
+			return &pb.GetRetirementRequest{PlanId: a.PlanID}
 		})
 	registerTypedTool(srv, "get_deployment", "Read the current deployment status", service.GetDeployment,
 		func(a deploymentArgs) *pb.GetDeploymentRequest { return &pb.GetDeploymentRequest{Id: a.DeploymentID} })

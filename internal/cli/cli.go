@@ -294,6 +294,9 @@ Delivery:
   plan show <plan-id>                    inspect a stored plan
   diff <environment-id> --release <id> --strategy rolling|direct|canary|blue-green
   review <plan-id> --plan-hash <hash> --decision grant|deny
+  retire plan <deployment-id> [--supersedes <plan-id>]
+  retire apply <plan-id> --plan-hash <hash>
+  retire status <plan-id>
   deploy --plan-id <id> --plan-hash <hash>
   status|verify|promote|cancel|pause|resume <deployment-id>
   rollback <deployment-id|environment-id>

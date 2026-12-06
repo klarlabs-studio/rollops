@@ -83,6 +83,13 @@ If the reviewed live inventory changes, request a new plan with
 `supersedes_plan_id` set to the current pending retirement. The new plan needs
 its own approval. Persistent volume claims are retained.
 
+The CLI uses `rollops retire plan <deployment-id>`, `rollops review`,
+`rollops retire apply <plan-id> --plan-hash <hash>`, and
+`rollops retire status <plan-id>`. Use `--supersedes <plan-id>` when
+planning a replacement. MCP provides `rollops.plan_retirement`,
+`rollops.review_plan`, `rollops.execute_retirement`, and
+`rollops.get_retirement` for the same workflow.
+
 ## Read fleet status
 
 Use `rollops fleet <group>` to see the latest visible rollout per observed target

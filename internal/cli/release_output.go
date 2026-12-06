@@ -42,6 +42,12 @@ func writeResult(out *strings.Builder, msg proto.Message) {
 		writePage(out, v.GetArtifacts(), v.GetNextPageToken())
 	case *pb.ListReleasesResponse:
 		writePage(out, v.GetReleases(), v.GetNextPageToken())
+	case *pb.Retirement:
+		state := "pending"
+		if v.GetCompletedAt() != nil {
+			state = "completed"
+		}
+		fmt.Fprintln(out, v.GetPlanId(), v.GetTargetRef(), v.GetDeploymentId(), state)
 	case *pb.Deployment:
 		fmt.Fprintln(out, v.GetId(), enumLabel(v.GetStatus().String(), "DEPLOYMENT_STATUS_"), v.GetReleaseId())
 	case *pb.ListDeploymentsResponse:

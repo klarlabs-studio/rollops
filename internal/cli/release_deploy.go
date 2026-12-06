@@ -70,6 +70,40 @@ func (ops *TypedOperations) review(ctx context.Context, a commandArgs) (proto.Me
 		IdempotencyKey: a.key()}, pb.RollOpsServer.ReviewPlan, pb.RollOpsClient.ReviewPlan)
 }
 
+func (ops *TypedOperations) retirement(ctx context.Context, a commandArgs) (proto.Message, error) {
+	if len(a.position) != 2 {
+		return nil, invalid("usage: rollops retire plan|apply|status <id>")
+	}
+	action, id := a.position[0], a.position[1]
+	switch action {
+	case "plan":
+		if err := a.check(2, "retire plan <deployment-id> [--supersedes <plan-id>]", "--supersedes", "--idempotency-key"); err != nil {
+			return nil, err
+		}
+		return invoke(ctx, ops, &pb.CreateRetirementPlanRequest{
+			DeploymentId: id, SupersedesPlanId: a.flags["--supersedes"], IdempotencyKey: a.key(),
+		}, pb.RollOpsServer.CreateRetirementPlan, pb.RollOpsClient.CreateRetirementPlan)
+	case "apply":
+		const usage = "retire apply <plan-id> --plan-hash <hash>"
+		if err := a.check(2, usage, "--plan-hash"); err != nil {
+			return nil, err
+		}
+		hash := a.flags["--plan-hash"]
+		if hash == "" {
+			return nil, invalid("usage: rollops " + usage)
+		}
+		return invoke(ctx, ops, &pb.ExecuteRetirementRequest{PlanId: id, PlanHash: hash},
+			pb.RollOpsServer.ExecuteRetirement, pb.RollOpsClient.ExecuteRetirement)
+	case "status":
+		if err := a.check(2, "retire status <plan-id>"); err != nil {
+			return nil, err
+		}
+		return invoke(ctx, ops, &pb.GetRetirementRequest{PlanId: id}, pb.RollOpsServer.GetRetirement, pb.RollOpsClient.GetRetirement)
+	default:
+		return nil, invalid("usage: rollops retire plan|apply|status <id>")
+	}
+}
+
 func (ops *TypedOperations) deploy(ctx context.Context, a commandArgs) (proto.Message, error) {
 	usage := "deploy [environment-id] --plan-id <id> --plan-hash <hash>"
 	if len(a.position) > 1 {
