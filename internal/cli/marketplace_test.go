@@ -89,6 +89,10 @@ func TestPluginInstall_ByName_VerifiesPin(t *testing.T) {
 	if !strings.Contains(out, "registry: sha256 matches the published pin") {
 		t.Errorf("expected pin-match confirmation, got %q", out)
 	}
+	wantPin := "installed " + filepath.Join(dir, "flagsmith") + "\nsha256 " + sum + "\n"
+	if !strings.HasSuffix(out, wantPin) {
+		t.Errorf("expected installer to end with the executable path and digest, got %q", out)
+	}
 }
 
 func TestPluginInstall_ByName_PinMismatchRejects(t *testing.T) {

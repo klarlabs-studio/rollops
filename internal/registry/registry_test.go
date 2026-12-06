@@ -2,6 +2,8 @@ package registry
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -193,6 +195,23 @@ func TestDefaultRegistryExcludesOriginalDeliveryPlugins(t *testing.T) {
 	for _, name := range []string{"cloudwatch", "datadog"} {
 		if _, ok := index.Find(name); !ok {
 			t.Errorf("v1 registry is missing supported metric plugin %q", name)
+		}
+	}
+	openfeature, ok := index.Find("openfeature")
+	if !ok || !strings.HasPrefix(openfeature.Latest, "v1.") {
+		t.Errorf("v1 registry is missing a reviewed OpenFeature release: %+v", openfeature)
+	}
+	for _, platform := range []struct{ os, arch string }{
+		{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"},
+	} {
+		artifact, _, err := index.Resolve("openfeature", "", platform.os, platform.arch)
+		if err != nil {
+			t.Errorf("v1 registry is missing OpenFeature for %s/%s: %v", platform.os, platform.arch, err)
+			continue
+		}
+		sum, err := hex.DecodeString(artifact.SHA256)
+		if err != nil || len(sum) != sha256.Size || !strings.Contains(artifact.URL, "/releases/download/"+openfeature.Latest+"/") {
+			t.Errorf("OpenFeature artifact is missing the reviewed release or a valid pin: %+v", artifact)
 		}
 	}
 	for _, name := range []string{

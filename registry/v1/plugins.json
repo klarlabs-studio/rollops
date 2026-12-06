@@ -65,6 +65,39 @@
           ]
         }
       }
+    },
+    {
+      "name": "openfeature",
+      "description": "Reviewed feature flag provider for OpenFeature and flagd with atomic revision checks and replay receipts.",
+      "homepage": "https://github.com/klarlabs-studio/rollops-plugin-openfeature",
+      "capabilities": [
+        "featureflag"
+      ],
+      "latest": "v1.0.0",
+      "versions": {
+        "v1.0.0": {
+          "artifacts": [
+            {
+              "os": "darwin",
+              "arch": "arm64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-openfeature/releases/download/v1.0.0/rollops-plugin-openfeature_v1.0.0_darwin_arm64",
+              "sha256": "23b80550c8bb8feeb4a2f4c4ca516c6c2bd674b440c626ba909e3ca567f19f45"
+            },
+            {
+              "os": "linux",
+              "arch": "amd64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-openfeature/releases/download/v1.0.0/rollops-plugin-openfeature_v1.0.0_linux_amd64",
+              "sha256": "bb9f102c0f77f5396fa35925f8019926845162cfd5e408bd861c7282f199a97e"
+            },
+            {
+              "os": "linux",
+              "arch": "arm64",
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-openfeature/releases/download/v1.0.0/rollops-plugin-openfeature_v1.0.0_linux_arm64",
+              "sha256": "e59764130d412d6b61c9fa5f7ca72883cdb65e0f316606cf0d4fc782e5be9b06"
+            }
+          ]
+        }
+      }
     }
   ]
 }

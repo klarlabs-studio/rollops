@@ -40,9 +40,14 @@ func TestProviderContract(t *testing.T) {
 
 ## Upgrade a RolloutConfig deployment
 
-The published v0.1.0 releases for Flagsmith, GrowthBook, LaunchDarkly,
-OpenFeature, PostHog, Split, and Unleash serve the original `apply_flag` tool.
-The v1 marketplace omits those versions. To migrate a configuration with a
+Install OpenFeature v1 with `rollops plugin install openfeature`. Its flagd
+sync server reads committed flags from the plugin's SQLite database. Use the
+plugin's seed command to bring over existing flag exposure before switching
+flagd to the new source. [OpenFeature setup guide](https://github.com/klarlabs-studio/rollops-plugin-openfeature/blob/v1.0.0/README.md)
+
+The v0.1.0 releases for Flagsmith, GrowthBook, LaunchDarkly, OpenFeature,
+PostHog, Split, and Unleash use the original `apply_flag` tool. The v1
+marketplace omits those versions. To migrate a configuration with a
 flag, choose a provider that advertises both reviewed tools. Pass its name and
 the reviewed executable's SHA-256 digest to `rollops migrate config` with
 `--feature-flag-provider <name> --feature-flag-sha256 <hex>`. The offline
