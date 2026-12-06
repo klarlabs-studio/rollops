@@ -59,6 +59,9 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 	}
 	observation := DriftObservation{MarkerOnly: markerOnly, Strategy: strategy, AutomaticRollback: desired.AutomaticRollback}
 	err = s.Engine.WithTargetLease(ctx, cfg.Spec.Target.Ref, func() error {
+		if err := s.Engine.CheckTargetDeployable(ctx, cfg.Spec.Target.Ref); err != nil {
+			return err
+		}
 		if _, active, err := s.Engine.InFlight(ctx, cfg.Spec.Target.Ref); err != nil || active {
 			return err
 		}

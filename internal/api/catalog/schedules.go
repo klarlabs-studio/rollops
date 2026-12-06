@@ -87,6 +87,9 @@ func (s *Service) fireScheduledPlan(ctx context.Context, p plan.DeploymentPlan, 
 	if errors.Is(err, plan.ErrPlanStale) || errors.Is(err, engine.ErrPlanChanged) {
 		return s.deploy.FinishScheduledPlan(ctx, p.ID, "the reviewed plan no longer matches")
 	}
+	if errors.Is(err, engine.ErrTargetRetired) {
+		return s.deploy.FinishScheduledPlan(ctx, p.ID, "the target is fenced by a workload retirement")
+	}
 	return err
 }
 

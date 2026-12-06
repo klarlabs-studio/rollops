@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/store"
 )
 
@@ -12,6 +13,9 @@ import (
 // another rollout is already operating on. Two rollouts never touch the same
 // target concurrently.
 var ErrTargetBusy = errors.New("engine: target busy: a rollout is already in progress")
+
+// ErrTargetRetired blocks regular deployments while a retirement fence exists.
+var ErrTargetRetired = errors.New("engine: target is fenced by a workload retirement")
 
 // keyedLocks is a set of non-blocking advisory locks keyed by string (target
 // ref, or repo for the reconciler). TryAcquire never blocks — a contended key
@@ -44,11 +48,44 @@ func (k *keyedLocks) TryAcquire(key string) (release func(), ok bool) {
 	}, true
 }
 
-// acquireTarget takes the in-process lock and the Store lease for targetRef.
+// acquireTarget locks a target for deployment and its runtime controls.
+func (e *Engine) acquireTarget(ctx context.Context, targetRef string) (func(), bool, error) {
+	release, ok, err := e.acquireTargetLease(ctx, targetRef)
+	if err != nil || !ok {
+		return nil, ok, err
+	}
+	if err := e.CheckTargetDeployable(ctx, targetRef); err != nil {
+		release()
+		return nil, false, err
+	}
+	return release, true, nil
+}
+
+// CheckTargetDeployable reports whether deployment and reconciliation can
+// act. Callers hold the target lease for decisions that survive this read.
+func (e *Engine) CheckTargetDeployable(ctx context.Context, targetRef string) error {
+	st, ok := e.store.(interface {
+		Retirements() port.RetirementRepository
+	})
+	if !ok {
+		return nil
+	}
+	_, err := st.Retirements().Active(ctx, targetRef)
+	switch {
+	case errors.Is(err, port.ErrNotFound):
+		return nil
+	case err == nil:
+		return ErrTargetRetired
+	default:
+		return err
+	}
+}
+
+// acquireTargetLease takes the in-process lock and the Store lease for targetRef.
 // Apply and Tick re-acquire per call and release when they return — occupancy
 // between ticks is the deploying/paused phase, not a held lease. A second Apply
 // against an in-flight canary is refused as ErrTargetBusy.
-func (e *Engine) acquireTarget(ctx context.Context, targetRef string) (func(), bool, error) {
+func (e *Engine) acquireTargetLease(ctx context.Context, targetRef string) (func(), bool, error) {
 	localRelease, ok := e.locks.TryAcquire(targetRef)
 	if !ok {
 		return nil, false, nil
@@ -78,7 +115,7 @@ func (e *Engine) acquireTarget(ctx context.Context, targetRef string) (func(), b
 
 // WithTargetLease serializes a review with admission of the plan it covers.
 func (e *Engine) WithTargetLease(ctx context.Context, ref string, fn func() error) error {
-	release, ok, err := e.acquireTarget(ctx, ref)
+	release, ok, err := e.acquireTargetLease(ctx, ref)
 	if err != nil {
 		return err
 	}

@@ -59,7 +59,7 @@ func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired co
 	who rollout.Identity, authorize func(config.Target) error, out RepoOutcome) RepoOutcome {
 	authorizeMutation := w.catalog.authorizeMutation(who, desired)
 	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, desired, actor, authorize, r.spec.CatalogMarkerOnly)
-	if !errors.Is(err, engine.ErrTargetBusy) {
+	if !errors.Is(err, engine.ErrTargetBusy) && !errors.Is(err, engine.ErrTargetRetired) {
 		out.Err = err
 		out.Outcome.Drift = observation.Drifted
 	}
@@ -69,7 +69,7 @@ func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired co
 	if err == nil && observation.Incident != "" && r.spec.CatalogMode == config.CatalogReconcile {
 		out.Outcome.Rollout, err = w.catalog.deploy.ReconcileDesiredRelease(ctx, r.spec.CatalogEnvironment, desired.ReleaseID, actor, observation, authorizeMutation)
 		out.Outcome.Reconciled = err == nil && out.Outcome.Rollout != nil
-		if !errors.Is(err, engine.ErrTargetBusy) {
+		if !errors.Is(err, engine.ErrTargetBusy) && !errors.Is(err, engine.ErrTargetRetired) {
 			out.Err = err
 		}
 	}
