@@ -28,7 +28,7 @@ func releaseOwner(ref, namespace, workload string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PruneObject identifies a namespaced supporting resource from a release.
+// PruneObject identifies a namespaced resource from a release.
 type PruneObject struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -55,16 +55,20 @@ var pruneResourceNames = map[string]string{
 
 func (o PruneObject) resourceName(namespace string) (string, bool) {
 	resource := pruneResourceNames[o.APIVersion+"/"+o.Kind]
-	if resource == "" || namespace != o.Namespace || len(namespace) > 63 ||
+	return resource, resource != "" && o.validNames(namespace)
+}
+
+func (o PruneObject) validNames(namespace string) bool {
+	if namespace != o.Namespace || len(namespace) > 63 ||
 		!conditionDomainLabel.MatchString(namespace) || len(o.Name) > 253 {
-		return "", false
+		return false
 	}
 	for component := range strings.SplitSeq(o.Name, ".") {
 		if len(component) > 63 || !conditionDomainLabel.MatchString(component) {
-			return "", false
+			return false
 		}
 	}
-	return resource, true
+	return o.Name != ""
 }
 
 // pruneCandidates compares the immutable rendered inventories of consecutive
@@ -99,6 +103,11 @@ type livePruneState struct {
 		Namespace, Name, UID, ResourceVersion string
 		Annotations                           map[string]string
 		DeletionTimestamp                     string
+	}
+	Spec struct {
+		PersistentVolumeClaimRetentionPolicy struct {
+			WhenDeleted string
+		}
 	}
 }
 
