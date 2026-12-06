@@ -70,6 +70,13 @@ func (s *Service) CreateEnvironment(ctx context.Context, req *pb.CreateEnvironme
 			}
 			parts = append(parts, target.GetName(), string(encoded))
 		}
+		if check := target.GetMetricPlugin(); check != nil {
+			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(check)
+			if err != nil {
+				return nil, errInvalid
+			}
+			parts = append(parts, target.GetName(), "metricPlugin", string(encoded))
+		}
 		if probe := target.GetHttpProbe(); probe != nil {
 			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(probe)
 			if err != nil {

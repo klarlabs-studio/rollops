@@ -36,7 +36,13 @@ func ValidatePrometheusCheck(check verification.PrometheusCheck) error {
 
 // PrometheusAnalysis converts a catalog check to the shared engine descriptor.
 func PrometheusAnalysis(check verification.PrometheusCheck, address string) *Analysis {
-	a := &Analysis{Provider: "prometheus", Address: address, Condition: check.Condition,
+	a := windowAnalysis(check)
+	a.Provider, a.Address = "prometheus", address
+	return a
+}
+
+func windowAnalysis(check verification.MetricWindow) *Analysis {
+	a := &Analysis{Condition: check.Condition,
 		Interval: check.Interval.String(), Count: check.Count, FailureLimit: check.FailureLimit}
 	for _, m := range check.Metrics {
 		a.Metrics = append(a.Metrics, AnalysisMetric{Name: m.Name, Query: m.Query, Aggregation: m.Aggregation})

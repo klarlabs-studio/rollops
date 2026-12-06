@@ -73,6 +73,7 @@ type TargetBinding struct {
 	FeatureFlag    deployment.FeatureFlag
 	GatewayTraffic deployment.GatewayTraffic
 	Prometheus     *verification.PrometheusCheck
+	MetricPlugin   *verification.MetricPluginCheck
 	HTTPProbe      *verification.HTTPProbe
 	TCPProbe       *verification.TCPProbe
 	CommandCheck   *verification.CommandCheck
@@ -119,6 +120,14 @@ func (b TargetBinding) Validate() error {
 	}
 	if b.Prometheus != nil {
 		if err := b.Prometheus.Validate(); err != nil {
+			return err
+		}
+	}
+	if b.MetricPlugin != nil {
+		if b.Prometheus != nil {
+			return errors.New("environment: configure only one metrics check per binding")
+		}
+		if err := b.MetricPlugin.Validate(); err != nil {
 			return err
 		}
 	}

@@ -131,7 +131,7 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
-	checks, err := bindPlanChecks(cfg, env.Targets[0])
+	checks, err := bindPlanChecks(cfg, env.ID, env.Targets[0])
 	if err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -344,7 +344,7 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 	if fence != reviewedRetirementChange(changes) {
 		return nil, plan.ErrPlanStale
 	}
-	checks, err := bindPlanChecks(cfg, env.Targets[0])
+	checks, err := bindPlanChecks(cfg, env.ID, env.Targets[0])
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", plan.ErrPlanStale, err)
 	}

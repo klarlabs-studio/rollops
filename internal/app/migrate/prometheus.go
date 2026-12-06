@@ -19,18 +19,23 @@ func translatePrometheusCheck(a *config.Analysis, operatorEndpoint string) *veri
 	if err != nil || old != configured {
 		return nil
 	}
+	check := analysisWindow(a)
+	if check == nil || config.ValidatePrometheusCheck(*check) != nil {
+		return nil
+	}
+	return check
+}
+
+func analysisWindow(a *config.Analysis) *verification.MetricWindow {
 	interval, err := time.ParseDuration(a.Interval)
 	if err != nil && a.Interval != "" {
 		return nil
 	}
-	check := verification.PrometheusCheck{
+	check := verification.MetricWindow{
 		Condition: a.Condition, Interval: interval, Count: a.Count, FailureLimit: a.FailureLimit,
 	}
 	for _, m := range a.Metrics {
 		check.Metrics = append(check.Metrics, verification.PrometheusMetric{Name: m.Name, Query: m.Query, Aggregation: m.Aggregation})
-	}
-	if err := config.ValidatePrometheusCheck(check); err != nil {
-		return nil
 	}
 	return &check
 }

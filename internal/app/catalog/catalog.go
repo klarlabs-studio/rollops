@@ -60,11 +60,15 @@ func (s Service) CreateEnvironment(ctx context.Context, by identity.Principal, i
 		return environment.Environment{}, invalid(err)
 	}
 	for _, target := range e.Targets {
-		if target.Prometheus == nil {
-			continue
+		if target.Prometheus != nil {
+			if err := config.ValidatePrometheusCheck(*target.Prometheus); err != nil {
+				return environment.Environment{}, invalid(err)
+			}
 		}
-		if err := config.ValidatePrometheusCheck(*target.Prometheus); err != nil {
-			return environment.Environment{}, invalid(err)
+		if target.MetricPlugin != nil {
+			if err := config.ValidateMetricPluginCheck(*target.MetricPlugin); err != nil {
+				return environment.Environment{}, invalid(err)
+			}
 		}
 	}
 	err = s.repos.WithinTransaction(ctx, func(ctx context.Context) error {

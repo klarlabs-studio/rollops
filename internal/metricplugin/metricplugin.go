@@ -9,6 +9,7 @@ package metricplugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -28,13 +29,19 @@ func (p *provider) Query(ctx context.Context, query string) (float64, error) {
 	in, _ := json.Marshal(pub.MetricQuery{Query: query})
 	out, err := p.proc.Client.Invoke(ctx, pub.CapabilityMetricProvider, pub.ToolQueryMetric, in)
 	if err != nil {
-		return 0, err
+		return 0, errors.New("analysis: metric query failed")
 	}
-	var res pub.MetricResult
-	if err := json.Unmarshal(out, &res); err != nil {
-		return 0, fmt.Errorf("analysis: decode metric result: %w", err)
+	return decodeMetricValue(out)
+}
+
+func decodeMetricValue(out []byte) (float64, error) {
+	var result struct {
+		Value *float64 `json:"value"`
 	}
-	return res.Value, nil
+	if err := json.Unmarshal(out, &result); err != nil || result.Value == nil {
+		return 0, errors.New("analysis: expected a numeric metric result")
+	}
+	return *result.Value, nil
 }
 
 // Close tears the metric-provider plugin subprocess down.
@@ -71,9 +78,27 @@ func Build(ctx context.Context, cfg *config.Analysis) (analysis.MetricsProvider,
 		_ = proc.Close()
 		return nil, fmt.Errorf("analysis: %w", err)
 	}
-	if !pluginhost.HasCapability(m, pub.CapabilityMetricProvider) {
+	if !declaresMetricQuery(m) {
 		_ = proc.Close()
-		return nil, fmt.Errorf("analysis: plugin %q does not declare the %q capability", m.Name, pub.CapabilityMetricProvider)
+		return nil, errors.New("analysis: metric plugin must declare one read-only query_metric tool")
 	}
 	return &provider{proc: proc}, nil
+}
+
+func declaresMetricQuery(manifest pub.Manifest) bool {
+	queries := 0
+	for _, capability := range manifest.Capabilities {
+		if capability.Name != pub.CapabilityMetricProvider {
+			continue
+		}
+		for _, tool := range capability.Tools {
+			if tool.Name == pub.ToolQueryMetric {
+				if tool.Mutating || (tool.RiskClass != "" && tool.RiskClass != pub.RiskPassive) {
+					return false
+				}
+				queries++
+			}
+		}
+	}
+	return queries == 1
 }
