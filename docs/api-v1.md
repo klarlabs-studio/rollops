@@ -507,6 +507,10 @@ losses.
 Use a `metricPlugin` check with a scalar `metricprovider` plugin such as
 CloudWatch or Datadog. Register the provider in `ROLLOPS_METRIC_PROVIDERS` on
 the daemon and on any in-process CLI that plans or admits deployments.
+Plugin settings from earlier rollout configs can be translated with
+`rollops migrate config`. An existing rollout with an unreviewed metric plugin
+can be rolled back, and the next deployment must bind the plugin through a
+reviewed plan.
 
 ```json
 {

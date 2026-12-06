@@ -862,6 +862,9 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	if err := requireReviewedDelivery(rollout.Rollout{}, cfg); err != nil {
 		return nil, err
 	}
+	if req.StoredPlanID == "" && usesMetricPlugin(cfg.Spec.Analysis) {
+		return nil, errUnreviewedMetricPlugin
+	}
 	if cfg.Spec.Schedule != "" {
 		return nil, fmt.Errorf("schedule a reviewed v1 deployment using rollops migrate config")
 	}
@@ -1250,6 +1253,9 @@ func (e *Engine) Approve(ctx context.Context, rolloutID string, by rollout.Ident
 	if err := requireReviewedDelivery(r, nil); err != nil {
 		return r, err
 	}
+	if err := checkUnreviewedMetricPlugin(r); err != nil {
+		return r, err
+	}
 	// Separation of duties (four-eyes): the approver must differ from the
 	// initiator, so one principal cannot both propose and approve a gated
 	// rollout. Exempt system/reconcile initiators (empty or "system" name) — they
@@ -1476,6 +1482,9 @@ func (e *Engine) Promote(ctx context.Context, rolloutID string, by rollout.Ident
 	}
 	defer release()
 	if err := requireReviewedDelivery(r, nil); err != nil {
+		return r, err
+	}
+	if err := checkUnreviewedMetricPlugin(r); err != nil {
 		return r, err
 	}
 	promoted, err := e.promote(ctx, r, by, force)

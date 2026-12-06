@@ -2,10 +2,10 @@ package engine
 
 import (
 	"context"
-	"strings"
+	"encoding/json"
+	"errors"
 	"testing"
 
-	"go.klarlabs.de/rollops/internal/analysis"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/rollout"
 )
@@ -37,35 +37,42 @@ spec:
     failureLimit: 1
 `
 
-func TestPipeline_MetricPluginProviderRollsBack(t *testing.T) {
-	c, err := config.Load([]byte(analysisPluginYAML))
+func TestApply_RejectsUnreviewedMetricPluginBeforeDeployment(t *testing.T) {
+	cfg, err := config.Load([]byte(analysisPluginYAML))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var built int
-	e, _, _ := wiredEngine(t,
-		WithMetricAnalysis(),
-		WithMetricsProviderBuilder(func(_ context.Context, a *config.Analysis) (analysis.MetricsProvider, error) {
-			built++
-			if a.Plugin == "" {
-				t.Error("metricsBuild called without a plugin path")
-			}
-			return fixedMetrics(0.2), nil // breaches errorRate < 0.05
-		}),
-	)
+	fake := &fakeTarget{}
+	e, _ := newEngine(t, fake)
+	if _, err := e.Apply(context.Background(), ApplyRequest{Config: cfg}); !errors.Is(err, ErrDeploymentState) {
+		t.Fatalf("unreviewed plugin apply error = %v", err)
+	}
+	if len(fake.applied) != 0 {
+		t.Fatalf("workload applies = %d, want zero", len(fake.applied))
+	}
+}
+
+func TestHistoricalMetricPlugin_RequiresReviewedDeployment(t *testing.T) {
 	ctx := context.Background()
-	r, err := e.Apply(ctx, ApplyRequest{Config: c})
+	fake := &fakeTarget{}
+	e, db := newEngine(t, fake)
+	cfg, err := config.Load([]byte(analysisPluginYAML))
 	if err != nil {
-		t.Fatalf("apply: %v", err)
+		t.Fatal(err)
 	}
-	out, err := e.VerifyOrRollback(ctx, r.ID, rollout.Manifest{Kind: "fake", Checksum: "prior"}, c)
+	descriptor, err := json.Marshal(cfg.Spec.Analysis)
 	if err != nil {
-		t.Fatalf("verify: %v", err)
+		t.Fatal(err)
 	}
-	if built == 0 {
-		t.Fatal("the metricprovider plugin builder was never invoked")
+	r := rollout.Rollout{ID: "older-metric-rollout", TargetRef: cfg.Spec.Target.Ref,
+		Phase: rollout.PhaseVerifying, Analysis: descriptor}
+	if err := db.SaveRollout(ctx, r); err != nil {
+		t.Fatal(err)
 	}
-	if !out.RolledBack || !strings.Contains(out.Reason, "analysis") {
-		t.Fatalf("plugin-backed analysis breach should roll back; got rolledBack=%v reason=%q", out.RolledBack, out.Reason)
+	if _, err := e.Verify(ctx, r.ID); !errors.Is(err, ErrDeploymentState) {
+		t.Fatalf("historical plugin verification error = %v", err)
+	}
+	if _, err := e.Promote(ctx, r.ID, r.Initiator, true); !errors.Is(err, ErrDeploymentState) {
+		t.Fatalf("historical plugin promotion error = %v", err)
 	}
 }
