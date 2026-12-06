@@ -2467,25 +2467,20 @@ policy-extension (carefully)
 
 ### 33.2 Manifest
 
-```yaml
-apiVersion: rollops.dev/plugin/v1
-kind: Plugin
+The host reads the manifest from the `rollops.plugin.v1.Plugin` gRPC
+service. The manifest declares the plugin name, version, capabilities,
+safety requirements, and any typed contracts it serves.
 
-metadata:
-  name: example
-
-spec:
-  type: target
-  protocolVersion: 2
-  executable: ./rollops-target-example
-  capabilities:
-    - drift
-    - rollback
-```
+A target plugin declares the `target` capability and the `target/1`
+contract with its capability ceiling. It serves operations through
+`rollops.target.v1.Target`. See [Target Plugins](../target-plugins.md) for
+the SDK and conformance requirements.
 
 ### 33.3 Protocol
 
-Out-of-process plugins **MUST** use a versioned RPC protocol.
+Out-of-process plugins **MUST** use a versioned RPC protocol. The Rollops
+v1 host and plugin SDK use handshake protocol version `1`. The plugin
+advertises its Unix socket in the handshake.
 
 Do not use Go's native `plugin` package as the primary ecosystem
 contract.
