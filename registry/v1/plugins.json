@@ -7,27 +7,27 @@
       "capabilities": [
         "metricprovider"
       ],
-      "latest": "v0.1.0",
+      "latest": "v1.0.0",
       "versions": {
-        "v0.1.0": {
+        "v1.0.0": {
           "artifacts": [
             {
               "os": "darwin",
               "arch": "arm64",
-              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v0.1.0/rollops-plugin-cloudwatch_v0.1.0_darwin_arm64",
-              "sha256": "c72590823e835d6f9a9b024a45b728f7f06a56718a982517cbb5d8b47170d4a1"
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v1.0.0/rollops-plugin-cloudwatch_v1.0.0_darwin_arm64",
+              "sha256": "020da0cfded57e30f022be4f9bc4eecdb32e5aaff1bc974a03ca4028e118a91f"
             },
             {
               "os": "linux",
               "arch": "amd64",
-              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v0.1.0/rollops-plugin-cloudwatch_v0.1.0_linux_amd64",
-              "sha256": "003ba5378cb78bc6fecb2bb2c5c3478598487a1e80e4711aeea6f9b5d67c023e"
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v1.0.0/rollops-plugin-cloudwatch_v1.0.0_linux_amd64",
+              "sha256": "25926b244bc4db98fb9994bdea497a00b750b942e2a98a4ea806e33b681d4167"
             },
             {
               "os": "linux",
               "arch": "arm64",
-              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v0.1.0/rollops-plugin-cloudwatch_v0.1.0_linux_arm64",
-              "sha256": "62a54fe584157df00ed2799c6f2f1a1396eac78c780f0990ce4e9cbf5b6df1ba"
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-cloudwatch/releases/download/v1.0.0/rollops-plugin-cloudwatch_v1.0.0_linux_arm64",
+              "sha256": "d9245e7f2ee17c0ad7253cc3df797886b69607af3d7a1590bce0d8d82642eddf"
             }
           ]
         }
@@ -40,27 +40,27 @@
       "capabilities": [
         "metricprovider"
       ],
-      "latest": "v0.1.0",
+      "latest": "v1.0.0",
       "versions": {
-        "v0.1.0": {
+        "v1.0.0": {
           "artifacts": [
             {
               "os": "darwin",
               "arch": "arm64",
-              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v0.1.0/rollops-plugin-datadog_v0.1.0_darwin_arm64",
-              "sha256": "55bd1c7977728b8bd6c766b31a3a412e2b685fc2ecca3095f981ae1d0bf9280e"
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v1.0.0/rollops-plugin-datadog_v1.0.0_darwin_arm64",
+              "sha256": "b61346cdb750495f608e0a0b4e6fb26364e64006e537408e3ef1ff02e308eaa4"
             },
             {
               "os": "linux",
               "arch": "amd64",
-              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v0.1.0/rollops-plugin-datadog_v0.1.0_linux_amd64",
-              "sha256": "1d320e2338add02f7a59454a84730de3d9584e306ebc76d28ddd55a14fef7cb0"
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v1.0.0/rollops-plugin-datadog_v1.0.0_linux_amd64",
+              "sha256": "1d890288b2c3b30ba644378387f6c7b854b6e1d66c52caf66d27298e46654f17"
             },
             {
               "os": "linux",
               "arch": "arm64",
-              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v0.1.0/rollops-plugin-datadog_v0.1.0_linux_arm64",
-              "sha256": "4e84deaeb1ea62634ff152281d744413b38157f5e2b0537f63797a293b1c7b7d"
+              "url": "https://github.com/klarlabs-studio/rollops-plugin-datadog/releases/download/v1.0.0/rollops-plugin-datadog_v1.0.0_linux_arm64",
+              "sha256": "cc9200b545cb92ee3d249e8de3b42ba7648bc1aa5766561462f50b801342599a"
             }
           ]
         }
