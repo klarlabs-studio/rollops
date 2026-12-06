@@ -26,6 +26,7 @@ func RunReviewed(t *testing.T, setup func(*testing.T) ReviewedFactory, ref plugi
 		{"CanaryAndRestore", checkCanaryAndRestore},
 		{"ReplayAndStale", checkReplayAndStale},
 		{"ConcurrentWriters", checkConcurrentWriters},
+		{"ConcurrentReplay", checkConcurrentReplay},
 		{"CancelledApply", checkCancelledApply},
 	} {
 		t.Run(check.name, func(t *testing.T) {
@@ -123,6 +124,41 @@ func checkConcurrentWriters(t *testing.T, open ReviewedFactory, ref plugin.FlagR
 		t.Fatal("two independent writers using one revision must produce one new revision and one conflict")
 	}
 	assertFlag(t, p, ref, *winner)
+}
+
+func checkConcurrentReplay(t *testing.T, open ReviewedFactory, ref plugin.FlagRef) {
+	t.Helper()
+	p, peer := open(t), open(t)
+	initial := inspectFlag(t, p, ref)
+	value := plugin.FlagValue{Percentage: (initial.Value.Percentage + 1) % 101}
+	update := flagUpdate(t, ref, initial, "retry", value)
+
+	type outcome struct {
+		result plugin.FlagUpdateResult
+		err    error
+	}
+	start := make(chan struct{})
+	outcomes := make(chan outcome, 2)
+	for _, provider := range []plugin.ReviewedFlagProvider{p, peer} {
+		go func() {
+			<-start
+			result, err := provider.ApplyReviewedFlag(t.Context(), update)
+			outcomes <- outcome{result, err}
+		}()
+	}
+	close(start)
+
+	first, second := <-outcomes, <-outcomes
+	for _, out := range []outcome{first, second} {
+		if out.err != nil || out.result.Conflict || out.result.Validate(value) != nil ||
+			out.result.Snapshot.Revision == initial.Revision {
+			t.Fatalf("concurrent retry must return a committed receipt, got %+v, error %v", out.result, out.err)
+		}
+	}
+	if *first.result.Snapshot != *second.result.Snapshot {
+		t.Fatal("two independent providers replaying one request returned different receipts")
+	}
+	assertFlag(t, open(t), ref, *first.result.Snapshot)
 }
 
 func checkCancelledApply(t *testing.T, open ReviewedFactory, ref plugin.FlagRef) {
