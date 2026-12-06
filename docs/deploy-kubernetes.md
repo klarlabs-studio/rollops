@@ -5,6 +5,8 @@ interval, serves the UI/REST API, and drives rollouts through its
 ServiceAccount. This is the GitOps deployment (the systemd path is in
 `docs/deploy-systemd.md`).
 
+Upgrading an existing installation? Follow the [v1 upgrade guide](upgrade-v1.md).
+
 ## Image
 
 `ghcr.io/klarlabs-studio/rollopsd` — a pure-Go build (the UI is embedded) on a

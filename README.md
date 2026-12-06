@@ -9,20 +9,26 @@ The daemon exposes HTTP, gRPC, MCP, and a web console. Kubernetes, SSH, FTP,
 and plugins use the [Target SDK v1](docs/target-plugins.md). The embedded
 MCP server uses `go.klarlabs.de/mcp`.
 
-## Quickstart
+## Get started
 
-```sh
-make build
-bin/rollops --version
-```
+Download the CLI and daemon from the [latest stable release](https://github.com/klarlabs-studio/rollops/releases/latest).
+For a local walkthrough, [deploy your first v1 release](docs/first-run.md) to
+a disposable Kubernetes cluster. The guide builds the CLI from source,
+registers a digest-pinned artifact, reviews the deployment plan, and verifies
+the release before promotion.
 
-[Deploy your first v1 release](docs/first-run.md) to a disposable Kubernetes
-cluster. The walkthrough creates a project and environment, reviews a plan,
-then deploys and verifies the release with the local CLI.
+- [Install the daemon on a VPS](docs/deploy-systemd.md) or [on Kubernetes](docs/deploy-kubernetes.md).
+- [Use the v1 CLI, API, MCP, or GitOps workflow](docs/api-v1.md).
+- [Upgrade an existing deployment to v1](docs/upgrade-v1.md).
+- [See what shipped and read the production cutover results](docs/v1-release.md).
+- [Explore the architecture](docs/architecture/rollops-next.md).
 
-- [v1 CLI, API, MCP, and GitOps](docs/api-v1.md)
-- [Preview a RolloutConfig migration](docs/api-v1.md#preview-a-legacy-config-migration)
-- [Rollops architecture](docs/architecture/rollops-next.md)
+## What v1 brings
+
+- Releases bind a source revision to digest-pinned artifacts so the same build can move between environments.
+- Approvals cover an exact plan. Verification gates promotion, and reviewed rollback can restore a verified baseline.
+- GitOps declarations name the desired release. The daemon, dashboard, CLI, HTTP, gRPC, and MCP share deployment policy and history.
+- Built-in deployment targets use Target SDK v1, and target plugins use the `target/1` protocol.
 
 ## Development
 

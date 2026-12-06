@@ -11,6 +11,8 @@ policy. Catalog reads require unscoped `rollouts.status`. Deployment permissions
 can be scoped to the target or environment. The server identifies the caller
 from the bearer token. Requests do not include an actor.
 
+For the upgrade sequence, see [Upgrade to RollOps v1](upgrade-v1.md).
+
 ## Deploy a release
 
 1. Create a project and environment under `/v1/projects`. Register the artifact
