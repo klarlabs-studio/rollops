@@ -33,7 +33,7 @@ func specLosses(s config.Spec, analysisTranslated, watchRepairs bool) []Loss {
 	add(s.Rollback.Database != nil, "spec.rollback.database",
 		"register the exact rollback command once for this target in ROLLOPS_DATABASE_HOOKS and review its replay contract")
 	add(s.Analysis != nil && !analysisTranslated, "spec.analysis",
-		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint")
+		"declare a bounded Prometheus check and configure ROLLOPS_PROMETHEUS_URL with the matching credential-free endpoint, or select a pinned scalar plugin with --metric-plugin-provider")
 	add(s.FeatureFlags != nil, "spec.featureFlags",
 		"select a reviewed provider with --feature-flag-provider and --feature-flag-sha256, and use canary strategy for step-based exposure")
 	add(s.TrafficRouting != nil, "spec.trafficRouting",

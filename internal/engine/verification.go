@@ -326,25 +326,28 @@ func (e *Engine) runAnalysis(ctx context.Context, req verifyv1.VerificationReque
 	provider := e.metrics
 	var programOptions []cel.ProgramOption
 	if typed {
-		if a.Provider != "prometheus" || a.Plugin != "" {
-			return verificationResult(verifyv1.VerdictError, "analysis has no configured metrics provider"), nil
-		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		provider = analysis.NewBoundedPrometheus(a.Address)
+		provider = nil
 		programOptions = append(programOptions, cel.CostLimit(100000))
-	} else if provider == nil {
+	}
+	if provider == nil {
 		switch {
 		case a.Plugin != "":
 			p, err := e.metricsBuild(ctx, a)
 			if err != nil {
+				if typed {
+					return verificationResult(verifyv1.VerdictError, "metric plugin unavailable"), nil
+				}
 				return verifyv1.VerificationResult{}, err
 			}
 			if c, ok := p.(interface{ Close() error }); ok {
 				defer func() { _ = c.Close() }()
 			}
 			provider = p
+		case a.Provider == "prometheus" && typed:
+			provider = analysis.NewBoundedPrometheus(a.Address)
 		case a.Provider == "prometheus":
 			provider = analysis.Prometheus{Addr: a.Address}
 		default:

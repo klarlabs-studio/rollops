@@ -96,7 +96,7 @@ func environmentView(e environment.Environment) *pb.Environment {
 		Revision: uint64(e.Revision), Labels: identity.RedactSecrets(e.Labels), VariableNames: slices.Sorted(maps.Keys(e.Variables)),
 		Targets: convert(e.Targets, func(t environment.TargetBinding) *pb.TargetBinding {
 			return &pb.TargetBinding{Name: t.Name, Driver: t.Driver, ConfigKeys: slices.Sorted(maps.Keys(t.Config)),
-				Labels: identity.RedactSecrets(t.Labels), PrometheusConfigured: t.Prometheus != nil, HttpProbeConfigured: t.HTTPProbe != nil, TcpProbeConfigured: t.TCPProbe != nil,
+				Labels: identity.RedactSecrets(t.Labels), PrometheusConfigured: t.Prometheus != nil, MetricPluginConfigured: t.MetricPlugin != nil, HttpProbeConfigured: t.HTTPProbe != nil, TcpProbeConfigured: t.TCPProbe != nil,
 				CommandCheckConfigured: t.CommandCheck != nil, ApprovalRiskThreshold: t.ApprovalRiskThreshold,
 				ApprovalRiskHistory: riskHistoryView(t.ApprovalRiskHistory), ApprovalRiskCondition: t.ApprovalRiskCondition,
 				FeatureFlagConfigured:    t.FeatureFlag != (deployment.FeatureFlag{}),
@@ -177,6 +177,22 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 				Metrics: convert(check.GetMetrics(), func(m *pb.PrometheusMetric) verification.PrometheusMetric {
 					return verification.PrometheusMetric{Name: m.GetName(), Query: m.GetQuery(), Aggregation: m.GetAggregation()}
 				}),
+			}
+		}
+		if check := target.GetMetricPlugin(); check != nil {
+			interval := check.GetInterval()
+			if interval != nil && (interval.CheckValid() != nil || !proto.Equal(interval, durationpb.New(interval.AsDuration()))) {
+				return environment.Environment{}, errInvalid
+			}
+			binding.MetricPlugin = &verification.MetricPluginCheck{
+				Provider: check.GetProvider(),
+				MetricWindow: verification.MetricWindow{
+					Condition: check.GetCondition(), Interval: interval.AsDuration(),
+					Count: int(check.GetCount()), FailureLimit: int(check.GetFailureLimit()),
+					Metrics: convert(check.GetMetrics(), func(m *pb.PluginMetric) verification.Metric {
+						return verification.Metric{Name: m.GetName(), Query: m.GetQuery()}
+					}),
+				},
 			}
 		}
 		if probe := target.GetHttpProbe(); probe != nil {

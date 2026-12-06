@@ -30,6 +30,7 @@ import (
 // Options supplies release facts the legacy config may lack. A revision must
 // identify the source that built the image, which can differ from config Git.
 type Options struct {
+	MetricPluginProvider string        // explicitly selected metrics registry alias
 	FeatureFlagProvider  string        // explicitly selected reviewed provider registration
 	FeatureFlagSHA256    digest.Digest // checksum of the reviewed provider executable
 	AutomaticRollback    bool
@@ -69,6 +70,7 @@ type Bundle struct {
 	GitOpsMode              config.CatalogMode
 	GitOpsMarkerOnly        bool
 	FlagProvider            *FlagProviderRequirement
+	MetricProvider          *MetricProviderRequirement
 	GitOpsDependsOn         []string
 	GitOpsContinueOnFailure bool
 	GitOpsImagePolicy       *config.DesiredReleaseImagePolicy
@@ -162,6 +164,8 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 	binding.CanarySteps = steps
 	out.Losses = append(out.Losses, strategyLosses...)
 	binding.Prometheus = translatePrometheusCheck(cfg.Spec.Analysis, opts.PrometheusEndpoint)
+	metricCheck, metricProvider := translateMetricPluginCheck(cfg.Spec.Analysis, opts.MetricPluginProvider, t.Ref)
+	binding.MetricPlugin = metricCheck
 	binding.HTTPProbe = translateHTTPProbe(cfg.Spec.Rollback.HealthCheck, opts.HTTPProbeEndpoints)
 	binding.TCPProbe = translateTCPProbe(cfg.Spec.Rollback.HealthCheck, opts.TCPProbeEndpoints)
 	binding.CommandCheck = translateSmokeCommand(cfg.Spec.Rollback.SmokeTest, opts.SmokeCommands)
@@ -226,7 +230,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 			remaining.ImagePolicy = nil
 		}
 	}
-	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil, watchRepairs)...)
+	out.Losses = append(out.Losses, specLosses(remaining, binding.Prometheus != nil || binding.MetricPlugin != nil, watchRepairs)...)
 
 	if raw := strings.TrimSpace(cfg.Spec.Schedule); raw != "" {
 		at, err := time.Parse(time.RFC3339, raw)
@@ -251,6 +255,7 @@ func TranslateRolloutConfig(cfg config.Config, opts Options) (Bundle, error) {
 		out.Environments[0].Targets = []environment.TargetBinding{binding}
 		out.Artifact = &releaseArtifact
 		out.FlagProvider = flagProvider
+		out.MetricProvider = metricProvider
 		out.Strategy = strategy
 		out.AutomaticRollback = automaticRollback
 		out.GitOpsContinueOnFailure = cfg.Spec.ContinueOnFailure
