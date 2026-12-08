@@ -63,6 +63,12 @@ Keyless verification uses `ROLLOPS_COSIGN_IDENTITY` and
 provenance. A pipeline whose provenance is signed by a different identity, such
 as a reusable generator workflow, is not yet supported (ADR-0011).
 
+The same settings also enforce the deploy-time gate below on every image that
+every watch deploys, including third-party images that no configured builder
+signs. To use admission before every image in the fleet is signed, set
+`ROLLOPS_ARTIFACT_GATE=off`. Declared releases are still admitted only by
+verification.
+
 Admission is fail-closed. Without a key or identity and a builder policy, a
 declared release is refused with `declaration refused: admission is not
 configured`. A refused declaration is never registered and never deployed.
@@ -173,6 +179,7 @@ exactly; the startup log says which checks are in force.
 | `ROLLOPS_COSIGN_IDENTITY` / `ROLLOPS_COSIGN_ISSUER` | keyless verification |
 | `ROLLOPS_PROVENANCE_BUILDERS` | comma-separated builder ids that may vouch for a deployable artifact |
 | `ROLLOPS_PROVENANCE_REQUIRE_REPROVED` | reject artifacts whose source checks were inherited rather than run |
+| `ROLLOPS_ARTIFACT_GATE` | `off` turns off this deploy-time gate for every image, while the settings above keep admitting declared releases. Any other value enforces. |
 | `ROLLOPS_SOURCE_GATES` | comma-separated source-gate verifier ids whose summary is acceptable |
 | `ROLLOPS_SOURCE_KEYS` | comma-separated base64 ed25519 public keys of those gates, as `warden key show` prints them |
 | `ROLLOPS_SOURCE_REQUIRE_LEVELS` | verification levels the summary must claim, e.g. `WARDEN_SOURCE_SIGNED` |

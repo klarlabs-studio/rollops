@@ -13,7 +13,9 @@
   includes a pinned `cosign`. See
   [ADR-0010](docs/adr/0010-git-declares-the-release-and-verification-admits-it.md).
   Upgrade rollopsd before you change any declaration, because v1.0.0 rejects
-  the new field.
+  the new field. `ROLLOPS_ARTIFACT_GATE=off` keeps admission on while turning
+  off the fleet-wide deploy-time gate, for fleets that still run images no
+  configured builder signs.
 
 - **RollOps branding.** The README includes light and dark logo variants. The
   CLI shows the mark in interactive top-level help.

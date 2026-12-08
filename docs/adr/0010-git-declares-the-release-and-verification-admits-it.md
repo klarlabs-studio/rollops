@@ -232,19 +232,26 @@ This is the same path every rollopsd upgrade has used so far.
    - mount the `rollopsd-cosign` ConfigMap and set
      `ROLLOPS_COSIGN_KEY=/etc/rollops/cosign/cosign.pub`;
    - set `ROLLOPS_PROVENANCE_BUILDERS=https://github.com/klarlabs-studio/kiln@`;
-   - set `ROLLOPS_CATALOG_IMAGE_REGISTRIES=ghcr.io`.
+   - set `ROLLOPS_CATALOG_IMAGE_REGISTRIES=ghcr.io`;
+   - set `ROLLOPS_ARTIFACT_GATE=off`. Without it, the same settings would turn
+     on the existing deploy-time gate for every image that every watch
+     deploys. On 2026-12-08 the managed workloads included `postgres`,
+     `redis`, `apache/age`, `timescale/timescaledb` and `chainguard/minio`,
+     which no configured builder signs. Their next deploy would be refused.
+     Admission still applies to every declared release. Turning the
+     fleet-wide gate on needs a per-image trust policy first (ADR-0011).
 3. An operator applies that manifest with **cluster** credentials, which is
    the platform's own break-glass path. No RollOps admin token is involved,
    and the change was reviewed in Git before anyone applied it. Wait for the
-   rollout and for the startup line `artifact gate: enforcing signature +
-   provenance from …`.
+   rollout and for the startup lines `artifact gate: off …` and `declared
+   releases admitted by signature + provenance from …`.
 4. Then grant `catalog.declare` to each watch's role, scoped to its target, in
    the watch policy ConfigMap (`rollopsd-watch-v1-fleet`, `policy.yaml`). For
    nox-intelligence that is `{perm: catalog.declare, env: prod, targetRef:
    nox-intel/prod/noxintel}` in `noxintel-v1-gitops`. The order matters:
    v1.0.0 rejects a policy file that names an unknown permission.
-5. Only after the new daemon is running and reports `artifact gate: enforcing
-   signature + provenance from …`, convert application declarations to the
+5. Only after the new daemon is running and reports `declared releases
+   admitted by signature + provenance from …`, convert application declarations to the
    inline form in application-repository PRs, or let image automation do it.
 
 **No RollOps admin-token step remains.** The operator actions are steps 3 and
