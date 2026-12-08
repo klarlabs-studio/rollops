@@ -1,6 +1,6 @@
 # ADR-0010 — Git declares the release; verification, not a person, admits it
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-08, owner; merged in #346)
 - **Date:** 2026-12-08
 - **Spec:** `docs/architecture/rollops-next.md` §4.5, §8, §12, §24 · ADR-0004, ADR-0007, ADR-0008
 - **Invariants touched:** INV-002, INV-003, INV-004, INV-005, INV-009, INV-012, INV-015
