@@ -2,11 +2,11 @@
 # Git repos, serves the UI/REST API, and drives rollouts on the cluster through
 # its ServiceAccount.
 #
-# This file is SELF-MANAGED: `rollops.yaml` at the repo root tracks the image
-# below and renders this manifest onto rollops-system/deployment/rollopsd, so a
-# release bump here is deployed by the running daemon. Keep it to the Deployment
-# alone — the namespace, TLS material, RBAC, PVC and Service are bootstrap and
-# live in rollopsd-infra.yaml, which the daemon has no business rewriting.
+# Since the v1 cutover this file is NOT applied by the running daemon: the
+# `rollops` self-watch runs in detect mode. A change here is reviewed in Git and
+# applied by an operator with cluster credentials (ADR-0008, ADR-0010
+# bootstrap). Keep it to the Deployment alone — the namespace, TLS material,
+# RBAC, PVC and Service are bootstrap and live in rollopsd-infra.yaml.
 #
 # It is still an ordinary manifest: on a first install apply it by hand together
 # with rollopsd-infra.yaml (see docs/deploy-kubernetes.md).
@@ -40,7 +40,15 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: rollopsd
-          image: ghcr.io/klarlabs-studio/rollopsd:v0.34.12
+          # ADR-0010 bootstrap: v1.1.0 is the first release carrying Git-declared
+          # releases. The digest is the multi-arch index (linux/amd64, linux/arm64);
+          # both images carry cosign v3.1.6, checked against its pinned sha256.
+          # v1.0.x must NOT run with the cosign settings below (no cosign binary,
+          # no ROLLOPS_ARTIFACT_GATE switch: it would refuse every deploy).
+          # Rollback: re-apply v1.0.0@sha256:88fb1a73ea366f70a635f14eaa1cc8577584dd4040fb21e9fff2d03ce3582373
+          # without the four ADR-0010 env entries, after removing any
+          # catalog.declare grant (see the ADR).
+          image: ghcr.io/klarlabs-studio/rollopsd:v1.1.0@sha256:c772cbb77cf4c9277fa8df250e5d98e6894c9777c5d5f8b5477baa863dd914b6
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
@@ -113,6 +121,25 @@ spec:
               valueFrom: { secretKeyRef: { name: rollopsd-registry, key: user, optional: true } }
             - name: ROLLOPS_REGISTRY_TOKEN
               valueFrom: { secretKeyRef: { name: rollopsd-registry, key: token, optional: true } }
+            # Present in production since the v1 cutover; recorded here so this
+            # file matches what runs.
+            - { name: ROLLOPS_ARTIFACT_ROOT, value: /var/lib/rollops/artifacts }
+            - { name: ROLLOPS_POLICY_FILE, value: /etc/rollops/policy.yaml }
+            # ADR-0010 admission: a release declared in Git is registered only if
+            # its image is signed by this key and its SLSA provenance names a
+            # listed builder and the declared commit. The trailing @ accepts
+            # every version of the builder. Image automation scans only the
+            # listed registries.
+            - { name: ROLLOPS_COSIGN_KEY, value: /etc/rollops/cosign/cosign.pub }
+            - { name: ROLLOPS_PROVENANCE_BUILDERS, value: "https://github.com/klarlabs-studio/kiln@" }
+            - { name: ROLLOPS_CATALOG_IMAGE_REGISTRIES, value: ghcr.io }
+            # Without this, the settings above would also enforce the deploy-time
+            # gate on every image every watch deploys. The fleet still runs
+            # third-party images no configured builder signs (postgres, redis,
+            # apache/age, timescaledb, chainguard minio), so their next deploy
+            # would be refused. Declared releases are still admitted only by
+            # verification. Turning this on needs a per-image trust policy first.
+            - { name: ROLLOPS_ARTIFACT_GATE, value: "off" }
           volumeMounts:
             - { name: data, mountPath: /var/lib/rollops }
             - { name: watch, mountPath: /etc/rollops, readOnly: true }
@@ -121,6 +148,8 @@ spec:
             # Git credentials for private config repos: GitHub App private key(s),
             # deploy keys, and/or a token — referenced by path in watch.json.
             - { name: git, mountPath: /etc/rollops/git, readOnly: true }
+            # Public verification key (ConfigMap rollopsd-cosign, key cosign.pub).
+            - { name: cosign, mountPath: /etc/rollops/cosign, readOnly: true }
             # Writable scratch, required by readOnlyRootFilesystem above.
             #
             # emptyDir rather than a PVC: both hold caches that are rebuilt on demand, so
@@ -166,11 +195,13 @@ spec:
         - name: data
           persistentVolumeClaim: { claimName: rollopsd-data }
         - name: watch
-          configMap: { name: rollopsd-watch }
+          configMap: { name: rollopsd-watch-v1-fleet }
         - name: tls
           secret: { secretName: rollopsd-tls }
         - name: git
           secret: { secretName: rollopsd-git, optional: true }
+        - name: cosign
+          configMap: { name: rollopsd-cosign }
         # Scratch for a read-only root filesystem. Both are caches rebuilt on demand, so
         # emptyDir is right and losing them on restart costs one slower reconcile.
         # sizeLimit is set because an unbounded emptyDir is charged against the node's
