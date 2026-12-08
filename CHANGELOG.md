@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Git declares the release, and verification admits it.** A
+  `DesiredRelease` can carry its release content: version, source commit, and
+  digest-pinned OCI artifacts. rollopsd registers that content in the catalog
+  once, when cosign verifies the signature and the SLSA provenance comes from a
+  trusted builder and names the declared commit. Unverified images are refused
+  and never registered. Image automation proposes digest-pinned declarations
+  as pull requests, so a Git merge ships a signed image with no admin step.
+  Watches need `catalog.declare` for their target. The rollopsd image now
+  includes a pinned `cosign`. See
+  [ADR-0010](docs/adr/0010-git-declares-the-release-and-verification-admits-it.md).
+  Upgrade rollopsd before you change any declaration, because v1.0.0 rejects
+  the new field.
+
 - **RollOps branding.** The README includes light and dark logo variants. The
   CLI shows the mark in interactive top-level help.
 

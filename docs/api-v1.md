@@ -11,6 +11,13 @@ policy. Catalog reads require unscoped `rollouts.status`. Deployment permissions
 can be scoped to the target or environment. The server identifies the caller
 from the bearer token. Requests do not include an actor.
 
+GitOps watches do not need `catalog.manage`. A watch registers the release its
+Git declaration carries, using `catalog.declare` scoped to its target, and only
+after signature and provenance verification admits it. Keep the administrator
+token for break-glass use. See
+[ADR-0010](adr/0010-git-declares-the-release-and-verification-admits-it.md) and
+[image automation](image-automation.md).
+
 For the upgrade sequence, see [Upgrade to RollOps v1](upgrade-v1.md).
 
 ## Deploy a release
