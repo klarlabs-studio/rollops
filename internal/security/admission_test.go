@@ -215,3 +215,19 @@ func TestDeclarationAdmissionDiscoversTheBuiltCommit(t *testing.T) {
 		})
 	}
 }
+
+// Image automation proposes only what registration will admit: with a source
+// gate configured, a trusted build without a gate summary is not proposed.
+func TestDeclarationAdmissionGatesTheBuiltCommitLikeTheDeclaredOne(t *testing.T) {
+	f := &fakeCosign{attestations: envelope(t, kilnFixture(t))}
+	a := admissionWith(f, kilnBuilder)
+	a.SourceGate = &SourceGateVerifier{PublicKeys: []string{"E/ke5rX9+WmV4nRgD87kAwwfKDAiCx3mnRMfjHxFq0k="}, Run: f.run}
+
+	revision, verdict, err := a.AdmitBuilt(t.Context(), fixtureLocator, fixtureRepo)
+	if err == nil || !strings.Contains(err.Error(), "source gate") {
+		t.Fatalf("AdmitBuilt = %q, %q, %v; want a source gate refusal", revision, verdict, err)
+	}
+	if _, err := a.Admit(t.Context(), fixtureLocator, provenance.SourceRevision{Provider: "git", Repository: fixtureRepo, Revision: fixtureRevision}); err == nil || !strings.Contains(err.Error(), "source gate") {
+		t.Fatalf("Admit = %v; want the same source gate refusal", err)
+	}
+}

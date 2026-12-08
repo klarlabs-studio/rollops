@@ -54,19 +54,26 @@ func (a DeclarationAdmission) Admit(ctx context.Context, locator string, source 
 	if err != nil {
 		return "", err
 	}
-	if a.SourceGate != nil && a.SourceGate.Configured() {
-		ok, detail, err := a.SourceGate.Verify(ctx, locator)
-		if err != nil || !ok {
-			return "", fmt.Errorf("source gate: %s", orUnknown(detail))
-		}
-		verdict += "; " + detail
+	return a.gated(ctx, locator, verdict)
+}
+
+// gated applies the source gate, when one is configured, on top of a
+// provenance verdict.
+func (a DeclarationAdmission) gated(ctx context.Context, locator, verdict string) (string, error) {
+	if a.SourceGate == nil || !a.SourceGate.Configured() {
+		return verdict, nil
 	}
-	return verdict, nil
+	ok, detail, err := a.SourceGate.Verify(ctx, locator)
+	if err != nil || !ok {
+		return "", fmt.Errorf("source gate: %s", orUnknown(detail))
+	}
+	return verdict + "; " + detail, nil
 }
 
 // AdmitBuilt verifies a candidate image whose commit is not yet known and
 // returns the commit its trusted build names. The build must come from
-// repository; the commit it reports is what the declaration will then carry,
+// repository and pass the source gate, as Admit requires; the commit it
+// reports is what the declaration will then carry,
 // and Admit re-checks the join when the declaration is reconciled.
 func (a DeclarationAdmission) AdmitBuilt(ctx context.Context, locator, repository string) (revision, verdict string, err error) {
 	if !a.Configured() {
@@ -90,7 +97,11 @@ func (a DeclarationAdmission) AdmitBuilt(ctx context.Context, locator, repositor
 		case !sameRepository(stmt.SourceURI(), repository):
 			reason = fmt.Sprintf("built from %s, not the declared repository %s", orUnknown(repositoryKey(stmt.SourceURI())), repository)
 		default:
-			return stmt.SourceCommit(), detail, nil
+			verdict, err := a.gated(ctx, locator, detail)
+			if err != nil {
+				return "", "", err
+			}
+			return stmt.SourceCommit(), verdict, nil
 		}
 	}
 	return "", "", errors.New(reason)
