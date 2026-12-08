@@ -97,15 +97,22 @@ LABEL maintainer="klarlabs-studio"
 ARG KUBECTL_VERSION=v1.31.14
 ARG KUBECTL_SHA256_AMD64=8791ec7c8966b61420d55103a5fb948de9f0ca3d7306d789734975ad9704bdb0
 ARG KUBECTL_SHA256_ARM64=3abb0c2d7121e1833831f56fd857a93de386e76d14b64baf86220d0afe495209
+# cosign verifies signatures and SLSA provenance: at apply time (artifact gate)
+# and before a release declared in Git is registered (ADR-0010). Pinned and
+# checksum-verified exactly like kubectl. To bump: set the version and both
+# checksums from https://github.com/sigstore/cosign/releases/download/<version>/cosign_checksums.txt
+ARG COSIGN_VERSION=v3.1.6
+ARG COSIGN_SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+ARG COSIGN_SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
 # Keep the minimum fixed versions enforced even when rebuilding the same digest.
 RUN apk upgrade --no-cache \
  && apk add --no-cache ca-certificates curl git sqlite \
       'busybox>=1.37.0-r32' 'musl>=1.2.6-r3' 'zlib>=1.4-r0' \
       'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
  && case "${TARGETARCH}" in \
-      amd64) KUBECTL_SHA256="${KUBECTL_SHA256_AMD64}" ;; \
-      arm64) KUBECTL_SHA256="${KUBECTL_SHA256_ARM64}" ;; \
-      *) echo "unsupported TARGETARCH [${TARGETARCH}]: add its kubectl checksum" >&2; exit 1 ;; \
+      amd64) KUBECTL_SHA256="${KUBECTL_SHA256_AMD64}"; COSIGN_SHA256="${COSIGN_SHA256_AMD64}" ;; \
+      arm64) KUBECTL_SHA256="${KUBECTL_SHA256_ARM64}"; COSIGN_SHA256="${COSIGN_SHA256_ARM64}" ;; \
+      *) echo "unsupported TARGETARCH [${TARGETARCH}]: add its kubectl and cosign checksums" >&2; exit 1 ;; \
     esac \
  && curl -fsSLo /usr/local/bin/kubectl \
       "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl" \
@@ -113,6 +120,12 @@ RUN apk upgrade --no-cache \
  && sha256sum -c /tmp/kubectl.sha256 \
  && rm /tmp/kubectl.sha256 \
  && chmod +x /usr/local/bin/kubectl \
+ && curl -fsSLo /usr/local/bin/cosign \
+      "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${TARGETARCH}" \
+ && echo "${COSIGN_SHA256}  /usr/local/bin/cosign" > /tmp/cosign.sha256 \
+ && sha256sum -c /tmp/cosign.sha256 \
+ && rm /tmp/cosign.sha256 \
+ && chmod +x /usr/local/bin/cosign \
  && apk del curl \
  && apk add --no-cache tini \
  && adduser -D -u 10001 rollops \
