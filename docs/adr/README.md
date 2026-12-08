@@ -48,3 +48,4 @@ listed here rather than above because §41 does not name them.
 | What a `DesiredState` holds for a release             | R7, R11 | ADR-0007 |
 | First v1 cutover across rollout entry points          | R8, R14, Phase G | ADR-0008 |
 | Reviewed workload retirement                        | R4, R14, Phase G | ADR-0009 (proposed) |
+| Git-declared releases admitted by verification      | Phase G (GitOps) | ADR-0010 (proposed) |
