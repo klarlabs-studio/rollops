@@ -40,14 +40,15 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: rollopsd
-          # ADR-0010 bootstrap: the first release carrying Git-declared releases.
-          # Replace the placeholder with the released tag and digest before this
-          # is applied; v1.0.0 must NOT run with the cosign settings below (it has
-          # no cosign binary, so its deploy-time gate would refuse every deploy).
+          # ADR-0010 bootstrap: v1.1.0 is the first release carrying Git-declared
+          # releases. The digest is the multi-arch index (linux/amd64, linux/arm64);
+          # both images carry cosign v3.1.6, checked against its pinned sha256.
+          # v1.0.x must NOT run with the cosign settings below (no cosign binary,
+          # no ROLLOPS_ARTIFACT_GATE switch: it would refuse every deploy).
           # Rollback: re-apply v1.0.0@sha256:88fb1a73ea366f70a635f14eaa1cc8577584dd4040fb21e9fff2d03ce3582373
           # without the four ADR-0010 env entries, after removing any
           # catalog.declare grant (see the ADR).
-          image: ghcr.io/klarlabs-studio/rollopsd:vX.Y.Z@sha256:REPLACE-WITH-RELEASE-DIGEST
+          image: ghcr.io/klarlabs-studio/rollopsd:v1.1.0@sha256:c772cbb77cf4c9277fa8df250e5d98e6894c9777c5d5f8b5477baa863dd914b6
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
