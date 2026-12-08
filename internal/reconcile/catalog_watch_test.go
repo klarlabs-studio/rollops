@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -397,6 +398,22 @@ func TestLoadDesiredReleaseExample(t *testing.T) {
 	}
 }
 
+const declaredBlock = `{"version":"0.31.0","source":{"provider":"git","repository":"https://github.com/Nox-HQ/nox-intelligence",` +
+	`"revision":"b34b57205ffdc577f1bf8e47ff99bbf77764d28c"},"artifacts":[{"role":"app","kind":"oci-image",` +
+	`"locator":"ghcr.io/klarlabs-studio/noxintel@sha256:0c96be47dfb2eab00591ffaa079c469ab09803f73e357aec9a42802909e232b5"}]}`
+
+const declaredOnly = `{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","release":` + declaredBlock + `}`
+
+func TestLoadDeclaredDesiredReleaseExample(t *testing.T) {
+	desired, err := loadDesiredRelease("../../examples/v1", "desired-release-declared.example.json")
+	if err != nil {
+		t.Fatalf("declared example does not load: %v", err)
+	}
+	if desired.ReleaseID != "" || desired.Release == nil || desired.Release.Version != "2.0.0" || desired.ImagePolicy == nil {
+		t.Fatalf("declared example = %+v", desired)
+	}
+}
+
 func TestLoadDesiredRelease(t *testing.T) {
 	const id = "rel_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003"
 	const document = `{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":"` + id + `"}`
@@ -411,12 +428,17 @@ func TestLoadDesiredRelease(t *testing.T) {
 		{name: "arbitrary target", file: document[:len(document)-1] + `,"target":"prod"}`},
 		{name: "second document", file: document + document},
 		{name: "mutable release", file: `{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":"latest"}`},
+		{name: "neither release ID nor release", file: `{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease"}`},
+		{name: "declared release", file: declaredOnly, valid: true},
+		{name: "declared release and ID", file: document[:len(document)-1] + `,"release":` + declaredBlock + `}`, valid: true},
+		{name: "unpinned declared release", file: strings.Replace(declaredOnly, "@sha256:", ":latest@sha:", 1)},
+		{name: "unknown declared field", file: strings.Replace(declaredOnly, `"version"`, `"digest":"x","version"`, 1)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			mustWatch(t, os.WriteFile(filepath.Join(dir, "rollops.json"), []byte(tt.file), 0600))
 			got, err := loadDesiredRelease(dir, "rollops.json")
-			if tt.valid && (err != nil || got.ReleaseID != id) {
+			if tt.valid && (err != nil || got.ReleaseID != id && got.Release == nil) {
 				t.Fatalf("release = %+v, error = %v", got, err)
 			}
 			if !tt.valid && err == nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/identity"
@@ -50,6 +51,7 @@ type Watcher struct {
 	now       func() time.Time
 	logf      func(format string, args ...any)
 	imageAuto *ImageAuto
+	admission deploy.Admission
 	metrics   MetricsSink
 	catalog   *catalogDriftWatch
 

@@ -203,6 +203,37 @@ func (c Config) artifactGate() (*security.ArtifactGate, string) {
 	}, "enforcing " + strings.Join(parts, " + ")
 }
 
+// DeclarationAdmission assembles the verification that admits a release
+// declared in Git (ADR-0010) from the same settings as the artifact gate. It
+// returns nil unless a signature key or keyless identity and a builder policy
+// are both set; a watch without admission refuses declared releases.
+func (c Config) DeclarationAdmission() *security.DeclarationAdmission {
+	key := c.getenv("ROLLOPS_COSIGN_KEY")
+	identity := c.getenv("ROLLOPS_COSIGN_IDENTITY")
+	issuer := c.getenv("ROLLOPS_COSIGN_ISSUER")
+	builders := splitList(c.getenv("ROLLOPS_PROVENANCE_BUILDERS"))
+	admission := &security.DeclarationAdmission{
+		Signature: security.CosignVerifier{KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer},
+		Provenance: security.ProvenanceVerifier{
+			KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer,
+			AllowedBuilders: builders,
+			RequireReproved: truthy(c.getenv("ROLLOPS_PROVENANCE_REQUIRE_REPROVED")),
+		},
+	}
+	if !admission.Configured() {
+		return nil
+	}
+	if gateKeys := splitList(c.getenv("ROLLOPS_SOURCE_KEYS")); len(gateKeys) > 0 {
+		admission.SourceGate = &security.SourceGateVerifier{
+			PublicKeys:       gateKeys,
+			AllowedVerifiers: splitList(c.getenv("ROLLOPS_SOURCE_GATES")),
+			RequireLevels:    splitList(c.getenv("ROLLOPS_SOURCE_REQUIRE_LEVELS")),
+			Provenance:       &admission.Provenance,
+		}
+	}
+	return admission
+}
+
 func splitList(v string) []string {
 	var out []string
 	for _, p := range strings.Split(v, ",") {

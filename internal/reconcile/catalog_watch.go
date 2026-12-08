@@ -29,6 +29,12 @@ func WithCatalogDrift(svc deploy.DeploymentService, policy *security.Policy) Wat
 	}
 }
 
+// WithDeclarationAdmission verifies releases declared in Git before they are
+// registered (ADR-0010). Without it, declared releases are refused.
+func WithDeclarationAdmission(admission deploy.Admission) WatcherOption {
+	return func(w *Watcher) { w.admission = admission }
+}
+
 func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) RepoOutcome {
 	out := RepoOutcome{Repo: r.spec.Name, Changed: changed}
 	if w.catalog == nil || w.catalog.policy == nil {
@@ -36,11 +42,40 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 		return out
 	}
 	desired, err := loadDesiredRelease(r.src.Dir(), r.spec.Ref.Path)
+	if err == nil {
+		desired, err = w.declareCatalogRelease(ctx, r, desired)
+	}
 	if err != nil {
 		out.Err = err
 		return out
 	}
 	return w.tickCatalogDesired(ctx, r, desired, out)
+}
+
+// declareCatalogRelease resolves release content declared in Git to its
+// catalog release, registering it when admission verifies it. The watch then
+// proceeds exactly as for a declared releaseId.
+func (w *Watcher) declareCatalogRelease(ctx context.Context, r *watched, desired config.DesiredRelease) (config.DesiredRelease, error) {
+	if desired.Release == nil {
+		return desired, nil
+	}
+	head, err := r.src.Head(ctx)
+	if err != nil {
+		return desired, fmt.Errorf("watch: read declaration commit: %w", err)
+	}
+	actor := identity.Principal{ID: "gitops:" + r.spec.Name, Type: identity.PrincipalSystem}
+	who := rollout.Identity{Kind: string(actor.Type), Name: actor.ID}
+	origin := deploy.DeclarationOrigin{Repository: r.spec.URL, Path: r.spec.Ref.Path, Commit: head}
+	id, err := w.catalog.deploy.DeclareRelease(ctx, r.spec.CatalogEnvironment, desired, actor,
+		w.catalog.authorize(who, security.PermDeclareCatalog), w.admission, origin)
+	if err != nil {
+		return desired, fmt.Errorf("watch: %s: %w", r.spec.Ref.Path, err)
+	}
+	if desired.ReleaseID == "" && w.logf != nil {
+		w.logf("reconcile %s: %s declares %s", r.spec.Name, r.spec.Ref.Path, id)
+	}
+	desired.ReleaseID = id
+	return desired, nil
 }
 
 func (w *Watcher) tickCatalogDesired(ctx context.Context, r *watched, desired config.DesiredRelease, out RepoOutcome) RepoOutcome {
@@ -136,9 +171,18 @@ func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 	if desired.APIVersion != config.SchemaVersion || desired.Kind != config.KindDesiredRelease {
 		return config.DesiredRelease{}, errors.New("watch: expected a v1 DesiredRelease")
 	}
-	_, err = identity.ParseReleaseID(string(desired.ReleaseID))
-	if err != nil {
-		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires a catalog release ID")
+	if desired.ReleaseID == "" && desired.Release == nil {
+		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires a catalog release ID or a declared release")
+	}
+	if desired.ReleaseID != "" {
+		if _, err := identity.ParseReleaseID(string(desired.ReleaseID)); err != nil {
+			return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires a catalog release ID")
+		}
+	}
+	if desired.Release != nil {
+		if err := desired.Release.Validate(); err != nil {
+			return config.DesiredRelease{}, fmt.Errorf("watch: %w", err)
+		}
 	}
 	if desired.ActivateAfterDeployment != "" {
 		if _, err := identity.ParseDeploymentID(string(desired.ActivateAfterDeployment)); err != nil {
