@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.1.0 - Git declares the release, and verification admits it
+
 - **Git declares the release, and verification admits it.** A
   `DesiredRelease` can carry its release content: version, source commit, and
   digest-pinned OCI artifacts. rollopsd registers that content in the catalog
@@ -16,9 +18,17 @@
   the new field. `ROLLOPS_ARTIFACT_GATE=off` keeps admission on while turning
   off the fleet-wide deploy-time gate, for fleets that still run images no
   configured builder signs.
+- **Upgrade order.** Roll rollopsd out from its reviewed manifest first, with
+  `rollopsd-cosign` mounted and the verification settings set. Then grant
+  `catalog.declare`: v1.0.x rejects policy files that name it. Only then
+  convert declarations. The bootstrap and rollback steps are in ADR-0010.
+
+## v1.0.1 - RollOps branding
 
 - **RollOps branding.** The README includes light and dark logo variants. The
   CLI shows the mark in interactive top-level help.
+
+## v1.0.0 - One v1 release workflow
 
 - **One v1 release workflow.** The CLI, HTTP and gRPC catalog APIs, MCP tools,
   dashboard, and GitOps watcher share the same deployment plans, policy
