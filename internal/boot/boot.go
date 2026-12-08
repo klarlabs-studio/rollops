@@ -99,6 +99,8 @@ func (c Config) Options(ctx context.Context) ([]engine.Option, error) {
 	if gate, describe := c.artifactGate(); gate != nil {
 		opts = append(opts, engine.WithArtifactGate(*gate))
 		c.logf("rollops: artifact gate: %s\n", describe)
+	} else if describe != "" {
+		c.logf("rollops: artifact gate: %s\n", describe)
 	}
 	if n, _ := notify.FromEnv(c.getenv); n != nil {
 		opts = append(opts, engine.WithNotifier(n))
@@ -128,7 +130,16 @@ func (c Config) Options(ctx context.Context) ([]engine.Option, error) {
 // verdict names its verifier and the policy file it was measured against.
 //
 // Setting only ROLLOPS_COSIGN_KEY keeps the previous behaviour exactly.
+//
+// ROLLOPS_ARTIFACT_GATE=off switches it off while the same settings keep
+// admitting declared releases (ADR-0010). The gate checks every image every
+// watch deploys, third-party images included, so an operator may need to
+// admit declarations before every image in the fleet is signed. Only an
+// explicit "off" disables it.
 func (c Config) artifactGate() (*security.ArtifactGate, string) {
+	if strings.EqualFold(strings.TrimSpace(c.getenv("ROLLOPS_ARTIFACT_GATE")), "off") {
+		return nil, "off (ROLLOPS_ARTIFACT_GATE=off); declared releases are still admitted by verification"
+	}
 	key := c.getenv("ROLLOPS_COSIGN_KEY")
 	identity := c.getenv("ROLLOPS_COSIGN_IDENTITY")
 	issuer := c.getenv("ROLLOPS_COSIGN_ISSUER")

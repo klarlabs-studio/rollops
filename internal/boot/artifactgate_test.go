@@ -211,3 +211,40 @@ func sourceGateIn(t *testing.T, gate *security.ArtifactGate) security.SourceGate
 	t.Fatal("no source gate verifier in the chain")
 	return security.SourceGateVerifier{}
 }
+
+// The deploy-time gate applies to every image every watch deploys, including
+// third-party images no configured builder signs. An operator can switch it off
+// while keeping the same verification settings for declaration admission
+// (ADR-0010), which only ever applies to declared releases. Anything but an
+// explicit "off" keeps enforcing, so a typo never weakens the gate.
+func TestTheArtifactGateCanBeOffWhileAdmissionStaysOn(t *testing.T) {
+	base := map[string]string{
+		"ROLLOPS_COSIGN_KEY":          "cosign.pub",
+		"ROLLOPS_PROVENANCE_BUILDERS": "https://builder.example.test/slsa@",
+	}
+	for _, tt := range []struct {
+		value   string
+		enforce bool
+	}{
+		{value: "", enforce: true},
+		{value: "enforce", enforce: true},
+		{value: "of", enforce: true},
+		{value: "off", enforce: false},
+		{value: " OFF ", enforce: false},
+	} {
+		t.Run("ROLLOPS_ARTIFACT_GATE="+tt.value, func(t *testing.T) {
+			env := map[string]string{"ROLLOPS_ARTIFACT_GATE": tt.value}
+			for k, v := range base {
+				env[k] = v
+			}
+			gate, describe := gateFor(env)
+			if (gate != nil) != tt.enforce {
+				t.Fatalf("gate = %+v (%q), want enforcing=%v", gate, describe, tt.enforce)
+			}
+			c := Config{Getenv: func(k string) string { return env[k] }}
+			if c.DeclarationAdmission() == nil {
+				t.Fatal("declaration admission was switched off with the deploy-time gate")
+			}
+		})
+	}
+}
