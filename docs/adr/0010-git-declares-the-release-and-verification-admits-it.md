@@ -1,6 +1,6 @@
 # ADR-0010 — Git declares the release; verification, not a person, admits it
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-08, owner; merged in #346)
 - **Date:** 2026-12-08
 - **Spec:** `docs/architecture/rollops-next.md` §4.5, §8, §12, §24 · ADR-0004, ADR-0007, ADR-0008
 - **Invariants touched:** INV-002, INV-003, INV-004, INV-005, INV-009, INV-012, INV-015
@@ -34,6 +34,7 @@ These facts about production on 2026-12-08 shaped the decision:
 | The in-cluster rollopsd sets none of `ROLLOPS_COSIGN_KEY`, `ROLLOPS_PROVENANCE_BUILDERS`, `ROLLOPS_CATALOG_IMAGE_REGISTRIES` | The deploy-time artifact gate is off in production, and v1 image automation has no registry in scope. The `rollopsd-cosign` ConfigMap (kiln's public key) exists but is not mounted. |
 | The rollopsd image does not contain `cosign` | `CosignVerifier` and `ProvenanceVerifier` run `cosign` as a subprocess, so they cannot pass in-cluster today. |
 | `noxintel:v0.30.0` verifies against the kiln key. Its SLSA provenance names builder `https://github.com/klarlabs-studio/kiln@0.10.0`, source `git+https://github.com/Nox-HQ/nox-intelligence@refs/tags/v0.30.0` and `gitCommit` 4d11c68. | The trust chain this ADR relies on already exists for kiln-built images. |
+| `noxintel:v0.31.0` (`sha256:bebc4e95255d13faa4e034c7b845fd7cb5694c4253720a761aeeba3dcd5c3d6b`) verifies against the same key. Its provenance names the same builder, source `refs/tags/v0.31.0` and `gitCommit` b34b57205ffdc577f1bf8e47ff99bbf77764d28c, the tagged commit. | The first release through this path satisfies every admission check, including the commit join. |
 | `ghcr.io/klarlabs-studio/rollopsd` has no signature and no attestation for any digest | Admission would refuse a self-declaration for rollopsd (see Bootstrap). |
 | The `rollops` self-watch runs in `detect` mode and holds only `rollouts.status` | rollopsd has never deployed itself. It has always been rolled out by applying a manifest. |
 
@@ -231,19 +232,26 @@ This is the same path every rollopsd upgrade has used so far.
    - mount the `rollopsd-cosign` ConfigMap and set
      `ROLLOPS_COSIGN_KEY=/etc/rollops/cosign/cosign.pub`;
    - set `ROLLOPS_PROVENANCE_BUILDERS=https://github.com/klarlabs-studio/kiln@`;
-   - set `ROLLOPS_CATALOG_IMAGE_REGISTRIES=ghcr.io`.
+   - set `ROLLOPS_CATALOG_IMAGE_REGISTRIES=ghcr.io`;
+   - set `ROLLOPS_ARTIFACT_GATE=off`. Without it, the same settings would turn
+     on the existing deploy-time gate for every image that every watch
+     deploys. On 2026-12-08 the managed workloads included `postgres`,
+     `redis`, `apache/age`, `timescale/timescaledb` and `chainguard/minio`,
+     which no configured builder signs. Their next deploy would be refused.
+     Admission still applies to every declared release. Turning the
+     fleet-wide gate on needs a per-image trust policy first (ADR-0011).
 3. An operator applies that manifest with **cluster** credentials, which is
    the platform's own break-glass path. No RollOps admin token is involved,
    and the change was reviewed in Git before anyone applied it. Wait for the
-   rollout and for the startup line `artifact gate: enforcing signature +
-   provenance from …`.
+   rollout and for the startup lines `artifact gate: off …` and `declared
+   releases admitted by signature + provenance from …`.
 4. Then grant `catalog.declare` to each watch's role, scoped to its target, in
    the watch policy ConfigMap (`rollopsd-watch-v1-fleet`, `policy.yaml`). For
    nox-intelligence that is `{perm: catalog.declare, env: prod, targetRef:
    nox-intel/prod/noxintel}` in `noxintel-v1-gitops`. The order matters:
    v1.0.0 rejects a policy file that names an unknown permission.
-5. Only after the new daemon is running and reports `artifact gate: enforcing
-   signature + provenance from …`, convert application declarations to the
+5. Only after the new daemon is running and reports `declared releases
+   admitted by signature + provenance from …`, convert application declarations to the
    inline form in application-repository PRs, or let image automation do it.
 
 **No RollOps admin-token step remains.** The operator actions are steps 3 and
@@ -273,6 +281,26 @@ in Git. Upgrades still go through the reviewed manifest.
 - **A bad release.** This is a Git revert of the declaration. The previous
   content resolves by fingerprint to the release that already exists, and the
   normal reconcile path deploys it.
+
+## Amendment: vendor-neutral admission (2026-12-08, owner)
+
+RollOps must not depend on any particular CI, builder or source verifier. It
+must work with any of them, as Flux and Kargo do.
+
+- **Standard artifacts only.** Admission verifies cosign signatures, keyed or
+  keyless (with a configurable signer identity and OIDC issuer), and SLSA v1
+  provenance in in-toto attestations. A builder is trusted only because its
+  builder ID is configured.
+- **No vendor code paths.** Admission has no kiln- or warden-specific code
+  paths and no hard-coded identities, and it ignores builder-private
+  extensions. kiln is one configured builder ID in this deployment. The
+  source gate is an optional SLSA verification summary, never required.
+- **Interoperability proofs come later, as ADR-0011 work:**
+  - a second independent producer;
+  - Notation signatures;
+  - standard signed commits and tags;
+  - documentation that uses no klarlabs tools;
+  - an import test.
 
 ## What keeps working
 
@@ -321,11 +349,14 @@ not appear in their documentation. Those claims are marked *(not documented)*.
 | Octopus Deploy / Harness CD | Octopus: a release is a snapshot of the process, package versions and variables, promoted through Lifecycle phases [19][20]. Harness: pipelines deploy to many platforms, with Continuous Verification that can roll back [23][24]. | A first-class release promoted through environments, and non-Kubernetes targets (VMs, SSH, WinRM, serverless) [21][23]. This is the shape of the v1 catalog today. | Releases are created in the product, not declared in Git *(unverified: neither vendor's docs say where the release record is stored)*. Octopus Config as Code puts the *process* and non-sensitive variables in Git [22]. Harness GitOps is built on Argo CD as its only reconciler [25]. |
 
 **Where RollOps leads, once this ADR lands:**
-- **A verified supply chain from commit to production.** Warden attests the
-  source, kiln builds and signs with SLSA provenance, and RollOps admits only
-  what joins all three to the commit the merge declared. No tool above
-  checks builder provenance *and* joins it to the declared commit at the
-  point where a release is created.
+- **A verified supply chain from commit to production.** Any CI signs the
+  image and attests SLSA provenance. RollOps admits only an image whose
+  signature, trusted builder ID and source commit all agree with the commit the
+  merge declared. An optional source verification summary can be added on top.
+  No tool above checks builder provenance *and* joins it to the declared
+  commit at the point where a release is created. In this deployment the
+  builder is kiln and the summary comes from warden, but nothing in RollOps
+  requires either.
 - **Targets beyond Kubernetes.** SSH, FTP and Kubernetes run through one
   Target SDK v1, behind declared capabilities (ADR-0006). Octopus and Harness
   cover more platforms; among the Git-native tools, only RollOps does this.

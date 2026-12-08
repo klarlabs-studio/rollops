@@ -28,6 +28,7 @@ func LocalRBACPolicy() *Policy {
 	policy := NewPolicy()
 	policy.DefineRole(Role{Name: RoleAdmin, Grants: []Grant{
 		{Perm: PermManageCatalog},
+		{Perm: PermDeclareCatalog},
 		{Perm: PermPlan},
 		{Perm: PermApply},
 		{Perm: PermApprove},

@@ -255,6 +255,15 @@ func run(args []string) error {
 				fmt.Fprintf(os.Stderr, "rollopsd: "+format+"\n", args...)
 			}),
 		}
+		// Releases declared in Git are registered only when verification admits
+		// them (ADR-0010); without a key and builder policy they are refused.
+		if admission := (boot.Config{Getenv: os.Getenv}).DeclarationAdmission(); admission != nil {
+			watcherOpts = append(watcherOpts, reconcile.WithDeclarationAdmission(admission))
+			fmt.Fprintf(os.Stderr, "rollopsd: declared releases admitted by signature + provenance from %s\n",
+				strings.Join(admission.Provenance.AllowedBuilders, ", "))
+		} else {
+			fmt.Fprintln(os.Stderr, "rollopsd: declared releases are refused: admission needs ROLLOPS_COSIGN_KEY (or a keyless identity) and ROLLOPS_PROVENANCE_BUILDERS")
+		}
 		if leases, ok := any(db).(store.LeaseStore); ok {
 			watcherOpts = append(watcherOpts, reconcile.WithLeaderElection(leases, envOr("ROLLOPS_INSTANCE_ID", "rollopsd"), 2*time.Minute))
 		}

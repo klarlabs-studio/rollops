@@ -73,6 +73,9 @@ func (w *Watcher) tickCatalogBatch(ctx context.Context, r *watched, changed bool
 		if entry.MarkerOnly != nil {
 			child.spec.CatalogMarkerOnly = *entry.MarkerOnly
 		}
+		if desired, err = w.declareCatalogRelease(ctx, &child, desired); err != nil {
+			return fail(err)
+		}
 		members = append(members, catalogBatchMember{watch: child, desired: desired})
 	}
 	if changed {

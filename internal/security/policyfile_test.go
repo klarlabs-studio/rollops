@@ -147,3 +147,43 @@ func TestApplyPolicyFile_ShippedAgentDeploySnippet(t *testing.T) {
 		t.Error("unbound agents must stay plan+status")
 	}
 }
+
+// A GitOps watch may declare releases for its own target and nothing else: the
+// grant must not satisfy the unscoped catalog.manage the catalog API checks,
+// nor declare for another target.
+func TestApplyPolicyFile_CatalogDeclareIsTargetScoped(t *testing.T) {
+	p := NewPolicy()
+	err := ApplyPolicyFile(p, []byte(`
+roles:
+  - name: noxintel-v1-gitops
+    grants:
+      - {perm: catalog.declare, env: prod, targetRef: nox-intel/prod/noxintel}
+bindings:
+  - {subject: "system:gitops:noxintel", roles: [noxintel-v1-gitops]}
+`))
+	if err != nil {
+		t.Fatalf("ApplyPolicyFile: %v", err)
+	}
+	watch := rollout.Identity{Kind: "system", Name: "gitops:noxintel"}
+	for _, tt := range []struct {
+		name  string
+		perm  Permission
+		scope Scope
+		ok    bool
+	}{
+		{"own target", PermDeclareCatalog, Scope{Env: "prod", TargetRef: "nox-intel/prod/noxintel"}, true},
+		{"other target", PermDeclareCatalog, Scope{Env: "prod", TargetRef: "vorhut/prod/api"}, false},
+		{"unscoped declare", PermDeclareCatalog, Scope{}, false},
+		{"catalog admin", PermManageCatalog, Scope{}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := p.Authorize(watch, tt.perm, tt.scope)
+			if (err == nil) != tt.ok {
+				t.Fatalf("Authorize(%s, %+v) = %v, want allowed=%v", tt.perm, tt.scope, err, tt.ok)
+			}
+		})
+	}
+	if err := DefaultRBACPolicy().Authorize(rollout.Identity{Kind: "human", Name: "admin"}, PermDeclareCatalog, Scope{Env: "prod", TargetRef: "x"}); err != nil {
+		t.Fatalf("admin cannot declare: %v", err)
+	}
+}

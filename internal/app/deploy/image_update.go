@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -11,6 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/release"
 	"go.klarlabs.de/rollops/internal/imageupdate"
 )
 
@@ -25,16 +27,123 @@ type ImageCandidate struct {
 // a registry change that lacks a release from one that can advance Git.
 func (s DeploymentService) ResolveDesiredImageRelease(ctx context.Context, envID identity.EnvironmentID, desired config.DesiredRelease,
 	authorize func(config.Target) error, resolve func(repository, version string, current digest.Digest) (ImageCandidate, error)) (identity.ReleaseID, bool, error) {
+	res, err := s.resolveDesiredImage(ctx, envID, desired, authorize, resolve)
+	return res.release, res.changed, err
+}
+
+// ImageStatus is what image automation found for a declaration.
+type ImageStatus string
+
+const (
+	ImageCurrent  ImageStatus = "current"  // the registry offers nothing newer
+	ImageAwaiting ImageStatus = "awaiting" // a newer image exists, but nothing can declare it
+	ImageProposed ImageStatus = "proposed" // Desired is the declaration to write to Git
+)
+
+// ImageProposal is the declaration image automation would write to Git.
+type ImageProposal struct {
+	Status  ImageStatus
+	Desired config.DesiredRelease
+	// Verdict is the admission verdict for a newly declared release.
+	Verdict string
+}
+
+// ProposeDesiredImage turns a newer registry image into the declaration to
+// write to Git (ADR-0010 §4). A candidate the catalog already holds keeps the
+// declaration's form; a new one is admitted against its provenance and
+// declared by content. Nothing is registered here: the merge is the gate, and
+// registration happens when the merged declaration is reconciled.
+func (s DeploymentService) ProposeDesiredImage(ctx context.Context, envID identity.EnvironmentID, desired config.DesiredRelease,
+	authorize func(config.Target) error, resolve func(repository, version string, current digest.Digest) (ImageCandidate, error),
+	admission Admission) (ImageProposal, error) {
+	res, err := s.resolveDesiredImage(ctx, envID, desired, authorize, resolve)
+	if err != nil || !res.changed {
+		return ImageProposal{Status: ImageCurrent, Desired: desired}, err
+	}
+	next := desired
+	if res.release != "" {
+		if desired.Release == nil {
+			next.ReleaseID = res.release
+			return ImageProposal{Status: ImageProposed, Desired: next}, nil
+		}
+		decl, err := s.declarationOf(ctx, res.release)
+		if err != nil {
+			return ImageProposal{}, err
+		}
+		next.Release, next.ReleaseID = &decl, ""
+		return ImageProposal{Status: ImageProposed, Desired: next}, nil
+	}
+	if admission == nil {
+		return ImageProposal{Status: ImageAwaiting, Desired: desired}, nil
+	}
+	if res.current.Source.Provider != config.DeclaredSourceProvider {
+		return ImageProposal{}, errors.New("image automation can declare a release only for a git source")
+	}
+	locator := res.repository + "@" + res.candidate.Digest.String()
+	revision, verdict, err := admission.AdmitBuilt(ctx, locator, res.current.Source.Repository)
+	if err != nil {
+		return ImageProposal{}, fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
+	}
+	version := res.current.Version
+	if res.candidate.Version != "" {
+		version = strings.TrimPrefix(res.candidate.Version, "v")
+	}
+	decl := config.DeclaredRelease{
+		Version:   version,
+		Source:    config.DeclaredSource{Provider: config.DeclaredSourceProvider, Repository: res.current.Source.Repository, Revision: revision},
+		Artifacts: []config.DeclaredArtifact{{Role: "app", Kind: config.DeclaredArtifactKind, Locator: locator}},
+	}
+	if err := decl.Validate(); err != nil {
+		return ImageProposal{}, fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
+	}
+	next.Release, next.ReleaseID = &decl, ""
+	return ImageProposal{Status: ImageProposed, Desired: next, Verdict: verdict}, nil
+}
+
+// declarationOf renders a catalog release as a Git declaration.
+func (s DeploymentService) declarationOf(ctx context.Context, id identity.ReleaseID) (config.DeclaredRelease, error) {
+	rel, err := s.repos.Releases().Get(ctx, id)
+	if err != nil {
+		return config.DeclaredRelease{}, err
+	}
+	if rel.Database != (release.DatabaseHooks{}) {
+		return config.DeclaredRelease{}, errors.New("image automation cannot declare a release with database hooks")
+	}
+	decl := config.DeclaredRelease{Version: rel.Version, Source: config.DeclaredSource{
+		Provider: rel.Source.Provider, Repository: rel.Source.Repository, Revision: rel.Source.Revision,
+	}}
+	for _, ra := range rel.Artifacts {
+		a, err := s.repos.Artifacts().Get(ctx, ra.ArtifactID)
+		if err != nil {
+			return config.DeclaredRelease{}, err
+		}
+		decl.Artifacts = append(decl.Artifacts, config.DeclaredArtifact{
+			Role: ra.Role, Kind: string(a.Kind), Locator: strings.TrimPrefix(a.Locator, "oci://"),
+		})
+	}
+	return decl, decl.Validate()
+}
+
+type imageResolution struct {
+	release    identity.ReleaseID
+	changed    bool
+	candidate  ImageCandidate
+	repository string
+	current    release.Release
+}
+
+func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identity.EnvironmentID, desired config.DesiredRelease,
+	authorize func(config.Target) error, resolve func(repository, version string, current digest.Digest) (ImageCandidate, error)) (imageResolution, error) {
 	if authorize == nil {
-		return "", false, ErrPolicyRefused
+		return imageResolution{}, ErrPolicyRefused
 	}
 	env, err := s.repos.Environments().Get(ctx, envID)
 	if err != nil {
-		return "", false, err
+		return imageResolution{}, err
 	}
 	current, err := s.repos.Releases().Get(ctx, desired.ReleaseID)
 	if err != nil {
-		return "", false, err
+		return imageResolution{}, err
 	}
 	strategy := desired.Strategy
 	if strategy == "" {
@@ -42,46 +151,46 @@ func (s DeploymentService) ResolveDesiredImageRelease(ctx context.Context, envID
 	}
 	cfg, app, err := s.releaseConfig(ctx, env, current, strategy)
 	if err != nil {
-		return "", false, err
+		return imageResolution{}, err
 	}
 	if err := authorize(cfg.Spec.Target); err != nil {
-		return "", false, err
+		return imageResolution{}, err
 	}
 	if app.Kind != artifact.KindOCIImage {
-		return "", false, errors.New("image automation requires an OCI image release")
+		return imageResolution{}, errors.New("image automation requires an OCI image release")
 	}
 	repo := imageRepository(app.Locator)
 	candidate, err := resolve(repo, current.Version, app.Digest)
 	if err != nil || candidate.Digest.IsZero() || candidate.Digest == app.Digest {
-		return "", false, err
+		return imageResolution{}, err
 	}
+	res := imageResolution{changed: true, candidate: candidate, repository: repo, current: current}
 	published, err := s.repos.Artifacts().GetByDigest(ctx, env.ProjectID, artifact.KindOCIImage, candidate.Digest.String())
 	if errors.Is(err, port.ErrNotFound) {
-		return "", true, nil
+		return res, nil
 	}
 	if err != nil {
-		return "", false, err
+		return imageResolution{}, err
 	}
 	if imageRepository(published.Locator) != repo {
-		return "", true, nil
+		return res, nil
 	}
 	releases, err := s.repos.Releases().List(ctx, env.ProjectID)
 	if err != nil {
-		return "", false, err
+		return imageResolution{}, err
 	}
-	var selected identity.ReleaseID
 	for _, next := range releases {
 		id, _ := next.ArtifactFor("app")
 		if id != published.ID || len(next.Artifacts) != 1 ||
 			(candidate.Version != "" && strings.TrimPrefix(next.Version, "v") != strings.TrimPrefix(candidate.Version, "v")) {
 			continue
 		}
-		if selected != "" {
-			return "", false, errors.New("image automation found multiple matching releases")
+		if res.release != "" {
+			return imageResolution{}, errors.New("image automation found multiple matching releases")
 		}
-		selected = next.ID
+		res.release = next.ID
 	}
-	return selected, true, nil
+	return res, nil
 }
 
 func imageRepository(locator string) string {

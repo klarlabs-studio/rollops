@@ -1,0 +1,26 @@
+{
+  "apiVersion": "rollops.klarlabs.de/v1",
+  "kind": "DesiredRelease",
+  "release": {
+    "version": "2.0.0",
+    "source": {
+      "provider": "git",
+      "repository": "https://github.com/example/app",
+      "revision": "0d3c1f4a9b8e7d6c5b4a39281706f5e4d3c2b1a0"
+    },
+    "artifacts": [
+      {
+        "role": "app",
+        "kind": "oci-image",
+        "locator": "ghcr.io/example/app@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      }
+    ]
+  },
+  "strategy": "rolling",
+  "imagePolicy": {
+    "mode": "patch",
+    "pattern": "^v",
+    "allowedRegistries": ["ghcr.io"],
+    "writeback": "pull-request"
+  }
+}

@@ -2,18 +2,27 @@
 
 ## v1 DesiredRelease watches
 
-A catalog watch can advance `releaseId` in Git when the registry offers a
-matching OCI image. Register the new artifact with an immutable OCI digest
-and create the release in the same project before Rollops can propose it. The
-artifact must occupy the `app` role and use the same OCI repository as the
-current release. A newer tag without a matching catalog release reports
-`awaiting-release`.
+A `DesiredRelease` declares what an environment should run. It can name a
+catalog release by `releaseId`, or it can carry the release content itself, so
+that Git, not the catalog database, holds the desired state
+([ADR-0010](adr/0010-git-declares-the-release-and-verification-admits-it.md)):
 
 ```json
 {
   "apiVersion": "rollops.klarlabs.de/v1",
   "kind": "DesiredRelease",
-  "releaseId": "rel_01jxyz00000000000000000003",
+  "release": {
+    "version": "0.31.0",
+    "source": {
+      "provider": "git",
+      "repository": "https://github.com/Nox-HQ/nox-intelligence",
+      "revision": "b34b57205ffdc577f1bf8e47ff99bbf77764d28c"
+    },
+    "artifacts": [
+      { "role": "app", "kind": "oci-image",
+        "locator": "ghcr.io/klarlabs-studio/noxintel@sha256:…" }
+    ]
+  },
   "strategy": "rolling",
   "imagePolicy": {
     "mode": "patch",
@@ -24,6 +33,72 @@ current release. A newer tag without a matching catalog release reports
 }
 ```
 
+rollopsd registers the artifact and release from the declaration, in every
+mode except `off`. Registration happens once: the same content always resolves
+to the same catalog release, and the release records the repository, path and
+commit it was declared in. A declaration is registered only when **admission**
+verifies every artifact:
+
+- the image signature verifies against `ROLLOPS_COSIGN_KEY` or the keyless
+  identity;
+- its SLSA provenance comes from a builder in `ROLLOPS_PROVENANCE_BUILDERS`;
+- the provenance commit is the declared `source.revision`, and its repository is
+  the declared `source.repository`;
+- the source gate passes, if `ROLLOPS_SOURCE_GATES` and `ROLLOPS_SOURCE_KEYS`
+  are set.
+
+Admission uses only standard artifacts: cosign signatures and SLSA v1
+provenance in in-toto attestations. It works with any CI and any signer. A
+builder is trusted only because its builder ID is listed. A builder's private
+extensions never affect admission, so `ROLLOPS_PROVENANCE_REQUIRE_REPROVED`
+applies only at deploy time. For example, with a key held by your CI:
+
+```bash
+ROLLOPS_COSIGN_KEY=/etc/rollops/cosign/cosign.pub
+ROLLOPS_PROVENANCE_BUILDERS=https://ci.example.com/builders/release@
+```
+
+Keyless verification uses `ROLLOPS_COSIGN_IDENTITY` and
+`ROLLOPS_COSIGN_ISSUER`. That identity must have signed both the image and its
+provenance. A pipeline whose provenance is signed by a different identity, such
+as a reusable generator workflow, is not yet supported (ADR-0011).
+
+The same settings also enforce the deploy-time gate below on every image that
+every watch deploys, including third-party images that no configured builder
+signs. To use admission before every image in the fleet is signed, set
+`ROLLOPS_ARTIFACT_GATE=off`. Declared releases are still admitted only by
+verification.
+
+Admission is fail-closed. Without a key or identity and a builder policy, a
+declared release is refused with `declaration refused: admission is not
+configured`. A refused declaration is never registered and never deployed.
+The watch identity needs `catalog.declare` for its target:
+
+```yaml
+- {perm: catalog.declare, env: prod, targetRef: nox-intel/prod/noxintel}
+```
+
+This grant is scoped to one target, and it does not satisfy the unscoped
+`catalog.manage` that the catalog API requires.
+
+When the registry offers a newer image, image automation proposes the change
+in Git:
+
+- If the catalog already holds a matching release, the watch proposes it. A
+  file that uses `releaseId` gets the new ID, and a file that declares content
+  gets the new content.
+- Otherwise, rollopsd verifies the candidate image and reads the source commit
+  from its provenance. It then writes a digest-pinned `release` declaration.
+  Nothing is registered until the change reaches the tracked branch: merging
+  the pull request is the gate.
+- A candidate that fails verification reports `refused`, and no change is
+  proposed.
+- A watch without admission reports `awaiting-release` when no matching
+  catalog release exists.
+
+The candidate must use the same OCI repository as the current release. Its
+provenance must name the current release's source repository.
+
 - Run the watch in `reconcile` mode with `ROLLOPS_IMAGE_AUTOMATION` enabled.
   Set `ROLLOPS_CATALOG_IMAGE_REGISTRIES` to a comma-separated list of trusted
   registry hosts. The optional `allowedRegistries` in Git can narrow that list.
@@ -33,8 +108,9 @@ current release. A newer tag without a matching catalog release reports
   within the configured registry's authentication domain.
 - `patch`, `minor`, `major`, and `any` select a higher stable semantic version
   relative to the current catalog release version. A leading `v` is optional.
-  `digest` follows an explicit `tag` and matches the digest to an unambiguous
-  registered release.
+  `digest` follows an explicit `tag`. It matches the digest to an unambiguous
+  registered release, or, with admission configured, declares the new digest
+  under the current release version.
 - `pull-request` is the default. Set `writeback` to `push` for a branch Rollops
   can push directly. When commit signatures are required, direct writeback
   must produce a signature the watcher trusts. Rollops reconciles the new
@@ -103,6 +179,7 @@ exactly; the startup log says which checks are in force.
 | `ROLLOPS_COSIGN_IDENTITY` / `ROLLOPS_COSIGN_ISSUER` | keyless verification |
 | `ROLLOPS_PROVENANCE_BUILDERS` | comma-separated builder ids that may vouch for a deployable artifact |
 | `ROLLOPS_PROVENANCE_REQUIRE_REPROVED` | reject artifacts whose source checks were inherited rather than run |
+| `ROLLOPS_ARTIFACT_GATE` | `off` turns off this deploy-time gate for every image, while the settings above keep admitting declared releases. Any other value enforces. |
 | `ROLLOPS_SOURCE_GATES` | comma-separated source-gate verifier ids whose summary is acceptable |
 | `ROLLOPS_SOURCE_KEYS` | comma-separated base64 ed25519 public keys of those gates, as `warden key show` prints them |
 | `ROLLOPS_SOURCE_REQUIRE_LEVELS` | verification levels the summary must claim, e.g. `WARDEN_SOURCE_SIGNED` |
