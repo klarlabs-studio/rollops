@@ -34,6 +34,7 @@ These facts about production on 2026-12-08 shaped the decision:
 | The in-cluster rollopsd sets none of `ROLLOPS_COSIGN_KEY`, `ROLLOPS_PROVENANCE_BUILDERS`, `ROLLOPS_CATALOG_IMAGE_REGISTRIES` | The deploy-time artifact gate is off in production, and v1 image automation has no registry in scope. The `rollopsd-cosign` ConfigMap (kiln's public key) exists but is not mounted. |
 | The rollopsd image does not contain `cosign` | `CosignVerifier` and `ProvenanceVerifier` run `cosign` as a subprocess, so they cannot pass in-cluster today. |
 | `noxintel:v0.30.0` verifies against the kiln key. Its SLSA provenance names builder `https://github.com/klarlabs-studio/kiln@0.10.0`, source `git+https://github.com/Nox-HQ/nox-intelligence@refs/tags/v0.30.0` and `gitCommit` 4d11c68. | The trust chain this ADR relies on already exists for kiln-built images. |
+| `noxintel:v0.31.0` (`sha256:bebc4e95255d13faa4e034c7b845fd7cb5694c4253720a761aeeba3dcd5c3d6b`) verifies against the same key. Its provenance names the same builder, source `refs/tags/v0.31.0` and `gitCommit` b34b57205ffdc577f1bf8e47ff99bbf77764d28c, the tagged commit. | The first release through this path satisfies every admission check, including the commit join. |
 | `ghcr.io/klarlabs-studio/rollopsd` has no signature and no attestation for any digest | Admission would refuse a self-declaration for rollopsd (see Bootstrap). |
 | The `rollops` self-watch runs in `detect` mode and holds only `rollouts.status` | rollopsd has never deployed itself. It has always been rolled out by applying a manifest. |
 
