@@ -3,6 +3,7 @@ package deploy_test
 import (
 	"context"
 	"errors"
+	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -105,10 +106,15 @@ func declaredDesired() config.DesiredRelease {
 	}
 }
 
+// declaredOrigin's repository URL carries userinfo, as a clone URL with a
+// token does, so the tests can show it never reaches the catalog.
 var declaredOrigin = deploy.DeclarationOrigin{
-	Repository: "https://x-access-token:leaked@github.com/Nox-HQ/nox-intelligence",
-	Path:       ".rollops/v1/noxintel.json",
-	Commit:     "1111111111111111111111111111111111111111",
+	Repository: (&url.URL{
+		Scheme: "https", User: url.UserPassword("x-access-token", "redaction-probe"),
+		Host: "github.com", Path: "/Nox-HQ/nox-intelligence",
+	}).String(),
+	Path:   ".rollops/v1/noxintel.json",
+	Commit: "1111111111111111111111111111111111111111",
 }
 
 func allowTarget(t *testing.T) func(config.Target) error {
