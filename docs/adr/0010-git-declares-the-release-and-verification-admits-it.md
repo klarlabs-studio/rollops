@@ -275,6 +275,26 @@ in Git. Upgrades still go through the reviewed manifest.
   content resolves by fingerprint to the release that already exists, and the
   normal reconcile path deploys it.
 
+## Amendment: vendor-neutral admission (2026-12-08, owner)
+
+RollOps must not depend on any particular CI, builder or source verifier. It
+must work with any of them, as Flux and Kargo do.
+
+- **Standard artifacts only.** Admission verifies cosign signatures, keyed or
+  keyless (with a configurable signer identity and OIDC issuer), and SLSA v1
+  provenance in in-toto attestations. A builder is trusted only because its
+  builder ID is configured.
+- **No vendor code paths.** Admission has no kiln- or warden-specific code
+  paths and no hard-coded identities, and it ignores builder-private
+  extensions. kiln is one configured builder ID in this deployment. The
+  source gate is an optional SLSA verification summary, never required.
+- **Interoperability proofs come later, as ADR-0011 work:**
+  - a second independent producer;
+  - Notation signatures;
+  - standard signed commits and tags;
+  - documentation that uses no klarlabs tools;
+  - an import test.
+
 ## What keeps working
 
 This ADR changes how a release enters the catalog. It changes nothing
@@ -322,11 +342,14 @@ not appear in their documentation. Those claims are marked *(not documented)*.
 | Octopus Deploy / Harness CD | Octopus: a release is a snapshot of the process, package versions and variables, promoted through Lifecycle phases [19][20]. Harness: pipelines deploy to many platforms, with Continuous Verification that can roll back [23][24]. | A first-class release promoted through environments, and non-Kubernetes targets (VMs, SSH, WinRM, serverless) [21][23]. This is the shape of the v1 catalog today. | Releases are created in the product, not declared in Git *(unverified: neither vendor's docs say where the release record is stored)*. Octopus Config as Code puts the *process* and non-sensitive variables in Git [22]. Harness GitOps is built on Argo CD as its only reconciler [25]. |
 
 **Where RollOps leads, once this ADR lands:**
-- **A verified supply chain from commit to production.** Warden attests the
-  source, kiln builds and signs with SLSA provenance, and RollOps admits only
-  what joins all three to the commit the merge declared. No tool above
-  checks builder provenance *and* joins it to the declared commit at the
-  point where a release is created.
+- **A verified supply chain from commit to production.** Any CI signs the
+  image and attests SLSA provenance. RollOps admits only an image whose
+  signature, trusted builder ID and source commit all agree with the commit the
+  merge declared. An optional source verification summary can be added on top.
+  No tool above checks builder provenance *and* joins it to the declared
+  commit at the point where a release is created. In this deployment the
+  builder is kiln and the summary comes from warden, but nothing in RollOps
+  requires either.
 - **Targets beyond Kubernetes.** SSH, FTP and Kubernetes run through one
   Target SDK v1, behind declared capabilities (ADR-0006). Octopus and Harness
   cover more platforms; among the Git-native tools, only RollOps does this.

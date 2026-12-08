@@ -47,6 +47,22 @@ verifies every artifact:
 - the source gate passes, if `ROLLOPS_SOURCE_GATES` and `ROLLOPS_SOURCE_KEYS`
   are set.
 
+Admission uses only standard artifacts: cosign signatures and SLSA v1
+provenance in in-toto attestations. It works with any CI and any signer. A
+builder is trusted only because its builder ID is listed. A builder's private
+extensions never affect admission, so `ROLLOPS_PROVENANCE_REQUIRE_REPROVED`
+applies only at deploy time. For example, with a key held by your CI:
+
+```bash
+ROLLOPS_COSIGN_KEY=/etc/rollops/cosign/cosign.pub
+ROLLOPS_PROVENANCE_BUILDERS=https://ci.example.com/builders/release@
+```
+
+Keyless verification uses `ROLLOPS_COSIGN_IDENTITY` and
+`ROLLOPS_COSIGN_ISSUER`. That identity must have signed both the image and its
+provenance. A pipeline whose provenance is signed by a different identity, such
+as a reusable generator workflow, is not yet supported (ADR-0011).
+
 Admission is fail-closed. Without a key or identity and a builder policy, a
 declared release is refused with `declaration refused: admission is not
 configured`. A refused declaration is never registered and never deployed.
