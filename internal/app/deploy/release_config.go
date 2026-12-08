@@ -25,8 +25,8 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		return nil, artifact.Artifact{}, ErrUnsupportedPlan
 	}
 	binding := env.Targets[0]
-	ref, err := binding.Config["ref"].Resolve(nil)
-	if err != nil || strings.TrimSpace(ref) == "" || strings.HasPrefix(ref, "secret:") {
+	ref, ok := bindingRef(binding)
+	if !ok {
 		return nil, artifact.Artifact{}, ErrUnsupportedPlan
 	}
 	criticality := "medium"
@@ -231,4 +231,14 @@ func PluginTargetSpec(binding environment.TargetBinding) (map[string]any, error)
 		return nil, fmt.Errorf("%w: plugin requires a SHA-256 pin", ErrUnsupportedPlan)
 	}
 	return map[string]any{"installedBinary": binary, "sha256": pin}, nil
+}
+
+// bindingRef resolves a binding's literal target reference. A secret or empty
+// reference cannot name a target for authorization.
+func bindingRef(binding environment.TargetBinding) (string, bool) {
+	ref, err := binding.Config["ref"].Resolve(nil)
+	if err != nil || strings.TrimSpace(ref) == "" || strings.HasPrefix(ref, "secret:") {
+		return "", false
+	}
+	return ref, true
 }

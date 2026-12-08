@@ -99,6 +99,8 @@ func (c Config) Options(ctx context.Context) ([]engine.Option, error) {
 	if gate, describe := c.artifactGate(); gate != nil {
 		opts = append(opts, engine.WithArtifactGate(*gate))
 		c.logf("rollops: artifact gate: %s\n", describe)
+	} else if describe != "" {
+		c.logf("rollops: artifact gate: %s\n", describe)
 	}
 	if n, _ := notify.FromEnv(c.getenv); n != nil {
 		opts = append(opts, engine.WithNotifier(n))
@@ -128,7 +130,16 @@ func (c Config) Options(ctx context.Context) ([]engine.Option, error) {
 // verdict names its verifier and the policy file it was measured against.
 //
 // Setting only ROLLOPS_COSIGN_KEY keeps the previous behaviour exactly.
+//
+// ROLLOPS_ARTIFACT_GATE=off switches it off while the same settings keep
+// admitting declared releases (ADR-0010). The gate checks every image every
+// watch deploys, third-party images included, so an operator may need to
+// admit declarations before every image in the fleet is signed. Only an
+// explicit "off" disables it.
 func (c Config) artifactGate() (*security.ArtifactGate, string) {
+	if strings.EqualFold(strings.TrimSpace(c.getenv("ROLLOPS_ARTIFACT_GATE")), "off") {
+		return nil, "off (ROLLOPS_ARTIFACT_GATE=off); declared releases are still admitted by verification"
+	}
 	key := c.getenv("ROLLOPS_COSIGN_KEY")
 	identity := c.getenv("ROLLOPS_COSIGN_IDENTITY")
 	issuer := c.getenv("ROLLOPS_COSIGN_ISSUER")
@@ -201,6 +212,42 @@ func (c Config) artifactGate() (*security.ArtifactGate, string) {
 		Mode:     security.VerifyEnforce,
 		Verifier: security.ChainVerifier{Verifiers: verifiers},
 	}, "enforcing " + strings.Join(parts, " + ")
+}
+
+// DeclarationAdmission assembles the verification that admits a release
+// declared in Git (ADR-0010) from the same settings as the artifact gate. It
+// returns nil unless a signature key or keyless identity and a builder policy
+// are both set; a watch without admission refuses declared releases.
+//
+// Admission is vendor-neutral: it decides on cosign signatures and the
+// standard SLSA v1 provenance fields only, never on a builder's private
+// extensions. ROLLOPS_PROVENANCE_REQUIRE_REPROVED stays a deploy-time
+// setting of the artifact gate. The optional source gate is a SLSA
+// Verification Summary Attestation from whichever verifier is configured.
+func (c Config) DeclarationAdmission() *security.DeclarationAdmission {
+	key := c.getenv("ROLLOPS_COSIGN_KEY")
+	identity := c.getenv("ROLLOPS_COSIGN_IDENTITY")
+	issuer := c.getenv("ROLLOPS_COSIGN_ISSUER")
+	builders := splitList(c.getenv("ROLLOPS_PROVENANCE_BUILDERS"))
+	admission := &security.DeclarationAdmission{
+		Signature: security.CosignVerifier{KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer},
+		Provenance: security.ProvenanceVerifier{
+			KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer,
+			AllowedBuilders: builders,
+		},
+	}
+	if !admission.Configured() {
+		return nil
+	}
+	if gateKeys := splitList(c.getenv("ROLLOPS_SOURCE_KEYS")); len(gateKeys) > 0 {
+		admission.SourceGate = &security.SourceGateVerifier{
+			PublicKeys:       gateKeys,
+			AllowedVerifiers: splitList(c.getenv("ROLLOPS_SOURCE_GATES")),
+			RequireLevels:    splitList(c.getenv("ROLLOPS_SOURCE_REQUIRE_LEVELS")),
+			Provenance:       &admission.Provenance,
+		}
+	}
+	return admission
 }
 
 func splitList(v string) []string {

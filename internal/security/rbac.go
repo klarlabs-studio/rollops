@@ -20,15 +20,19 @@ type Permission string
 const (
 	// PermManageCatalog manages project, environment, artifact and release records.
 	PermManageCatalog Permission = "catalog.manage"
-	PermStatus        Permission = "rollouts.status"
-	PermPlan          Permission = "rollouts.plan"
-	PermApply         Permission = "rollouts.apply"
-	PermApprove       Permission = "rollouts.approve" // gates approve + reject (approval authority)
-	PermPromote       Permission = "rollouts.promote"
-	PermRollback      Permission = "rollouts.rollback"
-	PermRetire        Permission = "rollouts.retire"
-	PermSchedule      Permission = "rollouts.schedule"
-	PermFreeze        Permission = "rollouts.freeze"
+	// PermDeclareCatalog lets a GitOps watch register the release its Git
+	// declaration names, for one target (ADR-0010). The catalog API checks the
+	// unscoped catalog.manage, so this grant cannot act as a catalog admin.
+	PermDeclareCatalog Permission = "catalog.declare"
+	PermStatus         Permission = "rollouts.status"
+	PermPlan           Permission = "rollouts.plan"
+	PermApply          Permission = "rollouts.apply"
+	PermApprove        Permission = "rollouts.approve" // gates approve + reject (approval authority)
+	PermPromote        Permission = "rollouts.promote"
+	PermRollback       Permission = "rollouts.rollback"
+	PermRetire         Permission = "rollouts.retire"
+	PermSchedule       Permission = "rollouts.schedule"
+	PermFreeze         Permission = "rollouts.freeze"
 )
 
 // Scope constrains a grant. An empty field is a wildcard.
