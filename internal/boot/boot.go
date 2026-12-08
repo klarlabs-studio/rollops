@@ -207,6 +207,12 @@ func (c Config) artifactGate() (*security.ArtifactGate, string) {
 // declared in Git (ADR-0010) from the same settings as the artifact gate. It
 // returns nil unless a signature key or keyless identity and a builder policy
 // are both set; a watch without admission refuses declared releases.
+//
+// Admission is vendor-neutral: it decides on cosign signatures and the
+// standard SLSA v1 provenance fields only, never on a builder's private
+// extensions. ROLLOPS_PROVENANCE_REQUIRE_REPROVED stays a deploy-time
+// setting of the artifact gate. The optional source gate is a SLSA
+// Verification Summary Attestation from whichever verifier is configured.
 func (c Config) DeclarationAdmission() *security.DeclarationAdmission {
 	key := c.getenv("ROLLOPS_COSIGN_KEY")
 	identity := c.getenv("ROLLOPS_COSIGN_IDENTITY")
@@ -217,7 +223,6 @@ func (c Config) DeclarationAdmission() *security.DeclarationAdmission {
 		Provenance: security.ProvenanceVerifier{
 			KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer,
 			AllowedBuilders: builders,
-			RequireReproved: truthy(c.getenv("ROLLOPS_PROVENANCE_REQUIRE_REPROVED")),
 		},
 	}
 	if !admission.Configured() {

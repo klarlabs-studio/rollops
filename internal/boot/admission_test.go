@@ -5,7 +5,7 @@ import (
 )
 
 func TestDeclarationAdmissionFromEnvironment(t *testing.T) {
-	const builder = "https://github.com/klarlabs-studio/kiln@"
+	const builder = "https://builder.example.test/slsa@"
 	for _, tt := range []struct {
 		name       string
 		env        map[string]string
@@ -27,7 +27,7 @@ func TestDeclarationAdmissionFromEnvironment(t *testing.T) {
 		}},
 		{name: "with a source gate", configured: true, sourceGate: true, env: map[string]string{
 			"ROLLOPS_COSIGN_KEY": "cosign.pub", "ROLLOPS_PROVENANCE_BUILDERS": builder,
-			"ROLLOPS_SOURCE_GATES": "https://warden.klarlabs.de", "ROLLOPS_SOURCE_KEYS": "E/ke5rX9+WmV4nRgD87kAwwfKDAiCx3mnRMfjHxFq0k=",
+			"ROLLOPS_SOURCE_GATES": "https://source-verifier.example.test", "ROLLOPS_SOURCE_KEYS": "E/ke5rX9+WmV4nRgD87kAwwfKDAiCx3mnRMfjHxFq0k=",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -52,5 +52,22 @@ func TestDeclarationAdmissionFromEnvironment(t *testing.T) {
 				t.Fatal("source gate is not joined to the provenance verifier")
 			}
 		})
+	}
+}
+
+// Admission decides on standard SLSA fields only. A builder's private
+// extensions (here kiln's "reproved" flag, which the deploy-time gate can
+// still require) never make a declaration admissible or inadmissible.
+func TestDeclarationAdmissionIgnoresBuilderExtensions(t *testing.T) {
+	env := map[string]string{
+		"ROLLOPS_COSIGN_KEY": "cosign.pub", "ROLLOPS_PROVENANCE_BUILDERS": "https://builder.example.test/slsa@",
+		"ROLLOPS_PROVENANCE_REQUIRE_REPROVED": "1",
+	}
+	got := Config{Getenv: func(k string) string { return env[k] }}.DeclarationAdmission()
+	if got == nil {
+		t.Fatal("admission not configured")
+	}
+	if got.Provenance.RequireReproved {
+		t.Fatal("declaration admission requires a builder-specific extension")
 	}
 }
