@@ -215,7 +215,17 @@ prove that against real producers and close the remaining gaps:
    up end to end with a generic CI, cosign and a public SLSA generator. The
    apply-time section of `docs/image-automation.md` gets neutral examples, with
    kiln and warden shown as one configuration among others.
-4. **No dependency on kiln or warden in the core.** A test lists the
+4. **A per-image trust policy for the deploy-time gate.** That gate checks
+   every image every watch deploys against one key and one builder list. On
+   2026-12-08 the fleet ran third-party images that no configured builder
+   signs: `postgres`, `redis`, `apache/age`, `timescale/timescaledb` and
+   `chainguard/minio`. So the ADR-0010 bootstrap sets
+   `ROLLOPS_ARTIFACT_GATE=off`. Replace that with policies keyed by registry
+   or repository pattern, in the style of Sigstore policy-controller and
+   Kyverno `verifyImages`. Each policy names its signer and, optionally, its
+   builders. Images matched by no policy are refused, unless the operator
+   explicitly lists them as unverified.
+5. **No dependency on kiln or warden in the core.** A test lists the
    transitive imports of every package in the module (`go list -deps`) and of
    `go.mod`, and fails on any kiln or warden module path.
 
@@ -232,6 +242,10 @@ prove that against real producers and close the remaining gaps:
   unsigned or unknown-signer commit is refused when source trust is
   configured. A missing warden note never refuses on its own.
 - The no-klarlabs walkthrough runs on the kind setup from item 3.
+- With per-image policies, the 2026-12-08 fleet deploys with the gate
+  enforcing. Each first-party image is checked against its builder, each
+  signed third-party image against its own signer, and an image outside every
+  policy is refused, unless it is listed as unverified, which is reported.
 - The import test fails when a kiln or warden import is added, and passes on
   main.
 
