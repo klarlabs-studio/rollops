@@ -25,22 +25,23 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 		return authorizeMutation(t)
 	}
 	policy := *desired.ImagePolicy
-	id, changed, err := w.catalog.deploy.ResolveDesiredImageRelease(ctx, r.spec.CatalogEnvironment, desired, authorize,
+	previous := describeDeclaration(desired)
+	proposal, err := w.catalog.deploy.ProposeDesiredImage(ctx, r.spec.CatalogEnvironment, desired, authorize,
 		func(repo, version string, current digest.Digest) (deploy.ImageCandidate, error) {
 			return w.imageAuto.catalogImageCandidate(ctx, policy, repo, version, current)
-		})
-	if err != nil {
+		}, w.admission)
+	switch {
+	case errors.Is(err, deploy.ErrDeclarationRefused):
+		return ImageOutcomeRefused, err
+	case err != nil:
 		return ImageOutcomeError, err
-	}
-	if !changed {
+	case proposal.Status == deploy.ImageCurrent:
 		return ImageOutcomeCurrent, nil
-	}
-	if id == "" {
+	case proposal.Status == deploy.ImageAwaiting:
 		return ImageOutcomeAwaitingRelease, nil
 	}
-	previous := desired.ReleaseID
-	desired.ReleaseID = id
-	content, err := json.MarshalIndent(desired, "", "  ")
+	next := describeDeclaration(proposal.Desired)
+	content, err := json.MarshalIndent(proposal.Desired, "", "  ")
 	if err != nil {
 		return ImageOutcomeError, err
 	}
@@ -52,10 +53,13 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 	if err := r.src.RequireTrackedFile(ctx, path); err != nil {
 		return ImageOutcomeError, err
 	}
-	msg := "chore(rollops): advance desired release to " + string(id)
+	msg := "chore(rollops): advance desired release to " + next
 	if policy.Writeback != config.WritebackPush {
 		head := "rollops/release/" + digest.Of([]byte(r.src.Branch() + "\x00" + path)).String()[7:31]
-		body := "Advance the v1 GitOps declaration from `" + string(previous) + "` to `" + string(id) + "`. Rollops will reconcile the release after the tracked branch includes this change."
+		body := "Advance the v1 GitOps declaration from `" + previous + "` to `" + next + "`. Rollops will reconcile the release after the tracked branch includes this change."
+		if proposal.Verdict != "" {
+			body += "\n\nAdmitted by verification: " + proposal.Verdict + ". Rollops registers the release from Git when this change is merged; until then the catalog is unchanged."
+		}
 		outcome, err := proposeGitUpdate(ctx, r.src, path, head, content, msg, body)
 		if err != nil {
 			return ImageOutcomeError, errors.New("image automation could not publish the desired release proposal")
@@ -69,6 +73,19 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 		return ImageOutcomeError, errors.New("image automation could not push desired release")
 	}
 	return ImageOutcomeBumped, nil
+}
+
+// describeDeclaration names what a declaration points at, for commit messages
+// and proposals: its declared content, or its catalog release ID.
+func describeDeclaration(desired config.DesiredRelease) string {
+	if desired.Release == nil {
+		return string(desired.ReleaseID)
+	}
+	described := desired.Release.Version
+	if len(desired.Release.Artifacts) > 0 {
+		described += " (" + desired.Release.Artifacts[0].Locator + ")"
+	}
+	return described
 }
 
 func (ia ImageAuto) catalogImageCandidate(ctx context.Context, policy config.DesiredReleaseImagePolicy, repo, version string, current digest.Digest) (deploy.ImageCandidate, error) {

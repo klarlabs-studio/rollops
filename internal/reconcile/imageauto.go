@@ -24,6 +24,8 @@ const (
 	ImageOutcomePending         ImageOutcome = "pending"
 	ImageOutcomeError           ImageOutcome = "error"
 	ImageOutcomeAwaitingRelease ImageOutcome = "awaiting-release"
+	// ImageOutcomeRefused reports a newer image that failed admission (ADR-0010).
+	ImageOutcomeRefused ImageOutcome = "refused"
 )
 
 // ImageAuto checks approved registries and writes immutable release IDs to Git.
