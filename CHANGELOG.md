@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The integration harness touches only the cluster you name.** Its
+  Kubernetes and dogfood tests used kubectl's current context, which could be a
+  production cluster. They now run only against `ROLLOPS_IT_KUBE_CONTEXT`, pass
+  `--context` on every kubectl call, skip when it is unset, and refuse to adopt
+  a namespace that already exists. A unit test keeps every kubectl call in the
+  harness behind the named context. The sshd wait offers only the test key
+  (`IdentitiesOnly=yes`), so a loaded ssh agent no longer exhausts the server's
+  authentication attempts.
+
 ## v1.1.2 - Declared releases deploy to adopted Deployments
 
 - **Declared releases deploy to the Deployments adopted at the v1 cutover.**

@@ -72,11 +72,6 @@ func dogfoodGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func kubectlGet(args ...string) (string, error) {
-	out, err := exec.Command("kubectl", args...).Output()
-	return string(out), err
-}
-
 // TestDogfood_GitToClusterReconcile deploys an immutable release from Git,
 // deletes its workload, and checks that v1 GitOps restores and promotes it.
 func TestDogfood_GitToClusterReconcile(t *testing.T) {
@@ -89,25 +84,22 @@ func TestDogfood_GitToClusterRetirement(t *testing.T) {
 
 func testDogfoodGitOps(t *testing.T, ns string, retire bool) {
 	t.Helper()
-	clusterContext := kubeCtx(t)
+	cluster := namedCluster(t)
 	ctx := t.Context()
 	run := func(args ...string) string {
 		t.Helper()
-		out, err := exec.CommandContext(ctx, "kubectl", args...).CombinedOutput()
+		out, err := cluster.kubectl(ctx, args...)
 		if err != nil {
-			t.Fatalf("kubectl %v: %v: %s", args, err, out)
+			t.Fatalf("kubectl %v: %v", args, err)
 		}
-		return string(out)
+		return out
 	}
-	run("create", "namespace", ns)
-	t.Cleanup(func() {
-		_ = exec.Command("kubectl", "delete", "namespace", ns, "--wait=false").Run()
-	})
+	cluster.temporaryNamespace(t, ns)
 	namespaceUID := run("get", "namespace", ns, "-o", "jsonpath={.metadata.uid}")
 	registry := filepath.Join(t.TempDir(), "clusters.yml")
 	mustDogfood(t, os.WriteFile(registry, []byte(fmt.Sprintf(
 		"clusters:\n  - name: dogfood\n    context: %q\n    namespaceUIDs:\n      %s: %q\n",
-		clusterContext, ns, namespaceUID)), 0o600))
+		cluster.context, ns, namespaceUID)), 0o600))
 	t.Setenv(config.ClusterRegistryEnv, registry)
 
 	dbPath := filepath.Join(t.TempDir(), "d.db")

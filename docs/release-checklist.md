@@ -35,6 +35,17 @@ make integration
 The integration harness exercises live SSH and FTP targets and skips optional
 Kubernetes, Vault, and cosign checks when their local infrastructure is absent.
 
+The Kubernetes and dogfood tests create and delete namespaces. They run only
+against the context named in `ROLLOPS_IT_KUBE_CONTEXT` and skip when it is
+unset; kubectl's current context is never used. Name a disposable cluster, and
+keep production contexts out of the kubeconfig the checklist runs under:
+
+```sh
+export KUBECONFIG="$(mktemp)"
+minikube start -p rollops-it
+ROLLOPS_IT_KUBE_CONTEXT=rollops-it make integration
+```
+
 ## Manual Smoke
 
 Run the [v1 first-run guide](first-run.md) against a disposable Kubernetes

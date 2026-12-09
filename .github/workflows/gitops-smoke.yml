@@ -31,8 +31,11 @@ jobs:
           cluster_name: rollops-smoke
       - name: Deploy, restore, and retire a release from Git
         shell: bash
+        env:
+          # The tests touch only the context named here: the kind cluster above.
+          ROLLOPS_IT_KUBE_CONTEXT: kind-rollops-smoke
         run: |
-          kubectl get --raw=/readyz
+          kubectl --context "$ROLLOPS_IT_KUBE_CONTEXT" get --raw=/readyz
           go test -tags integration -count=1 -timeout=4m -json -run '^TestDogfood_GitToCluster(Reconcile|Retirement)$' ./test/integration | tee "$RUNNER_TEMP/gitops-smoke.json"
           jq -se 'any(.[]; .Action == "pass" and .Test == "TestDogfood_GitToClusterReconcile")' "$RUNNER_TEMP/gitops-smoke.json"
           jq -se 'any(.[]; .Action == "pass" and .Test == "TestDogfood_GitToClusterRetirement")' "$RUNNER_TEMP/gitops-smoke.json"

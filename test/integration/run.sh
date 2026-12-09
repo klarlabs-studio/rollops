@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run the live integration tests against real SSH + FTP servers in Docker.
 #   ./test/integration/run.sh
+# The Kubernetes and dogfood tests run only against the context named in
+# ROLLOPS_IT_KUBE_CONTEXT (a disposable cluster such as minikube); unset, they
+# skip. The current kube context is never used.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,7 +27,7 @@ echo "waiting for sshd..."
 for i in $(seq 1 40); do
   if ssh -i "$key" -p 2222 \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o ConnectTimeout=2 -o BatchMode=yes \
+        -o ConnectTimeout=2 -o BatchMode=yes -o IdentitiesOnly=yes \
         deploy@127.0.0.1 'mkdir -p /config/deploy && true' >/dev/null 2>&1; then
     echo "sshd ready"; break
   fi
