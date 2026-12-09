@@ -2,8 +2,10 @@ package reconcile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,7 +62,28 @@ type declaredWatch struct {
 
 const declaredWho = "system:gitops:declared"
 
+const minimalDeployment = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: staging
+spec:
+  selector:
+    matchLabels: {app: api}
+  template:
+    metadata:
+      labels: {app: api}
+    spec:
+      containers:
+        - name: api
+          image: registry.example.test/team/api:original`
+
 func newDeclaredWatch(t *testing.T, admission deploy.Admission, opts ...WatcherOption) declaredWatch {
+	t.Helper()
+	return newDeclaredWatchOf(t, admission, minimalDeployment, opts...)
+}
+
+func newDeclaredWatchOf(t *testing.T, admission deploy.Admission, manifest string, opts ...WatcherOption) declaredWatch {
 	t.Helper()
 	ctx := t.Context()
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "catalog.db"))
@@ -75,21 +98,7 @@ func newDeclaredWatch(t *testing.T, admission deploy.Admission, opts ...WatcherO
 		ProjectID: p.ID, Name: "staging", Kind: environment.KindStaging,
 		Targets: []environment.TargetBinding{{Name: "api", Driver: "kubernetes", Config: map[string]value.Ref{
 			"ref": value.Literal(ref), "resource": value.Literal("deployment/api"), "namespace": value.Literal("staging"),
-			"manifest": value.Literal(`apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: api
-  namespace: staging
-spec:
-  selector:
-    matchLabels: {app: api}
-  template:
-    metadata:
-      labels: {app: api}
-    spec:
-      containers:
-        - name: api
-          image: registry.example.test/team/api:original`),
+			"manifest": value.Literal(manifest),
 		}}},
 	})
 	mustWatch(t, err)
@@ -245,5 +254,27 @@ func TestCatalogImageAutomationDeclaresAnAdmittedImage(t *testing.T) {
 					out, len(d.target.applied), d.releases(t))
 			}
 		})
+	}
+}
+
+// Bindings adopted at the v1 cutover carry the workload's real Deployment:
+// environment, probes, security contexts, pull secrets and volumes. A release
+// declared against one must plan, and the target must receive that manifest
+// unchanged with the release digest as its image.
+func TestCatalogWatchDeploysADeclaredReleaseOverAnAdoptedDeployment(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "target", "kubernetes", "testdata", "inline-deployment.yaml"))
+	mustWatch(t, err)
+	manifest := strings.ReplaceAll(string(raw), "namespace: shop", "namespace: staging")
+	d := newDeclaredWatchOf(t, &stubAdmission{}, manifest)
+	d.allowDeclare()
+
+	if out := d.tick(t); out.Err != nil || len(d.target.applied) != 1 {
+		t.Fatalf("declared release over an adopted Deployment did not deploy: %+v, applies %d", out, len(d.target.applied))
+	}
+	var spec struct{ Manifest, Image, Namespace, Resource string }
+	mustWatch(t, json.Unmarshal(d.target.applied[0].Spec, &spec))
+	want := "registry.example.test/team/api@" + digest.Of([]byte("declared image")).String()
+	if spec.Manifest != manifest || spec.Image != want || spec.Namespace != "staging" || spec.Resource != "deployment/api" {
+		t.Fatalf("planned target spec = %+v, want the reviewed manifest with image %s", spec, want)
 	}
 }

@@ -22,7 +22,8 @@ rollout state using the same ID.
 The first adapter handles a rolling deployment of a single OCI image to one
 existing Kubernetes binding. The binding supplies `ref`, `namespace`,
 `resource`, and an inline single-container Deployment `manifest`, with optional
-`criticality`. Use the same `ref` as the existing rollout for that target so
+`criticality`. The manifest is applied as written apart from the container
+image; [the catalog API reference](../api-v1.md) lists the rules it must meet. Use the same `ref` as the existing rollout for that target so
 both paths share a lease and history. The release's immutable `app` artifact supplies the image digest. The service persists the digest and hashed fingerprints with the plan.
 
 Plan creation is currently an application service operation. The release and

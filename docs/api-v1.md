@@ -267,6 +267,24 @@ names and enum values. For a rolling OCI image deployment to Kubernetes, use a s
 role `app` in the release. Save the environment and release IDs from the CLI
 output.
 
+The inline manifest is one `apps/v1` Deployment whose `metadata.namespace` and
+name match `namespace` and `resource`. It has exactly one named container and
+no init or ephemeral containers. The release image replaces that container's
+image, and every other field is applied as written: environment, probes,
+resources, security contexts, pull secrets, affinity and volumes. Creating the
+environment refuses a manifest that breaks these rules, so a binding that is
+stored can be planned.
+
+The manifest is stored with the environment and returned by the catalog, so it
+must not hold a credential. A container environment variable with a literal
+`value` is refused when its name, lower-cased, contains `apikey`, `api_key`,
+`authorization`, `credential`, `dsn`, `passphrase`, `passwd`, `password`,
+`private_key`, `secret` or `token`. Names ending in `_dir`, `_file`, `_host`,
+`_id`, `_name` or `_path` say where or which a credential is, so they may be
+literal: `REGISTRY_CREDENTIAL_HOST`, `API_TOKEN_FILE`. Use
+`valueFrom.secretKeyRef` for the credential itself. Labels and annotations
+whose keys match the same rule are refused.
+
 For a rolling Kubernetes manifest bundle, configure one `kubernetes` target
 with literal `ref`, `namespace`, and `resource` such as `deployment/app`.
 Register the bundle with kind `ARTIFACT_KIND_MANIFEST_BUNDLE` and stage the

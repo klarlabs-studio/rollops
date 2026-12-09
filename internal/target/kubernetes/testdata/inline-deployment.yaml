@@ -1,0 +1,68 @@
+# The shape of a production Deployment adopted at the v1 cutover: annotations,
+# affinity, pod and container security contexts, a pull secret, literal and
+# Secret-referenced environment, three probes, resources and a scratch volume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: shop
+  labels: {app: api}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata:
+      labels: {app: api}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector: {matchLabels: {app: api}}
+                topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      imagePullSecrets:
+        - name: registry-pull
+      containers:
+        - name: api
+          image: registry.example.test/shop/api:v1.0.0@sha256:1111111111111111111111111111111111111111111111111111111111111111
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - name: SHOP_DSN
+              valueFrom: {secretKeyRef: {name: api-secrets, key: dsn}}
+            - name: SHOP_API_KEY
+              valueFrom: {secretKeyRef: {name: api-vendor, key: API_KEY, optional: true}}
+            - {name: SHOP_FEATURE_SEARCH, value: "1"}
+            - {name: SHOP_SIGNING_KEY_ID, value: "signing-key-v1"}
+            - {name: SHOP_REGISTRY_CREDENTIAL_HOST, value: registry.example.test}
+            - {name: GOMEMLIMIT, value: "440MiB"}
+            - {name: TMPDIR, value: /spool}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 1000m, memory: 512Mi}
+          volumeMounts:
+            - {name: spool, mountPath: /spool}
+      volumes:
+        - name: spool
+          emptyDir: {sizeLimit: 1Gi}

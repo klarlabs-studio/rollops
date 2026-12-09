@@ -8,13 +8,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/artifact"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/value"
+	"go.klarlabs.de/rollops/internal/target/kubernetes"
 )
 
 var (
@@ -73,9 +73,10 @@ func targetBinding(t config.Target) (environment.TargetBinding, artifact.Artifac
 		add("spec.target.spec.resource", "supply a deployment/<name> resource")
 	}
 	manifest, _ := t.Spec["manifest"].(string)
-	inlineImage, ok := deploy.SingleDeploymentImage(manifest, namespace, resource)
+	inlineImage, inlineErr := kubernetes.ValidateInlineDeployment(manifest, namespace, resource)
+	ok := inlineErr == nil
 	if !ok {
-		add("spec.target.spec.manifest", "supply one inline single-container Deployment matching the namespace and resource")
+		add("spec.target.spec.manifest", "supply one inline single-container Deployment matching the namespace and resource: "+inlineErr.Error())
 	}
 	imageRef := inlineImage
 	imageField := "spec.target.spec.manifest.image"

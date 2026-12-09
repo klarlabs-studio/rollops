@@ -15,6 +15,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/release"
+	"go.klarlabs.de/rollops/internal/target/kubernetes"
 )
 
 // ErrInvalid records a domain validation failure in a submitted resource.
@@ -60,6 +61,9 @@ func (s Service) CreateEnvironment(ctx context.Context, by identity.Principal, i
 		return environment.Environment{}, invalid(err)
 	}
 	for _, target := range e.Targets {
+		if err := inlineKubernetes(target); err != nil {
+			return environment.Environment{}, invalid(err)
+		}
 		if target.Prometheus != nil {
 			if err := config.ValidatePrometheusCheck(*target.Prometheus); err != nil {
 				return environment.Environment{}, invalid(err)
@@ -112,6 +116,35 @@ func (s Service) CreateRelease(ctx context.Context, by identity.Principal, input
 		return s.record(ctx, by, event.ReleaseCreated, event.AggregateRelease, string(r.ID))
 	})
 	return r, err
+}
+
+// inlineKubernetes refuses, at review, a Kubernetes binding whose inline
+// manifest the deployment planner would refuse on every reconcile. A binding
+// without a manifest deploys manifest bundles and Helm charts instead.
+func inlineKubernetes(target environment.TargetBinding) error {
+	_, inline := target.Config["manifest"]
+	if target.Driver != "kubernetes" || !inline {
+		return nil
+	}
+	literal := func(key string) (string, error) {
+		v, err := target.Config[key].Resolve(nil)
+		if err != nil || target.Config[key].IsSecret() {
+			return "", fmt.Errorf("target binding %q: config %q must be a literal", target.Name, key)
+		}
+		return v, nil
+	}
+	values := map[string]string{}
+	for _, key := range []string{"manifest", "namespace", "resource"} {
+		v, err := literal(key)
+		if err != nil {
+			return err
+		}
+		values[key] = v
+	}
+	if _, err := kubernetes.ValidateInlineDeployment(values["manifest"], values["namespace"], values["resource"]); err != nil {
+		return fmt.Errorf("target binding %q: inline manifest: %w", target.Name, err)
+	}
+	return nil
 }
 
 func invalid(err error) error { return fmt.Errorf("%w: %w", ErrInvalid, err) }

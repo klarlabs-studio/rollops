@@ -33,6 +33,13 @@ scan:
     # stand up throwaway containers.
     - "test/integration/"
 
+    # Go test fixtures for the kubernetes target, never applied: a lone
+    # production-shaped Deployment the inline-manifest tests parse, which must
+    # stay one document (no PDB or NetworkPolicy beside it) and carries a
+    # literal *_CREDENTIAL_HOST to test the exempt suffixes. Other testdata and
+    # deploy/kubernetes manifests stay scanned.
+    - "internal/target/kubernetes/testdata/"
+
     # The baseline itself is a list of SHA-256 finding fingerprints, which
     # match high-entropy secret rules.
     - ".nox/baseline.json"
