@@ -275,6 +275,13 @@ resources, security contexts, pull secrets, affinity and volumes. Creating the
 environment refuses a manifest that breaks these rules, so a binding that is
 stored can be planned.
 
+A binding may also set a literal `container`. The release image then replaces
+that container only. The named container must appear once among the
+containers. Init containers and sidecars are applied as written, but each must
+be pinned by `@sha256:` digest. The credential rules below apply to every
+container. GitOps watches set `manifest` and `container` from a workload
+declared in Git; see [image automation](image-automation.md#declare-the-workload).
+
 A binding without a `manifest` cannot take an OCI image release: there is no
 reviewed Deployment to put the image in. A binding for a manifest bundle has
 only `ref`, `namespace`, and `resource`, so planning an image release over one fails with `the binding has no inline

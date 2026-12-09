@@ -11,7 +11,27 @@
   (`IdentitiesOnly=yes`), so a loaded ssh agent no longer exhausts the server's
   authentication attempts.
 
-## v1.1.3 - Plans name a missing inline manifest
+## v1.2.0 - Git declares the workload a release deploys into
+
+- **A declaration names the Deployment its image release deploys into**
+  (ADR-0012). `DesiredRelease` takes an optional
+  `workload: {manifest, container}`. `manifest` is a repository-relative YAML
+  file read from the same commit. rollopsd takes the Deployment that matches the
+  binding's namespace and resource, checks it, and stores it on the binding
+  with the commit it came from. It appends `environment.binding.declared`. The
+  same `catalog.declare` grant admits it, and no admin step is needed. An
+  unchanged workload writes nothing.
+- **An image release can replace one named container.** With `container` set,
+  init containers and sidecars pass through untouched. They must be pinned by
+  digest, and the credential rules cover every container. Without it, the
+  single-container rule is unchanged.
+- **Bundle releases ignore a declared workload**, so an app on its cutover
+  bundle release can declare its workload ahead of its first image release.
+- **Upgrade order:** rollopsd v1.1.2 and earlier reject `workload`. Run v1.2.0
+  before any repository declares one. Rolling back fails closed: apps that
+  declared a workload stop planning and keep running what they run.
+
+### Plans name a missing inline manifest
 
 - **A declared image release over a binding without an inline manifest says
   so.** v1.1.2 refused such a plan with `expected one Deployment as valid

@@ -355,6 +355,7 @@ func TestTheVocabularyMatchesTheSpec(t *testing.T) {
 	// the canon, or the reverse, is a failing test rather than a silent drift.
 	want := strings.Fields(`
 		project.created environment.created artifact.registered release.created
+		environment.binding.declared
 		deployment.plan.created deployment.queued
 		deployment.approval.requested deployment.approved
 		deployment.approval.rejected

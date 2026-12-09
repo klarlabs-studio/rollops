@@ -19,6 +19,10 @@ func manifestConfig(cfg *config.Config, binding environment.TargetBinding, kind 
 		switch key {
 		case "ref", "criticality", "cluster", "prune":
 			continue
+		case "manifest", "container":
+			// A workload declared for image releases (ADR-0012). The bundle is
+			// what this release deploys (ADR-0007), so it is not used here.
+			continue
 		case "ignoreDifferences":
 			literal, err := ref.Resolve(nil)
 			if err != nil {
