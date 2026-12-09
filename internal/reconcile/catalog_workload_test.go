@@ -161,3 +161,44 @@ func TestCatalogWatchRefusesAWorkloadItCannotDeploy(t *testing.T) {
 		})
 	}
 }
+
+// vorhut's watch reads its declarations as a catalog batch. Each entry's
+// workload is projected before its release is resolved, exactly as for a
+// single declaration; v1.2.0 skipped this, so a batch accepted the workload
+// field and then planned the image release without it.
+func TestCatalogBatchDeclaresEachWorkloadThenDeploysTheImageRelease(t *testing.T) {
+	file := workloadFileFor(t)
+	d := cutoverWatchDeclaring(t, `,"workload":{"manifest":"`+workloadPath+`","container":"api"}`, map[string]string{workloadPath: file})
+	d.allowDeclare()
+	d.w.repos[0].spec.CatalogBatch = []CatalogBatchEntry{{Environment: d.env.ID, Path: "apps/web.yaml"}}
+
+	out := d.w.Tick(t.Context())
+	if len(out) != 1 || out[0].Err != nil || len(d.target.applied) != 1 {
+		t.Fatalf("batch did not deploy the declared workload: %+v, applies %d", out, len(d.target.applied))
+	}
+	want, err := kubernetes.SelectDeployment([]byte(file), "staging", "deployment/api")
+	mustWatch(t, err)
+	var spec struct{ Manifest, Image, Container string }
+	mustWatch(t, json.Unmarshal(d.target.applied[0].Spec, &spec))
+	if spec.Manifest != want || spec.Container != "api" || spec.Image != "registry.example.test/team/api@"+digest.Of([]byte("declared image")).String() {
+		t.Fatalf("batch planned %+v, want the declared workload with container api and the release image", spec)
+	}
+	if n := d.bindingEvents(t); n != 1 {
+		t.Fatalf("binding declared %d times, want once", n)
+	}
+	if again := d.w.Tick(t.Context()); len(again) != 1 || again[0].Err != nil || d.bindingEvents(t) != 1 {
+		t.Fatalf("second batch tick: %+v, events %d", again, d.bindingEvents(t))
+	}
+}
+
+func TestCatalogBatchRefusesAWorkloadItCannotDeploy(t *testing.T) {
+	d := cutoverWatchDeclaring(t, `,"workload":{"manifest":"`+workloadPath+`","container":"api"}`,
+		map[string]string{workloadPath: strings.Replace(workloadFileFor(t), "contact:v3@sha256:"+strings.Repeat("5", 64), "contact:latest", 1)})
+	d.allowDeclare()
+	d.w.repos[0].spec.CatalogBatch = []CatalogBatchEntry{{Environment: d.env.ID, Path: "apps/web.yaml"}}
+
+	out := d.w.Tick(t.Context())
+	if len(out) != 1 || out[0].Err == nil || !strings.Contains(out[0].Err.Error(), "pin its image by digest") || len(d.target.applied) != 0 || d.bindingEvents(t) != 0 {
+		t.Fatalf("batch with an unpinned sidecar: %+v, applies %d, events %d", out, len(d.target.applied), d.bindingEvents(t))
+	}
+}

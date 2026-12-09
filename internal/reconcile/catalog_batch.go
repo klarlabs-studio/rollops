@@ -73,6 +73,11 @@ func (w *Watcher) tickCatalogBatch(ctx context.Context, r *watched, changed bool
 		if entry.MarkerOnly != nil {
 			child.spec.CatalogMarkerOnly = *entry.MarkerOnly
 		}
+		// The workload first, as for a single declaration (ADR-0012), so the
+		// entry's image release plans against the Deployment of this commit.
+		if err := w.declareCatalogWorkload(ctx, &child, desired); err != nil {
+			return fail(err)
+		}
 		if desired, err = w.declareCatalogRelease(ctx, &child, desired); err != nil {
 			return fail(err)
 		}

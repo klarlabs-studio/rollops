@@ -11,6 +11,16 @@
   (`IdentitiesOnly=yes`), so a loaded ssh agent no longer exhausts the server's
   authentication attempts.
 
+## v1.2.1 - Batch watches declare workloads too
+
+- **A catalog batch projects each entry's workload.** v1.2.0 projected a
+  declared `workload` only for a watch with a single declaration. A
+  `catalogBatch` watch, such as vorhut's, accepted the field and ignored it,
+  so its image releases still failed with `the binding has no inline
+  "manifest"`. Each batch entry now declares its workload before its release
+  is resolved, as a single declaration does. A refused workload fails the
+  batch before any target is touched.
+
 ## v1.2.0 - Git declares the workload a release deploys into
 
 - **A declaration names the Deployment its image release deploys into**
