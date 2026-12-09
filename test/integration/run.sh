@@ -27,7 +27,7 @@ echo "waiting for sshd..."
 for i in $(seq 1 40); do
   if ssh -i "$key" -p 2222 \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o ConnectTimeout=2 -o BatchMode=yes \
+        -o ConnectTimeout=2 -o BatchMode=yes -o IdentitiesOnly=yes \
         deploy@127.0.0.1 'mkdir -p /config/deploy && true' >/dev/null 2>&1; then
     echo "sshd ready"; break
   fi

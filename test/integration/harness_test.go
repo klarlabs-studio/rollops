@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -91,6 +92,21 @@ func TestTheHarnessNeverChoosesAContextItself(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+func TestTheHarnessScriptOffersOnlyTheTestKey(t *testing.T) {
+	script, err := os.ReadFile("run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An ssh agent with several keys offers them first and sshd stops at
+	// MaxAuthTries before it sees the test key.
+	if !strings.Contains(string(script), "-o IdentitiesOnly=yes") {
+		t.Error("run.sh: the sshd wait must pass -o IdentitiesOnly=yes")
+	}
+	if strings.Contains(string(script), "kubectl") {
+		t.Error("run.sh: must not call kubectl; the Go tests reach the named context only")
 	}
 }
 
