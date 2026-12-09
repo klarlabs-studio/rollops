@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -126,6 +125,10 @@ type SourceGateVerifier struct {
 	// and reported as such.
 	Provenance *ProvenanceVerifier
 
+	// Env is extra environment for cosign, such as DOCKER_CONFIG naming the
+	// private registry credentials (RegistryAuth). Never a secret itself.
+	Env []string
+
 	Run func(ctx context.Context, name string, args ...string) (output string, err error)
 }
 
@@ -140,10 +143,7 @@ func (v SourceGateVerifier) Verify(ctx context.Context, ref string) (bool, strin
 
 	run := v.Run
 	if run == nil {
-		run = func(ctx context.Context, name string, args ...string) (string, error) {
-			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-			return string(out), err
-		}
+		run = cosignRunner(v.Env)
 	}
 
 	// `download`, not `verify-attestation`. cosign would check the envelope

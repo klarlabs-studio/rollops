@@ -97,7 +97,17 @@ func run(args []string) error {
 	}
 	defer func() { _ = db.Close() }()
 
-	engOpts, err := boot.Config{Getenv: os.Getenv, Store: db, Log: os.Stderr}.Options(context.Background())
+	// Registry credentials for cosign, so admission and the artifact gate can
+	// verify private images. They are written once, to a private Docker config
+	// under the writable temp dir, and removed on shutdown; cosign reads them
+	// through DOCKER_CONFIG, never from its command line.
+	cosignEnv, removeCosignAuth, err := boot.Config{Getenv: os.Getenv, Log: os.Stderr}.CosignEnvironment(os.TempDir())
+	if err != nil {
+		return err
+	}
+	defer removeCosignAuth()
+
+	engOpts, err := boot.Config{Getenv: os.Getenv, Store: db, Log: os.Stderr, CosignEnv: cosignEnv}.Options(context.Background())
 	if err != nil {
 		return err
 	}
@@ -257,7 +267,7 @@ func run(args []string) error {
 		}
 		// Releases declared in Git are registered only when verification admits
 		// them (ADR-0010); without a key and builder policy they are refused.
-		if admission := (boot.Config{Getenv: os.Getenv}).DeclarationAdmission(); admission != nil {
+		if admission := (boot.Config{Getenv: os.Getenv, CosignEnv: cosignEnv}).DeclarationAdmission(); admission != nil {
 			watcherOpts = append(watcherOpts, reconcile.WithDeclarationAdmission(admission))
 			fmt.Fprintf(os.Stderr, "rollopsd: declared releases admitted by signature + provenance from %s\n",
 				strings.Join(admission.Provenance.AllowedBuilders, ", "))

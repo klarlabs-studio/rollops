@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -137,6 +136,10 @@ type ProvenanceVerifier struct {
 	// about nothing.
 	AllowMissingSourceCommit bool
 
+	// Env is extra environment for cosign, such as DOCKER_CONFIG naming the
+	// private registry credentials (RegistryAuth). Never a secret itself.
+	Env []string
+
 	Run func(ctx context.Context, name string, args ...string) (output string, err error)
 }
 
@@ -157,10 +160,7 @@ func (p ProvenanceVerifier) Verify(ctx context.Context, ref string) (bool, strin
 
 	run := p.Run
 	if run == nil {
-		run = func(ctx context.Context, name string, args ...string) (string, error) {
-			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-			return string(out), err
-		}
+		run = cosignRunner(p.Env)
 	}
 
 	args := []string{"verify-attestation", "--type", SLSAPredicateType}
@@ -323,10 +323,7 @@ func jsonUnmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
 func (p ProvenanceVerifier) statements(ctx context.Context, ref string) ([]Statement, error) {
 	run := p.Run
 	if run == nil {
-		run = func(ctx context.Context, name string, args ...string) (string, error) {
-			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-			return string(out), err
-		}
+		run = cosignRunner(p.Env)
 	}
 	args := []string{"verify-attestation", "--type", SLSAPredicateType}
 	if p.AllowHTTP {
