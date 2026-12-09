@@ -94,6 +94,46 @@ The watch identity needs `catalog.declare` for its target:
 This grant is scoped to one target, and it does not satisfy the unscoped
 `catalog.manage` that the catalog API requires.
 
+### Declare the workload
+
+An image release replaces one container's image in the Deployment its
+environment binding carries. Name that Deployment in the declaration, by its
+path in the same repository, and name the container the release image replaces
+([ADR-0012](adr/0012-git-declares-the-workload-a-release-deploys-into.md)):
+
+```json
+{
+  "apiVersion": "rollops.klarlabs.de/v1",
+  "kind": "DesiredRelease",
+  "release": { "…": "…" },
+  "workload": {
+    "manifest": "deploy/kubernetes/noxintel-deployment.yaml",
+    "container": "noxintel"
+  }
+}
+```
+
+- The file is read from the same commit as the declaration, and the path cannot
+  leave the checkout. It is a regular `.yaml` or `.yml` file of at most 256 KiB.
+- From the file, rollopsd takes the one `apps/v1` Deployment whose namespace and
+  name match the binding's `namespace` and `resource`. Other documents, such as
+  a PodDisruptionBudget kept with a break-glass copy, are not deployed by this
+  path.
+- The named container takes the release image. Init containers and sidecars
+  are applied as written and must be pinned by `@sha256:` digest. The
+  credential rules of the inline contract apply to every container.
+- The same `catalog.declare` grant admits the workload. rollopsd stores it,
+  without comments, as the binding's `manifest` and `container`, and labels the
+  binding with `rollops.klarlabs.de/declared-in` and
+  `rollops.klarlabs.de/declared-at` (the commit). It appends
+  `environment.binding.declared`. Declaring the same Deployment again writes
+  nothing.
+- A release that deploys a manifest bundle ignores the declared workload, so
+  the workload can be declared before the first image release.
+
+rollopsd v1.1.2 and earlier reject a declaration with `workload`. Upgrade the
+daemon before adding it.
+
 When the registry offers a newer image, image automation proposes the change
 in Git:
 
