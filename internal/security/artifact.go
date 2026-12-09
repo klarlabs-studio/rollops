@@ -3,7 +3,6 @@ package security
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -75,17 +74,17 @@ type CosignVerifier struct {
 	CertIdentity   string // expected signer identity (keyless)
 	CertOIDCIssuer string
 	AllowHTTP      bool // allow a plain-HTTP registry (dev/local only)
-	Run            func(ctx context.Context, name string, args ...string) (output string, err error)
+	// Env is extra environment for cosign, such as DOCKER_CONFIG naming the
+	// private registry credentials (RegistryAuth). Never a secret itself.
+	Env []string
+	Run func(ctx context.Context, name string, args ...string) (output string, err error)
 }
 
 // Verify runs `cosign verify` with the configured constraints.
 func (c CosignVerifier) Verify(ctx context.Context, ref string) (bool, string, error) {
 	run := c.Run
 	if run == nil {
-		run = func(ctx context.Context, name string, args ...string) (string, error) {
-			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-			return string(out), err
-		}
+		run = cosignRunner(c.Env)
 	}
 	args := []string{"verify"}
 	if c.AllowHTTP {

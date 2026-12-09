@@ -69,6 +69,19 @@ signs. To use admission before every image in the fleet is signed, set
 `ROLLOPS_ARTIFACT_GATE=off`. Declared releases are still admitted only by
 verification.
 
+A private image needs registry credentials for cosign as well. rollopsd
+gives it `ROLLOPS_REGISTRY_USER` and `ROLLOPS_REGISTRY_TOKEN` for
+`ROLLOPS_REGISTRY_CREDENTIAL_HOST` only, the scope the image scanner uses, and
+only if that host is in `ROLLOPS_CATALOG_IMAGE_REGISTRIES` when the list is
+set. At startup it writes them to a Docker `config.json` (mode 0600, in a 0700
+directory under the temp directory) and runs cosign with `DOCKER_CONFIG`
+pointing at it. The credentials never appear on cosign's command line or in the
+log, and cosign does not inherit the daemon's `ROLLOPS_*` settings. Without a
+credential host, a private image is refused with `UNAUTHORIZED`.
+
+cosign caches Sigstore's trust root under `~/.sigstore`. With a read-only root
+filesystem, mount a writable volume there, as the reference manifest does.
+
 Admission is fail-closed. Without a key or identity and a builder policy, a
 declared release is refused with `declaration refused: admission is not
 configured`. A refused declaration is never registered and never deployed.

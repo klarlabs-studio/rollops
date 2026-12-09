@@ -945,6 +945,15 @@
       "reason": "ALPINE-CVE-2026-95692 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
       "owner": "felixgeelhaar",
       "created_at": "2026-12-03T00:00:00Z"
+    },
+    {
+      "fingerprint": "7bd67cb4ee1df637d138aae8d13e3eb58df53287fba2347a03fabc8f995fee4b",
+      "rule_id": "IAC-502",
+      "file_path": "deploy/kubernetes/rollopsd-deployment.yaml",
+      "severity": "high",
+      "reason": "ROLLOPS_REGISTRY_CREDENTIAL_HOST=ghcr.io is a registry hostname, not a credential: it names the one registry the credentials may be sent to (the image scanner and, since v1.1.1, cosign through a private DOCKER_CONFIG). The rule matches CREDENTIAL in the variable name. The credentials themselves (ROLLOPS_REGISTRY_USER and ROLLOPS_REGISTRY_TOKEN) come from the rollopsd-registry Secret by secretKeyRef, a few lines above. The name is the documented setting (docs/image-automation.md), so renaming it to dodge the rule would break operators. Fingerprint taken from the CI nox-results artifact of PR #357. Re-verify if this entry ever carries anything but a hostname.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-09T00:00:00Z"
     }
   ]
 }

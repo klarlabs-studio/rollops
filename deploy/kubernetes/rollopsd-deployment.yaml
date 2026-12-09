@@ -59,7 +59,7 @@ spec:
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
-          # readOnlyRootFilesystem is on, and the two writable paths below are why.
+          # readOnlyRootFilesystem is on, and the three writable paths below are why.
           #
           # Measured rather than assumed, by running this image with --read-only under a
           # non-root uid: the daemon starts, creates its database, and writes WAL
@@ -74,6 +74,14 @@ spec:
           # read-only root filesystem without these mounts degrades or breaks the one thing
           # this daemon exists to do — and it would do so at the first reconcile, not at
           # startup, which is the worst way to find out.
+          #
+          # cosign is the third. Admission (ADR-0010) and the artifact gate shell out to it,
+          # and before it verifies anything it caches Sigstore's trust root under
+          # ~/.sigstore. v1.1.0 shipped without that mount, and every declared release was
+          # refused with "mkdir /home/rollops/.sigstore: read-only file system" — at the
+          # first reconcile, again. test/integration TestAdmission_ReadOnlyRoot now runs
+          # admission in this image with exactly these mounts, so the next missing one
+          # fails CI instead.
           securityContext:
             readOnlyRootFilesystem: true
             # A non-root process can still gain privileges through a setuid binary; this
@@ -128,6 +136,11 @@ spec:
               valueFrom: { secretKeyRef: { name: rollopsd-registry, key: user, optional: true } }
             - name: ROLLOPS_REGISTRY_TOKEN
               valueFrom: { secretKeyRef: { name: rollopsd-registry, key: token, optional: true } }
+            # The one registry the credentials above are sent to: by the image
+            # scanner, and by cosign when admission verifies a private image
+            # (through a private DOCKER_CONFIG under /tmp, never on its command
+            # line). It must be listed in ROLLOPS_CATALOG_IMAGE_REGISTRIES.
+            - { name: ROLLOPS_REGISTRY_CREDENTIAL_HOST, value: ghcr.io }
             # Present in production since the v1 cutover; recorded here so this
             # file matches what runs.
             - { name: ROLLOPS_ARTIFACT_ROOT, value: /var/lib/rollops/artifacts }
@@ -159,11 +172,12 @@ spec:
             - { name: cosign, mountPath: /etc/rollops/cosign, readOnly: true }
             # Writable scratch, required by readOnlyRootFilesystem above.
             #
-            # emptyDir rather than a PVC: both hold caches that are rebuilt on demand, so
+            # emptyDir rather than a PVC: all three hold caches that are rebuilt on demand, so
             # losing them on restart costs one slower reconcile and nothing else. Sized so a
             # runaway cache cannot consume the node's ephemeral storage.
             - { name: tmp, mountPath: /tmp }
             - { name: kubecache, mountPath: /home/rollops/.kube }
+            - { name: sigstore, mountPath: /home/rollops/.sigstore }
           # /readyz is "process is up"; /livez is "still able to fork". The
           # v0.34.3 zombie leak left readiness green while every reconcile
           # failed with cannot-fork — liveness must catch that. Both are
@@ -209,7 +223,7 @@ spec:
           secret: { secretName: rollopsd-git, optional: true }
         - name: cosign
           configMap: { name: rollopsd-cosign }
-        # Scratch for a read-only root filesystem. Both are caches rebuilt on demand, so
+        # Scratch for a read-only root filesystem. All are caches rebuilt on demand, so
         # emptyDir is right and losing them on restart costs one slower reconcile.
         # sizeLimit is set because an unbounded emptyDir is charged against the node's
         # ephemeral storage, and a cache that grows without one can evict the pod it belongs
@@ -232,5 +246,9 @@ spec:
             # leaving room for the clones to grow and for repos to be added.
             sizeLimit: 2Gi
         - name: kubecache
+          emptyDir:
+            sizeLimit: 64Mi
+        # cosign's Sigstore trust root (TUF metadata and targets), a few hundred KiB.
+        - name: sigstore
           emptyDir:
             sizeLimit: 64Mi

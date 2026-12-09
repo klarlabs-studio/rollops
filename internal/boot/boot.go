@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +29,11 @@ type Config struct {
 	Getenv Getenv
 	Store  store.Store
 	Log    io.Writer // startup notes; nil discards
+	// CosignEnv is extra environment for every cosign run the artifact gate
+	// and declaration admission make: the DOCKER_CONFIG from
+	// CosignEnvironment. Nil leaves cosign on the user's own Docker config,
+	// which is what the one-shot CLI wants.
+	CosignEnv []string
 }
 
 func (c Config) getenv(key string) string {
@@ -154,7 +161,7 @@ func (c Config) artifactGate() (*security.ArtifactGate, string) {
 
 	if authenticated {
 		verifiers = append(verifiers, security.CosignVerifier{
-			KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer,
+			KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer, Env: c.CosignEnv,
 		})
 		parts = append(parts, "signature")
 	}
@@ -169,7 +176,7 @@ func (c Config) artifactGate() (*security.ArtifactGate, string) {
 				"provenance cannot be verified without one\n")
 		} else {
 			provenance = &security.ProvenanceVerifier{
-				KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer,
+				KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer, Env: c.CosignEnv,
 				AllowedBuilders: builders,
 				RequireReproved: truthy(c.getenv("ROLLOPS_PROVENANCE_REQUIRE_REPROVED")),
 			}
@@ -196,6 +203,7 @@ func (c Config) artifactGate() (*security.ArtifactGate, string) {
 				AllowedVerifiers: gates,
 				RequireLevels:    splitList(c.getenv("ROLLOPS_SOURCE_REQUIRE_LEVELS")),
 				Provenance:       provenance,
+				Env:              c.CosignEnv,
 			})
 			label := "source gate signature"
 			if len(gates) > 0 {
@@ -230,9 +238,9 @@ func (c Config) DeclarationAdmission() *security.DeclarationAdmission {
 	issuer := c.getenv("ROLLOPS_COSIGN_ISSUER")
 	builders := splitList(c.getenv("ROLLOPS_PROVENANCE_BUILDERS"))
 	admission := &security.DeclarationAdmission{
-		Signature: security.CosignVerifier{KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer},
+		Signature: security.CosignVerifier{KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer, Env: c.CosignEnv},
 		Provenance: security.ProvenanceVerifier{
-			KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer,
+			KeyPath: key, CertIdentity: identity, CertOIDCIssuer: issuer, Env: c.CosignEnv,
 			AllowedBuilders: builders,
 		},
 	}
@@ -245,9 +253,50 @@ func (c Config) DeclarationAdmission() *security.DeclarationAdmission {
 			AllowedVerifiers: splitList(c.getenv("ROLLOPS_SOURCE_GATES")),
 			RequireLevels:    splitList(c.getenv("ROLLOPS_SOURCE_REQUIRE_LEVELS")),
 			Provenance:       &admission.Provenance,
+			Env:              c.CosignEnv,
 		}
 	}
 	return admission
+}
+
+// CosignEnvironment gives cosign the registry credentials, so admission and
+// the artifact gate can verify private images. It writes them to a private
+// Docker config under dir and returns the DOCKER_CONFIG entry for CosignEnv,
+// with a cleanup that removes the file.
+//
+// The scope is the image scanner's: ROLLOPS_REGISTRY_USER and
+// ROLLOPS_REGISTRY_TOKEN go to ROLLOPS_REGISTRY_CREDENTIAL_HOST only, and when
+// ROLLOPS_CATALOG_IMAGE_REGISTRIES is set the host must be one of them.
+// Credentials without such a host are not used, and a warning says so: cosign
+// then reads public images only, and a private one is refused.
+//
+// The log names the host, never the credential.
+func (c Config) CosignEnvironment(dir string) ([]string, func(), error) {
+	noop := func() {}
+	auth := security.RegistryAuth{
+		Host:     strings.TrimSpace(c.getenv("ROLLOPS_REGISTRY_CREDENTIAL_HOST")),
+		Username: c.getenv("ROLLOPS_REGISTRY_USER"),
+		Password: c.getenv("ROLLOPS_REGISTRY_TOKEN"),
+	}
+	if !auth.Configured() {
+		return nil, noop, nil
+	}
+	if auth.Host == "" {
+		c.logf("rollops: warning: registry credentials are not given to cosign: " +
+			"set ROLLOPS_REGISTRY_CREDENTIAL_HOST; private images will not verify\n")
+		return nil, noop, nil
+	}
+	if trusted := splitList(c.getenv("ROLLOPS_CATALOG_IMAGE_REGISTRIES")); len(trusted) > 0 && !slices.Contains(trusted, auth.Host) {
+		c.logf("rollops: warning: registry credentials are not given to cosign: "+
+			"%s is not in ROLLOPS_CATALOG_IMAGE_REGISTRIES\n", auth.Host)
+		return nil, noop, nil
+	}
+	configDir, err := auth.WriteDockerConfig(dir)
+	if err != nil {
+		return nil, noop, fmt.Errorf("boot: cosign registry credentials: %w", err)
+	}
+	c.logf("rollops: cosign authenticates to %s with the registry credentials\n", auth.Host)
+	return []string{"DOCKER_CONFIG=" + configDir}, func() { _ = os.RemoveAll(configDir) }, nil
 }
 
 func splitList(v string) []string {
