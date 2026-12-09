@@ -81,7 +81,7 @@ func TestRegistryAuthWritesAPrivateDockerConfig(t *testing.T) {
 }
 
 func TestRegistryAuthRefusesAHostThatIsNotABareRegistry(t *testing.T) {
-	for _, host := range []string{"", "https://ghcr.io", "ghcr.io/owner", "user@ghcr.io", "ghcr .io"} {
+	for _, host := range []string{"", "https://ghcr.io", "ghcr.io/owner", "user@ghcr", "ghcr .io"} {
 		auth := RegistryAuth{Host: host, Username: "u", Password: probeToken()}
 		_, err := auth.WriteDockerConfig(t.TempDir())
 		if err == nil {
