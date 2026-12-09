@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## v1.1.2 - Declared releases deploy to adopted Deployments
+
+- **Declared releases deploy to the Deployments adopted at the v1 cutover.**
+  v1.1.1 admitted a declared OCI release but refused to plan it with
+  `unsupported existing-engine plan: expected an inline, single-container
+  Deployment matching the binding`. The inline manifest check accepted only
+  names, labels, ports and the image, so any real Deployment failed: one with
+  environment, probes, resources, security contexts, pull secrets, affinity or
+  volumes. The check now enforces only what the image replacement needs:
+  one `apps/v1` Deployment matching the binding, with one named container and
+  no init containers. Every other field is applied as written, and the
+  release digest replaces only the container image. The refusal now says
+  which rule failed.
+- **Creating an environment checks its inline manifest.** A Kubernetes binding
+  whose inline manifest the planner would refuse is now refused when the
+  environment is created, not on every reconcile afterwards. The migration
+  preview uses the same check and translates production-shaped Deployments.
+- **Literal credentials stay out of stored manifests (INV-012).** A literal
+  environment value, label or annotation whose name marks a credential is
+  refused; use `valueFrom.secretKeyRef`. The name patterns are listed in
+  [the catalog API reference](docs/api-v1.md).
+
 ## v1.1.1 - Admission verifies private images under a read-only root
 
 - **Admission works in the reference deployment.** v1.1.0 refused every
