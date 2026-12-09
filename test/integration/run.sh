@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run the live integration tests against real SSH + FTP servers in Docker.
 #   ./test/integration/run.sh
+# The Kubernetes and dogfood tests run only against the context named in
+# ROLLOPS_IT_KUBE_CONTEXT (a disposable cluster such as minikube); unset, they
+# skip. The current kube context is never used.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

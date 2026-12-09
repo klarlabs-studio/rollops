@@ -113,14 +113,17 @@ run-daemon: build
 
 # Live integration tests: dumb targets against real SSH + FTP servers in Docker.
 # Requires Docker. Brings the env up, runs the tagged tests, tears it down.
-# (If a kube context is reachable, the K8s target test runs too; else it skips.)
+# The Kubernetes and dogfood tests run only against ROLLOPS_IT_KUBE_CONTEXT,
+# a disposable cluster's context; unset, they skip. The current context is
+# never used.
 integration:
 	./test/integration/run.sh
 
-# Live Kubernetes target test against the current kube context (e.g. minikube).
-# Start one first:  minikube start --apiserver-names=minikube
+# Live Kubernetes target test against a disposable cluster, named explicitly:
+#   minikube start -p rollops-it && make integration-k8s ROLLOPS_IT_KUBE_CONTEXT=rollops-it
 integration-k8s:
-	$(GO) test -tags integration -count=1 -run TestKubernetesTarget_Live -v ./test/integration/...
+	@test -n "$(ROLLOPS_IT_KUBE_CONTEXT)" || { echo "set ROLLOPS_IT_KUBE_CONTEXT to a disposable cluster's context"; exit 1; }
+	ROLLOPS_IT_KUBE_CONTEXT="$(ROLLOPS_IT_KUBE_CONTEXT)" $(GO) test -tags integration -count=1 -run TestKubernetesTarget_Live -v ./test/integration/...
 
 clean:
 	rm -rf $(BINDIR) $(DISTDIR)

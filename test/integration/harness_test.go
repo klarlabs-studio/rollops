@@ -1,0 +1,139 @@
+package integration
+
+// These checks run in every `go test ./...`, without the integration tag: they
+// read the harness source rather than a cluster. The live tests create and
+// delete namespaces, so the only cluster they may reach is the one an operator
+// names in ROLLOPS_IT_KUBE_CONTEXT. Whatever kubectl's current context happens
+// to be (possibly production) must never be used.
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// kubeContextEnv names the one kube context the live tests may touch.
+const kubeContextEnv = "ROLLOPS_IT_KUBE_CONTEXT"
+
+// kubeContextFrom returns the context the operator named, and false when none
+// was named, which means the Kubernetes tests must skip.
+func kubeContextFrom(getenv func(string) string) (string, bool) {
+	name := strings.TrimSpace(getenv(kubeContextEnv))
+	return name, name != ""
+}
+
+// kubectlFunc is the one function allowed to start kubectl. It always passes
+// --context with the named context.
+const kubectlFunc = "kubectl"
+
+func TestKubernetesTestsNeedANamedContext(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  string
+		ok    bool
+	}{
+		{value: "", ok: false},
+		{value: "  ", ok: false},
+		{value: "minikube", want: "minikube", ok: true},
+		{value: " rollops-it ", want: "rollops-it", ok: true},
+	} {
+		got, ok := kubeContextFrom(func(key string) string {
+			if key != kubeContextEnv {
+				t.Fatalf("read %s, want %s", key, kubeContextEnv)
+			}
+			return tc.value
+		})
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("%q: got (%q, %t), want (%q, %t)", tc.value, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestTheHarnessStartsKubectlOnlyWithTheNamedContext(t *testing.T) {
+	files := harnessFiles(t)
+	for path, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			decl, ok := n.(*ast.FuncDecl)
+			if !ok {
+				return true
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if ok && startsKubectl(call) && decl.Name.Name != kubectlFunc {
+					t.Errorf("%s: %s starts kubectl directly; use %s, which passes --context", path, decl.Name.Name, kubectlFunc)
+				}
+				return true
+			})
+			return false
+		})
+	}
+}
+
+func TestTheHarnessNeverChoosesAContextItself(t *testing.T) {
+	for path, file := range harnessFiles(t) {
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			text, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			for _, word := range []string{"minikube", "current-context"} {
+				if strings.Contains(text, word) {
+					t.Errorf("%s: literal %q names a context; take it from %s", path, word, kubeContextEnv)
+				}
+			}
+			return true
+		})
+	}
+}
+
+// harnessFiles parses every Go file in this directory, whatever its build tag.
+func harnessFiles(t *testing.T) map[string]*ast.File {
+	t.Helper()
+	paths, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]*ast.File, len(paths))
+	fset := token.NewFileSet()
+	for _, path := range paths {
+		if path == "harness_test.go" {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[path] = file
+	}
+	if len(files) == 0 {
+		t.Fatal("no harness files found")
+	}
+	return files
+}
+
+// startsKubectl reports an exec.Command or exec.CommandContext call whose
+// program is the literal "kubectl".
+func startsKubectl(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != "exec" || (sel.Sel.Name != "Command" && sel.Sel.Name != "CommandContext") {
+		return false
+	}
+	for _, arg := range call.Args {
+		if lit, ok := arg.(*ast.BasicLit); ok && lit.Value == `"kubectl"` {
+			return true
+		}
+	}
+	return false
+}
