@@ -519,3 +519,40 @@ func TestTranslateCatalogImageWriteback(t *testing.T) {
 		})
 	}
 }
+
+// A production Deployment carries environment, probes, security contexts,
+// pull secrets and volumes. The preview must translate it, not report the
+// manifest as a loss, and keep all of it in the binding.
+func TestTranslateAProductionShapedDeployment(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "target", "kubernetes", "testdata", "inline-deployment.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := minimal()
+	cfg.Spec.Target.Ref = "shop/prod/api"
+	cfg.Spec.Target.Spec = map[string]any{"namespace": "shop", "resource": "deployment/api", "manifest": string(raw)}
+	b, err := migrate.TranslateRolloutConfig(cfg, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Losses) != 0 || b.Artifact == nil {
+		t.Fatalf("production-shaped Deployment not translated: %+v", b.Losses)
+	}
+	kept, _ := b.Environments[0].Targets[0].Config["manifest"].Resolve(nil)
+	for _, field := range []string{"secretKeyRef", "readinessProbe", "imagePullSecrets", "readOnlyRootFilesystem", "sizeLimit", "podAntiAffinity"} {
+		if !strings.Contains(kept, field) {
+			t.Errorf("translated manifest dropped %s", field)
+		}
+	}
+
+	cfg.Spec.Target.Spec["manifest"] = strings.Replace(string(raw), "            - {name: GOMEMLIMIT",
+		"            - {name: SHOP_PASSWORD, value: hunter2}\n            - {name: GOMEMLIMIT", 1)
+	b, err = migrate.TranslateRolloutConfig(cfg, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(b.Losses, func(l migrate.Loss) bool { return l.Field == "spec.target.spec.manifest" }) {
+		t.Fatalf("literal credential translated into the catalog: %+v", b.Losses)
+	}
+}
