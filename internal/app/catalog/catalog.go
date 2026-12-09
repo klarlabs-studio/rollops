@@ -134,14 +134,18 @@ func inlineKubernetes(target environment.TargetBinding) error {
 		return v, nil
 	}
 	values := map[string]string{}
-	for _, key := range []string{"manifest", "namespace", "resource"} {
+	keys := []string{"manifest", "namespace", "resource"}
+	if _, named := target.Config["container"]; named {
+		keys = append(keys, "container")
+	}
+	for _, key := range keys {
 		v, err := literal(key)
 		if err != nil {
 			return err
 		}
 		values[key] = v
 	}
-	if _, err := kubernetes.ValidateInlineDeployment(values["manifest"], values["namespace"], values["resource"]); err != nil {
+	if _, err := kubernetes.ValidateInlineWorkload(values["manifest"], values["namespace"], values["resource"], values["container"]); err != nil {
 		return fmt.Errorf("target binding %q: inline manifest: %w", target.Name, err)
 	}
 	return nil

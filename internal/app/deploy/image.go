@@ -21,7 +21,7 @@ func imageConfig(cfg *config.Config, binding environment.TargetBinding, a artifa
 	options := make(map[string]string, len(binding.Config))
 	for key, ref := range binding.Config {
 		switch key {
-		case "resource", "namespace", "manifest", "healthCondition", "ignoreDifferences":
+		case "resource", "namespace", "manifest", "container", "healthCondition", "ignoreDifferences":
 		case "ref", "criticality", "cluster":
 			continue
 		default:
@@ -33,7 +33,7 @@ func imageConfig(cfg *config.Config, binding environment.TargetBinding, a artifa
 		}
 		options[key] = literal
 	}
-	if _, err := kubernetes.ValidateInlineDeployment(options["manifest"], options["namespace"], options["resource"]); err != nil {
+	if _, err := kubernetes.ValidateInlineWorkload(options["manifest"], options["namespace"], options["resource"], options["container"]); err != nil {
 		return fmt.Errorf("%w: expected an inline, single-container Deployment matching the binding: %w", ErrUnsupportedPlan, err)
 	}
 	image := strings.TrimPrefix(a.Locator, "oci://")
@@ -46,6 +46,9 @@ func imageConfig(cfg *config.Config, binding environment.TargetBinding, a artifa
 	cfg.Spec.Target.Spec = map[string]any{
 		"resource": options["resource"], "namespace": options["namespace"],
 		"manifest": options["manifest"], "image": image,
+	}
+	if container := options["container"]; container != "" {
+		cfg.Spec.Target.Spec["container"] = container
 	}
 	if condition := options["healthCondition"]; condition != "" {
 		if !kubernetes.ValidHealthCondition(condition) {

@@ -71,6 +71,9 @@ const (
 	EnvironmentCreated Type = "environment.created"
 	ArtifactRegistered Type = "artifact.registered"
 	ReleaseCreated     Type = "release.created"
+	// EnvironmentBindingDeclared records a workload Git declared onto a
+	// target binding (ADR-0012).
+	EnvironmentBindingDeclared Type = "environment.binding.declared"
 
 	DeploymentPlanCreated         Type = "deployment.plan.created"
 	DeploymentQueued              Type = "deployment.queued"
@@ -106,7 +109,7 @@ const (
 
 var types = []Type{
 	ProjectCreated, EnvironmentCreated, ArtifactRegistered, ReleaseCreated,
-	DeploymentPlanCreated, DeploymentQueued,
+	EnvironmentBindingDeclared, DeploymentPlanCreated, DeploymentQueued,
 	DeploymentApprovalRequested, DeploymentApproved, DeploymentApprovalRejected,
 	DeploymentStarted, DeploymentOperationStarted, DeploymentOperationCompleted,
 	DeploymentOperationFailed, DeploymentVerificationStarted,

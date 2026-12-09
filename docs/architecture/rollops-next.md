@@ -1459,6 +1459,7 @@ project.created
 environment.created
 artifact.registered
 release.created
+environment.binding.declared
 
 deployment.plan.created
 deployment.queued
@@ -1492,6 +1493,10 @@ reconcile.failed
 policy.evaluated
 security.access_denied
 ```
+
+`environment.binding.declared` is not in the original list either. ADR-0012
+added it for the workload that Git declares onto a target binding, the one
+change to a stored environment that is made without the catalog API.
 
 `deployment.queued` is not in the original list and was added once apply and
 execution were separated. §42.3 describes them as adjacent steps, but apply

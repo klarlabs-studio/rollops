@@ -13,6 +13,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/project"
 	"go.klarlabs.de/rollops/internal/domain/value"
 	"go.klarlabs.de/rollops/internal/store/memory"
+	"go.klarlabs.de/rollops/internal/target/kubernetes"
 )
 
 func adoptedDeployment(t *testing.T) string {
@@ -22,6 +23,21 @@ func adoptedDeployment(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// sidecarDeployment is the Deployment of the workload-file fixture: a named
+// container beside a pinned init container and a pinned sidecar (ADR-0012).
+func sidecarDeployment(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "target", "kubernetes", "testdata", "workload-file.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := kubernetes.SelectDeployment(raw, "shop", "deployment/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manifest
 }
 
 // A binding that planning would refuse must be refused when it is reviewed,
@@ -48,6 +64,18 @@ func TestCreateEnvironmentChecksTheInlineKubernetesContract(t *testing.T) {
 			"ref": value.Literal("shop/prod/api"), "namespace": value.Literal("shop"), "resource": value.Literal("deployment/api"),
 			"manifest": value.Literal(strings.Replace(manifest, "            - {name: GOMEMLIMIT",
 				"            - {name: SHOP_PASSWORD, value: hunter2}\n            - {name: GOMEMLIMIT", 1)),
+		}},
+		{name: "a named container beside an init container and a sidecar", config: map[string]value.Ref{
+			"ref": value.Literal("shop/prod/api"), "namespace": value.Literal("shop"), "resource": value.Literal("deployment/api"),
+			"manifest": value.Literal(sidecarDeployment(t)), "container": value.Literal("api"),
+		}},
+		{name: "a sidecar without a named container", reason: "init containers", config: map[string]value.Ref{
+			"ref": value.Literal("shop/prod/api"), "namespace": value.Literal("shop"), "resource": value.Literal("deployment/api"),
+			"manifest": value.Literal(sidecarDeployment(t)),
+		}},
+		{name: "a container held in a Secret", reason: "literal", config: map[string]value.Ref{
+			"ref": value.Literal("shop/prod/api"), "namespace": value.Literal("shop"), "resource": value.Literal("deployment/api"),
+			"manifest": value.Literal(sidecarDeployment(t)), "container": value.Secret("api-container"),
 		}},
 		{name: "a manifest held in a Secret", reason: "literal", config: map[string]value.Ref{
 			"ref": value.Literal("shop/prod/api"), "namespace": value.Literal("shop"),
