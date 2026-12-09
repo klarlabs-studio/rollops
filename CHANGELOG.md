@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## v1.1.1 - Admission verifies private images under a read-only root
+
+- **Admission works in the reference deployment.** v1.1.0 refused every
+  declared release in production, for two reasons. cosign could not create
+  `~/.sigstore` on the read-only root filesystem: the manifest now mounts a
+  `sigstore` emptyDir there. cosign also had no registry credentials for
+  private images: rollopsd now gives it `ROLLOPS_REGISTRY_USER` and
+  `ROLLOPS_REGISTRY_TOKEN` for `ROLLOPS_REGISTRY_CREDENTIAL_HOST` only, through
+  a private `DOCKER_CONFIG` and never on its command line. The manifest sets
+  that host to `ghcr.io`. cosign no longer inherits the daemon's `ROLLOPS_*`
+  settings. A new CI job runs admission inside the image under the manifest's
+  read-only root against a private registry.
+
 ## v1.1.0 - Git declares the release, and verification admits it
 
 - **Git declares the release, and verification admits it.** A
