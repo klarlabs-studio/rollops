@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Image automation says each declaration's result once, not every poll.**
+  A declaration that could not advance logged the same line on every poll;
+  vorhut's seven services logged about 29,000 in three days. Per declaration,
+  a failure is now named once, escalated once after 10 identical polls, and
+  then held quiet until it changes or clears. A steady status such as
+  `awaiting-release` is logged when it changes, `bumped` and `proposed` every
+  time. Each line names the declaration file, not only the watch.
+- **Image automation on a non-image release says what to change.** `imagePolicy`
+  on a release that deploys a manifest bundle (as the v1 cutover registered)
+  can never advance. The refusal now names the release and its artifact kind
+  and says to declare the running image as the release (ADR-0010) or remove
+  `imagePolicy`. It wraps `deploy.ErrImageReleaseRequired`.
 - **The integration harness touches only the cluster you name.** Its
   Kubernetes and dogfood tests used kubectl's current context, which could be a
   production cluster. They now run only against `ROLLOPS_IT_KUBE_CONTEXT`, pass

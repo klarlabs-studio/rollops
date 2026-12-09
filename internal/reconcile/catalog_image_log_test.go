@@ -1,0 +1,77 @@
+package reconcile
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"go.klarlabs.de/rollops/internal/config"
+)
+
+// Image automation runs on every poll. A declaration that cannot advance used
+// to log the same line every poll for every declaration (vorhut: seven lines a
+// poll, ~29k in three days). Each declaration's result is now said once per
+// change, and a persisting failure escalates once, as reconcile errors do.
+func TestImageAutomationReportsEachDeclarationOncePerChange(t *testing.T) {
+	var lines []string
+	w, err := NewWatcher(t.Context(), nil, t.TempDir(), nil, WithLogger(func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}))
+	mustWatch(t, err)
+	lines = nil // the startup summary
+	decl := func(path string) *watched {
+		return &watched{spec: RepoSpec{Name: "vorhut", Ref: config.RepoRef{Path: path}}}
+	}
+	api, web := decl(".rollops/v1/vorhut-vorhut-api.json"), decl(".rollops/v1/vorhut-vorhut-web.json")
+	bundle := errors.New("image automation requires an OCI image release: release rel_1 deploys a manifest-bundle artifact")
+	since := func(n int) []string { return append([]string(nil), lines[n:]...) }
+
+	for range stuckAfterCycles * 3 {
+		w.reportImageAutomation(api, ImageOutcomeError, bundle)
+		w.reportImageAutomation(web, ImageOutcomeError, bundle)
+	}
+	if len(lines) != 4 {
+		t.Fatalf("%d polls of the same failure on two declarations logged %d lines, want 4 (named once, escalated once, each):\n%s",
+			stuckAfterCycles*3, len(lines), strings.Join(lines, "\n"))
+	}
+	for i, want := range []string{"vorhut-vorhut-api.json", "vorhut-vorhut-web.json"} {
+		if !strings.Contains(lines[i], "image automation vorhut") || !strings.Contains(lines[i], want) || !strings.Contains(lines[i], "manifest-bundle") {
+			t.Errorf("line %d = %q, want the watch, %s and the cause", i, lines[i], want)
+		}
+		if !strings.Contains(lines[2+i], "still failing after") || !strings.Contains(lines[2+i], want) {
+			t.Errorf("escalation %d = %q, want it to name %s", i, lines[2+i], want)
+		}
+	}
+
+	n := len(lines)
+	w.reportImageAutomation(api, ImageOutcomeError, errors.New("image automation could not list registry tags"))
+	if got := since(n); len(got) != 1 || !strings.Contains(got[0], "could not list registry tags") {
+		t.Fatalf("a different failure logged %q, want it named once", got)
+	}
+
+	n = len(lines)
+	w.reportImageAutomation(api, ImageOutcomeCurrent, nil)
+	w.reportImageAutomation(api, ImageOutcomeError, bundle)
+	if got := since(n); len(got) != 1 || !strings.Contains(got[0], "manifest-bundle") {
+		t.Fatalf("a failure returning after a success logged %q, want it named again", got)
+	}
+
+	n = len(lines)
+	for range 5 {
+		w.reportImageAutomation(web, ImageOutcomeAwaitingRelease, nil)
+	}
+	w.reportImageAutomation(web, ImageOutcomeCurrent, nil)
+	w.reportImageAutomation(web, ImageOutcomeAwaitingRelease, nil)
+	if got := since(n); len(got) != 2 || !strings.Contains(got[0], string(ImageOutcomeAwaitingRelease)) {
+		t.Fatalf("a steady status logged %q, want it once per change", got)
+	}
+
+	n = len(lines)
+	w.reportImageAutomation(api, ImageOutcomeProposed, nil)
+	w.reportImageAutomation(api, ImageOutcomeProposed, nil)
+	w.reportImageAutomation(api, ImageOutcomeCurrent, nil)
+	if got := since(n); len(got) != 2 {
+		t.Fatalf("proposals logged %q, want every proposal and nothing for current", got)
+	}
+}
