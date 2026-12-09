@@ -1,0 +1,52 @@
+name: Admission smoke
+
+# Declaration admission (ADR-0010) inside the rollopsd image built from this
+# checkout, as the pod runs it: uid from the manifest, read-only root, only the
+# manifest's emptyDir mounts writable, and a private registry. v1.1.0 passed
+# every unit test and refused every declaration in production; this is the
+# test that would have caught it.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/admission-smoke.yml"
+      - "Dockerfile"
+      - "cmd/rollopsd/**"
+      - "deploy/kubernetes/rollopsd-deployment.yaml"
+      - "internal/boot/**"
+      - "internal/security/**"
+      - "test/integration/admission_readonly_test.go"
+      - "test/integration/admissionprobe/**"
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "cmd/rollopsd/**"
+      - "deploy/kubernetes/rollopsd-deployment.yaml"
+      - "internal/boot/**"
+      - "internal/security/**"
+
+permissions:
+  contents: read
+
+jobs:
+  read-only-root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+      - name: Build the rollopsd image from this checkout
+        run: docker build -t rollopsd:admission-smoke .
+      - name: Admit a private, signed release under a read-only root
+        shell: bash
+        env:
+          ROLLOPS_ADMISSION_IMAGE: rollopsd:admission-smoke
+        run: |
+          go test -tags integration -count=1 -timeout=10m -json -run '^TestAdmission_ReadOnlyRoot$' ./test/integration | tee "$RUNNER_TEMP/admission-smoke.json"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestAdmission_ReadOnlyRoot")' "$RUNNER_TEMP/admission-smoke.json"
