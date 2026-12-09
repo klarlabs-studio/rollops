@@ -100,9 +100,11 @@ func k8sTarget(t *testing.T, cluster kubeCluster) *targetv1.Bound {
 	return tgt
 }
 
-// TestKubernetesTarget_Prune_Live proves GitOps pruning: a resource removed from
-// desired is garbage-collected on the next apply.
-func TestKubernetesTarget_Prune_Live(t *testing.T) {
+// TestKubernetesTarget_ApplyNeverPrunes_Live proves on a live cluster that
+// apply deletes nothing, even with the legacy prune option set: a resource
+// removed from desired stays until a reviewed retirement deletes it (#332;
+// TestDogfood_GitToClusterRetirement covers that path).
+func TestKubernetesTarget_ApplyNeverPrunes_Live(t *testing.T) {
 	cluster := namedCluster(t)
 	cluster.temporaryNamespace(t, pruneNS)
 	ctx := context.Background()
@@ -142,11 +144,11 @@ spec:
 		t.Fatal("configmap should exist after first apply")
 	}
 
-	// Remove the configmap from desired → prune deletes it.
+	// Remove the configmap from desired: apply must leave it in place.
 	if _, err := tgt.Apply(ctx, targetv1.ApplyRequest{Desired: targetv1.DesiredState{Kind: "kubernetes", Rendered: []byte(withoutCM), Checksum: "v2"}, IdempotencyKey: "without-configmap"}); err != nil {
 		t.Fatalf("apply without cm: %v", err)
 	}
-	if out, err := cluster.kubectl(ctx, "get", "configmap", "extra", "-n", pruneNS, "-o", "name"); err == nil && out != "" {
-		t.Errorf("configmap should have been pruned, still present: %q", out)
+	if out, err := cluster.kubectl(ctx, "get", "configmap", "extra", "-n", pruneNS, "-o", "name"); err != nil || out == "" {
+		t.Errorf("apply deleted the configmap removed from desired (out %q, err %v); deletion needs a reviewed retirement", out, err)
 	}
 }
