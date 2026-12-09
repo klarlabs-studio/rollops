@@ -43,6 +43,9 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 	}
 	desired, err := loadDesiredRelease(r.src.Dir(), r.spec.Ref.Path)
 	if err == nil {
+		err = w.declareCatalogWorkload(ctx, r, desired)
+	}
+	if err == nil {
 		desired, err = w.declareCatalogRelease(ctx, r, desired)
 	}
 	if err != nil {
@@ -50,6 +53,69 @@ func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) Rep
 		return out
 	}
 	return w.tickCatalogDesired(ctx, r, desired, out)
+}
+
+// declareCatalogWorkload projects the workload a declaration names onto the
+// environment's binding (ADR-0012), before the release is resolved, so an
+// image release plans against the Deployment of the same commit.
+func (w *Watcher) declareCatalogWorkload(ctx context.Context, r *watched, desired config.DesiredRelease) error {
+	if desired.Workload == nil {
+		return nil
+	}
+	workload := *desired.Workload
+	if err := workload.Validate(); err != nil {
+		return fmt.Errorf("watch: %s: %w", r.spec.Ref.Path, err)
+	}
+	file, err := readWorkloadFile(r.src.Dir(), workload.Manifest)
+	if err != nil {
+		return fmt.Errorf("watch: %s: %w", r.spec.Ref.Path, err)
+	}
+	head, err := r.src.Head(ctx)
+	if err != nil {
+		return fmt.Errorf("watch: read declaration commit: %w", err)
+	}
+	actor := identity.Principal{ID: "gitops:" + r.spec.Name, Type: identity.PrincipalSystem}
+	who := rollout.Identity{Kind: string(actor.Type), Name: actor.ID}
+	origin := deploy.DeclarationOrigin{Repository: r.spec.URL, Path: workload.Manifest, Commit: head}
+	changed, err := w.catalog.deploy.DeclareWorkload(ctx, r.spec.CatalogEnvironment, workload, file, actor,
+		w.catalog.authorize(who, security.PermDeclareCatalog), origin)
+	if err != nil {
+		return fmt.Errorf("watch: %s: %w", r.spec.Ref.Path, err)
+	}
+	if changed && w.logf != nil {
+		w.logf("reconcile %s: %s declares workload %s (container %s) at %s", r.spec.Name, r.spec.Ref.Path, workload.Manifest, workload.Container, head)
+	}
+	return nil
+}
+
+// workloadMaxBytes bounds a reviewed workload file (ADR-0012).
+const workloadMaxBytes = 256 << 10
+
+// readWorkloadFile reads a workload file from the checkout. os.Root keeps the
+// path, and any symlink it crosses, inside the checkout.
+func readWorkloadFile(dir, path string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open checkout: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	file, err := root.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open workload manifest %s: %w", path, err)
+	}
+	defer func() { _ = file.Close() }()
+	fi, err := file.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > workloadMaxBytes {
+		return nil, fmt.Errorf("workload manifest %s must be a regular file of at most %d bytes", path, workloadMaxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, workloadMaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read workload manifest %s: %w", path, err)
+	}
+	if len(data) > workloadMaxBytes {
+		return nil, fmt.Errorf("workload manifest %s must be a regular file of at most %d bytes", path, workloadMaxBytes)
+	}
+	return data, nil
 }
 
 // declareCatalogRelease resolves release content declared in Git to its
