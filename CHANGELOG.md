@@ -11,6 +11,19 @@
   (`IdentitiesOnly=yes`), so a loaded ssh agent no longer exhausts the server's
   authentication attempts.
 
+## v1.1.3 - Plans name a missing inline manifest
+
+- **A declared image release over a binding without an inline manifest says
+  so.** v1.1.2 refused such a plan with `expected one Deployment as valid
+  YAML`, which read as malformed YAML when the binding had no `manifest` at
+  all, as a binding for a manifest bundle has only `ref`, `namespace` and
+  `resource`. An OCI image release needs the reviewed Deployment to put its
+  image in, so the plan is still refused, now with `the binding has no inline
+  "manifest"`.
+- **Inline manifest decode errors carry the decoder's detail.** The line and
+  the YAML types are included; values the decoder would quote are dropped, so
+  a credential in a malformed manifest cannot reach a log (INV-012).
+
 ## v1.1.2 - Declared releases deploy to adopted Deployments
 
 - **Declared releases deploy to the Deployments adopted at the v1 cutover.**

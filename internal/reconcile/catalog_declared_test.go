@@ -94,12 +94,16 @@ func newDeclaredWatchOf(t *testing.T, admission deploy.Admission, manifest strin
 	p, err := cat.CreateProject(ctx, by, project.Project{Name: "app"})
 	mustWatch(t, err)
 	const ref = "app/staging/api"
+	binding := map[string]value.Ref{
+		"ref": value.Literal(ref), "resource": value.Literal("deployment/api"), "namespace": value.Literal("staging"),
+	}
+	// An empty manifest means a binding without one.
+	if manifest != "" {
+		binding["manifest"] = value.Literal(manifest)
+	}
 	env, err := cat.CreateEnvironment(ctx, by, environment.Environment{
 		ProjectID: p.ID, Name: "staging", Kind: environment.KindStaging,
-		Targets: []environment.TargetBinding{{Name: "api", Driver: "kubernetes", Config: map[string]value.Ref{
-			"ref": value.Literal(ref), "resource": value.Literal("deployment/api"), "namespace": value.Literal("staging"),
-			"manifest": value.Literal(manifest),
-		}}},
+		Targets: []environment.TargetBinding{{Name: "api", Driver: "kubernetes", Config: binding}},
 	})
 	mustWatch(t, err)
 
@@ -276,5 +280,22 @@ func TestCatalogWatchDeploysADeclaredReleaseOverAnAdoptedDeployment(t *testing.T
 	want := "registry.example.test/team/api@" + digest.Of([]byte("declared image")).String()
 	if spec.Manifest != manifest || spec.Image != want || spec.Namespace != "staging" || spec.Resource != "deployment/api" {
 		t.Fatalf("planned target spec = %+v, want the reviewed manifest with image %s", spec, want)
+	}
+}
+
+// A Kubernetes binding with only a ref, namespace and resource, as a manifest
+// bundle uses, has no reviewed Deployment for an OCI image release to land in,
+// so the release cannot plan. v1.1.2 reported that as "expected one Deployment
+// as valid YAML", hiding that the manifest was missing altogether.
+func TestCatalogWatchNamesTheMissingInlineManifestOfACutoverBinding(t *testing.T) {
+	d := newDeclaredWatchOf(t, &stubAdmission{}, "")
+	d.allowDeclare()
+
+	out := d.tick(t)
+	if out.Err == nil || len(d.target.applied) != 0 {
+		t.Fatalf("declared image release over a binding without a manifest: %+v, applies %d", out, len(d.target.applied))
+	}
+	if !errors.Is(out.Err, deploy.ErrUnsupportedPlan) || !strings.Contains(out.Err.Error(), `the binding has no inline "manifest"`) {
+		t.Fatalf("err = %v, want an unsupported plan naming the missing inline manifest", out.Err)
 	}
 }

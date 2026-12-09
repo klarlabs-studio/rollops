@@ -275,6 +275,12 @@ resources, security contexts, pull secrets, affinity and volumes. Creating the
 environment refuses a manifest that breaks these rules, so a binding that is
 stored can be planned.
 
+A binding without a `manifest` cannot take an OCI image release: there is no
+reviewed Deployment to put the image in. A binding for a manifest bundle has
+only `ref`, `namespace`, and `resource`, so planning an image release over one fails with `the binding has no inline
+"manifest"`. Planning errors for an inline manifest give the YAML decoder's
+line and types, never a value from the manifest.
+
 The manifest is stored with the environment and returned by the catalog, so it
 must not hold a credential. A container environment variable with a literal
 `value` is refused when its name, lower-cased, contains `apikey`, `api_key`,

@@ -44,7 +44,8 @@ func TestInlineDeploymentRefusesWhatTheImageOverrideCannotTarget(t *testing.T) {
 	for _, tt := range []struct {
 		name, manifest, namespace, resource, reason string
 	}{
-		{"empty", "", "shop", "deployment/api", "one Deployment"},
+		{"empty", "", "shop", "deployment/api", `the binding has no inline "manifest"`},
+		{"only a comment", "# reviewed elsewhere\n", "shop", "deployment/api", `the binding has no inline "manifest"`},
 		{"another kind", strings.Replace(base, "kind: Deployment", "kind: StatefulSet", 1), "shop", "statefulset/api", "apps/v1 Deployment"},
 		{"another API version", strings.Replace(base, "apiVersion: apps/v1", "apiVersion: apps/v1beta2", 1), "shop", "deployment/api", "apps/v1 Deployment"},
 		{"a second document", base + "---\napiVersion: v1\nkind: Service\nmetadata: {name: api}\n", "shop", "deployment/api", "exactly one document"},
@@ -54,7 +55,8 @@ func TestInlineDeploymentRefusesWhatTheImageOverrideCannotTarget(t *testing.T) {
 		{"two containers", strings.Replace(base, container, sidecar, 1), "shop", "deployment/api", "exactly one container"},
 		{"an unnamed container", strings.Replace(base, "        - name: api\n", "        - name: \"\"\n", 1), "shop", "deployment/api", "named container"},
 		{"an init container", strings.Replace(base, "      containers:\n", "      initContainers:\n        - {name: migrate, image: registry.example.test/shop/api@sha256:1111111111111111111111111111111111111111111111111111111111111111}\n      containers:\n", 1), "shop", "deployment/api", "init containers"},
-		{"malformed YAML", "apiVersion: apps/v1\nkind: [", "shop", "deployment/api", "one Deployment"},
+		{"malformed YAML", "apiVersion: apps/v1\nkind: [", "shop", "deployment/api", "expected one Deployment as valid YAML: yaml: line 2"},
+		{"a field of the wrong shape", strings.Replace(base, "  labels: {app: api}\n", "  labels: {app: [api]}\n", 1), "shop", "deployment/api", "expected one Deployment as valid YAML: yaml: unmarshal errors:\n  line 9: cannot unmarshal !!seq into string"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := ValidateInlineDeployment(tt.manifest, tt.namespace, tt.resource)
@@ -62,6 +64,19 @@ func TestInlineDeploymentRefusesWhatTheImageOverrideCannotTarget(t *testing.T) {
 				t.Fatalf("err = %v, want a refusal mentioning %q", err, tt.reason)
 			}
 		})
+	}
+}
+
+// INV-012: a decode error names the line and the YAML types, never a value
+// from the manifest, which may be a credential.
+func TestInlineDeploymentDecodeErrorsQuoteNoValue(t *testing.T) {
+	manifest := strings.Replace(inlineFixture(t), "      containers:\n", "      containers: s3cr3t-literal\n      unused:\n", 1)
+	_, err := ValidateInlineDeployment(manifest, "shop", "deployment/api")
+	if err == nil || !strings.Contains(err.Error(), "cannot unmarshal !!str into") || !strings.Contains(err.Error(), "line 33") {
+		t.Fatalf("err = %v, want the decoder's line and types", err)
+	}
+	if strings.Contains(err.Error(), "s3cr3t-literal") {
+		t.Fatalf("decode error quotes a manifest value: %v", err)
 	}
 }
 
