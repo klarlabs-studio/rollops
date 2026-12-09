@@ -29,7 +29,10 @@ type DesiredRelease struct {
 	ReleaseID  identity.ReleaseID `json:"releaseId,omitempty"`
 	// Release declares the release content in Git (ADR-0010). The catalog
 	// release is derived from it; a ReleaseID declared beside it must match.
-	Release  *DeclaredRelease    `json:"release,omitempty"`
+	Release *DeclaredRelease `json:"release,omitempty"`
+	// Workload names the reviewed Deployment an image release deploys into
+	// (ADR-0012). rollopsd projects it onto the environment's binding.
+	Workload *DeclaredWorkload   `json:"workload,omitempty"`
 	Strategy deployment.Strategy `json:"strategy,omitempty"`
 	// AutomaticRollback requests a reviewed restore to a distinct promoted baseline.
 	AutomaticRollback bool `json:"automaticRollback,omitempty"`
