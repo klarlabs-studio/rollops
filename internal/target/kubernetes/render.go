@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,8 +48,14 @@ func render(ctx context.Context, spec map[string]any, root string, run cmdRunner
 	// An optional `image` overrides the container image of matching containers in
 	// the rendered manifest — the field image automation patches, so a tracked
 	// image can be bumped without editing the embedded manifest by hand.
+	// With a named `container` (ADR-0012) only that container takes the image;
+	// init containers and sidecars keep their own.
 	if img := str(spec, "image"); img != "" {
-		out, err = overrideContainerImage(out, img)
+		if name := str(spec, "container"); name != "" {
+			out, err = overrideNamedContainerImage(out, name, img)
+		} else {
+			out, err = overrideContainerImage(out, img)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -127,6 +135,44 @@ func overrideContainerImage(manifest []byte, image string) ([]byte, error) {
 	}
 	if err := enc.Close(); err != nil {
 		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// overrideNamedContainerImage sets the image of the one container with the
+// given name in the rendered manifest, and fails unless exactly one matches.
+func overrideNamedContainerImage(manifest []byte, name, image string) ([]byte, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(manifest))
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	matched := 0
+	for {
+		var doc yaml.Node
+		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("kubernetes: image override decode: %w", decodeError(err))
+		}
+		if list := mappingPath(&doc, "spec", "template", "spec", "containers"); list != nil && list.Kind == yaml.SequenceNode {
+			for _, c := range list.Content {
+				if n := childByKey(c, "name"); n != nil && n.Value == name {
+					if img := childByKey(c, "image"); img != nil {
+						img.Value = image
+						matched++
+					}
+				}
+			}
+		}
+		if err := enc.Encode(&doc); err != nil {
+			return nil, fmt.Errorf("kubernetes: image override encode: %w", err)
+		}
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	if matched != 1 {
+		return nil, fmt.Errorf("kubernetes: container %q must appear exactly once to take the release image, found %d", name, matched)
 	}
 	return out.Bytes(), nil
 }

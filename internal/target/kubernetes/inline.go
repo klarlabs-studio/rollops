@@ -73,27 +73,27 @@ type inlineDeployment struct {
 	}
 }
 
-// ValidateInlineDeployment checks the inline Kubernetes contract of an OCI
-// image binding and returns the container's image. The release image replaces
-// the image of one container, so the manifest must be one apps/v1 Deployment
-// that matches the binding and runs exactly one container and no init
-// containers. Every other pod-spec field is the workload's own and passes
-// through. A credential-named setting must come from a Secret: the manifest is
-// stored with the environment and returned by the catalog (INV-012).
+// ValidateInlineDeployment checks the single-container inline contract: the
+// manifest is one apps/v1 Deployment matching the binding that runs exactly one
+// container and no init containers. It returns that container's image.
 func ValidateInlineDeployment(manifest, namespace, resource string) (string, error) {
-	dec := yaml.NewDecoder(strings.NewReader(manifest))
-	var doc inlineDeployment
-	if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
-		return "", errors.New(`the binding has no inline "manifest": an OCI image release replaces the image in the reviewed Deployment the binding carries`)
-	} else if err != nil {
-		return "", fmt.Errorf("expected one Deployment as valid YAML: %w", decodeError(err))
-	}
-	var extra any
-	switch err := dec.Decode(&extra); {
-	case err == nil:
-		return "", errors.New("expected exactly one document in the inline manifest")
-	case !errors.Is(err, io.EOF):
-		return "", fmt.Errorf("expected one Deployment as valid YAML: %w", decodeError(err))
+	return ValidateInlineWorkload(manifest, namespace, resource, "")
+}
+
+// ValidateInlineWorkload checks the inline Kubernetes contract of an OCI image
+// binding and returns the image of the container the release replaces.
+//
+// Without a container name the Deployment must run exactly one container and
+// no init containers. With one (ADR-0012), the named container must appear
+// once among the containers; init containers and sidecars pass through, pinned
+// by digest, since only the named container takes the release image (INV-003).
+// Every other pod-spec field is the workload's own and passes through. A
+// credential-named setting must come from a Secret: the manifest is stored with
+// the environment and returned by the catalog (INV-012).
+func ValidateInlineWorkload(manifest, namespace, resource, container string) (string, error) {
+	doc, err := decodeInlineDeployment(manifest)
+	if err != nil {
+		return "", err
 	}
 	pod := doc.Spec.Template.Spec
 	switch {
@@ -103,18 +103,82 @@ func ValidateInlineDeployment(manifest, namespace, resource string) (string, err
 		return "", errors.New("the Deployment's metadata.namespace must equal the binding namespace")
 	case doc.Metadata.Name == "" || "deployment/"+doc.Metadata.Name != resource:
 		return "", errors.New("the Deployment must be the binding resource")
-	case len(pod.InitContainers) > 0 || len(pod.EphemeralContainers) > 0:
-		return "", errors.New("init containers are not supported inline; use a manifest bundle")
-	case len(pod.Containers) != 1:
-		return "", errors.New("expected exactly one container; use a manifest bundle for sidecars")
-	case pod.Containers[0].Name == "":
-		return "", errors.New("expected a named container")
+	case len(pod.EphemeralContainers) > 0:
+		return "", errors.New("ephemeral containers are not supported inline")
 	}
-	if err := literalCredentials(doc, pod.Containers[0]); err != nil {
+	target, err := imageContainer(pod.Containers, pod.InitContainers, container)
+	if err != nil {
 		return "", err
 	}
-	return pod.Containers[0].Image, nil
+	if err := literalCredentials(doc, slices.Concat(pod.InitContainers, pod.Containers)); err != nil {
+		return "", err
+	}
+	return target.Image, nil
 }
+
+func decodeInlineDeployment(manifest string) (inlineDeployment, error) {
+	dec := yaml.NewDecoder(strings.NewReader(manifest))
+	var doc inlineDeployment
+	if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+		return doc, errors.New(`the binding has no inline "manifest": an OCI image release replaces the image in the reviewed Deployment the binding carries`)
+	} else if err != nil {
+		return doc, fmt.Errorf("expected one Deployment as valid YAML: %w", decodeError(err))
+	}
+	var extra any
+	switch err := dec.Decode(&extra); {
+	case err == nil:
+		return doc, errors.New("expected exactly one document in the inline manifest")
+	case !errors.Is(err, io.EOF):
+		return doc, fmt.Errorf("expected one Deployment as valid YAML: %w", decodeError(err))
+	}
+	return doc, nil
+}
+
+// imageContainer returns the container the release image replaces.
+func imageContainer(containers, initContainers []inlineContainer, name string) (inlineContainer, error) {
+	if name == "" {
+		switch {
+		case len(initContainers) > 0:
+			return inlineContainer{}, errors.New("init containers are not supported inline; name the release container or use a manifest bundle")
+		case len(containers) != 1:
+			return inlineContainer{}, errors.New("expected exactly one container; name the release container or use a manifest bundle for sidecars")
+		case containers[0].Name == "":
+			return inlineContainer{}, errors.New("expected a named container")
+		}
+		return containers[0], nil
+	}
+	var target []inlineContainer
+	for _, c := range containers {
+		if c.Name == "" {
+			return inlineContainer{}, errors.New("expected every container to be named")
+		}
+		if c.Name == name {
+			target = append(target, c)
+		}
+	}
+	switch len(target) {
+	case 0:
+		return inlineContainer{}, fmt.Errorf("container %q is not in the Deployment's containers", name)
+	case 1:
+	default:
+		return inlineContainer{}, fmt.Errorf("container %q appears more than once", name)
+	}
+	for _, c := range containers {
+		if c.Name != name && !digestPinned(c.Image) {
+			return inlineContainer{}, fmt.Errorf("container %s: pin its image by digest; only container %q takes the release image", c.Name, name)
+		}
+	}
+	for _, c := range initContainers {
+		if !digestPinned(c.Image) {
+			return inlineContainer{}, fmt.Errorf("init container %s: pin its image by digest; only container %q takes the release image", c.Name, name)
+		}
+	}
+	return target[0], nil
+}
+
+var pinnedImage = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+
+func digestPinned(image string) bool { return pinnedImage.MatchString(image) }
 
 // quotedValue matches the manifest value a yaml.v3 type error quotes, such as
 // "cannot unmarshal !!str `value` into int".
@@ -126,10 +190,12 @@ func decodeError(err error) error {
 	return errors.New(quotedValue.ReplaceAllString(err.Error(), ""))
 }
 
-func literalCredentials(doc inlineDeployment, container inlineContainer) error {
-	for _, env := range container.Env {
-		if env.ValueFrom == nil && env.Value != "" && CredentialName(env.Name) {
-			return fmt.Errorf("container env %s holds a literal credential; use valueFrom.secretKeyRef", env.Name)
+func literalCredentials(doc inlineDeployment, containers []inlineContainer) error {
+	for _, container := range containers {
+		for _, env := range container.Env {
+			if env.ValueFrom == nil && env.Value != "" && CredentialName(env.Name) {
+				return fmt.Errorf("container env %s holds a literal credential; use valueFrom.secretKeyRef", env.Name)
+			}
 		}
 	}
 	for _, meta := range []inlineMetadata{doc.Metadata, doc.Spec.Template.Metadata} {
