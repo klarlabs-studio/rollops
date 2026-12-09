@@ -50,7 +50,9 @@ spec:
           # ADR-0010 bootstrap: v1.1.0 was the first release carrying Git-declared
           # releases; v1.1.1 is the first whose admission works here (cosign gets the
           # registry credentials and a writable ~/.sigstore, below); v1.1.2 plans
-          # declared releases over the Deployments adopted at the cutover. The digest is the
+          # declared releases over the Deployments adopted at the cutover; v1.2.0
+          # takes the workload a declaration names onto its binding (ADR-0012).
+          # A DesiredRelease with "workload" needs v1.2.0 or later. The digest is the
           # multi-arch index (linux/amd64, linux/arm64); both images carry cosign
           # v3.1.6, checked against its pinned sha256.
           # v1.0.x must NOT run with the cosign settings below (no cosign binary,
@@ -58,7 +60,7 @@ spec:
           # Rollback: re-apply v1.0.0@sha256:88fb1a73ea366f70a635f14eaa1cc8577584dd4040fb21e9fff2d03ce3582373
           # without the four ADR-0010 env entries, after removing any
           # catalog.declare grant (see the ADR).
-          image: ghcr.io/klarlabs-studio/rollopsd:v1.1.2@sha256:c79c0b695627ca89a1413e9671ec84f4e53b7d056c24d18dbd9a4094bff86dba
+          image: ghcr.io/klarlabs-studio/rollopsd:v1.2.0@sha256:7a075c2ba1a89f613c489b6a62b9032e78d41109fccfbcfb821188ab7871a6dc
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
