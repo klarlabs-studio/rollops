@@ -60,7 +60,7 @@ func TestAdmission_ReadOnlyRoot(t *testing.T) {
 
 	work := t.TempDir()
 	dirs := map[string]string{}
-	for _, d := range []string{"data", "auth", "keys", "probe"} {
+	for _, d := range []string{"auth", "keys", "probe"} {
 		dirs[d] = filepath.Join(work, d)
 		if err := os.MkdirAll(dirs[d], 0o755); err != nil {
 			t.Fatal(err)
@@ -69,6 +69,13 @@ func TestAdmission_ReadOnlyRoot(t *testing.T) {
 	port := freePort(t)
 	registry := "localhost:" + strconv.Itoa(port)
 	name := "rollops-admission-registry-" + strconv.Itoa(port)
+	// Registry storage is a named volume, not a bind mount: the registry runs
+	// as root, and files it wrote into the test's temp dir could not be
+	// removed by the test afterwards. Cleanups run last-in first-out, so the
+	// container is gone before its volume is removed.
+	dirs["data"] = name
+	mustDocker(t, "volume", "create", name)
+	t.Cleanup(func() { _ = exec.Command("docker", "volume", "rm", "-f", name).Run() })
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
 
 	// Publish, sign and attest while the registry is open, then restart it
