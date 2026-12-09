@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -82,12 +83,17 @@ type inlineDeployment struct {
 func ValidateInlineDeployment(manifest, namespace, resource string) (string, error) {
 	dec := yaml.NewDecoder(strings.NewReader(manifest))
 	var doc inlineDeployment
-	if err := dec.Decode(&doc); err != nil {
-		return "", errors.New("expected one Deployment as valid YAML")
+	if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+		return "", errors.New(`the binding has no inline "manifest": an OCI image release replaces the image in the reviewed Deployment the binding carries`)
+	} else if err != nil {
+		return "", fmt.Errorf("expected one Deployment as valid YAML: %w", decodeError(err))
 	}
 	var extra any
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+	switch err := dec.Decode(&extra); {
+	case err == nil:
 		return "", errors.New("expected exactly one document in the inline manifest")
+	case !errors.Is(err, io.EOF):
+		return "", fmt.Errorf("expected one Deployment as valid YAML: %w", decodeError(err))
 	}
 	pod := doc.Spec.Template.Spec
 	switch {
@@ -108,6 +114,16 @@ func ValidateInlineDeployment(manifest, namespace, resource string) (string, err
 		return "", err
 	}
 	return pod.Containers[0].Image, nil
+}
+
+// quotedValue matches the manifest value a yaml.v3 type error quotes, such as
+// "cannot unmarshal !!str `value` into int".
+var quotedValue = regexp.MustCompile("`[^`]*` ?")
+
+// decodeError keeps the decoder's line numbers and YAML types and drops any
+// quoted value, which may be a credential (INV-012).
+func decodeError(err error) error {
+	return errors.New(quotedValue.ReplaceAllString(err.Error(), ""))
 }
 
 func literalCredentials(doc inlineDeployment, container inlineContainer) error {
