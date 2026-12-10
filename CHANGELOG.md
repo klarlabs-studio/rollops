@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## v1.2.2 - A watch's own signing key; init containers move with their release
+
+Upgrade notes:
+
+- Add `admissionKeyFile` to a watch only after this release runs. Earlier
+  daemons ignore the field and verify with `ROLLOPS_COSIGN_KEY`, so they refuse
+  that watch's declarations (fail closed).
+- Rendering changes only for a workload that names its container and runs
+  another container or init container from the same repository. Such a
+  container now takes the release image. vorhut's workloads render
+  byte-identical.
+
 - **A watch can trust its own signing key** (ADR-0013). A watch entry's
   `admissionKeyFile` names a mounted public key. That watch's declared releases,
   and image automation's candidates for them, are verified with that key
