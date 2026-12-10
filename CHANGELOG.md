@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A pull request proposal can wait for a person to merge it** (#369).
+  `imagePolicy.merge: manual` on a v1 declaration means Rollops never turns on
+  GitHub auto-merge for its proposals, and turns it off on one opened earlier
+  under `auto`. Merging the proposal is then the deploy approval. `auto`, the
+  default, keeps today's behaviour: the proposal merges itself once its required
+  checks pass. `merge` is refused with `writeback: push` and for any other value.
+  Daemons before this release refuse a declaration that sets `merge`.
+
 ## v1.2.2 - A watch's own signing key; init containers move with their release
 
 Upgrade notes:

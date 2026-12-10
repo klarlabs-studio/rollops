@@ -36,7 +36,9 @@ type ImageAuto struct {
 
 // proposeGitUpdate ensures the proposal without restarting CI on an unchanged
 // branch. A previous failure to create the PR is recoverable on the next poll.
-func proposeGitUpdate(ctx context.Context, src *git.Source, path, head string, content []byte, title, body string) (ImageOutcome, error) {
+// autoMerge arms GitHub auto-merge on the PR; without it the PR waits for a
+// person to merge it (imagePolicy.merge manual, #369).
+func proposeGitUpdate(ctx context.Context, src *git.Source, path, head string, content []byte, title, body string, autoMerge bool) (ImageOutcome, error) {
 	outcome := ImageOutcomePending
 	if !src.RemoteFileMatches(ctx, head, path, content) {
 		committed, err := src.CommitFileOnBranch(ctx, head, path, content, title)
@@ -50,7 +52,7 @@ func proposeGitUpdate(ctx context.Context, src *git.Source, path, head string, c
 			outcome = ImageOutcomeProposed
 		}
 	}
-	if _, _, err := src.OpenPullRequest(ctx, head, src.Branch(), title, body); err != nil {
+	if _, _, err := src.OpenPullRequest(ctx, head, src.Branch(), title, body, autoMerge); err != nil {
 		return ImageOutcomeError, fmt.Errorf("imageauto: open pr: %w", err)
 	}
 	return outcome, nil

@@ -66,7 +66,21 @@ type DesiredReleaseImagePolicy struct {
 	Pattern           string   `json:"pattern,omitempty"`
 	AllowedRegistries []string `json:"allowedRegistries,omitempty"`
 	Writeback         string   `json:"writeback,omitempty"`
+	// Merge says whether a pull-request proposal may merge itself: auto (the
+	// default) arms GitHub auto-merge so the proposal lands, and deploys, once
+	// its required checks pass; manual never arms it, so merging the proposal
+	// is a person's deploy approval (#369). Not with writeback push.
+	Merge string `json:"merge,omitempty"`
 }
+
+// Proposal merge modes for imagePolicy.merge.
+const (
+	MergeAuto   = "auto"
+	MergeManual = "manual"
+)
+
+// AutoMerge reports whether a pull-request proposal is armed to merge itself.
+func (p DesiredReleaseImagePolicy) AutoMerge() bool { return p.Merge != MergeManual }
 
 var registryTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
@@ -94,9 +108,21 @@ func (p DesiredReleaseImagePolicy) Validate() error {
 	}
 	switch p.Writeback {
 	case "", WritebackPush, WritebackPullRequest:
-		return nil
 	default:
 		return errors.New("unsupported desired release image policy writeback")
+	}
+	switch p.Merge {
+	case "":
+		return nil
+	case MergeAuto, MergeManual:
+		// An unset writeback is a pull request on a v1 watch (only push commits
+		// directly), so merge applies unless writeback is push.
+		if p.Writeback == WritebackPush {
+			return errors.New("desired release image policy merge applies only to writeback pull-request")
+		}
+		return nil
+	default:
+		return errors.New("unsupported desired release image policy merge (want auto or manual)")
 	}
 }
 
