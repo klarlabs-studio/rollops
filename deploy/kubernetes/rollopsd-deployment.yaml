@@ -198,6 +198,16 @@ spec:
           # v0.34.3 zombie leak left readiness green while every reconcile
           # failed with cannot-fork — liveness must catch that. Both are
           # unauthenticated; the listener is HTTPS so probe over TLS.
+          # rollopsd listens only after PRAGMA integrity_check on its store and a
+          # clone of every watched repository: 54s on 2026-12-10 (28s + 26s for 13
+          # repos), and both grow. The first v1.2.3 container was killed by its
+          # liveness probe after 51s, mid-clone. Until /livez first answers, the
+          # startup probe holds liveness and readiness off, for up to 5 minutes;
+          # a start that takes longer is restarted as before.
+          startupProbe:
+            httpGet: { path: /livez, port: https, scheme: HTTPS }
+            periodSeconds: 10
+            failureThreshold: 30
           readinessProbe:
             httpGet: { path: /readyz, port: https, scheme: HTTPS }
             initialDelaySeconds: 3
