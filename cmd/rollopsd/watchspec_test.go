@@ -123,3 +123,43 @@ func TestLoadWatchSpecsRejectsOriginalConfigWatch(t *testing.T) {
 		t.Fatalf("load original watch = %v, want migration guidance", err)
 	}
 }
+
+// ADR-0013: a watch's admission key comes from the operator's watch config as
+// a mounted public key. It is checked when the config loads, and a private key
+// stops the load rather than being trusted.
+func TestLoadWatchSpecsAdmissionKeyFile(t *testing.T) {
+	dir := t.TempDir()
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := writeFile(t, dir, "app.pub", string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
+	private := writeFile(t, dir, "app.key", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})))
+	spec := func(file string) string {
+		return writeFile(t, dir, "watch.json", `[
+		  {"name":"a","url":"https://x/a","catalogEnvironmentId":"env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d003","admissionKeyFile":"`+file+`"},
+		  {"name":"b","url":"https://x/b","catalogEnvironmentId":"env_0199f3c1-8a2e-7b3d-9f10-2c5ab4e7d004"}
+		]`)
+	}
+
+	specs, err := loadWatchSpecs(spec(public))
+	if err != nil {
+		t.Fatalf("loadWatchSpecs: %v", err)
+	}
+	if specs[0].AdmissionKeyFile != public || specs[1].AdmissionKeyFile != "" {
+		t.Fatalf("admission keys = %q, %q; want the key on watch a only", specs[0].AdmissionKeyFile, specs[1].AdmissionKeyFile)
+	}
+	for _, tt := range []struct{ name, file, refusal string }{
+		{"a private key", private, "private key"},
+		{"a missing key", filepath.Join(dir, "missing.pub"), "read admission key"},
+		{"a relative path", "keys/app.pub", "absolute path"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := loadWatchSpecs(spec(tt.file))
+			if err == nil || !strings.Contains(err.Error(), `watch repo "a": admissionKeyFile`) || !strings.Contains(err.Error(), tt.refusal) {
+				t.Fatalf("err = %v, want watch a's admissionKeyFile refused for %q", err, tt.refusal)
+			}
+		})
+	}
+}

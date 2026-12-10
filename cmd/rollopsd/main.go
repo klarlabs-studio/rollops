@@ -268,7 +268,10 @@ func run(args []string) error {
 		// Releases declared in Git are registered only when verification admits
 		// them (ADR-0010); without a key and builder policy they are refused.
 		if admission := (boot.Config{Getenv: os.Getenv, CosignEnv: cosignEnv}).DeclarationAdmission(); admission != nil {
-			watcherOpts = append(watcherOpts, reconcile.WithDeclarationAdmission(admission))
+			watcherOpts = append(watcherOpts, reconcile.WithDeclarationAdmission(admission),
+				// A watch with its own admissionKeyFile verifies with that
+				// key alone; every other watch keeps this admission (ADR-0013).
+				reconcile.WithWatchKeyAdmission(func(keyPath string) deploy.Admission { return admission.WithKey(keyPath) }))
 			fmt.Fprintf(os.Stderr, "rollopsd: declared releases admitted by signature + provenance from %s\n",
 				strings.Join(admission.Provenance.AllowedBuilders, ", "))
 		} else {
@@ -510,6 +513,10 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 		GitHubAppID             string `json:"githubAppId"`
 		GitHubInstallationID    string `json:"githubInstallationId"`
 		GitHubAppPrivateKeyFile string `json:"githubAppPrivateKeyFile"`
+		// AdmissionKeyFile is the public key this watch's declared releases
+		// are verified with instead of ROLLOPS_COSIGN_KEY (ADR-0013). Mount it,
+		// for example from a ConfigMap; it is checked when the config loads.
+		AdmissionKeyFile string `json:"admissionKeyFile"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse watch config: %w", err)
@@ -548,6 +555,11 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 			}
 			auth.TokenSource = app.Token
 		}
+		if r.AdmissionKeyFile != "" {
+			if err := security.CheckPublicKeyFile(r.AdmissionKeyFile); err != nil {
+				return nil, fmt.Errorf("watch repo %q: admissionKeyFile: %w", r.Name, err)
+			}
+		}
 		specs = append(specs, reconcile.RepoSpec{
 			Name:               r.Name,
 			CatalogEnvironment: catalogEnv,
@@ -557,6 +569,7 @@ func loadWatchSpecs(path string) ([]reconcile.RepoSpec, error) {
 			URL:                r.URL,
 			Ref:                config.RepoRef{Branch: r.Branch, Path: r.Path},
 			Auth:               auth,
+			AdmissionKeyFile:   r.AdmissionKeyFile,
 		})
 	}
 	return specs, nil

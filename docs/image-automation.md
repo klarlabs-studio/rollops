@@ -58,6 +58,24 @@ ROLLOPS_COSIGN_KEY=/etc/rollops/cosign/cosign.pub
 ROLLOPS_PROVENANCE_BUILDERS=https://ci.example.com/builders/release@
 ```
 
+A repository whose images are signed with its own key, not the fleet key, can
+be trusted for that watch only. Set `admissionKeyFile` on the watch entry to a
+mounted public key
+([ADR-0013](adr/0013-a-watch-can-trust-its-own-signing-key.md)):
+
+```json
+{ "name": "kraftsport-coach", "admissionKeyFile": "/etc/rollops/watch-keys/kraftsport-coach.pub", "…": "…" }
+```
+
+That watch's declarations, and image automation's candidates for them, are then
+verified with that key alone. The fleet key and the keyless identity are not
+consulted for it. The builder policy, the commit and repository join, and the
+source gate still apply. Every other watch keeps the fleet admission. The file
+must hold exactly one PEM public key and no private key; the daemon refuses to
+load the watch configuration otherwise. A declaration cannot name a key. The
+deploy-time gate below still uses the fleet authority, so such a watch needs
+`ROLLOPS_ARTIFACT_GATE=off`.
+
 Keyless verification uses `ROLLOPS_COSIGN_IDENTITY` and
 `ROLLOPS_COSIGN_ISSUER`. That identity must have signed both the image and its
 provenance. A pipeline whose provenance is signed by a different identity, such

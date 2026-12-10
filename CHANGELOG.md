@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A watch can trust its own signing key** (ADR-0013). A watch entry's
+  `admissionKeyFile` names a mounted public key. That watch's declared releases,
+  and image automation's candidates for them, are verified with that key
+  alone, instead of `ROLLOPS_COSIGN_KEY`. The builder policy, the commit join and
+  the source gate are unchanged. Other watches keep the fleet admission. The key
+  is checked when the watch configuration loads, and a private key is refused. A
+  declaration cannot carry a key. This lets kraftsport-coach, which signs with
+  its own release key, declare OCI image releases.
 - **A release moves every container on its repository, not only the named
   one** (ADR-0012 amendment). With `workload.container`, the release image
   replaced that container only, so a `migrate` init container running the app's
