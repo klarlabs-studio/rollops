@@ -119,9 +119,12 @@ path in the same repository, and name the container the release image replaces
   name match the binding's `namespace` and `resource`. Other documents, such as
   a PodDisruptionBudget kept with a break-glass copy, are not deployed by this
   path.
-- The named container takes the release image. Init containers and sidecars
-  are applied as written and must be pinned by `@sha256:` digest. The
-  credential rules of the inline contract apply to every container.
+- The named container takes the release image. So does every other container
+  and init container whose image is on the named container's repository, such
+  as a `migrate` init container that runs the app's own image: it always runs
+  the release it migrates for. Init containers and sidecars on other
+  repositories are applied as written and must be pinned by `@sha256:` digest.
+  The credential rules of the inline contract apply to every container.
 - The same `catalog.declare` grant admits the workload. rollopsd stores it,
   without comments, as the binding's `manifest` and `container`, and labels the
   binding with `rollops.klarlabs.de/declared-in` and

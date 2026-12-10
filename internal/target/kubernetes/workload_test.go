@@ -73,7 +73,7 @@ func TestSelectDeploymentRefusesAnAmbiguousOrMissingWorkload(t *testing.T) {
 }
 
 // ADR-0012 §4: a named container takes the release image; init containers and
-// sidecars pass through, pinned by digest (INV-003).
+// sidecars on other repositories pass through, pinned by digest (INV-003).
 func TestNamedContainerPassesInitContainersAndSidecars(t *testing.T) {
 	image, err := ValidateInlineWorkload(selectedWorkload(t), "shop", "deployment/api", "api")
 	if err != nil {
@@ -109,11 +109,10 @@ func TestNamedContainerRefusesWhatItCannotPinOrFind(t *testing.T) {
 	}
 }
 
-// The release image replaces the named container's image and nothing else:
-// the init container and the sidecar keep their pinned images even when one of
-// them comes from the same repository.
-func TestNamedContainerApplyReplacesOnlyThatImage(t *testing.T) {
-	manifest := strings.Replace(selectedWorkload(t), "registry.example.test/shop/contact:v3", "registry.example.test/shop/api:sidecar", 1)
+// applyNamed applies a workload with a named release container through the
+// target and returns the reviewed and the applied manifest, decoded.
+func applyNamed(t *testing.T, manifest, sum string) (reviewed, applied map[string]any) {
+	t.Helper()
 	desired, err := json.Marshal(map[string]any{
 		"namespace": "shop", "resource": "deployment/api", "manifest": manifest, "image": releaseImage, "container": "api",
 	})
@@ -122,22 +121,85 @@ func TestNamedContainerApplyReplacesOnlyThatImage(t *testing.T) {
 	}
 	cl := &fakeCluster{}
 	if _, err := newWith(cl).Apply(context.Background(), targetv1.ApplyRequest{
-		Desired:        targetv1.DesiredState{Kind: "kubernetes", Spec: desired, Checksum: "sum-named"},
-		IdempotencyKey: key("named"),
+		Desired:        targetv1.DesiredState{Kind: "kubernetes", Spec: desired, Checksum: sum},
+		IdempotencyKey: key(sum),
 	}); err != nil || len(cl.applied) != 1 {
 		t.Fatalf("apply: %v, applied %d", err, len(cl.applied))
 	}
-	var reviewed, applied map[string]any
 	if err := yaml.Unmarshal([]byte(manifest), &reviewed); err != nil {
 		t.Fatal(err)
 	}
 	if err := yaml.Unmarshal(cl.applied[0], &applied); err != nil {
 		t.Fatal(err)
 	}
-	pod := reviewed["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-	pod["containers"].([]any)[0].(map[string]any)["image"] = releaseImage
+	return reviewed, applied
+}
+
+// podContainer returns the container at index i of a pod-spec list
+// ("containers" or "initContainers") in a decoded Deployment.
+func podContainer(deployment map[string]any, list string, i int) map[string]any {
+	pod := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	return pod[list].([]any)[i].(map[string]any)
+}
+
+// ADR-0012 §4 as amended: the release image replaces the named container's
+// image and nothing on another repository. The busybox init container and the
+// contact sidecar keep their pinned images (the vorhut shape).
+func TestNamedContainerApplyLeavesOtherRepositoriesAlone(t *testing.T) {
+	reviewed, applied := applyNamed(t, selectedWorkload(t), "sum-named")
+	podContainer(reviewed, "containers", 0)["image"] = releaseImage
 	if !reflect.DeepEqual(reviewed, applied) {
 		t.Fatalf("applied manifest differs from the reviewed one beyond the named image:\nreviewed %v\napplied  %v", reviewed, applied)
+	}
+}
+
+// migrateWorkload is the kraftsport-coach shape: a migrate init container runs
+// the release container's own image, pinned to the running release, before the
+// app starts. A sidecar from the same repository rides along too.
+func migrateWorkload(t *testing.T) string {
+	t.Helper()
+	running := "registry.example.test/shop/api:v1.0.0@sha256:" + strings.Repeat("7", 64)
+	manifest := strings.Replace(selectedWorkload(t), "image: registry.example.test/shop/api:v1.0.0\n", "image: "+running+"\n", 1)
+	manifest = strings.Replace(manifest, "      containers:\n",
+		"        - name: migrate\n          image: "+running+"\n          command: [migrate, up]\n      containers:\n", 1)
+	manifest = strings.Replace(manifest, "registry.example.test/shop/contact:v3@sha256:"+strings.Repeat("5", 64), running, 1)
+	if strings.Count(manifest, running) != 3 {
+		t.Fatalf("fixture did not take the running image three times:\n%s", manifest)
+	}
+	return manifest
+}
+
+// ADR-0012 §4 as amended: every container and init container on the named
+// container's repository takes the release image, so a migrate init container
+// runs the release it migrates for. Everything else stays as reviewed.
+func TestNamedContainerApplyMovesItsRepositoryEverywhereInThePod(t *testing.T) {
+	reviewed, applied := applyNamed(t, migrateWorkload(t), "sum-migrate")
+	for _, c := range []struct {
+		list string
+		i    int
+	}{{"containers", 0}, {"initContainers", 1}, {"containers", 1}} {
+		podContainer(reviewed, c.list, c.i)["image"] = releaseImage
+	}
+	if !reflect.DeepEqual(reviewed, applied) {
+		t.Fatalf("applied manifest differs from the reviewed one beyond the release repository:\nreviewed %v\napplied  %v", reviewed, applied)
+	}
+	if busybox := podContainer(applied, "initContainers", 0)["image"]; busybox == releaseImage {
+		t.Fatalf("the busybox init container took the release image")
+	}
+}
+
+// A container on the release repository takes the release image, so its own
+// tag or digest in Git is never deployed and need not be pinned. An init
+// container on another repository still must be.
+func TestNamedContainerAcceptsAnUnpinnedImageOnItsOwnRepository(t *testing.T) {
+	manifest := strings.Replace(migrateWorkload(t), "image: registry.example.test/shop/api:v1.0.0@sha256:"+strings.Repeat("7", 64)+"\n          command: [migrate, up]",
+		"image: registry.example.test/shop/api:v1.0.0\n          command: [migrate, up]", 1)
+	if _, err := ValidateInlineWorkload(manifest, "shop", "deployment/api", "api"); err != nil {
+		t.Fatalf("unpinned migrate on the release repository refused: %v", err)
+	}
+	other := strings.Replace(manifest, "shop/api:v1.0.0\n          command: [migrate, up]", "shop/migrate:v1.0.0\n          command: [migrate, up]", 1)
+	if _, err := ValidateInlineWorkload(other, "shop", "deployment/api", "api"); err == nil || !strings.Contains(err.Error(), "init container migrate: pin its image by digest") {
+		t.Fatalf("err = %v, want the unpinned migrate on another repository refused", err)
 	}
 }
 

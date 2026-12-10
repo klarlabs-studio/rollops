@@ -85,8 +85,10 @@ func ValidateInlineDeployment(manifest, namespace, resource string) (string, err
 //
 // Without a container name the Deployment must run exactly one container and
 // no init containers. With one (ADR-0012), the named container must appear
-// once among the containers; init containers and sidecars pass through, pinned
-// by digest, since only the named container takes the release image (INV-003).
+// once among the containers. The release image also replaces every container
+// and init container on the named container's repository, such as a migrate
+// init container; every other image passes through and must be pinned by
+// digest (INV-003).
 // Every other pod-spec field is the workload's own and passes through. A
 // credential-named setting must come from a Secret: the manifest is stored with
 // the environment and returned by the catalog (INV-012).
@@ -163,14 +165,18 @@ func imageContainer(containers, initContainers []inlineContainer, name string) (
 	default:
 		return inlineContainer{}, fmt.Errorf("container %q appears more than once", name)
 	}
+	// A container on the named container's repository takes the release image
+	// too, so its own tag is never deployed. Every other image is deployed as
+	// written and must be pinned (INV-003).
+	repo := imageRepo(target[0].Image)
 	for _, c := range containers {
-		if c.Name != name && !digestPinned(c.Image) {
-			return inlineContainer{}, fmt.Errorf("container %s: pin its image by digest; only container %q takes the release image", c.Name, name)
+		if c.Name != name && imageRepo(c.Image) != repo && !digestPinned(c.Image) {
+			return inlineContainer{}, fmt.Errorf("container %s: pin its image by digest; only images on %s take the release image", c.Name, repo)
 		}
 	}
 	for _, c := range initContainers {
-		if !digestPinned(c.Image) {
-			return inlineContainer{}, fmt.Errorf("init container %s: pin its image by digest; only container %q takes the release image", c.Name, name)
+		if imageRepo(c.Image) != repo && !digestPinned(c.Image) {
+			return inlineContainer{}, fmt.Errorf("init container %s: pin its image by digest; only images on %s take the release image", c.Name, repo)
 		}
 	}
 	return target[0], nil

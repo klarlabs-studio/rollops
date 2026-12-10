@@ -105,16 +105,18 @@ With `container` set, the inline contract becomes:
 - one `apps/v1` Deployment matching the binding, as before;
 - the named container is in `spec.template.spec.containers`, exactly once.
   Init and sidecar containers pass through unchanged;
-- every *other* container and init container is pinned by
-  `@sha256:<64 hex>` (INV-003). Only the named container's image comes from
-  the release;
+- every container and init container on the named container's image
+  repository takes the release image too (amended 2026-12-10, below);
+- every other container and init container is pinned by
+  `@sha256:<64 hex>` (INV-003);
 - the credential rules apply to every container's and init container's
   literal environment, and to labels and annotations (INV-012);
 - no ephemeral containers.
 
 The Kubernetes target replaces the image of the container with that name and
-no other. Without `container`, the existing rule (exactly one container, no
-init containers) and the existing image match stay unchanged.
+of every container and init container on its repository. Without `container`,
+the existing rule (exactly one container, no init containers) and the existing
+image match stay unchanged.
 
 ### 5. Manifest bundles ignore an inline workload
 
@@ -122,6 +124,28 @@ The release decides what deploys (ADR-0007). A bundle release plans from its
 bundle, so the bundle path skips a binding's `manifest` and `container`.
 That lets an app declare its workload while it is still on its cutover bundle
 release, ahead of its first image release.
+
+### Amendment (2026-12-10): the release repository moves together
+
+As first accepted, §4 moved the named container only. kraftsport-coach's api
+runs its migrations in a `migrate` init container built from the api image
+itself, pinned in Git to the running release. Under the first rule, image
+automation would move the app to each new release while `migrate` stayed on the
+old digest: the new release's migrations would never run before its code
+starts. pet-medical-server has the same need with a separate migrate image,
+which this amendment does not cover.
+
+So the repository of the named container, as written in Git, is the release
+repository. Every container and init container whose image is on that
+repository (registry and path, ignoring tag and digest) takes the release
+image. Because Git's tag or digest for them is never deployed, they need not
+be pinned. Images on any other repository are unchanged and still must be
+pinned.
+
+This is not the heuristic rejected below. The anchor is the container the
+declaration names, not a guess from the release image, and nothing falls back
+to replacing every image. A busybox init container or a sidecar from another
+repository never moves, so vorhut's workloads render exactly as before.
 
 ## Rollout and rollback
 
@@ -159,4 +183,5 @@ release, ahead of its first image release.
   state, not on Git.
 - **Replace every container whose repository matches.** This is today's
   heuristic. With sidecars it is ambiguous, and its fallback replaces every
-  image.
+  image. (The amendment matches on the *named* container's repository and has
+  no fallback.)
