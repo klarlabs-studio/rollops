@@ -16,6 +16,11 @@ import (
 	"go.klarlabs.de/rollops/internal/imageupdate"
 )
 
+// ErrImageReleaseRequired refuses image automation for a declaration whose
+// release does not deploy an OCI image, such as a cutover manifest bundle.
+// Waiting cannot fix it: the declaration must change.
+var ErrImageReleaseRequired = errors.New("image automation requires an OCI image release")
+
 // ImageCandidate is a registry observation that can be matched against the catalog.
 type ImageCandidate struct {
 	Digest  digest.Digest
@@ -157,7 +162,8 @@ func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identi
 		return imageResolution{}, err
 	}
 	if app.Kind != artifact.KindOCIImage {
-		return imageResolution{}, errors.New("image automation requires an OCI image release")
+		return imageResolution{}, fmt.Errorf("%w: release %s deploys a %s artifact; declare the running image as the release (\"release\" with an oci-image artifact, ADR-0010) or remove imagePolicy",
+			ErrImageReleaseRequired, desired.ReleaseID, app.Kind)
 	}
 	repo := imageRepository(app.Locator)
 	candidate, err := resolve(repo, current.Version, app.Digest)
