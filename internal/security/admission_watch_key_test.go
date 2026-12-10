@@ -117,16 +117,24 @@ func TestCheckPublicKeyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	public := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	// Private keys are generated here, never written into the source.
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := func(kind string, der []byte) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}))
+	}
 	for _, tt := range []struct {
 		name, path, refusal string
 	}{
 		{"a public key", write("ok.pub", public), ""},
-		{"an encrypted cosign private key", write("cosign.key", "-----BEGIN ENCRYPTED SIGSTORE PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED SIGSTORE PRIVATE KEY-----\n"), "private key"},
-		{"a PKCS#8 private key", write("pkcs8.pem", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"), "private key"},
-		{"a public key bundled with a private one", write("both.pem", public+"-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n"), "private key"},
+		{"an encrypted cosign private key", write("cosign.key", block("ENCRYPTED SIGSTORE PRIVATE KEY", pkcs8)), "private key"},
+		{"a PKCS#8 private key", write("pkcs8.pem", block("PRIVATE KEY", pkcs8)), "private key"},
+		{"a public key bundled with a private one", write("both.pem", public+block("EC PRIVATE KEY", pkcs8)), "private key"},
 		{"no key", write("empty.pub", ""), "no PEM public key"},
-		{"a certificate", write("cert.pem", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"), "no PEM public key"},
-		{"a malformed public key", write("bad.pub", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"), "parse"},
+		{"a certificate", write("cert.pem", block("CERTIFICATE", der)), "no PEM public key"},
+		{"a malformed public key", write("bad.pub", block("PUBLIC KEY", []byte("not a key"))), "parse"},
 		{"a missing file", filepath.Join(dir, "missing.pub"), "read"},
 		{"a relative path", "keys/app.pub", "absolute path"},
 	} {
