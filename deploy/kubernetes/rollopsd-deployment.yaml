@@ -55,9 +55,12 @@ spec:
           # does the same for each entry of a catalog batch watch (vorhut); v1.2.2
           # moves every container on the release's repository (a migrate init
           # container) and lets a watch trust its own signing key (ADR-0013,
-          # admissionKeyFile under /etc/rollops/watch-keys, mounted below).
+          # admissionKeyFile under /etc/rollops/watch-keys, mounted below); v1.2.3
+          # lets a declaration's imagePolicy.merge: manual leave a proposal's merge
+          # to a person.
           # A DesiredRelease with "workload" needs v1.2.0 or later, and v1.2.1 or later
-          # in a catalogBatch watch; a watch with admissionKeyFile needs v1.2.2. The digest is the
+          # in a catalogBatch watch; a watch with admissionKeyFile needs v1.2.2, and a
+          # declaration with imagePolicy.merge needs v1.2.3. The digest is the
           # multi-arch index (linux/amd64, linux/arm64); both images carry cosign
           # v3.1.6, checked against its pinned sha256.
           # v1.0.x must NOT run with the cosign settings below (no cosign binary,
@@ -65,7 +68,7 @@ spec:
           # Rollback: re-apply v1.0.0@sha256:88fb1a73ea366f70a635f14eaa1cc8577584dd4040fb21e9fff2d03ce3582373
           # without the four ADR-0010 env entries, after removing any
           # catalog.declare grant (see the ADR).
-          image: ghcr.io/klarlabs-studio/rollopsd:v1.2.2@sha256:48eef1436f2ca499d2bd896135e7b8eab0e13b5649491f253e5951a488e03a1c
+          image: ghcr.io/klarlabs-studio/rollopsd:v1.2.3@sha256:4d5b88a859d24eb62cb398c2fb14994669ff6225cad0e44e727cc45ebc35ba0d
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
