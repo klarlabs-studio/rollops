@@ -189,6 +189,14 @@ provenance must name the current release's source repository.
   can push directly. When commit signatures are required, direct writeback
   must produce a signature the watcher trusts. Rollops reconciles the new
   release only after a fresh pull of the tracked branch.
+- `merge` decides who merges a pull request proposal, and so who approves the
+  deploy. With `auto`, the default, Rollops turns on GitHub auto-merge when the
+  repository allows it. The proposal then merges and deploys as soon as its
+  required checks pass. With `manual`, Rollops never turns auto-merge on, and
+  it turns it off on a proposal that was opened under `auto`. A person merging
+  the proposal is then the deploy approval. If Rollops cannot turn auto-merge
+  off, the watch reports an error rather than leave the proposal armed.
+  `merge` does not apply when `writeback` is `push`.
 - The watch identity needs scoped status, plan, apply, and promote permissions,
   plus rollback permission if the declaration requests automatic rollback.
   Rollops scans once the current desired release matches the target and its

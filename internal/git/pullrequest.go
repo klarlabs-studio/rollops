@@ -14,20 +14,27 @@ import (
 //
 // When image automation cannot push to the tracked branch — a protected branch
 // requiring reviews or status checks — it proposes the bump as a pull request
-// instead. rollops opens (or refreshes) the PR and, when the repository permits
-// it, enables GitHub's native auto-merge so the change lands the moment its
-// required checks pass. The deploy still happens through the ordinary reconcile
-// once the PR merges and the tracked branch advances; nothing here deploys.
+// instead. rollops opens (or refreshes) the PR and, unless the policy says the
+// merge is a person's (imagePolicy.merge manual, #369), enables GitHub's native
+// auto-merge, when the repository permits it, so the change lands the moment
+// its required checks pass. The deploy still happens through the ordinary
+// reconcile once the PR merges and the tracked branch advances; nothing here
+// deploys.
 
 // OpenPullRequest ensures a PR proposes headBranch be merged into base, with the
 // given title and body. It is idempotent: an existing open PR for headBranch is
-// reused rather than duplicated. When the repository allows auto-merge, it is
-// enabled so the PR lands automatically once required checks pass.
+// reused rather than duplicated.
 //
-// Returns the PR's URL and whether auto-merge was enabled. Auto-merge failing to
-// enable is not an error — the PR is open and can be merged by a human — so a
-// repo without auto-merge still gets unblocked, just not hands-free.
-func (s *Source) OpenPullRequest(ctx context.Context, headBranch, base, title, body string) (prURL string, autoMerge bool, err error) {
+// With autoMerge, GitHub auto-merge is enabled, when the repository allows it,
+// so the PR lands once required checks pass. Failing to enable it is not an
+// error: the PR is open and a person can merge it.
+//
+// Without autoMerge the PR is never armed, and one found armed (proposed while
+// the policy allowed it) is disarmed, so the merge stays a person's decision.
+// Failing to disarm is an error: the PR would otherwise merge itself.
+//
+// Returns the PR's URL and whether auto-merge is armed.
+func (s *Source) OpenPullRequest(ctx context.Context, headBranch, base, title, body string, autoMerge bool) (prURL string, armed bool, err error) {
 	owner, repo, err := ownerRepoFromURL(s.url)
 	if err != nil {
 		return "", false, err
@@ -36,10 +43,13 @@ func (s *Source) OpenPullRequest(ctx context.Context, headBranch, base, title, b
 	if err != nil {
 		return "", false, err
 	}
-	if merr := s.enableAutoMerge(ctx, nodeID); merr == nil {
-		autoMerge = true
+	if !autoMerge {
+		return url, false, s.disarmAutoMerge(ctx, nodeID)
 	}
-	return url, autoMerge, nil
+	if merr := s.enableAutoMerge(ctx, nodeID); merr == nil {
+		armed = true
+	}
+	return url, armed, nil
 }
 
 // createOrFindPR opens a PR and returns its node id and URL. A 422 whose body
@@ -113,6 +123,49 @@ func (s *Source) enableAutoMerge(ctx context.Context, prNodeID string) error {
 	// GraphQL returns 200 even for logical errors, reported in an "errors" array.
 	if status != http.StatusOK || bytes.Contains(respBody, []byte(`"errors"`)) {
 		return fmt.Errorf("git: enable auto-merge: status %d: %s", status, bytes.TrimSpace(respBody))
+	}
+	return nil
+}
+
+// disarmAutoMerge turns GitHub auto-merge off for the PR if it is on. It reads
+// the PR's auto-merge state first, so a PR that was never armed costs one query
+// and no mutation.
+func (s *Source) disarmAutoMerge(ctx context.Context, prNodeID string) error {
+	if prNodeID == "" {
+		return fmt.Errorf("git: auto-merge: empty PR node id")
+	}
+	query, _ := json.Marshal(map[string]any{
+		"query":     `query($id:ID!){node(id:$id){... on PullRequest{autoMergeRequest{enabledAt}}}}`,
+		"variables": map[string]string{"id": prNodeID},
+	})
+	status, respBody, err := s.githubAPI(ctx, http.MethodPost, "/graphql", query)
+	if err != nil {
+		return fmt.Errorf("git: read auto-merge state: %w", err)
+	}
+	var state struct {
+		Data struct {
+			Node *struct {
+				AutoMergeRequest *struct{} `json:"autoMergeRequest"`
+			} `json:"node"`
+		} `json:"data"`
+		Errors []json.RawMessage `json:"errors"`
+	}
+	if status != http.StatusOK || json.Unmarshal(respBody, &state) != nil || len(state.Errors) > 0 {
+		return fmt.Errorf("git: read auto-merge state: status %d: %s", status, bytes.TrimSpace(respBody))
+	}
+	if state.Data.Node == nil || state.Data.Node.AutoMergeRequest == nil {
+		return nil
+	}
+	mutation, _ := json.Marshal(map[string]any{
+		"query":     `mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}`,
+		"variables": map[string]string{"id": prNodeID},
+	})
+	status, respBody, err = s.githubAPI(ctx, http.MethodPost, "/graphql", mutation)
+	if err != nil {
+		return fmt.Errorf("git: disable auto-merge: %w", err)
+	}
+	if status != http.StatusOK || bytes.Contains(respBody, []byte(`"errors"`)) {
+		return fmt.Errorf("git: disable auto-merge: status %d: %s", status, bytes.TrimSpace(respBody))
 	}
 	return nil
 }

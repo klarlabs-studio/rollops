@@ -60,7 +60,7 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 		if proposal.Verdict != "" {
 			body += "\n\nAdmitted by verification: " + proposal.Verdict + ". Rollops registers the release from Git when this change is merged; until then the catalog is unchanged."
 		}
-		outcome, err := proposeGitUpdate(ctx, r.src, path, head, content, msg, body)
+		outcome, err := proposeGitUpdate(ctx, r.src, path, head, content, msg, body, policy.AutoMerge())
 		if err != nil {
 			return ImageOutcomeError, errors.New("image automation could not publish the desired release proposal")
 		}

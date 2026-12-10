@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -29,12 +30,16 @@ import (
 )
 
 func TestCatalogImageAutomationWaitsForRegisteredRelease(t *testing.T) {
-	for _, mode := range []string{config.WritebackPush, config.WritebackPullRequest} {
-		t.Run(mode, func(t *testing.T) { testCatalogImageWriteback(t, mode) })
+	for _, tt := range []struct{ mode, merge string }{
+		{config.WritebackPush, ""},
+		{config.WritebackPullRequest, ""},
+		{config.WritebackPullRequest, config.MergeManual},
+	} {
+		t.Run(tt.mode+"/"+tt.merge, func(t *testing.T) { testCatalogImageWriteback(t, tt.mode, tt.merge) })
 	}
 }
 
-func testCatalogImageWriteback(t *testing.T, mode string) {
+func testCatalogImageWriteback(t *testing.T, mode, merge string) {
 	ctx := t.Context()
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "catalog.db"))
 	mustWatch(t, err)
@@ -88,7 +93,12 @@ spec:
 	next := digest.Of([]byte("next image"))
 	scan := &catalogRegistry{tags: []string{"v1.0.1", "v1.1.0"}, digest: unrelated.String()}
 	const path = "apps/web.yaml"
-	src := newGitRepo(t, fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q,"strategy":"rolling","imagePolicy":{"mode":"patch","writeback":%q}}`, current.ID, mode))
+	mergeField := ""
+	if merge != "" {
+		mergeField = fmt.Sprintf(`,"merge":%q`, merge)
+	}
+	src := newGitRepo(t, fmt.Sprintf(`{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":%q,"strategy":"rolling","imagePolicy":{"mode":"patch","writeback":%q%s}}`, current.ID, mode, mergeField))
+	var graphql []string
 	proposals := make(chan map[string]string, 2)
 	if mode == config.WritebackPullRequest {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +116,8 @@ spec:
 				w.WriteHeader(http.StatusCreated)
 				_, _ = w.Write([]byte(`{"node_id":"n","html_url":"https://github.com/acme/app/pull/1"}`))
 			case "/graphql":
+				b, _ := io.ReadAll(r.Body)
+				graphql = append(graphql, string(b))
 				_, _ = w.Write([]byte(`{"data":{}}`))
 			default:
 				t.Errorf("unexpected request path %q", r.URL.Path)
@@ -187,6 +199,23 @@ spec:
 		}
 		if proposalHead == "" || proposalHead != gitOut(t, src.Dir(), "ls-remote", "origin", head) {
 			t.Fatal("pending proposal was pushed again")
+		}
+		// #369: auto (the default) arms GitHub auto-merge on every poll; manual
+		// never does, across the proposing poll and the pending ones.
+		if out := tick(); out.Err != nil || out.ImageAutomation != ImageOutcomePending {
+			t.Fatalf("second pending poll: %+v", out)
+		}
+		enables := 0
+		for _, q := range graphql {
+			if strings.Contains(q, "enablePullRequestAutoMerge") {
+				enables++
+			}
+		}
+		if want := 3; merge != config.MergeManual && enables != want {
+			t.Fatalf("auto merge armed the proposal %d times over %d polls, want %d", enables, want, want)
+		}
+		if merge == config.MergeManual && enables != 0 {
+			t.Fatalf("manual merge armed the proposal %d times", enables)
 		}
 		before, err := loadDesiredRelease(src.Dir(), path)
 		mustWatch(t, err)
