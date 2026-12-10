@@ -15,7 +15,11 @@ key="$here/keys/id_test"
 cleanup() { docker compose -f docker-compose.test.yml down -v >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-# 1. Fresh SSH keypair for the test.
+# 1. Fresh SSH keypair for the test. keys/ is gitignored, so a fresh clone
+# has no such directory: create it before writing keys into it. It stays
+# readable: sshd (PUID 1000) reads id_test.pub through the bind mount, and the
+# private keys are written 0600 by ssh-keygen and cosign.
+mkdir -p "$here/keys"
 rm -f "$key" "$key.pub"
 ssh-keygen -t ed25519 -N "" -f "$key" -q
 
