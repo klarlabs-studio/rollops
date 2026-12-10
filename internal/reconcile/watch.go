@@ -32,6 +32,10 @@ type RepoSpec struct {
 	CatalogBatch       []CatalogBatchEntry
 	CatalogMode        config.CatalogMode
 	CatalogMarkerOnly  bool
+	// AdmissionKeyFile, when set, is the public key this watch's declared
+	// releases are verified with instead of the fleet admission's (ADR-0013).
+	// It comes from the operator's watch configuration only.
+	AdmissionKeyFile string
 }
 
 // Watcher watches N repos and reconciles each on every tick — the always-on
@@ -52,8 +56,10 @@ type Watcher struct {
 	logf      func(format string, args ...any)
 	imageAuto *ImageAuto
 	admission deploy.Admission
-	metrics   MetricsSink
-	catalog   *catalogDriftWatch
+	// watchKeyAdmission derives the admission for a watch with its own key.
+	watchKeyAdmission func(keyPath string) deploy.Admission
+	metrics           MetricsSink
+	catalog           *catalogDriftWatch
 
 	// failures tracks consecutive errors and delays retries after a permanent refusal.
 	failures *failStreak

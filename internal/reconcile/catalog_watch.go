@@ -12,6 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/provenance"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
@@ -33,6 +34,42 @@ func WithCatalogDrift(svc deploy.DeploymentService, policy *security.Policy) Wat
 // registered (ADR-0010). Without it, declared releases are refused.
 func WithDeclarationAdmission(admission deploy.Admission) WatcherOption {
 	return func(w *Watcher) { w.admission = admission }
+}
+
+// WithWatchKeyAdmission lets a watch with its own admission key verify its
+// declared releases with that key alone (ADR-0013). keyed returns the admission
+// for one key; the fleet admission stays the default for every other watch.
+func WithWatchKeyAdmission(keyed func(keyPath string) deploy.Admission) WatcherOption {
+	return func(w *Watcher) { w.watchKeyAdmission = keyed }
+}
+
+// admissionFor returns the admission that verifies r's declarations. A watch
+// without a key uses the fleet admission. A watch with one uses an admission
+// for that key alone, and is refused, never verified with the fleet key, when
+// the daemon cannot derive one. A batch member is a copy of its watch's state,
+// so it carries the watch's key and no other.
+func (w *Watcher) admissionFor(r *watched) deploy.Admission {
+	key := r.spec.AdmissionKeyFile
+	switch {
+	case key == "":
+		return w.admission
+	case w.admission == nil:
+		return nil // not configured: refused as such
+	case w.watchKeyAdmission == nil:
+		return refusedAdmission{fmt.Errorf("watch %s names admission key %s, but this daemon cannot verify with a watch key", r.spec.Name, key)}
+	}
+	return w.watchKeyAdmission(key)
+}
+
+// refusedAdmission refuses every artifact with one reason.
+type refusedAdmission struct{ err error }
+
+func (r refusedAdmission) Admit(context.Context, string, provenance.SourceRevision) (string, error) {
+	return "", r.err
+}
+
+func (r refusedAdmission) AdmitBuilt(context.Context, string, string) (string, string, error) {
+	return "", "", r.err
 }
 
 func (w *Watcher) tickCatalog(ctx context.Context, r *watched, changed bool) RepoOutcome {
@@ -133,7 +170,7 @@ func (w *Watcher) declareCatalogRelease(ctx context.Context, r *watched, desired
 	who := rollout.Identity{Kind: string(actor.Type), Name: actor.ID}
 	origin := deploy.DeclarationOrigin{Repository: r.spec.URL, Path: r.spec.Ref.Path, Commit: head}
 	id, err := w.catalog.deploy.DeclareRelease(ctx, r.spec.CatalogEnvironment, desired, actor,
-		w.catalog.authorize(who, security.PermDeclareCatalog), w.admission, origin)
+		w.catalog.authorize(who, security.PermDeclareCatalog), w.admissionFor(r), origin)
 	if err != nil {
 		return desired, fmt.Errorf("watch: %s: %w", r.spec.Ref.Path, err)
 	}

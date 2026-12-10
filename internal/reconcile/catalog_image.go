@@ -29,7 +29,7 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 	proposal, err := w.catalog.deploy.ProposeDesiredImage(ctx, r.spec.CatalogEnvironment, desired, authorize,
 		func(repo, version string, current digest.Digest) (deploy.ImageCandidate, error) {
 			return w.imageAuto.catalogImageCandidate(ctx, policy, repo, version, current)
-		}, w.admission)
+		}, w.admissionFor(r))
 	switch {
 	case errors.Is(err, deploy.ErrDeclarationRefused):
 		return ImageOutcomeRefused, err

@@ -51,3 +51,4 @@ listed here rather than above because §41 does not name them.
 | Git-declared releases admitted by verification      | Phase G (GitOps) | ADR-0010 |
 | Traffic router port, fail-closed analysis, plugin conformance, vendor-neutral supply chain | Phase D, Phase F, R6, R9 | ADR-0011 (proposed) |
 | Git-declared workload for image releases; named-container image replacement | Phase G (GitOps) | ADR-0012 (proposed) |
+| A watch's own admission key for its declared releases | Phase G (GitOps) | ADR-0013 (proposed) |
