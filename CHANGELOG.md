@@ -2,13 +2,29 @@
 
 ## Unreleased
 
-- **A pull request proposal can wait for a person to merge it** (#369).
+## v1.2.3 - A proposal can wait for a person to merge it
+
+Upgrade notes:
+
+- Set `imagePolicy.merge` in a declaration only after rollopsd runs this
+  release. Earlier daemons refuse a declaration that sets `merge` (fail
+  closed).
+- Without `merge`, nothing changes: `auto` is the default, and proposals arm
+  GitHub auto-merge exactly as in v1.2.2. No flag, environment variable or
+  watch-configuration field is added.
+
+- **A pull request proposal can wait for a person to merge it** (#369, #375).
   `imagePolicy.merge: manual` on a v1 declaration means Rollops never turns on
   GitHub auto-merge for its proposals, and turns it off on one opened earlier
   under `auto`. Merging the proposal is then the deploy approval. `auto`, the
   default, keeps today's behaviour: the proposal merges itself once its required
   checks pass. `merge` is refused with `writeback: push` and for any other value.
-  Daemons before this release refuse a declaration that sets `merge`.
+  Daemons before this release refuse a declaration that sets `merge`. A
+  proposal found with auto-merge armed (opened under `auto`) is disarmed; if
+  disarming fails, the error is reported rather than leaving it to merge itself.
+- **`make integration` runs from a fresh checkout** (#376). `run.sh` creates
+  the gitignored `test/integration/keys` directory before `ssh-keygen` writes
+  into it.
 
 ## v1.2.2 - A watch's own signing key; init containers move with their release
 
