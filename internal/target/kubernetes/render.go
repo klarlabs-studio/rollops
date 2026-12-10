@@ -139,14 +139,16 @@ func overrideContainerImage(manifest []byte, image string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// overrideNamedContainerImage sets the image of the one container with the
-// given name in the rendered manifest, and fails unless exactly one matches.
+// overrideNamedContainerImage sets the release image on the one container with
+// the given name, and fails unless exactly one matches (ADR-0012 §4). Every
+// other container and init container whose image is on the named container's
+// repository takes the release image too: they run the release's own image,
+// like a migrate init container, so leaving them on the old one would run
+// last release's migrations under the new app. Images on other repositories
+// stay as reviewed. There is no fallback that sets every image.
 func overrideNamedContainerImage(manifest []byte, name, image string) ([]byte, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(manifest))
-	var out bytes.Buffer
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-	matched := 0
+	var docs []*yaml.Node
 	for {
 		var doc yaml.Node
 		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
@@ -154,27 +156,61 @@ func overrideNamedContainerImage(manifest []byte, name, image string) ([]byte, e
 		} else if err != nil {
 			return nil, fmt.Errorf("kubernetes: image override decode: %w", decodeError(err))
 		}
-		if list := mappingPath(&doc, "spec", "template", "spec", "containers"); list != nil && list.Kind == yaml.SequenceNode {
-			for _, c := range list.Content {
-				if n := childByKey(c, "name"); n != nil && n.Value == name {
-					if img := childByKey(c, "image"); img != nil {
-						img.Value = image
-						matched++
-					}
-				}
+		docs = append(docs, &doc)
+	}
+	var named []*yaml.Node
+	for _, doc := range docs {
+		named = append(named, podImages(doc, func(container *yaml.Node, init bool) bool {
+			n := childByKey(container, "name")
+			return !init && n != nil && n.Value == name
+		})...)
+	}
+	if len(named) != 1 {
+		return nil, fmt.Errorf("kubernetes: container %q must appear exactly once to take the release image, found %d", name, len(named))
+	}
+	repo := imageRepo(named[0].Value)
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	for _, doc := range docs {
+		for _, img := range podImages(doc, func(container *yaml.Node, init bool) bool {
+			if n := childByKey(container, "name"); !init && n != nil && n.Value == name {
+				return true
 			}
+			img := childByKey(container, "image")
+			return img != nil && imageRepo(img.Value) == repo
+		}) {
+			img.Value = image
 		}
-		if err := enc.Encode(&doc); err != nil {
+		if err := enc.Encode(doc); err != nil {
 			return nil, fmt.Errorf("kubernetes: image override encode: %w", err)
 		}
 	}
 	if err := enc.Close(); err != nil {
 		return nil, err
 	}
-	if matched != 1 {
-		return nil, fmt.Errorf("kubernetes: container %q must appear exactly once to take the release image, found %d", name, matched)
-	}
 	return out.Bytes(), nil
+}
+
+// podImages returns the image nodes of the pod template's containers and init
+// containers that match selects. init reports which list a container is in.
+func podImages(doc *yaml.Node, selects func(container *yaml.Node, init bool) bool) []*yaml.Node {
+	var images []*yaml.Node
+	for _, list := range []struct {
+		key  string
+		init bool
+	}{{"containers", false}, {"initContainers", true}} {
+		seq := mappingPath(doc, "spec", "template", "spec", list.key)
+		if seq == nil || seq.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, c := range seq.Content {
+			if img := childByKey(c, "image"); img != nil && selects(c, list.init) {
+				images = append(images, img)
+			}
+		}
+	}
+	return images
 }
 
 // setContainerImages walks a document's pod template containers/initContainers

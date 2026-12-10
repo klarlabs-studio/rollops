@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A release moves every container on its repository, not only the named
+  one** (ADR-0012 amendment). With `workload.container`, the release image
+  replaced that container only, so a `migrate` init container running the app's
+  own image stayed on the old release and the new release's migrations never
+  ran. Every container and init container on the named container's repository
+  now takes the release image, and need not be pinned in Git. Images on other
+  repositories, such as a busybox init container, are unchanged and must still
+  be pinned.
 - **Image automation says each declaration's result once, not every poll.**
   A declaration that could not advance logged the same line on every poll;
   vorhut's seven services logged about 29,000 in three days. Per declaration,
