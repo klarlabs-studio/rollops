@@ -17,7 +17,7 @@ jobs:
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version: "1.26"
+          go-version-file: go.mod # the toolchain directive pins it, as in every other workflow
           cache: true
 
       # The embedded UI bundle is committed; fail the release if it is stale so
