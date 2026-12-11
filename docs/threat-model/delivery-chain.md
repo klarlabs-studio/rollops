@@ -288,9 +288,9 @@ None of these was applied while writing this document.
 
 | # | Mitigation | Closes | Effort | Owner decision |
 |---|---|---|---|---|
-| **M1** | **Take the signing key out of the cluster.** Choose one: (a) a cloud KMS key (`awskms://` or `gcpkms://`) that only the boxes' signing identity can *use*, never export; (b) keyless signing with the App's OIDC identity, with `ROLLOPS_COSIGN_IDENTITY` and `ROLLOPS_COSIGN_ISSUER` on the RollOps side; (c) a local key file in a separate box user's home (M3). Then set `KILN_COSIGN_KEY` to it in all 8 plists, rotate the fleet key (the cluster copy must be treated as exposed), and delete `signing/cosign-key`. | F1 (signing half), F2 (key half) | M | **Yes: KMS (new dependency and cost) vs keyless (Rekor public log; kiln ADR 0001 trust root) vs a local file (cheapest; only as safe as M3).** Recommendation: (a) KMS. It is the only option where a box compromise cannot copy the key. |
+| **M1** | **Take the signing key out of the cluster: per-repository cosign keys under SOPS + age** (owner decision, §6.2). Each repository has its own cosign key, committed encrypted as `.kiln/cosign.key.enc`. The age identity is in the keychain of the dedicated box user (M3), outside every build workspace. The cluster keeps only public keys, one per watch (ADR-0013). The fleet key in `signing/cosign-key` is treated as exposed: it stops being trusted, and it is deleted. | F1 (signing half), F2 (key half) | M | **Decided.** Still open (§6.4): one age identity per repository or one per box user; Secure Enclave or keychain; RollOps key lists for rotation overlap. |
 | **M2** | **Remove production credentials from the build and session side.** Change `current-context` away from production. Delete the old and backup copies once the owner has confirmed they aren't needed, and `chmod 600` the agent kubeconfig now. Then issue a **non-`system:masters`** client identity per use: an `agent-readonly` identity (`get`, `list`, `watch`, no Secrets) for kubectl-mcp, and the owner's admin cert kept off-disk (in a password manager, loaded when needed). Rotate the k3s client CA so the old certificate stops working. | F1 | M | **Yes: whether agents get any write access to the cluster at all.** Recommendation: none. Agents change production through RollOps (INV-004), which [`docs/rbac-agent-deploy.yaml`](../rbac-agent-deploy.yaml) and [`docs/agent-operator.md`](../agent-operator.md) already describe. Rotating the CA means a maintenance window. |
-| **M3** | **A separate macOS user for the boxes** (`_kiln`, standard and non-admin), with its own `HOME`, its own App key, ghcr token and keychain, and no kubeconfig at all. launchd `UserName` in the plists, or LaunchDaemons. Agents and the owner's shell can then no longer read box credentials, and box builds can no longer read the owner's. | F1, F5 | M | **Yes: accept the operational cost** of a second account (file ownership, Docker Desktop access for that user **[unverified feasibility]**). It doesn't replace M1 and M2. It limits what one compromised build reaches. |
+| **M3** | **Isolate builds: a dedicated box user plus a disposable Linux VM per run** (owner decision, §6.3). The boxes run as a standard, non-admin macOS user that holds the age identities, the App key and ghcr push, and no kubeconfig. Every build and test runs in a fresh VM declared in the repository, which holds none of those. The host signs only the digest it computed. | F1, F4 (hooks, cache), F5 (in part) | L | **Decided.** Tool: Lima (§6.3). |
 | **M4** | **Upgrade boxes to a kiln release that contains #149–#158.** Cut v0.14.0 from kiln `main`, then upgrade the Homebrew binary that all 8 plists call. | F4 | S | Mechanical once kiln is released. **Decision: whether to release before or after the remaining kiln issues** (mnemos records "threat-model findings are fixed before Kiln's own release is on hold"). |
 | **M5** | **Bind the required check to its producer.** Set `app_id` of `warden/gate` to the kl-kiln-ci App on every box repository. Turn on `enforce_admins`. Re-enable armada's ruleset. Better, move all of it into one org ruleset so a new repository can't miss it. | F3 | S | **Yes: `enforce_admins` blocks the owner's own emergency merges.** Recommendation: enable it, and use a documented ruleset bypass for break-glass. |
 | **M6** | **Make RollOps verify the gate's evidence.** Set `ROLLOPS_SOURCE_GATES` and `ROLLOPS_SOURCE_KEYS` so admission requires the carried warden VSA (kiln B5-S2). Pin the source repository and ref once kiln #154 is released (kiln B5-E1). Re-enable the deploy-time artifact gate once the per-watch key is honoured there too (the ADR-0013 follow-up that `docs/image-automation.md:77` calls for). | F3, F4 | M | **Yes: the artifact gate can refuse third-party images.** That needs an allowlist decision. |
@@ -299,12 +299,229 @@ None of these was applied while writing this document.
 | **M9** | **Narrow third-party Apps** (L1) to the repositories they are used on, and drop `workflows: write` where it isn't needed. | L1 | S | Yes: which repositories each assistant needs. |
 | **M10** | **Write the box restore runbook** (new Mac: user, plists, App key, signing identity) and test it once. Consider a second build host later, but not before M1–M3. Otherwise the credentials only spread further. | F5 | S | No |
 
-**Order.** M2's first step (change `current-context`, delete the backups,
-`chmod 600`) costs minutes and closes the widest door. Do it first. Then M1
-and M5 together: the key rotation and the bound gate are independent of each
-other. Then M4, M3, M7, M6.
+**Order:** see the migration order in §6.5. M2's first step (change
+`current-context`, `chmod 600`) costs minutes and closes the widest door, so
+it comes first whatever else is decided.
 
-## 6. What was not verified
+## 6. Target architecture
+
+This section builds in the owner's decisions of 2026-12-11. It describes them;
+it does not implement them. Each claim about a tool is marked like the rest of
+this document.
+
+### 6.1 Shape
+
+```mermaid
+flowchart LR
+  subgraph Mac["Mac (later also a Linux host)"]
+    subgraph Owner["owner user (admin)"]
+      S["Sessions, agents,<br/>MCP servers<br/>no production kubeconfig"]
+    end
+    subgraph BoxUser["_kiln user (standard, no kubeconfig)"]
+      K["kiln box<br/>fetch, orchestrate,<br/>digest, push, sign"]
+      KC[("keychain:<br/>age identity per repo,<br/>App key, ghcr push")]
+      subgraph VM["disposable Lima VM per run"]
+        B["provision → build → test<br/>no keys, no mounts,<br/>no host loopback"]
+      end
+    end
+  end
+  GH["GitHub<br/>.kiln/vm.yaml,<br/>.kiln/cosign.key.enc"]
+  IMG[("ghcr: signed<br/>VM base images")]
+  REG[("ghcr: app images")]
+  subgraph Cluster["Production"]
+    RO["rollopsd<br/>per-watch public keys"]
+  end
+
+  GH -- "watched-branch checkout" --> K
+  IMG -- "pull + cosign verify" --> K
+  K -- "copy source in" --> B
+  B -- "OCI layout out" --> K
+  KC --> K
+  K -- "push digest K computed,<br/>sign, host provenance" --> REG
+  REG --> RO
+  S -- "PRs only" --> GH
+```
+
+No edge goes from the Mac to the cluster. That is the principle, drawn.
+
+### 6.2 Signing: per-repository cosign keys under SOPS + age
+
+**Decided by the owner:**
+
+- Each repository has its own cosign key pair. The private key is committed
+  encrypted with SOPS to an age recipient, as `.kiln/cosign.key.enc`.
+- The age identity is a keychain item of the box user, outside every build
+  workspace and outside every VM.
+- The cluster holds only public keys: one `admissionKeyFile` per watch
+  ([ADR-0013](../adr/0013-a-watch-can-trust-its-own-signing-key.md)). The fleet
+  key goes away.
+
+**Conditions this design needs in order to hold** (each one is a kiln change,
+none exists today):
+
+1. **Kiln reads `.kiln/cosign.key.enc` from the box's checkout of the watched
+   branch, never from the commit under build.** It already treats `.kiln.yaml`
+   this way (kiln `internal/boot/boot.go:253`, per kiln's threat model §3).
+   Otherwise a PR head could substitute a key. RollOps would refuse the result,
+   so that is not an admission bypass, but it would fail every release.
+2. **Kiln decrypts in its own process.** It must not hand the identity to a
+   `sops` subprocess through `SOPS_AGE_KEY`: an env var is readable by every
+   child, and kiln's scrub matches `KEY` only in `PRIVATE_KEY` and friends
+   (`execx.go:240-243`). The plaintext key exists only in memory, or in a
+   `0600` file removed after `cosign sign`.
+3. **The keychain item's ACL names the signed kiln binary, not
+   `/usr/bin/security`.** Today's `kiln-box` wrapper reads build secrets
+   through `/usr/bin/security`. Any process of that user can call it without
+   a prompt **[verified: the wrapper's own setup comment uses `-T
+   /usr/bin/security`]**. That pattern must not be reused for the age identity.
+
+**What a per-repository key changes for RollOps:**
+
+| Effect | Today (fleet key) | Per-repository key |
+|---|---|---|
+| A stolen signing key can deploy into | Every watch on the fleet key | Only the watches that pin that repository's public key |
+| Where a watch's trust comes from | `ROLLOPS_COSIGN_KEY` | `admissionKeyFile` on **every** watch (ADR-0013) |
+| Deploy-time artifact gate | Off fleet-wide (F3) | Must learn per-watch keys before it can be turned back on. That is the follow-up ADR-0013 names (`docs/image-automation.md:77`). It is a RollOps change. |
+| Third-party images (databases, proxies) | Gate off, so they pass | Still need an allowlist or their vendors' keys before the gate goes on |
+| Rotation | One key, one flag day | One flag day **per repository**. `admissionKeyFile` must hold exactly one PEM key today (`docs/image-automation.md`), so there is no overlap window. A key list per watch, mirroring kiln ADR 0001's `keys` list, is a RollOps amendment to ADR-0013. |
+| Releases already admitted | — | Whether rollopsd re-verifies an admitted release at reconcile after its key is removed is **[unverified]**. It decides whether rotation can be "revoke now" or only "refuse new". |
+| Watches that share a repository (one repository, two watches) | Fleet key covers both | Each watch needs the same key file. Easy to miss, so it should be a config check. |
+
+**Rotation and history.** An encrypted key in Git stays in history forever.
+Rotating the cosign key protects new releases. But if the age identity leaks,
+every *historical* cosign key of that repository can be decrypted, so rotating
+the age identity must go with removing every old public key from RollOps. Back
+the age identities up offline (M10). Losing the Mac without a backup means
+rotating every repository's key at once.
+
+### 6.3 Build isolation: the Vagrant pattern, with Lima
+
+**The pattern (owner decision):**
+
+- **(a)** The VM is declared in the repository: `.kiln/vm.yaml`, a Lima
+  template.
+- **(b)** Base images are versioned in ghcr and signed like the application
+  images.
+- **(c)** Each run is up → provision with the repository's script →
+  build/test → destroy. Nothing persists between runs or PRs.
+- **(d)** The same image runs on the box, on a laptop, and later on a Linux
+  host.
+
+**The VM gets nothing:** no age identity, no kubeconfig, no keychain, no App
+key, no ghcr push credential, no warden key, and no host mounts. The host
+copies source in (`limactl copy`), and the build writes an OCI image layout to
+a directory that the host copies out.
+
+#### Tool rating against the pattern
+
+| Criterion | Vagrant (real tool) | **Lima** | Tart |
+|---|---|---|---|
+| (a) VM declared in the repository | ✅ `Vagrantfile`, Ruby. A Ruby file *executes* when loaded, so a PR head that controls it runs code on the host. | ✅ YAML template, data rather than code. Kiln can validate it against an allowlist (below). | ⚠️ No declarative file. The VM is an OCI image plus CLI flags, so kiln would have to define the format. |
+| (b) Versioned, signed base images in ghcr | ❌ Boxes come from the HCP Vagrant registry or a URL, with a checksum but no signature. There is no OCI support. | ⚠️ Images are a URL plus a `digest`. There is no native OCI pull **[unverified for v2.3]**. Kiln pulls the qcow2 as an OCI artifact (ORAS), runs `cosign verify`, then gives Lima the local file and its digest. | ✅ Native `tart pull`/`push` to OCI registries. Cosign signs the manifest like any image. |
+| (c) Up → provision → build → destroy | ✅ `up`/`provision`/`destroy` | ✅ `create`/`start`/`shell`/`delete`. No mounts by default since v2.0 **[verified: `templates/default.yaml:61`]**. | ✅ `clone`/`run`/`delete`. Clones are copy-on-write, so they start fast. |
+| (d) Same image on Mac and Linux | ❌ Boxes are per provider and per architecture. On Apple silicon the provider is VirtualBox ≥ 7.1 (arm64), VMware Fusion (plugin), Parallels (paid edition) or the community `vagrant-qemu` plugin. A Linux host would use libvirt, which is a different box. **[provider facts from knowledge; `vagrant-qemu` active Nov 2026: verified]** | ✅ macOS hosts through Virtualization.framework or QEMU, Linux hosts through QEMU/KVM, same qcow2 **[from knowledge]** | ❌ Apple silicon macOS hosts only (Virtualization.framework) |
+| Licence and maintenance | `LICENSE` on the default branch is MIT, © IBM 2026 **[verified]**. The latest stable release is **2.4.9, 2025-08-21**; there have been only dev builds since **[verified]**. The licence that applies to 2.4.9 binaries (HashiCorp moved Vagrant to BSL 1.1 in 2023) is **[unverified]**. | Apache-2.0, v2.3.1 released 2026-12-07 **[verified]**; CNCF project **[from knowledge]** | FSL-1.1-ALv2, source-available, Apache-2.0 after two years; the `LICENSE` names OpenAI as copyright holder **[verified]**; v2.43.0, active **[verified]** |
+| Fit for kiln | Low: Ruby runtime, plugins, a provider zoo, slow release cadence | **High** | Medium: the best image story, but Mac-only and not open source |
+
+Across all three tools, **"the same image" means the same definition and
+version, built once per architecture.** An arm64 Mac and an amd64 Linux
+host cannot boot one disk. The base-image repository publishes a
+multi-architecture index, and `.kiln/vm.yaml` pins the index digest. Each host
+resolves its own architecture.
+
+**Recommendation: Lima,** driven by kiln (`kiln vm`, a new executor),
+with these controls. Without them the VM is a speed bump:
+
+1. **Kiln reads `.kiln/vm.yaml` from the watched-branch checkout** (like
+   `.kiln.yaml`), or validates it against an allowlist when it comes from the
+   commit. Allowed: base-image digest, CPUs, memory, disk, provision script
+   path. **Refused:** `mounts`, `portForwards`, `networks`, `ssh.forwardAgent`,
+   `copyToHost`, `hostResolver` overrides, `containerd` user sockets,
+   `provision` blocks that run as root at boot (the repository's script runs
+   through `limactl shell` after boot instead).
+2. **Base images are verified before boot.** `cosign verify` against the
+   image repository's public key, then the digest is pinned in the rendered
+   template. An unsigned or unpinned image fails the run.
+3. **No host loopback.** In Lima's default user-mode network, the guest
+   reaches the host's loopback as `host.lima.internal` (192.168.5.2), per
+   Lima's documentation **[unverified on this host]**. On this Mac, that
+   loopback serves kilnd (`127.0.0.1:8088`) and local MCP and agent servers.
+   The template's network or an in-guest firewall must drop traffic to the host
+   and to the tailnet, and allow only the registries and package mirrors the
+   build needs.
+4. **The host computes the digest.** The VM writes an OCI layout and the host
+   copies it out. Kiln computes the manifest digest from the bytes, pushes them
+   with its own credential, and signs **that** digest. It never signs a digest
+   the VM reports. The host writes the SLSA provenance from facts the host
+   holds: repository, the commit it checked out and copied in, builder ID, and
+   the base-image digest as a resolved dependency.
+5. **Caches are explicit.** A disposable VM loses the Go and npm caches. If
+   speed demands one, it is a read-only volume that only push builds on the
+   watched branch fill, the same rule as kiln #152 and #157. It is never written
+   from a PR.
+
+### 6.4 Design check against the findings: what remains
+
+| Finding | Closed by the target? | What remains |
+|---|---|---|
+| F1 builds and sessions are cluster-admin | **Builds: yes.** The box user has no kubeconfig and the VM has nothing. **Sessions: no.** | M2 is still needed for the owner's user and the agent kubeconfig. The target says nothing about sessions. |
+| F2 rollopsd can read the key it trusts | **Key half: yes.** The cluster holds public keys only. | rollopsd is still cluster-admin-equivalent (M7). |
+| F3 unbound `warden/gate`, no source gate in admission | No | M5 and M6 are unchanged. A gate verdict produced in the VM is still the claim of code under test: a malicious test can always report success. |
+| F4 old kiln | Partly. The VM removes the shared `.git` and cache paths (kiln B2-E1, B2-T1) for code in the VM. | Kiln's host-side fixes (#151, #153, #155, #158) are still needed: push authority, replay, token scope, tags at the tip. |
+| F5 one Mac, every credential | Partly. Credentials are split between two users, and no VM holds any. | Still one machine. Its loss loses every age identity unless they are backed up (M10). |
+
+**Residual threats of the target itself:**
+
+- **Compromised host (the box user).** Whoever runs as `_kiln` holds every
+  repository's age identity, the App key and ghcr push. Per-repository keys
+  limit the damage from *one* leaked item, not from a host compromise. Two
+  mitigations: an age identity that can't be exported (a Secure Enclave age
+  plugin **[unverified for this setup]**), so an attacker can sign only while
+  present; and one box user per repository if the blast radius has to shrink
+  further. The owner's admin account can `sudo` into `_kiln`, so a compromised
+  owner session with sudo is a box compromise. Require a password for sudo, and
+  don't cache it.
+- **Digest substitution between VM and host.** This is closed by control 4:
+  the host signs only what it hashed and pushed. It reopens if kiln ever accepts
+  a digest or a registry push from the VM. That needs a test that a VM-reported
+  digest is ignored.
+- **A malicious build input in a trusted build.** This remains, as it does
+  for any builder. A compromised dependency in a push build still produces a
+  validly signed, malicious image. What the target changes is that it can no
+  longer steal the key, persist into the next run, or reach production
+  directly. Pinned dependencies, review, and provenance that lists the inputs
+  are the remaining controls.
+- **The VM definition as an attack surface.** If `.kiln/vm.yaml` comes from
+  the commit without the allowlist (control 1), one line (`mounts: [{location:
+  "~"}]`) returns the box user's home to the PR.
+- **The base image as a supply-chain item.** It is signed by the image
+  repository's key. That key needs the same SOPS + age handling, and its own
+  watch-like verification policy in kiln.
+- **Hypervisor escape.** This is out of scope to mitigate. The likelihood is
+  low, and it is why the VM still holds nothing.
+- **Rotation without overlap.** See §6.2. Until RollOps accepts a key list per
+  watch, every rotation is a short release outage for that repository.
+
+### 6.5 Migration order
+
+Each step is safe on its own and leaves the chain working.
+
+| Step | What | Closes | Depends on |
+|---|---|---|---|
+| 0 | **Now, minutes:** switch `current-context` away from production, `chmod 600` the agent kubeconfig, and confirm and delete the stale copies (M2, first part). Bind `warden/gate` to the kl-kiln-ci App (M5). | F1 (accidental use), F3 (spoofed status) | — |
+| 1 | Release kiln with #149–#158 and upgrade all 8 boxes (M4). | F4 | Kiln release |
+| 2 | Create the `_kiln` user and move the boxes, App key, ghcr credential and build secrets into it, with no kubeconfig. Boxes still sign with the fleet key, through a **file** reference for this step instead of `k8s://`. | F1 for builds | 1 |
+| 3 | Give the agents a non-admin cluster identity, keep the owner's admin certificate off disk, and rotate the k3s client CA (M2, second part). | F1 for sessions | Maintenance window |
+| 4 | **RollOps:** per-watch key lists (ADR-0013 amendment) and the deploy-time gate that honours per-watch keys. | Rotation overlap, F3 (gate off) | — |
+| 5 | **Kiln:** `sops+age` key reference, read from the watched-branch checkout, decrypted in-process, keychain ACL to the kiln binary. Then, per repository: generate a key, commit `.kiln/cosign.key.enc`, mount the public key on its watch, and switch. | F2 (key half) | 2, 4 |
+| 6 | Stop trusting the fleet key: remove `ROLLOPS_COSIGN_KEY`, and delete `signing/cosign-key` (an owner step; it can't be undone). Turn `ROLLOPS_ARTIFACT_GATE` back on. Set the source gates (M6). | F1/F2 fully, F3 | 5 for every watch |
+| 7 | **Kiln:** the Lima executor with controls 1–5, a signed base-image repository, and multi-arch images. Run PR gates in the VM first, then push builds. | Residual B2 classes; the "malicious input steals keys" path | 2 |
+| 8 | Shrink rollopsd's ClusterRole and add PSA labels (M7). Narrow the third-party Apps (M9). Write and test the restore runbook, including the age identity backup (M10). | F2 (power half), L1, F5 | — |
+
+Steps 0, 1 and 3 need no new code. Steps 4, 5 and 7 need ADRs: RollOps for 4,
+kiln for 5 and 7.
+
+## 7. What was not verified
 
 - That a build step **actually** reads `~/.kube/config` during a live box run.
   It follows from same uid and no sandbox, and kiln reproduced the hook path
@@ -319,7 +536,7 @@ other. Then M4, M3, M7, M6.
   which one box (`nox-intelligence`) builds from.
 - Org-level rulesets: the API needs `admin:org`, which the token lacks.
 
-## 7. Keeping this true
+## 8. Keeping this true
 
 Re-read this model when any of these changes: a box plist, a kubeconfig on
 the Mac, branch protection or org rulesets, an App's permissions or
