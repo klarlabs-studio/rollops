@@ -1,6 +1,6 @@
 # Threat model: the delivery chain
 
-- **Status:** v1, 2026-12-11, read against rollops `main` at `68166ec`, kiln
+- **Status:** v1, 2026-12-11 (F6 and F7 added from the tokenops-team analysis, verified here), read against rollops `main` at `68166ec`, kiln
   `v0.12.0` (the version the boxes run) and kiln `main` at `21ec7e0`.
 - **Scope:** the whole chain from a developer or agent session to production,
   not RollOps alone. Kiln's internals are modelled in
@@ -233,6 +233,97 @@ below RollOps's reach.
   comparing public keys]**. What it signs, if anything, is **[unverified]**.
   An orphaned signing key is a liability.
 
+### F6. Kiln pushes to ghcr as the owner's personal account
+
+**Rating: High (B4). Raised by the tokenops-team analysis, verified here.**
+
+- The Mac has exactly one `ghcr.io` login, in Docker Desktop's credential
+  store, and it belongs to the owner's **personal** GitHub account
+  **[verified: `docker-credential-desktop list`, account names only; the
+  token and its scopes were not read]**.
+- The boxes that publish images push with it: **pet-medical,
+  kraftsport-coach, vorhut and nox-intelligence** (`publish:` on `tag` in
+  each box's `.kiln.yaml`) **[verified]**. armada, dispatch and skene have
+  publishing off. tokenops-team publishes from GitHub Actions with the
+  workflow's own token, so no registry credential is on the box
+  **[verified, from the `.kiln.yaml` comments]**.
+- Any process of the user can use it. Kiln scrubs `DOCKER_CONFIG` and
+  `DOCKER_AUTH_CONFIG` from untrusted runs (`execx.go:258-259`), but the
+  default `~/.docker/config.json` and the `docker-credential-desktop` helper
+  on `PATH` are untouched. `list` answered without a prompt, and `get` very
+  likely does too **[`get` not run]**. On kiln 0.12.0 that includes
+  same-repo PR gates, and fork gates if forking were opened (F4).
+- Blast radius: whatever the owner's personal token can do, which is at least
+  push to every package the owner can write, in every org, plus whatever
+  else the token's scopes allow. Combined with F1 (the key) this is "sign and
+  push anything".
+- **What GHCR accepts** (GitHub docs, *Working with the Container registry*
+  and *About permissions for GitHub Packages*): "GitHub Packages only supports
+  authentication using a personal access token (classic)", plus
+  `GITHUB_TOKEN` inside Actions for packages linked to the workflow's
+  repository. Fine-grained PATs and GitHub App installation tokens are not
+  documented as supported. So the claim "no" holds **per the docs; not
+  tested**. A classic PAT's `write:packages` can't be narrowed to packages,
+  but the **account** can: org packages support granular per-package roles
+  (Write: "can upload and download this package").
+- **Fix:** a dedicated **machine user** in the org, with a classic PAT that
+  has only `write:packages` (not `repo`, which the UI adds by default, and the
+  docs call "unnecessary and broad"). Give that user the **Write** role on
+  exactly the published packages, after removing repository inheritance on
+  those packages. Store the PAT in the box user's keychain (M3), never in the
+  owner's Docker store. The alternative, pushing from Actions with
+  `GITHUB_TOKEN`, contradicts the principle (Kiln builds and signs) and was not
+  considered further.
+
+### F7. Most live declarations are deployed without any signature check
+
+**Rating: High (B6). Raised by the tokenops-team analysis, verified and
+widened here.**
+
+- No live watch reads `deploy/rollops.yaml` any more. The mounted fleet watch
+  configuration (`rollopsd-watch-v1-fleet`) points every watch at
+  `.rollops/v1/*.json` declarations **[verified]**. The legacy
+  `RolloutConfig` format could not express signature verification anyway: its
+  only `verification` field is rollout-state depth (`shallow|detect|full`,
+  `internal/config/config.go:66`) **[verified]**.
+- rollopsd checks a signature in exactly three places: admission of a
+  declaration that carries a `release:` block
+  (`internal/app/deploy/declared_release.go:105-134`), admission of an image
+  automation candidate (`internal/app/deploy/image_update.go:88`), and the
+  deploy-time artifact gate, which is **off** (F3) **[verified]**. A
+  declaration that only names a `releaseId` returns before admission
+  (`declared_release.go:64-65`) **[verified]**. That release was registered
+  through the API or the cutover, and nothing verified it.
+- Read from `main` of every watched repository on 2026-12-11 **[verified]**:
+
+  | Watch | Declarations | Verified at admission | Key |
+  |---|---|---|---|
+  | kraftsport-coach | 6 | **3** (api, web, marketing site); 3 data stores by `releaseId` | Its own key through `admissionKeyFile` (ADR-0013), matching `deploy/cosign-release.pub` in that repository **[verified by comparing public keys]** |
+  | vorhut | 11 | **7** (all first-party services); 4 data stores by `releaseId` | Fleet key |
+  | pet-medical | 6 | **3** (server, ai, web); 3 by `releaseId` | Fleet key |
+  | noxintel | 1 | **1** | Fleet key |
+  | brotwerk, klarlabs, website, pet-medical-www, armada, rollops, tokenops-team, ghostline, gophers-scheduler | 15 | **0**, all by `releaseId` | Not used |
+  | **Total** | **37** | **14** | |
+
+- So for tokenops-team, as the analysis said, signing protects nothing. The
+  same holds for eight other watches, including rollopsd's own release
+  (`rollops` watch, in `detect` mode). Third-party data stores (Postgres,
+  Redis, MinIO) are never signed by us. They need either a digest pin plus a
+  vendor signature policy or an explicit allowlist. Today they pass because
+  nothing is checked.
+- A related path to confirm: `findDeclared` (`declared_release.go:183`)
+  reuses an existing catalog release that matches a declaration *before*
+  admission runs (`declared_release.go:89-96`). If an unverified API-registered
+  release matches a later `release:` declaration, the declaration may be
+  served without a signature check **[unverified: read from code, not
+  tested]**.
+- **Fix:** every first-party workload moves to `release:` declarations
+  (image automation then keeps them current). Then re-enable the deploy-time
+  gate (M6) so `releaseId`-only and API-registered releases are checked at
+  deploy too, with a reviewed allowlist for third-party images. Until then,
+  the honest statement is: "a valid signature is required for 14 of 37
+  workloads".
+
 ### Lower-rated observations
 
 | ID | Observation | Evidence |
@@ -255,7 +346,7 @@ means every session, MCP server, box run and build step on the Mac.
 | C3 | Fleet cosign public key | ConfigMap `rollops-system/rollopsd-cosign` | Public by nature | — |
 | C4 | Per-watch admission key (ADR-0013) | ConfigMap `rollopsd-watch-keys`; private half on the release workstation **[unverified where]** | — / the owner | One watch's releases |
 | C5 | **kl-kiln-ci GitHub App private key** | `~/.config/kiln/github-app.pem` (0600), path in every plist | Same uid | Installation tokens for **all** org repositories: `contents`, `checks`, `statuses` write. With F3, merge to any `main`. |
-| C6 | ghcr push credentials | Docker Desktop credential store (`credsStore: desktop`) | Same uid **[unverified: whether the helper prompts]** | Push any tag to the org's packages |
+| C6 | **ghcr push credential: the owner's personal account** (F6) | Docker Desktop credential store, the only `ghcr.io` login | Same uid, through `docker-credential-desktop` (`list` answered without a prompt) | Every package the personal account can write, in every org, plus the token's other scopes **[scopes not read]** |
 | C7 | Box build secrets (`NODE_AUTH_TOKEN` for the pet-medical box) | Login keychain item `kiln/<box>`, ACL `/usr/bin/security` | Same uid, through `security` without a prompt | npm registry scope of that token **[unverified]** |
 | C8 | Warden signing key | Warden's key store **[unverified location]** | Same uid **[unverified]** | Forges "gate passed" notes; useless against F3 anyway, since the status isn't bound |
 | C9 | Orphan cosign key | `~/.config/kiln/cosign.key` (0600, encrypted) | Same uid, plus its password | Unknown (F5) |
@@ -298,6 +389,8 @@ None of these was applied while writing this document.
 | **M8** | **Rotate or remove the orphan `~/.config/kiln/cosign.key`.** Find out what it signs, and delete it if nothing does. | F5 | XS | Yes, because deleting a key the owner may still need can't be undone. |
 | **M9** | **Narrow third-party Apps** (L1) to the repositories they are used on, and drop `workflows: write` where it isn't needed. | L1 | S | Yes: which repositories each assistant needs. |
 | **M10** | **Write the box restore runbook** (new Mac: user, plists, App key, signing identity) and test it once. Consider a second build host later, but not before M1–M3. Otherwise the credentials only spread further. | F5 | S | No |
+| **M11** | **ghcr machine user** (F6): an org machine user, a classic PAT with `write:packages` only, the **Write** role on exactly the published packages (inheritance removed), stored in the box user's keychain. Log the owner's personal account out of the box user's Docker store. | F6 | S | **Yes: a machine user is a paid seat in some plans, and its PAT needs an owner who rotates it.** |
+| **M12** | **Verify every workload** (F7): move first-party `releaseId`-only declarations to `release:` declarations, then turn the deploy-time gate on with an allowlist (digest plus vendor policy) for third-party images. | F7 | M | **Yes: the third-party allowlist, and whether `detect`-mode watches such as `rollops` need a signature too.** |
 
 **Order:** see the migration order in §6.5. M2's first step (change
 `current-context`, `chmod 600`) costs minutes and closes the widest door, so
@@ -319,7 +412,7 @@ flowchart LR
     end
     subgraph BoxUser["_kiln user (standard, no kubeconfig)"]
       K["kiln box<br/>fetch, orchestrate,<br/>digest, push, sign"]
-      KC[("keychain:<br/>age identity per repo,<br/>App key, ghcr push")]
+      KC[("keychain:<br/>age identity per repo,<br/>App key, ghcr machine-user PAT")]
       subgraph VM["disposable Lima VM per run"]
         B["provision → build → test<br/>no keys, no mounts,<br/>no host loopback"]
       end
@@ -468,6 +561,8 @@ with these controls. Without them the VM is a speed bump:
 | F2 rollopsd can read the key it trusts | **Key half: yes.** The cluster holds public keys only. | rollopsd is still cluster-admin-equivalent (M7). |
 | F3 unbound `warden/gate`, no source gate in admission | No | M5 and M6 are unchanged. A gate verdict produced in the VM is still the claim of code under test: a malicious test can always report success. |
 | F4 old kiln | Partly. The VM removes the shared `.git` and cache paths (kiln B2-E1, B2-T1) for code in the VM. | Kiln's host-side fixes (#151, #153, #155, #158) are still needed: push authority, replay, token scope, tags at the tip. |
+| F6 ghcr as the owner's personal account | Yes, if M11 lands with M3. The VM never holds the push credential; the host pushes. | The machine user's PAT is still a classic token with an account-wide scope. Per-package roles bound it. |
+| F7 declarations without a signature check | No. Signing per repository does nothing for a `releaseId`-only declaration. | M12. Per-repository keys make M12 more urgent: the per-watch key only matters where admission runs. |
 | F5 one Mac, every credential | Partly. Credentials are split between two users, and no VM holds any. | Still one machine. Its loss loses every age identity unless they are backed up (M10). |
 
 **Residual threats of the target itself:**
@@ -510,10 +605,11 @@ Each step is safe on its own and leaves the chain working.
 |---|---|---|---|
 | 0 | **Now, minutes:** switch `current-context` away from production, `chmod 600` the agent kubeconfig, and confirm and delete the stale copies (M2, first part). Bind `warden/gate` to the kl-kiln-ci App (M5). | F1 (accidental use), F3 (spoofed status) | — |
 | 1 | Release kiln with #149–#158 and upgrade all 8 boxes (M4). | F4 | Kiln release |
-| 2 | Create the `_kiln` user and move the boxes, App key, ghcr credential and build secrets into it, with no kubeconfig. Boxes still sign with the fleet key, through a **file** reference for this step instead of `k8s://`. | F1 for builds | 1 |
+| 2 | Create the `_kiln` user and move the boxes, App key, **the new ghcr machine-user PAT (M11)** and build secrets into it, with no kubeconfig. Boxes still sign with the fleet key, through a **file** reference for this step instead of `k8s://`. | F1 for builds | 1 |
 | 3 | Give the agents a non-admin cluster identity, keep the owner's admin certificate off disk, and rotate the k3s client CA (M2, second part). | F1 for sessions | Maintenance window |
 | 4 | **RollOps:** per-watch key lists (ADR-0013 amendment) and the deploy-time gate that honours per-watch keys. | Rotation overlap, F3 (gate off) | — |
 | 5 | **Kiln:** `sops+age` key reference, read from the watched-branch checkout, decrypted in-process, keychain ACL to the kiln binary. Then, per repository: generate a key, commit `.kiln/cosign.key.enc`, mount the public key on its watch, and switch. | F2 (key half) | 2, 4 |
+| 5b | Move first-party `releaseId`-only declarations to `release:` declarations (M12). | F7 | 4 |
 | 6 | Stop trusting the fleet key: remove `ROLLOPS_COSIGN_KEY`, and delete `signing/cosign-key` (an owner step; it can't be undone). Turn `ROLLOPS_ARTIFACT_GATE` back on. Set the source gates (M6). | F1/F2 fully, F3 | 5 for every watch |
 | 7 | **Kiln:** the Lima executor with controls 1–5, a signed base-image repository, and multi-arch images. Run PR gates in the VM first, then push builds. | Residual B2 classes; the "malicious input steals keys" path | 2 |
 | 8 | Shrink rollopsd's ClusterRole and add PSA labels (M7). Narrow the third-party Apps (M9). Write and test the restore runbook, including the age identity backup (M10). | F2 (power half), L1, F5 | — |
