@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kiln-signer
+  namespace: signing
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kiln-signer
+  namespace: signing
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["cosign-key"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kiln-signer
+  namespace: signing
+subjects:
+  - kind: ServiceAccount
+    name: kiln-signer
+    namespace: signing
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kiln-signer
