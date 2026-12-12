@@ -94,7 +94,7 @@ stage_kubeconfig() (
   insecure=$(view_field '{.clusters[0].cluster.insecure-skip-tls-verify}') || exit 1
   [[ "$server" == https://* && -n "$ca" && "$insecure" != true ]] || exit 1
 
-  tmp=$(mktemp -d "$HOME/.kube/.f1.XXXXXXXX") || exit 1
+  tmp=$(mktemp -d "$HOME/.kube/.kiln-token.XXXXXXXX") || exit 1
   trap 'rm -rf "$tmp"' EXIT
   admin -n "$namespace" create token "$account" --duration=24h -o json > "$tmp/token" || exit 1
   jq -er '.status.expirationTimestamp | select(type == "string" and length > 0)
@@ -159,7 +159,7 @@ unloading the job.
 
 ```bash
 box_domain="gui/$(id -u)"
-backup_dir=$(mktemp -d "$HOME/.kube/.f1-plists.XXXXXXXX")  # Once for all eight
+backup_dir=$(mktemp -d "$HOME/.kube/.kiln-box-plists.XXXXXXXX")  # Once for all eight
 ```
 
 ```bash
@@ -167,7 +167,7 @@ label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$plist")
 launchctl print "$box_domain/$label" >/dev/null
 cp -p "$plist" "$backup_dir/$label.plist"
 chmod 600 "$backup_dir/$label.plist"
-candidate=$(mktemp "${plist}.f1.XXXXXXXX")
+candidate=$(mktemp "${plist}.new.XXXXXXXX")
 cp -p "$plist" "$candidate"
 plutil -replace EnvironmentVariables.KUBECONFIG -string "$signer" "$candidate" ||
   plutil -insert EnvironmentVariables.KUBECONFIG -string "$signer" "$candidate"
@@ -225,7 +225,7 @@ continue to resolve.
 
 ```bash
 chmod 600 "$HOME/.kube/config" &&
-default_candidate=$(mktemp "$HOME/.kube/.f1-default.XXXXXXXX") &&
+default_candidate=$(mktemp "$HOME/.kube/.default.XXXXXXXX") &&
 cp "$observer" "$default_candidate" &&
 chmod 600 "$default_candidate" &&
 mv "$HOME/.kube/config" "$HOME/.kube/prod-admin.config" &&
@@ -338,7 +338,7 @@ observer_can() {
 }
 
 signer_can get secrets/cosign-key -n signing              # yes
-signer_can get secrets/f1-different-secret -n signing    # no
+signer_can get secrets/some-other-secret -n signing    # no
 signer_can get secrets -n signing                        # no
 signer_can list secrets -n signing                       # no
 signer_can watch secrets -n signing                      # no

@@ -8,7 +8,7 @@ automountServiceAccountToken: false
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: rollops-f1-observer
+  name: workload-observer
 rules:
   - apiGroups: [""]
     resources: ["pods", "events", "configmaps"]
