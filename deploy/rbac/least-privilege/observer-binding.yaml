@@ -1,0 +1,13 @@
+# Apply once per approved application namespace with kubectl --namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rollops-f1-observer
+subjects:
+  - kind: ServiceAccount
+    name: observer
+    namespace: rollops-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: rollops-f1-observer
