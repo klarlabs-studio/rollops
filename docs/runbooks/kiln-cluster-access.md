@@ -1,4 +1,4 @@
-# F1 production kubeconfig cutover
+# Kiln cluster access: least-privilege kubeconfigs
 
 This supervisor-run procedure reduces the production access used by Kiln and
 agent sessions during the transition to SOPS + age. It follows
@@ -274,6 +274,21 @@ default contains admin credentials. The boxes can continue using their signer
 file. Restore older box plists only if rolling back step 3 as well.
 
 ## Token rotation
+
+On the owner's Mac the launchd job `de.klarlabs.kiln-token-rotate` does this
+automatically. It runs `~/.kube/kiln-token-rotate.sh` at load and every 12
+hours, mints 48-hour tokens for both identities with the admin kubeconfig
+(`~/.kube/prod-admin.config` once step 4 is done, `~/.kube/config` before),
+checks the production `kube-system` UID first, runs the same `can-i` checks
+on each candidate and only then moves it into place. It never prints token
+values; its log is `~/.kube/kiln-token-rotate.log`. A `FAILED` line there
+means the current files were left unchanged and still hold their previous
+token, which expires 48 hours after it was minted. To stop rotation, run
+`launchctl bootout gui/$(id -u)/de.klarlabs.kiln-token-rotate` and remove its
+plist from `~/Library/LaunchAgents`.
+
+The manual procedure below is the same steps, for a separate admin host or
+when the job is not installed.
 
 Assign an owner and backup owner before switching the first box. For each
 token, schedule renewal halfway through its actual lifetime and alert if
