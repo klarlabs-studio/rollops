@@ -2,7 +2,7 @@ module go.klarlabs.de/rollops
 
 go 1.26.6
 
-toolchain go1.26.11
+toolchain go1.27.5
 
 require (
 	github.com/felixgeelhaar/decisionkit v0.1.0
@@ -19,7 +19,7 @@ require (
 	go.klarlabs.de/mcp v1.30.1
 	go.klarlabs.de/mnemos v0.132.1
 	go.klarlabs.de/statekit v1.14.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261026165753-2ffab32bce7e
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
@@ -56,7 +56,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261026165753-2ffab32bce7e // indirect

@@ -31,3 +31,8 @@ jobs:
       # description explains the previous value: "set false for repos without a
       # threshold yet". There is a threshold now.
       coverage: true
+      # golangci-lint refuses to lint a module whose toolchain is newer than the Go it
+      # was built with: the shared default (v2.12.2, go1.26) fails on go1.27.5 with
+      # "can't load config". v2.15.0 is built with go1.27 and is what warden's local
+      # lint runs, so CI and the pre-commit gate use the same linter.
+      golangci-version: v2.15.0
