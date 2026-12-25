@@ -43,7 +43,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # Tag + digest, same reasoning as the builder above. alpine:3.25 resolves to
 # exactly this digest today, so naming it changes nothing about what is built —
 # it only stops a future bump from moving the base somewhere else.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Supplied by BuildKit for the platform being built. Declared here because ARG scope is
 # per-stage: without this line TARGETARCH is empty in this stage and the kubectl download
 # below would silently build a URL with a missing path segment.
