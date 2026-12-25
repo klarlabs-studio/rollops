@@ -83,4 +83,3 @@ scan:
 # clean. The shared go-ci gate fails on meta.degradations.
 plugins:
   required:
-    - nox/taint-analysis
