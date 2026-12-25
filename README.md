@@ -81,7 +81,9 @@ See `docs/release-checklist.md` before tagging an OSS release.
 
 ## License
 
-The OSS core is [MIT](LICENSE)-licensed — single-tenant, self-hosted (engine,
+The OSS core is [Apache-2.0](LICENSE)-licensed — single-tenant, self-hosted (engine,
 CLI, MCP, targets, progressive delivery, drift, rollback, YAML/CEL, Git
 multi-tenancy, risk scoring). Managed multi-customer orchestration is the
 studio/commercial layer (open-core).
+
+Copyright 2026 Felix Geelhaar. Releases published under the MIT licence keep it.

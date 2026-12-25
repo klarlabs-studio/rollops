@@ -15,6 +15,6 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-      - uses: klarlabs-studio/warden/.github/actions/warden-verify@main
+      - uses: klarlabs-studio/warden/.github/actions/warden-verify@73636d8b76f10c9499fee546adf5b1745f660896 # v0.53.0
         with:
           commit: ${{ github.event.pull_request.head.sha }}

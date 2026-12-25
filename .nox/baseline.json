@@ -789,87 +789,6 @@
       "rule_id": "VULN-001",
       "file_path": "Dockerfile",
       "severity": "high",
-      "reason": "ALPINE-CVE-2026-107493 (Alpine fix 3.5.9-r2). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "b1a3f6ce671fc3e30eef134af57b914352d44ee725d7000bfe66c6b6d28aa21d",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-107494 (Alpine fix 3.5.10-r0). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "a81c45ed519e99e43991102fef399e43d4ac7d8522077c25b0a0f61067cd0551",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-107496 (Alpine fix 3.5.9-r1). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "2769aa323dbe9da22f5f76ba33634e72910eb86bd7f7c9ab5173bcab20b8d155",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-121482 (Alpine fix 3.5.10-r0). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "4ba6894e31cd7622efd8e8f0f1b0b37c9ee806117346fd526295e996922f6e0a",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-124709 (Alpine fix 3.5.9-r2). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "ec08aaa6ee8e938507a5e08fee03c59159b1bebbb1f95266bac5291396b40cb2",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-84786 (Alpine fix 3.5.10-r0). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "9ee5f9d355c44f486a9fbf5b4136ba8348823c11fe94e2c673f5fea9530e8656",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-88823 (Alpine fix 3.5.9-r1). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "ed3664cac066d70a3acbdf9038f9912b34eb0bae0811cd427e0ae1503fedaf44",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-95691 (Alpine fix 3.5.9-r1). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "9a110e91cae3bfbc489b1f6c2c6202b4ae9067996e83e4d6d43c3d18d2e2c866",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-95692 (Alpine fix 3.5.9-r1). Nox reads the pinned Alpine 3.24.4 base layer before the Dockerfile RUN upgrades its packages. The build requires libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading kubectl or copying the daemon. Remove when the base digest contains the fixed packages.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-03T00:00:00Z"
-    },
-    {
-      "fingerprint": "658e567cf6a6c8c361a038dba55e8bf4b1d93bfff109468a101b819f92d2ddf8",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
       "reason": "ALPINE-CVE-2026-107493 in the pinned Golang Alpine builder. The build stage installs libcrypto3 and libssl3 at 3.5.10-r0 or later before downloading Go dependencies. Nox 1.63 reports one occurrence per stage with the same fingerprint. This entry covers the builder occurrence. Remove when the builder base digest contains the fixed packages.",
       "owner": "felixgeelhaar",
       "created_at": "2026-12-03T00:00:00Z"
@@ -954,6 +873,96 @@
       "reason": "ROLLOPS_REGISTRY_CREDENTIAL_HOST=ghcr.io is a registry hostname, not a credential: it names the one registry the credentials may be sent to (the image scanner and, since v1.1.1, cosign through a private DOCKER_CONFIG). The rule matches CREDENTIAL in the variable name. The credentials themselves (ROLLOPS_REGISTRY_USER and ROLLOPS_REGISTRY_TOKEN) come from the rollopsd-registry Secret by secretKeyRef, a few lines above. The name is the documented setting (docs/image-automation.md), so renaming it to dodge the rule would break operators. Fingerprint taken from the CI nox-results artifact of PR #357. Re-verify if this entry ever carries anything but a hostname.",
       "owner": "felixgeelhaar",
       "created_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "fingerprint": "558fe5f41b86f970fc449baf659dca1de603f859a748eeb8caca1c5b11457f92",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:80 (projectRepo.Update, read inside its transaction) runs projectColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: projectColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if projectColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "558fe5f41b86f970fc449baf659dca1de603f859a748eeb8caca1c5b11457f92",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:112 (projectRepo.Get) runs projectColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: projectColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if projectColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "558fe5f41b86f970fc449baf659dca1de603f859a748eeb8caca1c5b11457f92",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:120 (projectRepo.GetByName) runs projectColumns + \" WHERE name = ?\". Every part of the SQL text is a constant: projectColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if projectColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "e3c461d3c1b4e5784bad66fe899442eb75aa545f43fc06e28fee2ac0bc1678df",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:208 (environmentRepo.Update, read inside its transaction) runs environmentColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: environmentColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if environmentColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "e3c461d3c1b4e5784bad66fe899442eb75aa545f43fc06e28fee2ac0bc1678df",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:255 (environmentRepo.Get) runs environmentColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: environmentColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if environmentColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "e3c461d3c1b4e5784bad66fe899442eb75aa545f43fc06e28fee2ac0bc1678df",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:274 (environmentRepo.List) runs environmentColumns + \" WHERE project_id = ? ORDER BY id\". Every part of the SQL text is a constant: environmentColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if environmentColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "4b7599686d451507651ddef5e789f18f3612a84381870f8dcae505bbb0e0d6bb",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:503 (artifactRepo.Get) runs artifactColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: artifactColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if artifactColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "677f54d612808e20a1afc4a0c86af43aa1076a5a64fa51f3c9d4dfcccb53a3ee",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:646 (releaseRepo.Get) runs releaseColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: releaseColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if releaseColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "2a6727b4b5e0a34381368bc5c0877ae7347bd72d3e3fdf8be14a91be6ddd3206",
+      "rule_id": "SQLI-001",
+      "file_path": "internal/store/sqlite/repositories.go",
+      "severity": "high",
+      "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:903 (planRepo.Get) runs planColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: planColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if planColumns stops being a const or the query text gains a non-literal part.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "a65a5571743026483ff6181ee77a063d44ea2ccb38e9235d7ae2b415027ba1b3",
+      "rule_id": "VULN-001",
+      "file_path": "Dockerfile",
+      "severity": "high",
+      "reason": "ALPINE-CVE-2026-124747 in busybox 1.38.0-r9 (Alpine fix 1.38.0-r12). Nox reads the pinned Alpine 3.25 base layer before the Dockerfile RUN upgrades its packages. The runtime stage requires 'busybox>=1.38.0-r13' before downloading kubectl or copying the daemon, and TestDockerfileFloorsMatchRuntimeBase keeps that floor on the base's Alpine branch. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Remove when the base digest contains the fixed package.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-25T00:00:00Z"
     }
   ]
 }

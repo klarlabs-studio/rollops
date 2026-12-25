@@ -21,6 +21,13 @@ docker build --build-arg VERSION="$version" -t "$image" .
 docker push "$image"
 ```
 
+kubectl works with API servers one minor version older or newer than itself,
+so the bundled kubectl sets the clusters the image can drive. Since v1.3.0 it
+is kubectl 1.37, which supports API servers 1.36 to 1.38 (v1.2.x carried 1.31:
+1.30 to 1.32). For another cluster version, build with `KUBECTL_VERSION`,
+`KUBECTL_SHA256_AMD64` and `KUBECTL_SHA256_ARM64` set as build arguments, from
+that release's published `kubectl.sha256` files.
+
 ## Manifests
 
 The install is two files, split along the line of what the daemon may apply to
