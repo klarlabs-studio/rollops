@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- **The licence is now Apache-2.0 instead of MIT.** You may still use, change and
+  sell it freely; new are an explicit patent grant and that changed files must
+  say so. Releases published under MIT keep that licence.
+
 ## v1.2.3 - A proposal can wait for a person to merge it
 
 Upgrade notes:
