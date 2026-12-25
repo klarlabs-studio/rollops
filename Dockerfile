@@ -39,8 +39,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags "-s -w -X go.klarlabs.de/rollops/internal/version.Version=${VERSION}" \
     -o /out/rollopsd ./cmd/rollopsd
 
-# alpine:3.24
-# Tag + digest, same reasoning as the builder above. alpine:3.24 resolves to
+# alpine:3.25
+# Tag + digest, same reasoning as the builder above. alpine:3.25 resolves to
 # exactly this digest today, so naming it changes nothing about what is built —
 # it only stops a future bump from moving the base somewhere else.
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
@@ -105,9 +105,14 @@ ARG COSIGN_VERSION=v3.1.6
 ARG COSIGN_SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
 ARG COSIGN_SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
 # Keep the minimum fixed versions enforced even when rebuilding the same digest.
+# A floor names one Alpine branch's package: after a base bump an old floor is
+# met by every version of the new branch and enforces nothing. On a bump, check
+# each floor against the new branch's APKINDEX and update the line below with
+# them; cmd/rollopsd/image_test.go fails until it names the base's branch.
+# apk floors checked against alpine 3.25
 RUN apk upgrade --no-cache \
  && apk add --no-cache ca-certificates curl git sqlite \
-      'busybox>=1.37.0-r32' 'musl>=1.2.6-r3' 'zlib>=1.4-r0' \
+      'busybox>=1.38.0-r13' 'musl>=1.2.6-r3' 'zlib>=1.4-r0' \
       'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
  && case "${TARGETARCH}" in \
       amd64) KUBECTL_SHA256="${KUBECTL_SHA256_AMD64}"; COSIGN_SHA256="${COSIGN_SHA256_AMD64}" ;; \
