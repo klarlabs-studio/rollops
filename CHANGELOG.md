@@ -2,11 +2,53 @@
 
 ## Unreleased
 
-### Changed
+## v1.3.0 - Current kubectl, and rollopsd gets time to start
 
+Upgrade notes:
+
+- **The image drives API servers 1.36 to 1.38.** It now carries kubectl 1.37;
+  kubectl works one minor version either side of the API server. v1.2.x
+  carried kubectl 1.31 (1.30 to 1.32). Check your cluster's version before
+  moving the image; for another version, build it with the three `KUBECTL_*`
+  build arguments (docs/deploy-kubernetes.md). The systemd install uses the
+  host's kubectl and is unchanged.
+- **Kustomize moves from v5.4 to v5.8** (embedded in kubectl). Every
+  kustomization we could render produced byte-identical output on both, with
+  one exception: a kustomization containing a `PodSecurityPolicy`
+  (`policy/v1beta1`, removed from Kubernetes in 1.25) now fails with
+  `visit traversal on path: [image reference]`. Remove the PodSecurityPolicy.
+  Deprecated fields (`commonLabels`, `patchesStrategicMerge`, `vars`, …) still
+  build and still only warn.
+- **Re-apply `deploy/kubernetes/rollopsd-deployment.yaml`** for the startup
+  probe below. Nothing else in it changes apart from the image, and no flag,
+  environment variable or configuration field is added.
+- **The licence is Apache-2.0** from this release on (below).
+
+- **Updated bundled tools.** The rollopsd image carries kubectl v1.37.4 and
+  cosign v3.1.7, each pinned to its published sha256, and enforces Alpine
+  3.25's busybox. A test fails when the image's apk floors were not checked
+  against the Alpine branch it builds on, so a base bump can no longer leave
+  them behind.
+- **A startup probe holds liveness off until rollopsd listens** (#380).
+  rollopsd listens only after its store's integrity check and a clone of every
+  watched repository; both grow, and a start of 51 seconds was killed by the
+  liveness probe mid-clone. The startup probe waits up to 5 minutes; after
+  that a start is restarted as before.
+- **Built with Go 1.27.5 and golang.org/x/net v0.64.0** (#382), on Alpine 3.25
+  (#355). `release.yml` reads the Go version from `go.mod` like every other
+  workflow.
+- **Least-privilege cluster access for the build side** (#384, #386).
+  `deploy/rbac/least-privilege/` holds a read-only `workload-observer` role, its
+  per-namespace binding, and a `kiln-signer` account that can read one signing
+  key; `docs/runbooks/kiln-cluster-access.md` issues the kubeconfigs. Applying
+  them is optional and separate from rollopsd.
+- **A threat model of the whole delivery chain** (#383, #391), from session to
+  production, in `docs/threat-model/delivery-chain.md`.
 - **The licence is now Apache-2.0 instead of MIT.** You may still use, change and
   sell it freely; new are an explicit patent grant and that changed files must
   say so. Releases published under MIT keep that licence.
+- CI: the provenance linter matches CI's (#388); the weekly dependency job is
+  pinned to a commit and receives only the token it needs (#392).
 
 ## v1.2.3 - A proposal can wait for a person to merge it
 
