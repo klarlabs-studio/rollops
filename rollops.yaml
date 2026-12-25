@@ -32,7 +32,7 @@ spec:
       resource: deployment/rollopsd
       # The tracked image. imagePolicy bumps this line, and it overrides the
       # container image in the rendered manifest.
-      image: ghcr.io/klarlabs-studio/rollopsd:v0.34.15@sha256:131e0ada438ac6655ac4e916131a04be17ee47263481fc9199d857548aeddc29
+      image: ghcr.io/klarlabs-studio/rollopsd:v1.2.3@sha256:4d5b88a859d24eb62cb398c2fb14994669ff6225cad0e44e727cc45ebc35ba0d
       # The Deployment alone. The namespace, cert-manager issuers, RBAC, PVC and
       # Service are bootstrap (rollopsd-infra.yaml) and are applied by a human:
       # the daemon's ServiceAccount cannot get cert-manager ClusterIssuers, and
