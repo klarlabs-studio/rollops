@@ -94,16 +94,20 @@ LABEL maintainer="klarlabs-studio"
 #
 # To bump: set the version and both checksums, from
 # https://dl.k8s.io/release/<version>/bin/linux/<arch>/kubectl.sha256
-ARG KUBECTL_VERSION=v1.31.14
-ARG KUBECTL_SHA256_AMD64=8791ec7c8966b61420d55103a5fb948de9f0ca3d7306d789734975ad9704bdb0
-ARG KUBECTL_SHA256_ARM64=3abb0c2d7121e1833831f56fd857a93de386e76d14b64baf86220d0afe495209
+#
+# kubectl supports API servers one minor version older or newer than itself, so
+# this pin sets the range of clusters rollopsd can drive: v1.37 supports API
+# servers 1.36 to 1.38. Moving it is an upgrade note in the CHANGELOG.
+ARG KUBECTL_VERSION=v1.37.4
+ARG KUBECTL_SHA256_AMD64=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+ARG KUBECTL_SHA256_ARM64=266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871
 # cosign verifies signatures and SLSA provenance: at apply time (artifact gate)
 # and before a release declared in Git is registered (ADR-0010). Pinned and
 # checksum-verified exactly like kubectl. To bump: set the version and both
 # checksums from https://github.com/sigstore/cosign/releases/download/<version>/cosign_checksums.txt
-ARG COSIGN_VERSION=v3.1.6
-ARG COSIGN_SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
-ARG COSIGN_SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+ARG COSIGN_VERSION=v3.1.7
+ARG COSIGN_SHA256_AMD64=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+ARG COSIGN_SHA256_ARM64=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
 # Keep the minimum fixed versions enforced even when rebuilding the same digest.
 # A floor names one Alpine branch's package: after a base bump an old floor is
 # met by every version of the new branch and enforces nothing. On a bump, check
