@@ -86,7 +86,4 @@ CLI, MCP, targets, progressive delivery, drift, rollback, YAML/CEL, Git
 multi-tenancy, risk scoring). Managed multi-customer orchestration is the
 studio/commercial layer (open-core).
 
-## License
-
-Licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Felix Geelhaar.
-Releases published under the MIT licence keep it.
+Copyright 2026 Felix Geelhaar. Releases published under the MIT licence keep it.
