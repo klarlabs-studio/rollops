@@ -1,6 +1,9 @@
 package reconcile
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // imageReports decides which image automation results are worth a log line.
 // Image automation runs on every poll, so logging each result repeated the
@@ -8,8 +11,9 @@ import "sync"
 // relearned). Per declaration:
 //
 //   - a failure is named once, escalated once after stuckAfterCycles identical
-//     polls, and then quiet until its text changes or the declaration
-//     succeeds (the failStreak rule reconcile errors follow);
+//     polls, reminded of every failureReminderEvery, and otherwise quiet until
+//     its text changes or the declaration succeeds (the failStreak rule
+//     reconcile errors follow);
 //   - a steady status (pending, awaiting-release, refused) is said once per
 //     change;
 //   - an event (bumped, proposed) is always said;
@@ -26,9 +30,13 @@ func newImageReports() *imageReports {
 	return &imageReports{failures: newFailStreak(stuckAfterCycles), status: map[string]ImageOutcome{}}
 }
 
-// reportImageAutomation logs one declaration's image automation result when
-// it is news.
+// reportImageAutomation records one declaration's image automation result on
+// the failing gauge, and logs it when it is news.
 func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err error) {
+	key := r.spec.Name + "/" + r.spec.Ref.Path
+	if w.metrics != nil {
+		w.metrics.SetImageAutomationFailing(key, err != nil)
+	}
 	if w.logf == nil || w.imageReports == nil {
 		return
 	}
@@ -39,7 +47,6 @@ func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err er
 	reports := w.imageReports
 	reports.mu.Lock()
 	defer reports.mu.Unlock()
-	key := r.spec.Name + "/" + r.spec.Ref.Path
 	if err != nil {
 		delete(reports.status, key)
 		switch reports.failures.noteError(key, err) {
@@ -50,6 +57,8 @@ func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err er
 			}
 		case failEscalate:
 			w.logf("image automation %s: still failing after %d identical polls — %v", declaration, stuckAfterCycles, err)
+		case failRemind:
+			w.logf("image automation %s: still failing for %s — %v", declaration, reports.failures.failingFor(key).Round(time.Minute), err)
 		case failQuiet:
 		}
 		return

@@ -22,7 +22,16 @@ const (
 	failEscalate
 	// failQuiet: same error already escalated — do not log again.
 	failQuiet
+	// failRemind: same error, escalated at least failureReminderEvery ago —
+	// say once more that it lasts, then go quiet again.
+	failRemind
 )
+
+// failureReminderEvery is how often a failure that lasts is said again. Quiet
+// about an identical failure is on purpose (#182), but without a reminder the
+// few lines naming the cause rotated out of the log, and days later nothing
+// said that nothing was being deployed (#397).
+const failureReminderEvery = time.Hour
 
 // failStreak tracks consecutive IDENTICAL failures per key.
 //
@@ -35,7 +44,8 @@ const (
 // then hold until the retry delay expires, desired state changes, or the
 // process restarts. Other failures keep retrying, but escalate once at `after`
 // identical ticks and go quiet afterwards so a day of the same error is one
-// alert, not a day's worth.
+// alert, not a day's worth. A failure that lasts is said again every
+// failureReminderEvery, with how long it has lasted.
 type failStreak struct {
 	after int
 	n     map[string]int
@@ -45,6 +55,11 @@ type failStreak struct {
 	// heldAt is when a permanent refusal last happened; the hold lasts
 	// permanentHoldFor from then.
 	heldAt map[string]time.Time
+	// since is when the key started failing; a changed error text does not
+	// reset it, only a success does.
+	since map[string]time.Time
+	// saidAt is when the failure was last escalated or reminded of.
+	saidAt map[string]time.Time
 	now    func() time.Time
 }
 
@@ -64,6 +79,8 @@ func newFailStreak(after int) *failStreak {
 		fired:  map[string]bool{},
 		perm:   map[string]bool{},
 		heldAt: map[string]time.Time{},
+		since:  map[string]time.Time{},
+		saidAt: map[string]time.Time{},
 		now:    time.Now,
 	}
 }
@@ -117,8 +134,12 @@ func (f *failStreak) noteError(key string, err error) failVerdict {
 	}
 	errText := err.Error()
 	perm := isPermanentFailure(err)
+	now := f.now()
 	if perm {
-		f.heldAt[key] = f.now()
+		f.heldAt[key] = now
+	}
+	if _, ok := f.since[key]; !ok {
+		f.since[key] = now
 	}
 	if f.msg[key] != errText {
 		f.msg[key] = errText
@@ -126,21 +147,42 @@ func (f *failStreak) noteError(key string, err error) failVerdict {
 		f.fired[key] = false
 		f.perm[key] = perm
 		if perm {
-			f.fired[key] = true
-			return failEscalate
+			return f.escalate(key, now)
 		}
 		return failFresh
 	}
 	f.n[key]++
 	f.perm[key] = perm
 	if f.fired[key] {
+		if now.Sub(f.saidAt[key]) >= failureReminderEvery {
+			f.saidAt[key] = now
+			return failRemind
+		}
 		return failQuiet
 	}
 	if perm || f.n[key] >= f.after {
-		f.fired[key] = true
-		return failEscalate
+		return f.escalate(key, now)
 	}
 	return failFresh
+}
+
+func (f *failStreak) escalate(key string, now time.Time) failVerdict {
+	f.fired[key] = true
+	f.saidAt[key] = now
+	return failEscalate
+}
+
+// failingFor reports how long key has been failing, through changes of the
+// error text; zero when it is not failing.
+func (f *failStreak) failingFor(key string) time.Duration {
+	if f == nil {
+		return 0
+	}
+	since, ok := f.since[key]
+	if !ok {
+		return 0
+	}
+	return f.now().Sub(since)
 }
 
 // held reports whether key is in the permanent-failure hold: same Forbidden
@@ -165,6 +207,30 @@ func (f *failStreak) clear(key string) {
 	delete(f.fired, key)
 	delete(f.perm, key)
 	delete(f.heldAt, key)
+	delete(f.since, key)
+	delete(f.saidAt, key)
+}
+
+// clearAll drops every streak.
+func (f *failStreak) clearAll() {
+	if f == nil {
+		return
+	}
+	for k := range f.msg {
+		f.clear(k)
+	}
+}
+
+// forgetFailures drops every failure streak when this replica is not the
+// reconcile leader: what failed under its lease is the new leader's to report,
+// and a lease regained later must not report a duration from before.
+func (w *Watcher) forgetFailures() {
+	w.failures.clearAll()
+	if r := w.imageReports; r != nil {
+		r.mu.Lock()
+		r.failures.clearAll()
+		r.mu.Unlock()
+	}
 }
 
 // clearRepo drops every streak for a repo (the repo key itself and every

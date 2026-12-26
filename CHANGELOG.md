@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+Upgrade notes:
+
+- **Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml`** for the two new
+  alerts below. Without it the metrics are exposed but nothing alerts on them.
+  No flag, environment variable or configuration field is added.
+
+- **A failure that lasts is said again hourly** (#397). An identical failure
+  stays quiet after its escalation (#182), but every hour the log names the
+  target, the error and how long it has failed, for reconciles and for image
+  automation. Before, an expired registry credential was named ten times and
+  then never again, and the lines rotated out of the log.
+- **The metrics name what fails** (#397). `rollops_target_failing{target}` is
+  1 while a watched target's last reconcile failed, and
+  `rollops_image_automation_failing{declaration}` does the same for image
+  automation, which had no metric before. Both are bounded by the watch list.
+  A replica that loses the reconcile lease drops both, so only the leader
+  reports what fails.
+- **Alerts name the failing target** (#397). `RollopsTargetFailing` and
+  `RollopsImageAutomationFailing` fire per target or declaration after 15
+  minutes. Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml` to get them.
+- **A registry that refuses access is reported as that** (#397), not as
+  "signature does not verify": nothing was verified. The declared release is
+  still refused, now with "the registry refused access" and the hint that its
+  credential may have expired or lack pull access.
+
 ## v1.3.0 - Current kubectl, and rollopsd gets time to start
 
 Upgrade notes:
