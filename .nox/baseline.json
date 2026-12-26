@@ -315,6 +315,240 @@
       "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:903 (planRepo.Get) runs planColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: planColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if planColumns stops being a const or the query text gains a non-literal part.",
       "owner": "felixgeelhaar",
       "created_at": "2026-12-25T00:00:00Z"
+    },
+    {
+      "fingerprint": "6be9799e89921d4c019dd6fd05344938d0a945c220c44e30b6dc848447f4f8f0",
+      "rule_id": "IAC-131",
+      "file_path": "internal/target/kubernetes/testdata/inline-deployment.yaml",
+      "severity": "low",
+      "reason": "testdata/inline-deployment.yaml is the shape of a production Deployment adopted at the v1 cutover, parsed by inline_test.go to check which workload and container a release changes. It is never applied, and it must stay one lone Deployment document. No NetworkPolicy can stand beside it without changing what the test parses. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "f9b0e868e52bd4d1404c364734973547e0fde30d88506be6a1fe3a68b1245ea3",
+      "rule_id": "IAC-131",
+      "file_path": "internal/target/kubernetes/testdata/workload-file.yaml",
+      "severity": "low",
+      "reason": "testdata/workload-file.yaml is a fixture that workload_test.go parses to check how the kubernetes target selects the named Deployment out of an app's workload file (a PodDisruptionBudget beside it, an init container and a sidecar). It is never applied to a cluster. A NetworkPolicy is not part of what the selection test reads. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "b8c84b60d8f13fbc82881fb2aecf617f65bbf7af230eea74fd6bf7e5399cb1f6",
+      "rule_id": "IAC-137",
+      "file_path": "internal/target/kubernetes/testdata/workload-file.yaml",
+      "severity": "low",
+      "reason": "testdata/workload-file.yaml is a fixture that workload_test.go parses to check how the kubernetes target selects the named Deployment out of an app's workload file (a PodDisruptionBudget beside it, an init container and a sidecar). It is never applied to a cluster. Resource limits are not part of what the selection test reads. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "6066e5b62f4a0e3fabc2852f33d95b486f37fa262ee2d8156415d2d3901aaec2",
+      "rule_id": "IAC-138",
+      "file_path": "internal/target/kubernetes/testdata/workload-file.yaml",
+      "severity": "low",
+      "reason": "testdata/workload-file.yaml is a fixture that workload_test.go parses to check how the kubernetes target selects the named Deployment out of an app's workload file (a PodDisruptionBudget beside it, an init container and a sidecar). It is never applied to a cluster. Resource requests are not part of what the selection test reads. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "6d4b89899cde8fb8b0589fff5e5297d1fb7046c78dc0bbd0f95bae466ffaced5",
+      "rule_id": "IAC-139",
+      "file_path": "internal/target/kubernetes/testdata/workload-file.yaml",
+      "severity": "low",
+      "reason": "testdata/workload-file.yaml is a fixture that workload_test.go parses to check how the kubernetes target selects the named Deployment out of an app's workload file (a PodDisruptionBudget beside it, an init container and a sidecar). It is never applied to a cluster. A liveness probe is not part of what the selection test reads. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "820ebb0e2ed8583c3d20fdb7d880a399218266af2ce6840f016df7b05e936c1c",
+      "rule_id": "IAC-140",
+      "file_path": "internal/target/kubernetes/testdata/workload-file.yaml",
+      "severity": "low",
+      "reason": "testdata/workload-file.yaml is a fixture that workload_test.go parses to check how the kubernetes target selects the named Deployment out of an app's workload file (a PodDisruptionBudget beside it, an init container and a sidecar). It is never applied to a cluster. A readiness probe is not part of what the selection test reads. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "da2ecf4ebd6cf9f3f3bc9d40eb81d0ff8b3c5a08ba14908ceeb64c7db45f6fb9",
+      "rule_id": "IAC-142",
+      "file_path": "internal/target/kubernetes/testdata/workload-file.yaml",
+      "severity": "info",
+      "reason": "testdata/workload-file.yaml is a fixture that workload_test.go parses to check how the kubernetes target selects the named Deployment out of an app's workload file (a PodDisruptionBudget beside it, an init container and a sidecar). It is never applied to a cluster. Pod anti-affinity is not part of what the selection test reads. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "58f9d0114fbc3345748531aa6987bcb407110bf817920dd034a090de0dbfda75",
+      "rule_id": "IAC-145",
+      "file_path": "internal/target/kubernetes/testdata/workload-file.yaml",
+      "severity": "low",
+      "reason": "testdata/workload-file.yaml is a fixture that workload_test.go parses to check how the kubernetes target selects the named Deployment out of an app's workload file (a PodDisruptionBudget beside it, an init container and a sidecar). It is never applied to a cluster. A pod security context is not part of what the selection test reads. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "b3b40ab70d768ef5222d8000718cd2b500da3830c0b74f56f96a3c813b666ab0",
+      "rule_id": "IAC-179",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "low",
+      "reason": "Service ssh is a throwaway test server that make integration starts on the developer's machine and removes after the run. A resource limit would protect nothing shared and only make runs flakier on a loaded machine. Re-verify if the harness ever runs on shared infrastructure. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "c38411bd7e54eba75399c6958af9e3b117f68071fc687b038c150b92cb992487",
+      "rule_id": "IAC-179",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "low",
+      "reason": "Service ftp is a throwaway test server that make integration starts on the developer's machine and removes after the run. A resource limit would protect nothing shared and only make runs flakier on a loaded machine. Re-verify if the harness ever runs on shared infrastructure. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "8477ebcf3c763eeb440f14c29e12d304ca041e0013f61bcd6bc4feca4a58cc9a",
+      "rule_id": "IAC-179",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "low",
+      "reason": "Service vault is a throwaway test server that make integration starts on the developer's machine and removes after the run. A resource limit would protect nothing shared and only make runs flakier on a loaded machine. Re-verify if the harness ever runs on shared infrastructure. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "97024f5e2fb0b4116def9ffe281fdaea18f6d17c425263ff4922d8d6a19a2dbb",
+      "rule_id": "IAC-179",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "low",
+      "reason": "Service registry is a throwaway test server that make integration starts on the developer's machine and removes after the run. A resource limit would protect nothing shared and only make runs flakier on a loaded machine. Re-verify if the harness ever runs on shared infrastructure. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "8198e52aa73551f2d51232148dc59378eb0c23032ae7a46497345d5b3b5b517b",
+      "rule_id": "IAC-179",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "low",
+      "reason": "Service prometheus is a throwaway test server that make integration starts on the developer's machine and removes after the run. A resource limit would protect nothing shared and only make runs flakier on a loaded machine. Re-verify if the harness ever runs on shared infrastructure. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "ff170d91ca6fa1e5bb7e932b489752eae09c1c428cec46fefe0a234b8be49ba1",
+      "rule_id": "IAC-182",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "info",
+      "reason": "run.sh waits for service ssh's real readiness (an SSH login as deploy) before the tests start, which is stricter than a compose health check; nothing else depends on compose's health state. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "694630b2d18274a2449e48820ebd2cb1dadd874dd4dab118498a7525129dfdee",
+      "rule_id": "IAC-182",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "info",
+      "reason": "run.sh waits for service ftp's real readiness (an FTP login) before the tests start, which is stricter than a compose health check; nothing else depends on compose's health state. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "ff97122d0482ccaae0050d2bee6143a0af86a3f12e8a1b3bcc3e6a19e5d9dab6",
+      "rule_id": "IAC-182",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "info",
+      "reason": "run.sh waits for service vault's real readiness (GET /v1/sys/health) before the tests start, which is stricter than a compose health check; nothing else depends on compose's health state. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "250aa4dd29e55abbd7ca37c3f86b6fa497cce57539da29f49d8feddd369b56e1",
+      "rule_id": "IAC-182",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "info",
+      "reason": "run.sh waits for service registry's real readiness (GET /v2/) before the tests start, which is stricter than a compose health check; nothing else depends on compose's health state. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "27c15dc5d7ba6d18af461c9f36a44fd30467dad51dcecd509acb9f9877bba115",
+      "rule_id": "IAC-182",
+      "file_path": "test/integration/docker-compose.test.yml",
+      "severity": "info",
+      "reason": "run.sh waits for service prometheus's real readiness (GET /-/ready) before the tests start, which is stricter than a compose health check; nothing else depends on compose's health state. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "94e8f62556b73817519a3b799ccab0e346d6f7dbe5445891057cdc2763e8c1e7",
+      "rule_id": "IAC-356",
+      "file_path": "deploy/kubernetes/rollopsd-git.example.yaml",
+      "severity": "medium",
+      "reason": "A skeleton Secret in an example file with `<base64-pem>` placeholders and no value. Nothing applies it: the file tells the reader to create the Secret with the kubectl recipe above it, so no key material lands in YAML. Re-verify if the example ever carries a real value. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "8a50812235b1f3fabb885f60d1ef7fd14511e842855c6308bbc472c4c244abed",
+      "rule_id": "IAC-357",
+      "file_path": "deploy/kubernetes/rollopsd-git.example.yaml",
+      "severity": "medium",
+      "reason": "Opaque is the right type for PEM private keys, and this skeleton carries placeholders only. Encryption at rest is a property of the cluster's API server configuration, which no manifest can set. Re-verify if the example ever carries a real value. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "22af53b29d6a40552a9a7d932a5a88933a013c7a45b0509ea4542c2c11f1c534",
+      "rule_id": "IAC-390",
+      "file_path": "internal/target/kubernetes/testdata/inline-deployment.yaml",
+      "severity": "info",
+      "reason": "testdata/inline-deployment.yaml is the shape of a production Deployment adopted at the v1 cutover, parsed by inline_test.go to check which workload and container a release changes. It is never applied, and it must stay one lone Deployment document. Preferred pod anti-affinity is part of the production shape it reproduces. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "63af89dc7f2c65c51815ed776f6dc2ab59430bf65c8637b8735bf59de85d0c34",
+      "rule_id": "IAC-395",
+      "file_path": "internal/target/kubernetes/testdata/workload-file.yaml",
+      "severity": "info",
+      "reason": "testdata/workload-file.yaml is a fixture that workload_test.go parses to check how the kubernetes target selects the named Deployment out of an app's workload file (a PodDisruptionBudget beside it, an init container and a sidecar). It is never applied to a cluster. Informational and positive: the PodDisruptionBudget is the neighbouring object the selection must skip. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "c169a5b0b9cea161b53c697cda9d7d5db4db61645311488a6482a9cbde3544c6",
+      "rule_id": "IAC-502",
+      "file_path": "internal/target/kubernetes/testdata/inline-deployment.yaml",
+      "severity": "medium",
+      "reason": "testdata/inline-deployment.yaml is the shape of a production Deployment adopted at the v1 cutover, parsed by inline_test.go to check which workload and container a release changes. It is never applied, and it must stay one lone Deployment document. SHOP_REGISTRY_CREDENTIAL_HOST holds a hostname, registry.example.test, not a credential; the literal tests the exempt *_CREDENTIAL_HOST suffix (and Nox-HQ/nox#1474: the rule reads the name, not the value). Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "fa8ed76998a259b3d37b19db1bf1e47b45e8dfe336b6abbf90a4c9feef3988c8",
+      "rule_id": "SEC-161",
+      "file_path": "test/integration/admission_readonly_test.go",
+      "severity": "medium",
+      "reason": "Wrong finding (Nox-HQ/nox#1473): line 322 is \"ROLLOPS_COSIGN_KEY=/keys/cosign.pub\", the path at which the test mounts a PUBLIC key into the container. There is no secret in it. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "83ce668e0a4abd24b484654e8b9678d323576b62770fe07ef446403384303852",
+      "rule_id": "SEC-183",
+      "file_path": "test/integration/run.sh",
+      "severity": "high",
+      "reason": "The token is the Vault dev server's root token, `roottoken`, set by VAULT_DEV_ROOT_TOKEN_ID in docker-compose.test.yml; nox reports line 55, a health check without a header, while the header is on line 59 (Nox-HQ/nox#1475). That Vault is a throwaway dev-mode container that make integration starts, with in-memory storage holding only the test secret run.sh writes, and the secrets-provider tests authenticate with that known token on purpose. Its port is published on 127.0.0.1 only (TestTheHarnessPublishesPortsOnLoopbackOnly) and the stack is removed after the run. Re-verify if this Vault ever holds anything but test data or is reachable from another host. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "9b4a26d7a55ac4012be292ec0d53907a44d1215ff43e503ac35eef7ea6a1e7d4",
+      "rule_id": "SEC-184",
+      "file_path": "test/integration/run.sh",
+      "severity": "high",
+      "reason": "deploy:deploypass is the fixture login of the throwaway FTP container (USERS in docker-compose.test.yml); the FTP target tests deploy a test file with it. The server holds only what the tests upload. Its port is published on 127.0.0.1 only (TestTheHarnessPublishesPortsOnLoopbackOnly) and the stack is removed after the run. Re-verify if the harness ever points at a real FTP server. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-26T00:00:00Z"
     }
   ]
 }
