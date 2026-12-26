@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -42,6 +43,7 @@ type releaseJob struct {
 
 type releaseStep struct {
 	ID   string            `yaml:"id"`
+	If   string            `yaml:"if"`
 	Name string            `yaml:"name"`
 	Uses string            `yaml:"uses"`
 	Run  string            `yaml:"run"`
@@ -295,4 +297,84 @@ func TestTheChecksumManifestIsSignedAndVerified(t *testing.T) {
 func yamlString(v any) string {
 	b, _ := yaml.Marshal(v)
 	return string(b)
+}
+
+// A job that can sign must build only from what it pins: goreleaser at the
+// exact version the release was tested with, and no Go build cache, which
+// another run could have written and which would be compiled into a signed
+// release.
+func TestTheSigningJobsBuildFromPinnedInputsOnly(t *testing.T) {
+	wf := loadReleaseWorkflow(t)
+	exact := regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	var goreleaser bool
+	for name, j := range wf.Jobs {
+		for _, s := range j.Steps {
+			switch {
+			case strings.HasPrefix(s.Uses, "actions/setup-go@"):
+				if s.With["cache"] != false {
+					t.Errorf("job %s sets up Go with cache %v, want cache: false", name, s.With["cache"])
+				}
+			case strings.HasPrefix(s.Uses, "actions/cache@"):
+				t.Errorf("job %s restores a cache", name)
+			case strings.HasPrefix(s.Uses, "goreleaser/goreleaser-action@"):
+				goreleaser = true
+				if v, _ := s.With["version"].(string); !exact.MatchString(v) {
+					t.Errorf("goreleaser version %q floats; pin the exact tested version", v)
+				}
+			}
+		}
+	}
+	if !goreleaser {
+		t.Fatal("no goreleaser step")
+	}
+}
+
+// The latest job's decision step, run as written with a stand-in git: an
+// older line's patch tag (v1.4.2 after v1.5.0) must not move latest back.
+func TestLatestMovesOnlyForTheHighestStableTag(t *testing.T) {
+	latest := job(t, loadReleaseWorkflow(t), "latest")
+	var decide, move releaseStep
+	for _, s := range latest.Steps {
+		switch s.ID {
+		case "highest":
+			decide = s
+		case "move":
+			move = s
+		}
+	}
+	if decide.Run == "" || move.Run == "" || move.If != "steps.highest.outputs.move == 'true'" {
+		t.Fatalf("latest job: want a step id highest that decides and a step id move guarded by it (if %q)", move.If)
+	}
+	tags := "aaaa\trefs/tags/v1.3.0\nbbbb\trefs/tags/v1.4.2\ncccc\trefs/tags/v1.5.0\ndddd\trefs/tags/v1.6.0-rc.1\neeee\trefs/tags/v1.10.0-beta\n"
+	for _, tc := range []struct {
+		tag  string
+		move bool
+	}{
+		{"v1.5.0", true},
+		{"v1.4.2", false},
+		{"v1.3.0", false},
+	} {
+		t.Run(tc.tag, func(t *testing.T) {
+			bin := t.TempDir()
+			listing := filepath.Join(bin, "tags")
+			if err := os.WriteFile(listing, []byte(tags), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			fake := "#!/bin/sh\n[ \"$1\" = ls-remote ] || exit 9\ncat " + listing + "\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(bin, "output")
+			env := runnerEnv(contractCommit)
+			env["GITHUB_REF_NAME"] = tc.tag
+			env["GITHUB_OUTPUT"] = output
+			if out, err := runStep(t, t.TempDir(), decide, env, bin); err != nil {
+				t.Fatalf("decision step: %v\n%s", err, out)
+			}
+			got, _ := os.ReadFile(output)
+			if want := fmt.Sprintf("move=%t", tc.move); !strings.Contains(string(got), want) {
+				t.Fatalf("tag %s: output %q, want %s", tc.tag, got, want)
+			}
+		})
+	}
 }

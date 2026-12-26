@@ -54,7 +54,9 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod # the toolchain directive pins it, as in every other workflow
-          cache: true
+          # No cache: this job can sign, and a cache another run wrote would be
+          # compiled into a signed release.
+          cache: false
 
       # The cosign the image ships, so the release and admission agree on
       # what a signature is.
@@ -64,7 +66,9 @@ jobs:
 
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "~> v2"
+          # Exact: this job can sign, so it runs only the goreleaser the
+          # release config was checked with (goreleaser check).
+          version: "v2.20.6"
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -222,8 +226,9 @@ jobs:
           fi
 
   # The floating tag moves only now, by digest, after the signature and the
-  # provenance verified; never for a pre-release. Otherwise an unsigned image
-  # would be served as latest for a while, or for good if signing failed.
+  # provenance verified; never for a pre-release, and never back: a patch on
+  # an older line (v1.4.2 after v1.5.0) leaves it where it is. Otherwise an
+  # unsigned or older image would be served as latest.
   latest:
     runs-on: ubuntu-latest
     needs: [image, sign]
@@ -238,7 +243,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+      - name: Decide whether this is the highest stable release
+        id: highest
+        run: |
+          set -euo pipefail
+          highest="$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}" 'refs/tags/v*' \
+            | sed -n 's#.*refs/tags/##p' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          if [ "${GITHUB_REF_NAME}" = "${highest}" ]; then
+            echo "move=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "${GITHUB_REF_NAME} is not the highest stable release (${highest}); latest stays."
+            echo "move=false" >> "${GITHUB_OUTPUT}"
+          fi
       - name: Point latest at the verified digest
+        id: move
+        if: steps.highest.outputs.move == 'true'
         env:
           DIGEST: ${{ needs.image.outputs.digest }}
         run: |
