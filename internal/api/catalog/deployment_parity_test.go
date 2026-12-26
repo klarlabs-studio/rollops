@@ -67,6 +67,16 @@ func (f *blockedTarget) Health(context.Context) (targetv1.HealthStatus, error) {
 	return targetv1.HealthStatus{State: targetv1.HealthHealthy}, nil
 }
 
+// hangLimit bounds a single request, and a wait for a deployment phase, in
+// these tests. It exists to end a run that hangs, not to time the engine:
+// none of these calls waits on a timer (an unhealthy verdict returns at once,
+// target locks are try-only), and on a quiet machine they take 20-60 ms
+// under -race. Each still commits several SQLite writes, so a slow fsync on a
+// busy CI runner, or a write waiting on the store's busy_timeout (up to 5 s),
+// can stretch one past seconds: at the 3 s this used to be, a rollback on
+// GitHub answered 504 instead of the 412 the test checks for.
+const hangLimit = 60 * time.Second
+
 func TestDeploymentParity(t *testing.T) {
 	db, err := sqlite.Open(t.TempDir() + "/rollops.db")
 	must(t, err)
@@ -121,7 +131,7 @@ func TestDeploymentParity(t *testing.T) {
 			body, err = protojson.Marshal(payload)
 			must(t, err)
 		}
-		reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		reqCtx, cancel := context.WithTimeout(ctx, hangLimit)
 		defer cancel()
 		r := httptest.NewRequestWithContext(reqCtx, method, path, bytes.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)
@@ -662,7 +672,7 @@ func TestDeploymentParity(t *testing.T) {
 func waitForVerifying(t *testing.T, eng *engine.Engine, ref string, lookup func() (*pb.Deployment, error)) {
 	t.Helper()
 	const want = pb.DeploymentStatus_DEPLOYMENT_STATUS_VERIFYING
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(hangLimit)
 	var got pb.DeploymentStatus
 	for time.Now().Before(deadline) {
 		d, err := lookup()
