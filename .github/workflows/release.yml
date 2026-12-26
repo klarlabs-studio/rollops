@@ -4,24 +4,29 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+# A tag must produce exactly one release run: two racing runs upload the same
+# assets and sign twice. An abandoned run leaves an unsigned image, so it is
+# never cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Nothing at the top level: every job names what it needs. Only `goreleaser`
+# and `sign` may request an OIDC token, because a token can sign as this
+# release (#381). Tested in internal/stack/release_workflow_test.go.
+permissions: {}
 
 jobs:
-  goreleaser:
+  # The embedded UI bundle is committed; fail the release if it is stale so we
+  # never ship a binary whose console doesn't match source. Its own job,
+  # because `npm ci` runs install scripts, and no job that runs them may hold
+  # an OIDC token.
+  ui-bundle:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # full history + tags for the changelog/version
-
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod # the toolchain directive pins it, as in every other workflow
-          cache: true
-
-      # The embedded UI bundle is committed; fail the release if it is stale so
-      # we never ship a binary whose console doesn't match source.
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: "22"
@@ -32,6 +37,31 @@ jobs:
             echo "internal/ui/assets is stale — run 'make ui-build' and commit"; exit 1
           fi
 
+  # Binaries, the checksum manifest and the GitHub release. goreleaser signs
+  # checksums.txt keyless (.goreleaser.yaml `signs:`); one signature covers
+  # every archive, because the manifest names them all by digest.
+  goreleaser:
+    runs-on: ubuntu-latest
+    needs: ui-bundle
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history + tags for the changelog/version
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod # the toolchain directive pins it, as in every other workflow
+          cache: true
+
+      # The cosign the image ships, so the release and admission agree on
+      # what a signature is.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "~> v2"
@@ -39,15 +69,32 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Build and push the rollopsd container image for every tag, so the deploy
-  # manifest's pin (ghcr.io/.../rollopsd:vX.Y.Z) actually resolves. goreleaser
-  # above ships binaries + the GitHub release; this ships the image.
+      # Check the published signature the way a stranger would: against the
+      # tag's identity, not a key anybody holds.
+      - name: Verify the checksum manifest's signature
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release download "${GITHUB_REF_NAME}" --pattern 'checksums.txt*' --dir verify
+          cosign verify-blob --bundle verify/checksums.txt.bundle \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            verify/checksums.txt
+
+  # Build and push the rollopsd image under its version tag, so the deploy
+  # manifest's pin resolves. It does not move the floating tag: that waits
+  # until the image is signed and its provenance verified (job `latest`).
   image:
     runs-on: ubuntu-latest
     needs: goreleaser
     permissions:
       contents: read
       packages: write
+    outputs:
+      # The multi-arch index digest. Everything after this job addresses the
+      # image by it, never by a tag.
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
@@ -67,8 +114,10 @@ jobs:
           images: ghcr.io/klarlabs-studio/rollopsd
           tags: |
             type=ref,event=tag
-            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+          flavor: |
+            latest=false
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -76,3 +125,127 @@ jobs:
           build-args: VERSION=${{ github.ref_name }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # Sign the image and attest its provenance, keyless, by this workflow's
+  # identity for this tag, on the digest the image job built (#381). Then
+  # verify both exactly as admission and the release checklist do; the run
+  # fails if either does not hold.
+  sign:
+    runs-on: ubuntu-latest
+    needs: image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      # The signature and attestation are stored next to the image.
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Sign the image
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "ghcr.io/klarlabs-studio/rollopsd@${DIGEST}"
+
+      # SLSA v1, in the shape GitHub's own workflow build type uses: the
+      # builder is this workflow at this tag, and the one resolved dependency
+      # is the tagged commit, where admission reads the source commit. Built
+      # from the runner's own context only.
+      - name: Write the provenance predicate
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg server "${GITHUB_SERVER_URL}" --arg repo "${GITHUB_REPOSITORY}" \
+            --arg ref "${GITHUB_REF}" --arg sha "${GITHUB_SHA}" \
+            --arg workflow_ref "${GITHUB_WORKFLOW_REF}" --arg event "${GITHUB_EVENT_NAME}" \
+            --arg run_id "${GITHUB_RUN_ID}" --arg attempt "${GITHUB_RUN_ATTEMPT}" \
+            '{
+              buildDefinition: {
+                buildType: "https://actions.github.io/buildtypes/workflow/v1",
+                externalParameters: {workflow: {
+                  ref: $ref,
+                  repository: ($server + "/" + $repo),
+                  path: ($workflow_ref | ltrimstr($repo + "/") | sub("@.*$"; ""))
+                }},
+                internalParameters: {github: {event_name: $event}},
+                resolvedDependencies: [{
+                  uri: ("git+" + $server + "/" + $repo + "@" + $ref),
+                  digest: {gitCommit: $sha}
+                }]
+              },
+              runDetails: {
+                builder: {id: ($server + "/" + $workflow_ref)},
+                metadata: {invocationId: ($server + "/" + $repo + "/actions/runs/" + $run_id + "/attempts/" + $attempt)}
+              }
+            }' > predicate.json
+
+      - name: Attest the provenance
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign attest --yes --type slsaprovenance1 --predicate predicate.json "ghcr.io/klarlabs-studio/rollopsd@${DIGEST}"
+
+      # The commands docs/release-checklist.md gives, with this tag's exact
+      # identity. The provenance must name this commit, this digest and this
+      # workflow as builder.
+      - name: Verify the signature and the provenance
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign verify "ghcr.io/klarlabs-studio/rollopsd@${DIGEST}" \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" > /dev/null
+          cosign verify-attestation --type https://slsa.dev/provenance/v1 "ghcr.io/klarlabs-studio/rollopsd@${DIGEST}" \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" > attestations.jsonl
+          matches="$(jq -s \
+            --arg commit "${GITHUB_SHA}" --arg digest "${DIGEST#sha256:}" \
+            --arg builder "https://github.com/${GITHUB_WORKFLOW_REF}" \
+            '[.[] | .payload | @base64d | fromjson
+              | select(any(.subject[]; .digest.sha256 == $digest))
+              | select(.predicate.runDetails.builder.id == $builder)
+              | select(any(.predicate.buildDefinition.resolvedDependencies[]; .digest.gitCommit == $commit))]
+             | length' attestations.jsonl)"
+          if [ "${matches}" -lt 1 ]; then
+            echo "no verified provenance names commit ${GITHUB_SHA}, digest ${DIGEST} and builder ${GITHUB_WORKFLOW_REF}" >&2
+            exit 1
+          fi
+
+  # The floating tag moves only now, by digest, after the signature and the
+  # provenance verified; never for a pre-release. Otherwise an unsigned image
+  # would be served as latest for a while, or for good if signing failed.
+  latest:
+    runs-on: ubuntu-latest
+    needs: [image, sign]
+    if: ${{ !contains(github.ref_name, '-') }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+      - name: Point latest at the verified digest
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --tag ghcr.io/klarlabs-studio/rollopsd:latest "ghcr.io/klarlabs-studio/rollopsd@${DIGEST}"
+          moved="$(docker buildx imagetools inspect ghcr.io/klarlabs-studio/rollopsd:latest --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          if [ "${moved}" != "${DIGEST}" ]; then
+            echo "latest points at ${moved}, not the verified ${DIGEST}" >&2
+            exit 1
+          fi

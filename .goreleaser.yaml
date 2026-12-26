@@ -68,8 +68,24 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+# Keyless cosign over the checksum manifest (#381): one signature covers every
+# archive, because the manifest names them all by digest. The signer is the
+# release workflow's identity for the tag, which the release job checks
+# right after. --bundle carries signature, certificate and transparency-log
+# proof in one file; cosign 3 refuses the split output flags.
+signs:
+  - cmd: cosign
+    signature: "${artifact}.bundle"
+    args:
+      - sign-blob
+      - "--yes"
+      - "--new-bundle-format"
+      - "--bundle=${signature}"
+      - "${artifact}"
+    artifacts: checksum
+
 # Homebrew is deferred: `go install ./cmd/rollops@latest` covers the CLI, and
-# the formula-vs-cask + unsigned-binary quarantine story needs its own pass.
+# the formula-vs-cask + macOS quarantine story needs its own pass.
 
 release:
   github:
