@@ -48,9 +48,11 @@ jobs:
           fetch-depth: 0 # notes and history both ride on the full clone
 
       # The toolchain warden's OWN steps need. Installing warden is not enough:
-      # .warden.yaml's pre_push is [test, lint, vulns], and on a bare runner
+      # .warden.yaml's pre_push is [test, lint, vulns, nox], and on a bare runner
       # `lint` reports step/missing-toolchain and exits 78 — warden correctly
-      # refusing to attest rather than passing a step that never ran.
+      # refusing to attest rather than passing a step that never ran. `nox`
+      # needs nothing installed here: on linux/amd64 scripts/nox-gate.sh
+      # fetches the nox release ci.yml pins, checks its sha256 and runs it.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod # no new pin: go.mod is already the source of truth
