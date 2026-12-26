@@ -45,7 +45,7 @@ services:
       - "127.0.0.1:8200:8200"
 
   registry:
-    image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+    image: registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
     ports:
       - "127.0.0.1:5050:5000"
 
