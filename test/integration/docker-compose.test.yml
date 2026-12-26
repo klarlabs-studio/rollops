@@ -1,9 +1,13 @@
 # Integration test environment: real SSH and FTP servers the dumb targets
 # deploy to. Brought up by run.sh, which generates the SSH keypair into ./keys
 # and runs the build-tagged Go integration tests against the live containers.
+#
+# Every image is pinned to a version and its digest, so a run tests against
+# the same servers until a reviewed change moves them (Dependabot's
+# docker-compose updater proposes the moves).
 services:
   ssh:
-    image: lscr.io/linuxserver/openssh-server:latest
+    image: lscr.io/linuxserver/openssh-server:10.3_p1-r2-ls248@sha256:a4fbc36e47f31ff1c2283d010e71f8b6579e546b4cba90dde14610eeb710dc05
     environment:
       - USER_NAME=deploy
       - PUBLIC_KEY_FILE=/keys/id_test.pub
@@ -17,7 +21,8 @@ services:
       - "2222:2222"
 
   ftp:
-    image: delfer/alpine-ftp-server:latest
+    # Publishes only `latest`: pinned by digest (latest of 2026-11-14).
+    image: delfer/alpine-ftp-server@sha256:b27013e7436cea343826ba7edb77aa3a8b2d22df14e366b82d10a3b0b5ecc880
     environment:
       - USERS=deploy|deploypass|/ftp/deploy|1000
       - ADDRESS=127.0.0.1
@@ -28,7 +33,7 @@ services:
       - "21000-21010:21000-21010"
 
   vault:
-    image: hashicorp/vault:latest
+    image: hashicorp/vault:2.2.3@sha256:df86384e9c87a4b5fdabfd7440a2f00ca5689cbc78742278d53900dec781bf0f
     cap_add:
       - IPC_LOCK
     environment:
@@ -38,12 +43,12 @@ services:
       - "8200:8200"
 
   registry:
-    image: registry:2
+    image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
     ports:
       - "5050:5000"
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=1h"

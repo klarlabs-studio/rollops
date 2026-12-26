@@ -27,7 +27,7 @@ import (
 const (
 	probeBuilder    = "https://builder.example.test/slsa@v1"
 	probeRepository = "https://github.com/example/admission-probe"
-	registryImage   = "registry:2"
+	registryImage   = "registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373" // as docker-compose.test.yml
 )
 
 // TestAdmission_ReadOnlyRoot admits a signed, attested image from a private
