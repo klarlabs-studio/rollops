@@ -430,11 +430,17 @@ already live. A recorded rollback failure waits for an explicit retry.
 
 If target health or a declared check is inconclusive during a canary, Rollops
 pauses at the current weight and records the reason on the deployment
-timeline. Use `rollops resume "$deployment_id"` after restoring health
-observation. Resume starts a fresh bake for the current step.
+timeline. While it holds, the daemon measures again at the step's interval
+(its bake time, at least a minute, at most half the limit): a pass resumes
+the same step with a fresh bake, never the next weight; a failure fails the
+deployment at once; an unclear reading keeps holding. You can also use
+`rollops resume "$deployment_id"`, which starts a fresh bake for the current
+step and clears the deadline.
 
 An inconclusive pause has a time limit, 10 minutes unless the target sets
-another. If the checks have not cleared and nobody resumed by then, the pause
+another. It counts from the first unclear reading: a pass that does not
+survive the fresh bake keeps that start, so flapping cannot extend it. If the
+checks have not cleared and nobody resumed by then, the pause
 counts as a failed check: the deployment fails with cause `canary-unclear`,
 and a reviewed automatic rollback restores the previous release. A late
 resume fails it too. There is no way to switch the limit off; a canary must

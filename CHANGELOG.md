@@ -11,7 +11,11 @@ Upgrade notes:
   and command side effects for that. Declarations that were valid in v1.4.0
   stay valid: nothing is refused.
 - **An inconclusive canary pause now ends after a time limit, 10 minutes by
-  default.** If the checks stay unreadable and nobody resumes, the deployment
+  default.** While it holds, the daemon measures again at the step's
+  interval: a pass resumes the same step with a fresh bake, a failure fails
+  at once. A hold on target health now resumes on its own once health is
+  back; it used to wait for `resume`. If the checks stay unreadable and
+  nobody resumes, the deployment
   fails with cause `canary-unclear`, and a reviewed automatic rollback
   restores the previous release. Set a target's limit with
   `canaryInconclusiveTimeout` (1 minute to 24 hours); it cannot be switched
