@@ -386,7 +386,11 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 				return r, err
 			}
 		}
-		if checkCanary && idx == len(plan.Steps)-1 {
+		// The declared checks run at the end of every step's bake, and only a
+		// pass raises the weight (#399, ADR-0011 item 1.4). They ran at the
+		// last step only, so a version whose figures failed took every
+		// earlier step's weight first.
+		if checkCanary {
 			gate, verdict, err := e.observeCanaryChecks(ctx, r, s, plan, enteredAt)
 			if err != nil {
 				return r, err

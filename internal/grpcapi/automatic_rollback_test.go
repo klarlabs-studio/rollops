@@ -69,7 +69,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			if tc.command {
 				t.Setenv(config.SmokeCommandsEnv, `{"readiness":["/usr/bin/true"]}`)
 				options = append(options, engine.WithSmokeRunner(smokeCommandFunc(func(_ context.Context, _ []string) (int, error) {
-					if observations.Add(1) == 2 {
+					if observations.Add(1) == 3 { // baseline, 25% step, then the final step fails
 						return 7, nil
 					}
 					return 0, nil
@@ -78,7 +78,9 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			db, target, eng := deploymentEngine(t, options...)
 			if tc.metric != "" {
 				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					if sample := observations.Add(1); sample == 1 || sample > 2 {
+					// Sample 1 is the baseline's verification, 2 the 25% step, 3 the final
+					// step: the declared checks run at every step (#399).
+					if sample := observations.Add(1); sample != 3 {
 						_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"scalar","result":[1700000000,"0.1"]}}`)
 						return
 					}
@@ -93,7 +95,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			}
 			if tc.httpStatus != 0 {
 				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if sample := observations.Add(1); sample == 1 || sample > 2 {
+					if sample := observations.Add(1); sample != 3 {
 						w.WriteHeader(http.StatusNoContent)
 						return
 					}
@@ -199,15 +201,15 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 					mustDeploy(t, err)
 					now = now.Add(time.Minute)
 					mustDeploy(t, eng.RecoverStoredDeployments(ctx))
-					if !tc.tcpRefused && observations.Load() != 1 {
-						t.Fatalf("verification ran before the final bake finished: %d observations", observations.Load())
+					if !tc.tcpRefused && observations.Load() != 2 {
+						t.Fatalf("the 25%% step's checks did not run once at the end of its bake: %d observations", observations.Load())
 					}
 					if tc.tcpRefused {
 						mustDeploy(t, tcpListener.Close())
 					}
 					now = now.Add(time.Minute)
 					_ = eng.RecoverStoredDeployments(ctx) // an explicit failed sample records a durable failed phase
-					if !tc.tcpRefused && observations.Load() != 2 {
+					if !tc.tcpRefused && observations.Load() != 3 {
 						t.Errorf("the final bake did not obtain a verification verdict, observations = %d", observations.Load())
 					}
 					var expectedCause string
@@ -270,14 +272,14 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 				_, err = eng.ResumeAdmitted(ctx, id, actor, "provider restored")
 				mustDeploy(t, err)
 				mustDeploy(t, eng.RecoverStoredDeployments(ctx))
-				if observations.Load() != 2 {
+				if observations.Load() != 3 {
 					t.Fatal("resuming skipped the renewed bake")
 				}
 				now = now.Add(time.Minute)
 				mustDeploy(t, eng.RecoverStoredDeployments(ctx))
 				r, err := eng.Status(ctx, string(id))
 				mustDeploy(t, err)
-				if r.Phase != rollout.PhaseVerifying || observations.Load() != 3 || len(target.applied) != wantWrites {
+				if r.Phase != rollout.PhaseVerifying || observations.Load() != 4 || len(target.applied) != wantWrites {
 					t.Fatalf("resume = %s, observations %d, writes %d", r.Phase, observations.Load(), len(target.applied))
 				}
 			}
