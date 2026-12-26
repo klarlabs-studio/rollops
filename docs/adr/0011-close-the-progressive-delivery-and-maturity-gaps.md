@@ -1,6 +1,12 @@
 # ADR-0011 — Close the progressive-delivery and maturity gaps, after ADR-0010
 
-- **Status:** proposed
+- **Status:** partly accepted. Accepted by the owner on 2026-12-26: item 1.4
+  (analyse at every canary step) and item 2 (declared analysis fails closed;
+  an inconclusive pause counts as failed after a time limit, default 10
+  minutes, with no way to switch it off). Implemented in #399, #400 and #413;
+  the limit is the 10-minute default for every check, a per-check value is
+  not yet configurable. Items 1.1 to 1.3 (router port, Traefik adapter,
+  router choice), 3 and 4 remain proposed.
 - **Date:** 2026-12-08
 - **Spec:** `docs/architecture/rollops-next.md` §9.5, Phase D, Phase F, §42.4, R6, R9 · ADR-0006, ADR-0010
 - **Invariants touched:** INV-001, INV-003, INV-010, INV-011, INV-014, INV-015
