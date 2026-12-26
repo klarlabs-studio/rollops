@@ -6,10 +6,10 @@
 #     kubectl apply -f deploy/kubernetes/rollopsd-infra.yaml \
 #                   -f deploy/kubernetes/rollopsd-deployment.yaml
 #
-# The Deployment lives in its own file because rollops manages it: `rollops.yaml`
-# at the repo root points `manifestFrom` there, so every release bump is applied
-# by the daemon itself. That file must therefore be the whole desired state of
-# the one object the daemon is allowed to rewrite.
+# The Deployment lives in its own file: it is the one object a release changes.
+# Its image is pinned by hand, one reviewed change per release, and rollopsd's
+# own v1 declaration (.rollops/v1/rollopsd.json) reports drift from it. That
+# file must therefore be the whole desired state of the Deployment.
 #
 # These objects are deliberately NOT self-managed. The daemon's ServiceAccount
 # cannot get or patch cert-manager ClusterIssuers/Issuers, and it must not be

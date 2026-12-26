@@ -83,8 +83,7 @@ guide](api-v1.md#watch-a-v1-release-for-drift) and [Git auth guide](git-auth.md)
 
 To manage Rollops with Rollops, register a Kubernetes environment for
 `rollops-system/deployment/rollopsd`, create a release for the pinned daemon
-image, and configure a v1 watch for its declaration. The root `rollops.yaml`
-is an input to `rollops migrate config`. Use the deployment manifest in
+image, and configure a v1 watch for its declaration. Use the deployment manifest in
 `deploy/kubernetes/rollopsd-deployment.yaml` to bootstrap access before
 enabling the watch. Check the client and daemon versions with `rollops doctor`
 after upgrading.
