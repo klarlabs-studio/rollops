@@ -15,12 +15,17 @@ Upgrade notes:
   and removes only that project, after a pass, a failure, a failed setup, or
   Ctrl-C/SIGTERM, which also stops the running tests. A failed teardown fails
   the run and says how to remove what is left.
-- **A target nothing has observed is no longer reported as drifted** (#353).
-  After a one-shot deploy, the dashboard listed a verified, promoted target
-  as drift until something observed it. Drift is now only an observed
-  fingerprint that differs from the desired one. A settled target without an
-  observation is `awaiting_observation` for 15 minutes and `unobserved`
-  after that, never in sync.
+- **v1 targets are no longer shown as drifted after a release when nothing
+  is wrong** (#353). Until now the drift report, the dashboard and the API
+  compared a fingerprint taken before the deploy, so a v1 target could read
+  drifted after its release while the watch found it in sync. They now show
+  the result of the watch's own check, the one that records the drift
+  events, including a payload difference behind a matching fingerprint. A
+  check from before the rollout settled is not counted, and a settled target
+  without a recent check is `awaiting_observation`, then `unobserved`, never
+  in sync. Targets taken down by a completed workload retirement are left
+  out. The daemon stores the checks in a new table; going back to v1.3.0
+  leaves it unread and in place.
 - **An unobserved target raises an alert** (#353).
   `rollops_target_unobserved{target}` is 1 for each target that is still
   unobserved, and `RollopsTargetUnobserved` names it after another 15

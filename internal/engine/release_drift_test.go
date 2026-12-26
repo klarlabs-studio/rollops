@@ -8,6 +8,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/store"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
 )
 
 func TestObserveReleaseDrift(t *testing.T) {
@@ -69,10 +70,54 @@ func TestObserveReleaseDrift(t *testing.T) {
 			if _, err := db.ObservedState(ctx, cfg.Spec.Target.Ref); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("observation wrote cached state: %v", err)
 			}
+			// #353: the check's result is what the drift report shows:
+			// drifted as the check found it, whether the payload was compared,
+			// and provider-safe digests only.
+			checks, err := db.WatchObservations(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check, recorded := checks[cfg.Spec.Target.Ref]
+			switch {
+			case tt.diffError:
+				if recorded {
+					t.Fatalf("a failed check recorded a result: %+v", check)
+				}
+			case !recorded:
+				t.Fatal("the check recorded no result")
+			case check.Drifted != tt.wantDrift || check.Expected != got.Expected || check.Observed != got.Observed:
+				t.Fatalf("recorded %+v, want the check's result %+v", check, got)
+			case check.PayloadCompared != (tt.marker == "desired" && !tt.markerOnly):
+				t.Fatalf("recorded payloadCompared=%t for %q", check.PayloadCompared, tt.name)
+			case check.Observed == fake.fp.Value || check.Expected == m.Checksum:
+				t.Fatalf("a raw fingerprint reached the record: %+v", check)
+			}
 			history, err := db.History(ctx, cfg.Spec.Target.Ref)
 			if err != nil || len(history) != 0 {
 				t.Fatalf("observation wrote deployment history: %d rows, %v", len(history), err)
 			}
 		})
 	}
+}
+
+// A drift check whose result cannot be recorded still stands: the watch
+// gets the comparison, and the failure to record it, to log (#353).
+func TestObserveReleaseDriftKeepsItsResultWhenRecordingFails(t *testing.T) {
+	fake := &fakeTarget{}
+	e, db := newEngine(t, fake)
+	e.store = failingWatchStore{Store: db}
+	fake.fp = rollout.Fingerprint{Value: "other"}
+	got, err := e.ObserveReleaseDrift(context.Background(), loadConfig(t), nil, true)
+	if err != nil {
+		t.Fatalf("a failed record failed the check: %v", err)
+	}
+	if !got.Drifted || got.RecordErr == nil || !strings.Contains(got.RecordErr.Error(), "disk full") {
+		t.Fatalf("result = %+v, want the drift found and the record error returned", got)
+	}
+}
+
+type failingWatchStore struct{ *sqlite.Store }
+
+func (failingWatchStore) SaveWatchObservation(context.Context, rollout.WatchObservation) (bool, error) {
+	return false, errors.New("disk full")
 }

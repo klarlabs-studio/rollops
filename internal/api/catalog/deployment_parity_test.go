@@ -449,10 +449,12 @@ func TestDeploymentParity(t *testing.T) {
 	}
 	httpCall("GET", "/v1/target-groups?filter="+ref, "outsider", "", nil, nil, http.StatusForbidden, "FORBIDDEN")
 
-	// Drift compares only persisted observations using the same view across transports.
-	must(t, db.SaveObservedState(ctx, rollout.TargetState{
-		TargetRef: priorRollback.TargetRef, Observed: rollout.Fingerprint{Value: "outside-change"}, ObservedAt: time.Now(),
-	}))
+	// Drift reports the watch's recorded checks using the same view across transports.
+	if _, err := db.SaveWatchObservation(ctx, rollout.WatchObservation{
+		TargetRef: priorRollback.TargetRef, Drifted: true, Expected: "e0e0", Observed: "0c0c", StartedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	httpCall("GET", "/v1/target-drift", "dev-reader", "", nil, nil, http.StatusForbidden, "FORBIDDEN")
 	driftRequest := &pb.ListTargetDriftRequest{Page: &pb.PageRequest{PageSize: 1}}
 	driftPage, err := rpc.ListTargetDrift(admin, driftRequest)

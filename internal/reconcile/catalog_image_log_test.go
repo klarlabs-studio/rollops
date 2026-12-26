@@ -121,3 +121,34 @@ func TestImageAutomationSetsTheFailingGauge(t *testing.T) {
 		t.Fatal("image failing gauge stayed set after a success")
 	}
 }
+
+// #353: a drift check whose result cannot be recorded leaves the dashboard
+// and the alerts without it. The watch goes on; the failure is named once,
+// escalated once and reminded of hourly, like any lasting failure (#397).
+func TestUnrecordedDriftChecksAreReported(t *testing.T) {
+	var lines []string
+	w, err := NewWatcher(t.Context(), nil, t.TempDir(), nil, WithLogger(func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}))
+	mustWatch(t, err)
+	lines = nil
+	clock := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	w.recordFailures.now = func() time.Time { return clock }
+	full := errors.New("record drift check: disk full")
+	for range stuckAfterCycles + 2 {
+		w.reportUnrecordedCheck("shop", full)
+	}
+	if len(lines) != 2 || !strings.Contains(lines[0], "shop") || !strings.Contains(lines[0], "disk full") {
+		t.Fatalf("lasting record failure logged %q, want named once and escalated once", lines)
+	}
+	clock = clock.Add(failureReminderEvery)
+	w.reportUnrecordedCheck("shop", full)
+	if len(lines) != 3 || !strings.Contains(lines[2], "still failing for 1h") {
+		t.Fatalf("an hour on logged %q, want a reminder", lines)
+	}
+	w.reportUnrecordedCheck("shop", nil)
+	w.reportUnrecordedCheck("shop", full)
+	if len(lines) != 4 {
+		t.Fatalf("after a success the failure must be named again: %q", lines)
+	}
+}

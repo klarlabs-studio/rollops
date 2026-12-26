@@ -25,6 +25,9 @@ type DriftObservation struct {
 	Transition        event.Type
 	Incident          identity.EventID
 	Target            config.Target
+	// RecordErr is set when the check's result could not be recorded for the
+	// drift report. The check and its drift transition stand (#353).
+	RecordErr error
 }
 
 // ObserveDesiredRelease checks an explicitly declared catalog release and
@@ -80,6 +83,7 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 			return err
 		}
 		observation.Drifted = result.Drifted
+		observation.RecordErr = result.RecordErr
 		observation.Target = config.Target{Ref: cfg.Spec.Target.Ref, Env: cfg.Spec.Target.Env}
 		payload := releaseDriftPayload{ReleaseID: rel.ID, Target: cfg.Spec.Target.Ref, Expected: result.Expected, Observed: result.Observed, MarkerOnly: markerOnly, Strategy: driftEventStrategy(strategy), AutomaticRollback: desired.AutomaticRollback}
 		observation.Transition, observation.Incident, err = s.recordDriftTransition(ctx, env.ID, actor, payload, result.Drifted)

@@ -454,21 +454,74 @@ func (s *Store) ObservedState(ctx context.Context, targetRef string) (rollout.Fi
 	return fp, nil
 }
 
-// ObservedFingerprints returns the last observed fingerprint value for every
-// target in a single query.
-func (s *Store) ObservedFingerprints(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT target_ref, fingerprint FROM target_state`)
+// SaveWatchObservation upserts by target ref, keeping the check that started
+// last. Start times are compared as integers: the text form does not sort
+// reliably once fractional seconds vary.
+func (s *Store) SaveWatchObservation(ctx context.Context, o rollout.WatchObservation) (bool, error) {
+	res, err := s.conn(ctx).ExecContext(ctx, `
+		INSERT INTO watch_observations (target_ref, drifted, payload_compared, expected, observed, started_at, started_unix_nano)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(target_ref) DO UPDATE SET
+			drifted=excluded.drifted, payload_compared=excluded.payload_compared,
+			expected=excluded.expected, observed=excluded.observed,
+			started_at=excluded.started_at, started_unix_nano=excluded.started_unix_nano
+		WHERE excluded.started_unix_nano > watch_observations.started_unix_nano`,
+		o.TargetRef, o.Drifted, o.PayloadCompared, o.Expected, o.Observed,
+		o.StartedAt.UTC().Format(timeFormat), o.StartedAt.UnixNano())
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: observed fingerprints: %w", err)
+		return false, fmt.Errorf("sqlite: save watch observation: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("sqlite: save watch observation: %w", err)
+	}
+	return n > 0, nil
+}
+
+// WatchObservations returns the latest watch check of every target.
+func (s *Store) WatchObservations(ctx context.Context) (map[string]rollout.WatchObservation, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT target_ref, drifted, payload_compared, expected, observed, started_at FROM watch_observations`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: watch observations: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := make(map[string]string)
+	out := make(map[string]rollout.WatchObservation)
 	for rows.Next() {
-		var ref, fp string
-		if err := rows.Scan(&ref, &fp); err != nil {
-			return nil, fmt.Errorf("sqlite: scan observed fingerprint: %w", err)
+		var o rollout.WatchObservation
+		var started string
+		if err := rows.Scan(&o.TargetRef, &o.Drifted, &o.PayloadCompared, &o.Expected, &o.Observed, &started); err != nil {
+			return nil, fmt.Errorf("sqlite: scan watch observation: %w", err)
 		}
-		out[ref] = fp
+		if o.StartedAt, err = time.Parse(timeFormat, started); err != nil {
+			return nil, fmt.Errorf("sqlite: watch observation %s: %w", o.TargetRef, err)
+		}
+		out[o.TargetRef] = o
+	}
+	return out, rows.Err()
+}
+
+// PhaseEnteredAt walks the history in sequence order: recorded times are
+// text, which does not sort reliably once fractional seconds vary.
+func (s *Store) PhaseEnteredAt(ctx context.Context) (map[string]rollout.PhaseSince, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT rollout_id, phase, at FROM history ORDER BY seq`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: phase history: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]rollout.PhaseSince)
+	for rows.Next() {
+		var id, phase, at string
+		if err := rows.Scan(&id, &phase, &at); err != nil {
+			return nil, fmt.Errorf("sqlite: scan phase history: %w", err)
+		}
+		if cur, ok := out[id]; ok && cur.Phase == rollout.Phase(phase) {
+			continue // still the same run of this phase
+		}
+		since, err := time.Parse(timeFormat, at)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: phase history %s: %w", id, err)
+		}
+		out[id] = rollout.PhaseSince{Phase: rollout.Phase(phase), Since: since}
 	}
 	return out, rows.Err()
 }

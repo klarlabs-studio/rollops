@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/config"
@@ -197,6 +198,9 @@ func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired co
 	who rollout.Identity, authorize func(config.Target) error, out RepoOutcome) RepoOutcome {
 	authorizeMutation := w.catalog.authorizeMutation(who, desired)
 	observation, err := w.catalog.deploy.ObserveDesiredRelease(ctx, r.spec.CatalogEnvironment, desired, actor, authorize, r.spec.CatalogMarkerOnly)
+	if err == nil {
+		w.reportUnrecordedCheck(r.spec.Name, observation.RecordErr)
+	}
 	if !errors.Is(err, engine.ErrTargetBusy) && !errors.Is(err, engine.ErrTargetRetired) {
 		out.Err = err
 		out.Outcome.Drift = observation.Drifted
@@ -302,5 +306,29 @@ func loadDesiredRelease(dir, path string) (config.DesiredRelease, error) {
 		return desired, nil
 	default:
 		return config.DesiredRelease{}, errors.New("watch: DesiredRelease requires a rolling, direct, canary, or blue_green strategy")
+	}
+}
+
+// reportUnrecordedCheck logs a drift check whose result could not be recorded
+// for the drift report, as lasting failures are logged: named, escalated once,
+// reminded of hourly. The check and its drift transition stand regardless.
+func (w *Watcher) reportUnrecordedCheck(repo string, err error) {
+	if err == nil {
+		w.recordFailures.clear(repo)
+		return
+	}
+	if w.logf == nil {
+		return
+	}
+	switch w.recordFailures.noteError(repo, err) {
+	case failFresh:
+		if w.recordFailures.n[repo] == 1 {
+			w.logf("reconcile %s: drift check not recorded for the dashboard and alerts: %v", repo, err)
+		}
+	case failEscalate:
+		w.logf("reconcile %s: drift checks still not recorded after %d polls: %v", repo, stuckAfterCycles, err)
+	case failRemind:
+		w.logf("reconcile %s: drift checks still not recorded, still failing for %s: %v", repo, w.recordFailures.failingFor(repo).Round(time.Minute), err)
+	case failQuiet:
 	}
 }

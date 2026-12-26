@@ -205,9 +205,12 @@ func TestTypedTools(t *testing.T) {
 	testCall("historian", "list_target_history", map[string]any{"rollout_id": original.ID, "target_ref": "another/prefix"}, http.StatusOK, "NOT_FOUND")
 	testCall("historian", "list_target_history", map[string]any{"rollout_id": "missing"}, http.StatusOK, "NOT_FOUND")
 
-	mcpRequire(t, db.SaveObservedState(t.Context(), rollout.TargetState{
-		TargetRef: ref, Observed: rollout.Fingerprint{Value: "private-observed-marker"}, ObservedAt: time.Now(),
-	}))
+	// The watch records its check with provider-safe digests only (#353).
+	_, err = db.SaveWatchObservation(t.Context(), rollout.WatchObservation{
+		TargetRef: ref, Drifted: true, Expected: strings.TrimPrefix(digest.Of([]byte("declared")).String(), "sha256:"),
+		Observed: strings.TrimPrefix(digest.Of([]byte("private-observed-marker")).String(), "sha256:"), StartedAt: time.Now(),
+	})
+	mcpRequire(t, err)
 	testCall("historian", "list_target_drift", map[string]any{}, http.StatusOK, "FORBIDDEN")
 	drift := testCall("admin", "list_target_drift", map[string]any{"page_size": 1}, http.StatusOK, "")
 	rows, _ := drift["targets"].([]any)

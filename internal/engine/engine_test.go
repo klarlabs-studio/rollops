@@ -584,43 +584,38 @@ func TestRollback_ReappliesPrior(t *testing.T) {
 	}
 }
 
-func TestDriftReport_AssertsRolledBackBaseline(t *testing.T) {
+// A rollback outside Git leaves the target running the restored manifest
+// while Git still declares the release. The watch compares live state with
+// what Git declares, as the catalog's drift events do, and the report says
+// what the watch found (#353: one truth): drifted until Git and the target
+// agree again.
+func TestDriftReport_RollbackOutsideGitIsDrift(t *testing.T) {
 	fake := &fakeTarget{}
-	e, _ := newEngine(t, fake)
+	clock := &driftClock{now: time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)}
+	e, _ := newEngine(t, fake, WithClock(clock.Now))
 	ctx := context.Background()
 	r, _ := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
+	declared := r.Desired.Checksum
 
 	prior := rollout.Manifest{Kind: "fake", Spec: []byte(`{"x":0}`), Checksum: "prior"}
 	if _, err := e.Rollback(ctx, r.ID, prior, false); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
-
-	// Live state matches the restored manifest → no drift.
-	fake.fp = rollout.Fingerprint{Value: "prior"}
-	c := loadConfig(t)
-	if _, err := e.Observe(ctx, c.Spec.Target); err != nil {
-		t.Fatal(err)
-	}
+	clock.Advance(time.Second)
+	watchCheck(t, e, fake, "prior")
 	items, err := e.DriftReport(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].Drifted {
-		t.Fatalf("matching rolled-back baseline must not drift: %+v", items)
+	if len(items) != 1 || !items[0].Drifted || items[0].Observation != ObservationDrifted {
+		t.Fatalf("restored manifest against the declared release must drift: %+v", items)
 	}
 
-	// Out-of-band change after a rollback → the rolled-back-to manifest is
-	// the baseline, so this must be flagged.
-	fake.fp = rollout.Fingerprint{Value: "tampered"}
-	if _, err := e.Observe(ctx, c.Spec.Target); err != nil {
-		t.Fatal(err)
-	}
-	items, err = e.DriftReport(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 1 || !items[0].Drifted {
-		t.Fatalf("out-of-band change after rollback must drift: %+v", items)
+	// Live state matches what Git declares again: in sync.
+	clock.Advance(time.Second)
+	watchCheck(t, e, fake, declared)
+	if items, err = e.DriftReport(ctx); err != nil || len(items) != 1 || items[0].Drifted || items[0].Observation != ObservationInSync {
+		t.Fatalf("matching the declared release again: %+v, %v", items, err)
 	}
 }
 
@@ -678,19 +673,14 @@ func TestDriftReport_UnobservedIsNeitherDriftNorInSync(t *testing.T) {
 		t.Fatalf("still unobserved after %s: drifted=%t observation=%q, want not drifted and %q", UnobservedAfter, item.Drifted, item.Observation, ObservationMissing)
 	}
 
-	c := loadConfig(t)
-	fake.fp = rollout.Fingerprint{Value: item.Desired}
-	if _, err := e.Observe(ctx, c.Spec.Target); err != nil {
-		t.Fatal(err)
-	}
+	now = now.Add(time.Second)
+	watchCheck(t, e, fake, item.Desired)
 	if item = report(); item.Drifted || item.Observation != ObservationInSync {
 		t.Fatalf("observed and matching: drifted=%t observation=%q, want %q", item.Drifted, item.Observation, ObservationInSync)
 	}
 
-	fake.fp = rollout.Fingerprint{Value: "changed-out-of-band"}
-	if _, err := e.Observe(ctx, c.Spec.Target); err != nil {
-		t.Fatal(err)
-	}
+	now = now.Add(time.Second)
+	watchCheck(t, e, fake, "changed-out-of-band")
 	if item = report(); !item.Drifted || item.Observation != ObservationDrifted {
 		t.Fatalf("observed and different: drifted=%t observation=%q, want drifted and %q", item.Drifted, item.Observation, ObservationDrifted)
 	}

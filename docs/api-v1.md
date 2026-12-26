@@ -137,20 +137,28 @@ calls to targets.
 Use `rollops target-drift --output json`, `GET /v1/target-drift`,
 `rollops.v1.RollOps/ListTargetDrift`, or the MCP tool
 `rollops.list_target_drift`. The report requires unscoped `rollouts.status`
-and is paginated by target reference. It compares each target's recorded
-observation with the desired fingerprint of its latest rollout. Only promoted
-or rolled-back rollouts assert drift. Fingerprint digests allow comparison
+and is paginated by target reference. It reports, for each target's latest
+rollout, the result of the latest watch check: the same check that records
+the catalog's drift events, so the report, the dashboard, the alerts and the
+events agree. A check compares the live fingerprint with the declared release
+and, unless the watch is marker-only, the live payload too. Only promoted or
+rolled-back rollouts assert drift. Fingerprint digests allow comparison
 without exposing raw provider observations. The query reads stored state and
-makes no live target calls.
+makes no live target calls. Targets taken down by a completed workload
+retirement are left out.
 
 Each settled target carries an `observation`:
 
 | `observation` | Meaning |
 | --- | --- |
-| `in_sync` | The last observed fingerprint is the desired one. |
-| `drifted` | The last observed fingerprint differs from the desired one. `drifted` is true only here. |
-| `awaiting_observation` | Settled, and its first observation is still due. |
-| `unobserved` | Settled, and still not observed 15 minutes later. No watch covers the target, or observing it fails. Nothing confirms its live state, and the dashboard lists it under Attention. |
+| `in_sync` | The latest check since the rollout settled found no drift, and it is recent. |
+| `drifted` | The latest check since the rollout settled found drift. `drifted` is true only here. |
+| `awaiting_observation` | Settled, and its first check is still due. |
+| `unobserved` | No check since the rollout settled within the observation window, or the latest in-sync check is older than the window. No watch covers the target, or checking it fails. Nothing confirms its live state, and the dashboard lists it under Attention. |
+
+A check that started before the rollout entered its current phase says
+nothing about it and is not counted. The observation window is 15 minutes, or three poll intervals when
+`ROLLOPS_RECONCILE_INTERVAL` is longer than five minutes.
 
 `observation` is empty while a rollout is in flight or was rejected; such a
 rollout makes no claim about live state.
