@@ -62,10 +62,11 @@ func vexFloorGaps(vexJSON, dockerfile string) error {
 					continue
 				}
 				fixes++
-				for from, body := range stages {
-					floor := regexp.MustCompile(fmt.Sprintf(floorFmt, regexp.QuoteMeta(m[1]))).FindStringSubmatch(body)
+				for _, stage := range stages {
+					floor := regexp.MustCompile(fmt.Sprintf(floorFmt, regexp.QuoteMeta(m[1]))).FindStringSubmatch(stage.body)
 					if floor == nil || compareAPK(floor[1], m[2]) < 0 {
-						gaps = append(gaps, fmt.Sprintf("%s: stage %s does not floor %s at %s", st.Vulnerability.ID, from, m[1], m[2]))
+						gaps = append(gaps, fmt.Sprintf("%s: stage %d (FROM %s) does not floor %s at %s",
+							st.Vulnerability.ID, stage.index, stage.from, m[1], m[2]))
 					}
 				}
 			}
@@ -80,10 +81,19 @@ func vexFloorGaps(vexJSON, dockerfile string) error {
 	return nil
 }
 
-// alpineStages maps each Alpine-based stage's FROM image to its instructions.
-func alpineStages(dockerfile string) map[string]string {
+// alpineStage is one Alpine-based stage: its position among the stages, the
+// image it builds FROM, and its instructions.
+type alpineStage struct {
+	index int
+	from  string
+	body  string
+}
+
+// alpineStages returns every Alpine-based stage in order. Stages are told
+// apart by position: two stages can build FROM the same image.
+func alpineStages(dockerfile string) []alpineStage {
 	idx := stageRe.FindAllStringSubmatchIndex(dockerfile, -1)
-	out := map[string]string{}
+	var out []alpineStage
 	for i, loc := range idx {
 		end := len(dockerfile)
 		if i+1 < len(idx) {
@@ -91,7 +101,7 @@ func alpineStages(dockerfile string) map[string]string {
 		}
 		from := dockerfile[loc[2]:loc[3]]
 		if strings.Contains(from, "alpine") {
-			out[from] = dockerfile[loc[0]:end]
+			out = append(out, alpineStage{index: i, from: from, body: dockerfile[loc[0]:end]})
 		}
 	}
 	return out
@@ -139,6 +149,8 @@ func TestVEXFloorGaps(t *testing.T) {
 		{"r9 is not above r13", vex, dockerfile("'busybox>=1.38.0-r9'", "'busybox>=1.38.0-r13'"), false},
 		{"fixed without a version", `{"statements":[{"vulnerability":{"@id":"X"},"status":"fixed","products":[{"@id":"pkg:oci/rollopsd"}]}]}`,
 			dockerfile("'busybox>=1.38.0-r13'", "'busybox>=1.38.0-r13'"), false},
+		{"two stages from one image, one not floored", vex,
+			"FROM alpine:3.25@sha256:y AS tools\nRUN apk add --no-cache curl\n" + dockerfile("'busybox>=1.38.0-r13'", "'busybox>=1.38.0-r13'"), false},
 		{"not_affected needs no floor", `{"statements":[{"vulnerability":{"@id":"X"},"status":"not_affected"}]}`, dockerfile("", ""), true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
