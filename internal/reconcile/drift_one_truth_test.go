@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,4 +160,20 @@ func TestDriftReportSaysWhatTheDriftEventsSay(t *testing.T) {
 		t.Fatalf("restored tick = %+v", o)
 	}
 	agree("after a check that found it restored", false, event.DriftResolved)
+}
+
+// #353: every watch the daemon runs is a catalog watch, whose checks are
+// recorded for the drift report. A watch without a catalog environment, the
+// shape of a v0 RolloutConfig watch, is refused at start; it cannot run
+// unrecorded checks. Since v1.0.0 no v0 path observes a target.
+func TestAWatchWithoutACatalogEnvironmentIsRefused(t *testing.T) {
+	dir := makeRepo(t, `{"apiVersion":"rollops.klarlabs.de/v1","kind":"DesiredRelease","releaseId":"rel-1"}`)
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "w.db"))
+	mustWatch(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = NewWatcher(t.Context(), nil, t.TempDir(), []RepoSpec{{Name: "legacy", URL: dir}},
+		WithCatalogDrift(deploy.New(engine.New(db, itarget.NewRegistry()), db), security.NewPolicy()))
+	if err == nil || !strings.Contains(err.Error(), `"legacy"`) || !strings.Contains(err.Error(), "catalog environment") {
+		t.Fatalf("NewWatcher = %v, want the watch without a catalog environment refused by name", err)
+	}
 }
