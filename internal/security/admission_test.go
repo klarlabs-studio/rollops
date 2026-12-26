@@ -20,7 +20,9 @@ const (
 // fakeCosign answers `cosign verify` and `cosign verify-attestation` the way
 // the binary does, so admission is tested without a registry.
 type fakeCosign struct {
-	signatureErr   error
+	signatureErr error
+	// signatureOut replaces cosign's output on a failed verify.
+	signatureOut   string
 	attestations   string
 	attestationErr error
 	calls          []string
@@ -31,6 +33,9 @@ func (f *fakeCosign) run(_ context.Context, name string, args ...string) (string
 	switch args[0] {
 	case "verify":
 		if f.signatureErr != nil {
+			if f.signatureOut != "" {
+				return f.signatureOut, f.signatureErr
+			}
 			return "Error: no matching signatures", f.signatureErr
 		}
 		return "verified", nil
@@ -325,5 +330,52 @@ func TestDeclarationAdmissionKeyless(t *testing.T) {
 		if !strings.Contains(call, "--certificate-identity "+identity) || !strings.Contains(call, "--certificate-oidc-issuer "+issuer) || strings.Contains(call, "--key") {
 			t.Errorf("cosign call %q does not verify the keyless identity alone", call)
 		}
+	}
+}
+
+// #397: an expired registry credential was reported as "signature does not
+// verify", but nothing was verified: the registry refused access. The release
+// is still refused, as what it is, with the likely cause.
+func TestDeclarationAdmissionNamesARegistryRefusal(t *testing.T) {
+	source := provenance.SourceRevision{Provider: "git", Repository: fixtureRepo, Revision: fixtureRevision}
+	for _, tt := range []struct {
+		name    string
+		out     string
+		refused bool
+	}{
+		{"denied token", "Error: GET https://ghcr.io/token?scope=repository%3Afelixgeelhaar%2Fglossa%3Apull&service=ghcr.io: DENIED: denied\nerror during command execution: GET https://ghcr.io/token?scope=repository%3Afelixgeelhaar%2Fglossa%3Apull&service=ghcr.io: DENIED: denied", true},
+		{"unauthorized", "Error: GET https://registry.example.test/v2/shop/manifests/sha256:0c96: UNAUTHORIZED: authentication required; [map[Action:pull Class: Name:shop Type:repository]]", true},
+		{"401 without a body", "Error: GET https://registry.example.test/v2/shop/manifests/sha256:0c96: unexpected status code 401 Unauthorized (HEAD responses have no body, use GET for details)", true},
+		{"403 without a body", "Error: GET https://registry.example.test/v2/shop/manifests/sha256:0c96: unexpected status code 403 Forbidden (HEAD responses have no body, use GET for details)", true},
+		{"no signature", "Error: no matching signatures: invalid signature when validating ASN.1 encoded signature", false},
+		{"unsigned image", "Error: no signatures found", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeCosign{signatureErr: errors.New("exit status 1"), signatureOut: tt.out, attestations: envelope(t, kilnFixture(t))}
+			a := admissionWith(fake, kilnBuilder)
+			_, admitErr := a.Admit(t.Context(), fixtureLocator, source)
+			_, _, builtErr := a.AdmitBuilt(t.Context(), fixtureLocator, fixtureRepo)
+			for name, err := range map[string]error{"Admit": admitErr, "AdmitBuilt": builtErr} {
+				if err == nil {
+					t.Fatalf("%s admitted an image cosign could not verify", name)
+				}
+				if got := errors.Is(err, ErrRegistryRefused); got != tt.refused {
+					t.Fatalf("%s: errors.Is(%v, ErrRegistryRefused) = %v, want %v", name, err, got, tt.refused)
+				}
+				msg := err.Error()
+				if tt.refused {
+					for _, want := range []string{"the registry refused access", "credential"} {
+						if !strings.Contains(msg, want) {
+							t.Errorf("%s: %q does not say %q", name, msg, want)
+						}
+					}
+					if strings.Contains(msg, "signature does not verify") {
+						t.Errorf("%s: %q still blames the signature", name, msg)
+					}
+				} else if !strings.Contains(msg, "signature does not verify") {
+					t.Errorf("%s: %q, want a signature failure", name, msg)
+				}
+			}
+		})
 	}
 }

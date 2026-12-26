@@ -50,6 +50,27 @@ spec:
             description: >-
               At least one watched repo has failed to reconcile for 15 minutes.
               `kubectl -n rollops-system logs deploy/rollopsd | grep reconcile` names the repo and error.
+        # One alert per failing target (#397): the counter above says only that
+        # something fails. A lasting failure is also said again hourly in the
+        # log, so the cause is there whenever the alert is read.
+        - alert: RollopsTargetFailing
+          expr: max by (target) (rollops_target_failing) == 1
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: rollopsd cannot reconcile {{ $labels.target }}
+            description: >-
+              {{ $labels.target }} has failed every reconcile for 15 minutes; nothing new is deployed to it.
+              `kubectl -n rollops-system logs deploy/rollopsd | grep '{{ $labels.target }}'` gives the cause and how long it has lasted.
+        - alert: RollopsImageAutomationFailing
+          expr: max by (declaration) (rollops_image_automation_failing) == 1
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: image automation is failing for {{ $labels.declaration }}
+            description: >-
+              New images for {{ $labels.declaration }} are not picked up. A registry that refuses access
+              usually means its credential expired. `kubectl -n rollops-system logs deploy/rollopsd | grep 'image automation'` gives the cause.
         - alert: RollopsRolloutStuck
           expr: max(rollops_rollout_inflight_oldest_seconds) > 1800
           for: 5m

@@ -16,6 +16,15 @@ type MetricsSink interface {
 	IncDrift()
 	IncOutcome(outcome string)
 	SetOldestInFlight(seconds float64)
+	// SetTargetFailing reports whether a watched target's last reconcile
+	// failed. Targets are bounded by the watch list.
+	SetTargetFailing(target string, failing bool)
+	// SetImageAutomationFailing reports whether a declaration's last image
+	// automation poll failed.
+	SetImageAutomationFailing(declaration string, failing bool)
+	// ResetFailing drops every failing series: a replica that lost the
+	// reconcile lease no longer knows what fails.
+	ResetFailing()
 }
 
 // WithMetrics records every tick to sink. Before this option nothing ever
@@ -33,6 +42,14 @@ func recordTick(sink MetricsSink, d time.Duration, outcomes []RepoOutcome) {
 	}
 	sink.ObserveTick(d)
 	for _, o := range outcomes {
+		switch {
+		case errors.Is(o.Err, ErrNotLeader):
+			// The leader that took over reports the targets; a value kept
+			// from before would alert for ever (max by target).
+			sink.ResetFailing()
+		case o.Repo != "":
+			sink.SetTargetFailing(o.Repo, o.Err != nil)
+		}
 		switch {
 		case errors.Is(o.Err, ErrNotLeader):
 			continue

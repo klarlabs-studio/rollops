@@ -24,7 +24,7 @@ jobs:
     # repository. Move the pin by a reviewed change when the shared bar changes. No secrets:
     # go-ci declares none and uses only the automatic github.token, so
     # `secrets: inherit` handed it every repository secret for nothing.
-    uses: klarlabs-studio/.github/.github/workflows/go-ci.yml@bc47f32da3115e6b99e73ac36565d1892ceada23 # main (.github #108, nox 1.72.0)
+    uses: klarlabs-studio/.github/.github/workflows/go-ci.yml@ed76651885d634ded9549c525436dafff7fbd43b # main (.github #109, nox 1.72.0)
     permissions:
       contents: read
       security-events: write
