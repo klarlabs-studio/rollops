@@ -433,13 +433,26 @@ pauses at the current weight and records the reason on the deployment
 timeline. Use `rollops resume "$deployment_id"` after restoring health
 observation. Resume starts a fresh bake for the current step.
 
-An inconclusive pause has a time limit of 10 minutes. If the checks have not
-cleared and nobody resumed by then, the pause counts as a failed check: the
-deployment fails with cause `canary-unclear`, and a reviewed automatic
-rollback restores the previous release. The deployment's note names the time.
-There is no way to switch the limit off; a canary must not hold part of the
-traffic indefinitely on evidence nobody can read. A pause you set yourself
-with `:pause` never expires.
+An inconclusive pause has a time limit, 10 minutes unless the target sets
+another. If the checks have not cleared and nobody resumed by then, the pause
+counts as a failed check: the deployment fails with cause `canary-unclear`,
+and a reviewed automatic rollback restores the previous release. A late
+resume fails it too. There is no way to switch the limit off; a canary must
+not hold part of the traffic indefinitely on evidence nobody can read. A
+pause you set yourself with `:pause` never expires.
+
+Set the limit per target with `"canaryInconclusiveTimeout": "1800s"` next to
+`canarySteps` in the create-environment request, between `60s` and `86400s`.
+One minute is the longest single check, so one full round always fits.
+Environment reads show the effective limit, the default included. A plan
+that uses a set limit lists it as `strategy.canary.inconclusiveTimeout`, and
+the deployment keeps the value it was admitted with.
+
+While a canary is paused, `rollops deployment status` and the dashboard show
+why it holds and until when: `canary_hold.unclear`, `canary_hold.fails_at`
+and a one-line `canary_hold.summary`. A pause from before v1.5.0 shows
+"paused before 1.5, no time limit": it has no deadline and is not ended by
+the upgrade.
 
 To opt in to automatic rollback, create a canary, rolling, direct, or blue-green plan with
 `--automatic-rollback true` (HTTP `automaticRollback`, gRPC and MCP

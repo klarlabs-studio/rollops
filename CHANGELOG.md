@@ -10,12 +10,18 @@ Upgrade notes:
   provider and runs its probes three times instead of once; size rate limits
   and command side effects for that. Declarations that were valid in v1.4.0
   stay valid: nothing is refused.
-- **An inconclusive canary pause now ends after 10 minutes.** If the checks
-  stay unreadable and nobody resumes, the deployment fails with cause
-  `canary-unclear`, and a reviewed automatic rollback restores the previous
-  release. There is no switch to turn this off. A pause you set yourself with
-  `pause` never expires. Pauses that exist before the upgrade carry no
-  deadline and are not ended by it.
+- **An inconclusive canary pause now ends after a time limit, 10 minutes by
+  default.** If the checks stay unreadable and nobody resumes, the deployment
+  fails with cause `canary-unclear`, and a reviewed automatic rollback
+  restores the previous release. Set a target's limit with
+  `canaryInconclusiveTimeout` (1 minute to 24 hours); it cannot be switched
+  off. A pause you set yourself with `pause` never expires. Canaries already
+  paused before the upgrade have no deadline and are not ended by it:
+  `rollops deployment status` and the dashboard mark them "paused before 1.5,
+  no time limit". Check them after the upgrade.
+- **One additive store migration.** Target bindings gain a column for the
+  canary limit. Going back to v1.4.0 is safe: it ignores the column, and a
+  target with a set limit then uses no limit at all.
 
 Fixed:
 
@@ -23,7 +29,8 @@ Fixed:
   answered with errors took every earlier step's weight before it failed
   (#399). Only a pass now raises the weight.
 - A canary paused on inconclusive checks held its weight and the target
-  indefinitely (#400). The pause note names the time it will fail; a late
+  indefinitely (#400). `rollops deployment status` (field `canary_hold`) and
+  the dashboard show why a canary holds and when it will fail; a late
   `resume`, also without a daemon, fails it instead of continuing.
 - A canary's checks could outlast the two-minute target lease, so another
   replica could take the target while the first was still deciding (#413).
