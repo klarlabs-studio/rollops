@@ -42,3 +42,23 @@ func TestMetrics_RecordsAndExposes(t *testing.T) {
 		}
 	}
 }
+
+// #397: the failing gauges carry the target and the declaration, so an alert
+// can name them.
+func TestMetrics_FailingGaugesNameTheirTarget(t *testing.T) {
+	m := New()
+	m.SetTargetFailing("shop", true)
+	m.SetTargetFailing("blog", false)
+	m.SetImageAutomationFailing("shop/.rollops/v1/api.json", true)
+
+	out := scrape(t, m)
+	for _, want := range []string{
+		`rollops_target_failing{target="shop"} 1`,
+		`rollops_target_failing{target="blog"} 0`,
+		`rollops_image_automation_failing{declaration="shop/.rollops/v1/api.json"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("scrape missing %q\n---\n%s", want, out)
+		}
+	}
+}

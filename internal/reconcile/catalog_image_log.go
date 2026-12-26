@@ -30,9 +30,13 @@ func newImageReports() *imageReports {
 	return &imageReports{failures: newFailStreak(stuckAfterCycles), status: map[string]ImageOutcome{}}
 }
 
-// reportImageAutomation logs one declaration's image automation result when
-// it is news.
+// reportImageAutomation records one declaration's image automation result on
+// the failing gauge, and logs it when it is news.
 func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err error) {
+	key := r.spec.Name + "/" + r.spec.Ref.Path
+	if w.metrics != nil {
+		w.metrics.SetImageAutomationFailing(key, err != nil)
+	}
 	if w.logf == nil || w.imageReports == nil {
 		return
 	}
@@ -43,7 +47,6 @@ func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err er
 	reports := w.imageReports
 	reports.mu.Lock()
 	defer reports.mu.Unlock()
-	key := r.spec.Name + "/" + r.spec.Ref.Path
 	if err != nil {
 		delete(reports.status, key)
 		switch reports.failures.noteError(key, err) {

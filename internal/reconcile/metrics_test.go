@@ -14,16 +14,49 @@ type fakeSink struct {
 	outcomes map[string]int
 	tick     time.Duration
 	oldest   float64
+	// failing and imageFailing hold each label's last gauge value.
+	failing      map[string]bool
+	imageFailing map[string]bool
 }
 
 func newFakeSink() *fakeSink {
-	return &fakeSink{results: map[string]int{}, outcomes: map[string]int{}}
+	return &fakeSink{results: map[string]int{}, outcomes: map[string]int{},
+		failing: map[string]bool{}, imageFailing: map[string]bool{}}
 }
 func (f *fakeSink) ObserveTick(d time.Duration)       { f.tick = d }
 func (f *fakeSink) CountReconcile(result string)      { f.results[result]++ }
 func (f *fakeSink) IncDrift()                         { f.drift++ }
 func (f *fakeSink) IncOutcome(outcome string)         { f.outcomes[outcome]++ }
 func (f *fakeSink) SetOldestInFlight(seconds float64) { f.oldest = seconds }
+func (f *fakeSink) SetTargetFailing(target string, failing bool) {
+	f.failing[target] = failing
+}
+func (f *fakeSink) SetImageAutomationFailing(declaration string, failing bool) {
+	f.imageFailing[declaration] = failing
+}
+
+// #397: rollops_reconcile_total{result="error"} could not say which target
+// failed, so the alert could not name it. Each target's state is a gauge; a
+// held failure is still failing, and a follower's tick says nothing.
+func TestRecordTick_SetsEachTargetsFailingGauge(t *testing.T) {
+	sink := newFakeSink()
+	recordTick(sink, time.Second, []RepoOutcome{
+		{Repo: "a"},
+		{Repo: "b", Err: errors.New("signature does not verify")},
+		{Repo: "c/.rollops/v1/web.json", Err: errors.New("Forbidden"), held: true},
+		{Repo: "d", Err: ErrNotLeader},
+		{Repo: "e", WaitingOn: "shop-db"},
+	})
+	want := map[string]bool{"a": false, "b": true, "c/.rollops/v1/web.json": true, "e": false}
+	for k, v := range want {
+		if got, ok := sink.failing[k]; !ok || got != v {
+			t.Errorf("failing[%q] = %v (set %v), want %v", k, got, ok, v)
+		}
+	}
+	if _, ok := sink.failing["d"]; ok {
+		t.Error("a follower's not-leader tick set the failing gauge")
+	}
+}
 
 // The postmortem's action item 4 assumed instrumentation was complete; in fact
 // nothing ever recorded a metric, so a scrape returned zeros. Each tick must

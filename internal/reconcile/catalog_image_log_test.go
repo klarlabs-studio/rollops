@@ -105,3 +105,19 @@ func TestImageAutomationRemindsOfALastingFailure(t *testing.T) {
 	}
 }
 
+// Image automation failures had no metric at all, so no alert could fire on
+// them. The gauge is set whether or not a logger is configured.
+func TestImageAutomationSetsTheFailingGauge(t *testing.T) {
+	sink := newFakeSink()
+	w, err := NewWatcher(t.Context(), nil, t.TempDir(), nil, WithMetrics(sink))
+	mustWatch(t, err)
+	api := &watched{spec: RepoSpec{Name: "vorhut", Ref: config.RepoRef{Path: ".rollops/v1/api.json"}}}
+	w.reportImageAutomation(api, ImageOutcomeError, errors.New("could not list registry tags"))
+	if got, ok := sink.imageFailing["vorhut/.rollops/v1/api.json"]; !ok || !got {
+		t.Fatalf("image failing gauge = %v (set %v), want failing", got, ok)
+	}
+	w.reportImageAutomation(api, ImageOutcomeCurrent, nil)
+	if sink.imageFailing["vorhut/.rollops/v1/api.json"] {
+		t.Fatal("image failing gauge stayed set after a success")
+	}
+}

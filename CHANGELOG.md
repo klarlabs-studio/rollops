@@ -7,6 +7,10 @@
   target, the error and how long it has failed, for reconciles and for image
   automation. Before, an expired registry credential was named ten times and
   then never again, and the lines rotated out of the log.
+- **The metrics name what fails** (#397). `rollops_target_failing{target}` is
+  1 while a watched target's last reconcile failed, and
+  `rollops_image_automation_failing{declaration}` does the same for image
+  automation, which had no metric before. Both are bounded by the watch list.
 
 ## v1.3.0 - Current kubectl, and rollopsd gets time to start
 
