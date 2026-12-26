@@ -27,6 +27,17 @@ Upgrade notes:
   canary limit. Going back to v1.4.0 is safe: it ignores the column, and a
   target with a set limit then uses no limit at all.
 
+Added:
+
+- **Releases are signed and carry signed provenance** (#381). The rollopsd
+  image is signed keyless by the release workflow's identity for the tag, and
+  carries a signed SLSA v1 provenance attestation that names the tagged
+  commit; `checksums.txt` is signed the same way. The release run verifies
+  both before it moves `:latest`, which now happens only after that. The
+  commands to check a release yourself are in `docs/release-checklist.md`.
+  These are the checks rollopsd applies to the apps it admits; whether
+  rollopsd admits its own image is a separate decision.
+
 Changed:
 
 - RollOps no longer depends on `go.klarlabs.de/mnemos`, `go.klarlabs.de/axi`

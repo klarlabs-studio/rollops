@@ -71,3 +71,37 @@ ROLLOPS_DAEMON=127.0.0.1:8090 ROLLOPS_TOKEN=devtoken bin/rollops doctor
   `docs/multi-instance.md`,
   `docs/database-rollback.md`, `docs/risk-history.md`, and
   `docs/metric-analysis.md` still match behavior.
+
+## After Tagging: Verify the Release Before Pinning It
+
+The release run signs the image and attests its provenance keyless, by the
+release workflow's identity for the tag, and fails if either does not verify.
+`:latest` moves only after that. Check the same thing yourself before a pin
+PR, against the index digest you will pin. Never pin a digest that fails
+these checks.
+
+```sh
+TAG=v1.5.0
+DIGEST=sha256:...   # the multi-arch index: docker buildx imagetools inspect ghcr.io/klarlabs-studio/rollopsd:$TAG
+IDENTITY="https://github.com/klarlabs-studio/rollops/.github/workflows/release.yml@refs/tags/$TAG"
+ISSUER=https://token.actions.githubusercontent.com
+
+# The signature.
+cosign verify "ghcr.io/klarlabs-studio/rollopsd@$DIGEST" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER"
+
+# The provenance: signed by the same identity, naming the tagged commit.
+cosign verify-attestation --type https://slsa.dev/provenance/v1 "ghcr.io/klarlabs-studio/rollopsd@$DIGEST" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" |
+  jq -r '.payload | @base64d | fromjson | .predicate.buildDefinition.resolvedDependencies[].digest.gitCommit'
+git rev-parse "$TAG^{commit}"   # must print the same commit
+
+# The binaries: the checksum manifest's signature, then the archives.
+gh release download "$TAG" --repo klarlabs-studio/rollops --pattern 'checksums.txt*' --pattern '*.tar.gz' --dir "rollops-$TAG"
+cosign verify-blob --bundle "rollops-$TAG/checksums.txt.bundle" \
+  --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "rollops-$TAG/checksums.txt"
+(cd "rollops-$TAG" && shasum -a 256 -c checksums.txt --ignore-missing)
+```
+
+The pin PR names the digest and says that all three checks passed. The
+image's BuildKit provenance inside the index is unsigned and is not relied on.
