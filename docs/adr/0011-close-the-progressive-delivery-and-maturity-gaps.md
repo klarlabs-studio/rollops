@@ -6,7 +6,9 @@
   minutes, with no way to switch it off). Implemented in #399, #400 and #413:
   the limit is `canaryInconclusiveTimeout` on the target binding (1 minute
   to 24 hours, unset means 10 minutes), recorded in the reviewed plan, and it
-  applies to all of that target's canary checks. Items 1.1 to 1.3 (router
+  applies to all of that target's canary checks. Also accepted on
+  2026-12-26: an unclear hold is measured again before its limit (item 2,
+  "Measure the hold again"), target-health holds included. Items 1.1 to 1.3 (router
   port, Traefik adapter, router choice), 3 and 4 remain proposed.
 - **Date:** 2026-12-08
 - **Spec:** `docs/architecture/rollops-next.md` §9.5, Phase D, Phase F, §42.4, R6, R9 · ADR-0006, ADR-0010
@@ -143,6 +145,16 @@ advance, promote or report success.
   path runs (weight 0, rollback if automatic). Before that, the pause holds
   its weight and is visible in status with the reason. A bounded fail-closed
   is safer than leaving a canary indefinitely at partial weight.
+- **Measure the hold again** (accepted 2026-12-26). While a canary holds its
+  weight on an inconclusive reading, and before its time limit, the daemon
+  runs the step's checks again under the target lease at the step's interval
+  (its bake time, at least one minute, at most half the limit). A pass
+  resumes the same step with a fresh bake and never raises the weight; a
+  failure takes the failure path at once; an inconclusive reading keeps the
+  hold. The limit counts from the first inconclusive reading of the step and
+  is not reset by a pass that does not survive the fresh bake. A person's
+  pause is never re-measured and never expires. Holds on target health are
+  measured the same way.
 - **No opt-out.** There is no fail-open setting. An operator who wants
   readiness-only gates removes the analysis from the binding. That is a
   reviewed change, like any other.
