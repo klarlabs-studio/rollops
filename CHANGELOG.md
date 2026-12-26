@@ -22,6 +22,19 @@ Upgrade notes:
 
   No flag, environment variable or configuration field is added.
 
+- **The UI session cookie is marked `Secure`.** Browsers send it only over
+  HTTPS (Chrome, Firefox and Safari 27 or later also on `http://localhost`),
+  so the session token that stands in for the UI password never travels in
+  plain text. Reach the dashboard over HTTPS (its own TLS or a
+  TLS-terminating proxy). Where the browser does not keep the cookie, such as
+  plain HTTP on another host name or older Safari on localhost, each request
+  authenticates with the basic-auth credentials again.
+- **Basic-auth clients no longer pile up UI sessions.** A client that never
+  returns the session cookie (curl, a script, such a browser) got a new
+  in-memory session on every request, and one never presented again was never
+  removed, so memory grew for as long as the daemon ran. A basic-auth login
+  now gets the operator's running session while it is valid; at most one
+  lives at a time.
 - **`make integration` takes its containers down however it ends** (#378).
   Before, every run that reached the tests left its five servers running,
   ports and well-known credentials included, and a failed teardown was

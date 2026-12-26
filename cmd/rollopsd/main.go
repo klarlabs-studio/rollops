@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -607,11 +608,16 @@ func uiAuth(next http.Handler, oidc api.Authenticator) http.Handler {
 }
 
 func basicAuth(next http.Handler) http.Handler {
-	user := envOr("ROLLOPS_UI_USER", "admin")
-	pass := os.Getenv("ROLLOPS_UI_PASSWORD")
 	// auth-go owns session issuance/validation; in-memory repo => sessions reset
 	// on restart, which is the right behaviour for a single-node daemon.
-	sessions := domain.NewSessionService(memory.NewSessionRepo(), uiSessionTTL, domain.SystemClock)
+	return basicAuthWith(next, memory.NewSessionRepo(), domain.SystemClock)
+}
+
+func basicAuthWith(next http.Handler, repo domain.SessionRepository, clock domain.Clock) http.Handler {
+	user := envOr("ROLLOPS_UI_USER", "admin")
+	pass := os.Getenv("ROLLOPS_UI_PASSWORD")
+	sessions := domain.NewSessionService(repo, uiSessionTTL, clock)
+	running := &operatorSession{sessions: sessions}
 	uid, _ := domain.NewUserID(user)
 	tid, _ := domain.NewTenantID("rollops")
 	// The session/basic-auth path authenticates the configured UI operator; carry
@@ -638,20 +644,60 @@ func basicAuth(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		sess, err := sessions.Issue(r.Context(), uid, tid)
+		tok, err := running.token(r.Context(), uid, tid)
 		if err != nil {
 			http.Error(w, "session issue failed", http.StatusInternalServerError)
 			return
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     sessionCookie,
-			Value:    sess.Token().String(),
+			Value:    tok.String(),
 			Path:     "/ui",
 			HttpOnly: true,
+			// Always Secure: a routable bind is served over rollopsd's own
+			// TLS, a loopback bind behind a TLS proxy or to localhost.
+			// Chrome, Firefox and Safari 27 or later keep Secure cookies on
+			// http://localhost too; older Safari does not, and its requests
+			// then authenticate by basic auth each time (operatorSession
+			// keeps that to one session). rollopsd cannot see a proxy's TLS,
+			// and a proxy may rewrite Host, so the flag is not derived from
+			// the request.
+			Secure:   true,
 			SameSite: http.SameSiteLaxMode,
 		})
 		next.ServeHTTP(w, r.WithContext(ui.WithIdentity(r.Context(), uiIdentity)))
 	})
+}
+
+// operatorSession is the UI operator's running session. A basic-auth login
+// gets it back while it is valid instead of a new one: a client that never
+// returns the cookie (curl, a script, Safari before 27 on http://localhost)
+// authenticates on every request, and a session per request would pile up in
+// the in-memory repository, which removes an expired session only when its
+// token is presented again. Every client here signs in with the one operator
+// credential, so sharing its session grants nothing the password does not.
+// At most one session lives at a time; an expired one is removed by Validate
+// and replaced.
+type operatorSession struct {
+	mu       sync.Mutex
+	sessions *domain.SessionService
+	current  domain.Token
+}
+
+func (o *operatorSession) token(ctx context.Context, uid domain.UserID, tid domain.TenantID) (domain.Token, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.current.String() != "" {
+		if _, err := o.sessions.Validate(ctx, o.current); err == nil {
+			return o.current, nil
+		}
+	}
+	sess, err := o.sessions.Issue(ctx, uid, tid)
+	if err != nil {
+		return domain.Token{}, err
+	}
+	o.current = sess.Token()
+	return o.current, nil
 }
 
 func bearerToken(r *http.Request) string {
