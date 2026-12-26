@@ -193,6 +193,19 @@ type driftJSON struct {
 	Desired  string `json:"desired"`
 	Observed string `json:"observed"`
 	Drifted  bool   `json:"drifted"`
+	// Observation is in_sync, drifted, awaiting_observation or unobserved
+	// for a settled target, and empty while its rollout is in flight (#353).
+	Observation string `json:"observation"`
+	SettledAt   string `json:"settledAt"`
+}
+
+func driftView(d engine.DriftItem) driftJSON {
+	out := driftJSON{Target: d.TargetRef, Phase: string(d.Phase), Desired: d.Desired, Observed: d.Observed,
+		Drifted: d.Drifted, Observation: string(d.Observation)}
+	if !d.SettledAt.IsZero() {
+		out.SettledAt = d.SettledAt.UTC().Format(time.RFC3339)
+	}
+	return out
 }
 
 type rolloutJSON struct {
@@ -273,7 +286,7 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 		if !canRead(d.RolloutID, d.TargetRef) {
 			continue
 		}
-		dj = append(dj, driftJSON{Target: d.TargetRef, Phase: string(d.Phase), Desired: d.Desired, Observed: d.Observed, Drifted: d.Drifted})
+		dj = append(dj, driftView(d))
 	}
 	schedules, err := s.pendingSchedules(r.Context())
 	if err != nil {
@@ -370,7 +383,9 @@ type targetJSON struct {
 	History   []historyJSON  `json:"history"`
 	Awaiting  bool           `json:"awaiting"`
 	Drifted   bool           `json:"drifted"`
-	CanSync   bool           `json:"canSync"`
+	// Observation is the dashboard's: what is known about the live state.
+	Observation string `json:"observation"`
+	CanSync     bool   `json:"canSync"`
 }
 
 func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request) {
@@ -432,6 +447,7 @@ func (s *Server) apiTarget(w http.ResponseWriter, r *http.Request) {
 		for _, d := range drift {
 			if d.TargetRef == ref && d.RolloutID == latest.ID {
 				out.Drifted = d.Drifted
+				out.Observation = string(d.Observation)
 				break
 			}
 		}
