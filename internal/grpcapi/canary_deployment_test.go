@@ -264,21 +264,27 @@ func TestStoredCanaryPausesForInconclusiveHealth(t *testing.T) {
 				t.Fatalf("unexpected health hold event: %+v", hold)
 			}
 
+			// The daemon measures the hold again at the step's interval
+			// (ADR-0011 item 2): health is back, so the SAME step resumes
+			// with a fresh bake, without a second write and without a person.
 			target.healthUnknown = false
 			now = now.Add(time.Minute)
 			mustDeploy(t, eng.RecoverStoredDeployments(ctx))
 			current, err = eng.Status(ctx, r.ID)
 			mustDeploy(t, err)
-			if current.Phase != rollout.PhasePaused || len(target.applied) != 1 {
-				t.Fatalf("health hold continued without operator resume: %s, writes=%d", current.Phase, len(target.applied))
+			if current.Phase != rollout.PhaseDeploying || current.StepIndex != 1 || len(target.applied) != 1 {
+				t.Fatalf("restored health: %s step %d, writes=%d; want the same step baking again", current.Phase, current.StepIndex, len(target.applied))
 			}
-			_, err = eng.ResumeAdmitted(ctx, p.ID, actor, "health restored")
+			resumed, err := db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(id))
 			mustDeploy(t, err)
+			if resumed.Type != event.DeploymentResumed || resumed.Principal.Type != identity.PrincipalSystem {
+				t.Fatalf("unexpected resume event: %+v", resumed)
+			}
 			mustDeploy(t, eng.RecoverStoredDeployments(ctx))
 			current, err = eng.Status(ctx, r.ID)
 			mustDeploy(t, err)
 			if current.Phase != rollout.PhaseDeploying || current.StepIndex != 1 {
-				t.Fatalf("resume skipped the current bake: %s step %d", current.Phase, current.StepIndex)
+				t.Fatalf("the fresh bake was skipped: %s step %d", current.Phase, current.StepIndex)
 			}
 			now = now.Add(time.Minute)
 			mustDeploy(t, eng.RecoverStoredDeployments(ctx))

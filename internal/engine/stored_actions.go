@@ -14,6 +14,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
+	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
 )
 
 // ErrDeploymentState reports a typed command the current rollout cannot take.
@@ -109,7 +110,7 @@ func (e *Engine) PauseAdmitted(ctx context.Context, id identity.PlanID, actor ro
 // canary paused on inconclusive checks past its limit fails instead: the
 // limit holds without a daemon too (INV-008).
 func (e *Engine) ResumeAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
-	failed, expired, err := e.expireUnclearPause(ctx, id)
+	failed, expired, err := e.reviewUnclearPause(ctx, id, false)
 	if expired {
 		return failed, errors.Join(fmt.Errorf("%w: the canary's checks stayed inconclusive past its time limit, so it failed instead of resuming",
 			ErrDeploymentState), err)
@@ -379,7 +380,7 @@ func (e *Engine) RecoverStoredDeployments(ctx context.Context) error {
 		case rollout.PhaseDeploying:
 			_, err = e.advanceStoredDeployment(ctx, id)
 		case rollout.PhasePaused:
-			_, _, err = e.expireUnclearPause(ctx, id)
+			_, _, err = e.reviewUnclearPause(ctx, id, true)
 		default:
 			continue
 		}
@@ -425,13 +426,20 @@ func (e *Engine) advanceStoredDeployment(ctx context.Context, id identity.PlanID
 	})
 }
 
-// expireUnclearPause fails a canary that has held its weight on inconclusive
-// checks for longer than its limit (ADR-0011 item 2). It runs under the
-// target lease and changes nothing before the deadline, for a person's pause,
-// or once the rollout has left the pause, so repeating it is harmless.
-// It reports whether this call expired the pause.
-func (e *Engine) expireUnclearPause(ctx context.Context, id identity.PlanID) (rollout.Rollout, bool, error) {
-	expired := false
+// reviewUnclearPause handles a canary that holds its weight because its
+// checks were inconclusive (ADR-0011 item 2). It runs under the target lease
+// and never touches a person's pause.
+//
+//   - Past the limit, the hold counts as a failed check.
+//   - Before it, and only when recheck is set (the daemon), the checks run
+//     again once the step's interval has passed: a pass resumes the SAME
+//     step with a fresh bake, never the next weight; a failure takes the
+//     failure path at once; an unclear reading keeps holding, and the first
+//     UnclearSince stays, so the deadline cannot be extended.
+//
+// It reports whether this call failed the deployment.
+func (e *Engine) reviewUnclearPause(ctx context.Context, id identity.PlanID, recheck bool) (rollout.Rollout, bool, error) {
+	failedNow := false
 	r, err := e.ControlStoredDeployment(ctx, id, func(current rollout.Rollout) (rollout.Rollout, error) {
 		if current.Phase != rollout.PhasePaused || len(current.StepperSnap) == 0 {
 			return current, nil
@@ -440,26 +448,133 @@ func (e *Engine) expireUnclearPause(ctx context.Context, id identity.PlanID) (ro
 		if err := json.Unmarshal(current.StepperSnap, &persisted); err != nil {
 			return current, fmt.Errorf("engine: unclear pause %s: %w", id, err)
 		}
+		if persisted.UnclearSince.IsZero() {
+			return current, nil // a person's pause, or one from before v1.5.0
+		}
 		limit := unclearLimit(persisted.Plan)
-		if persisted.UnclearSince.IsZero() || e.now().Sub(persisted.UnclearSince) < limit {
+		worker := rollout.Identity{Kind: "system", Name: "rollops"}
+		if e.now().Sub(persisted.UnclearSince) >= limit {
+			cause := fmt.Errorf("%w: inconclusive for %s at step %d/%d (%d%%)", errCanaryUnclear,
+				limit, current.StepIndex, current.StepTotal, current.StepWeight)
+			failed, err := e.failUnclearHold(ctx, &current, cause, worker)
+			failedNow = failed.Phase == rollout.PhaseFailed
+			return failed, err
+		}
+		last := persisted.UnclearCheckedAt
+		if last.IsZero() {
+			last = persisted.UnclearSince
+		}
+		if !recheck || e.now().Sub(last) < recheckInterval(persisted, limit) {
 			return current, nil
 		}
-		lc, err := rollout.ResumeLifecycle(current.Phase, rollout.LifeContext{PlanProduced: true})
+		verdict, cause, err := e.measureHold(ctx, &current)
 		if err != nil {
 			return current, err
 		}
-		if _, err := lc.Send(rollout.EventResume); err != nil {
-			return current, err
+		switch verdict {
+		case verifyv1.VerdictPass:
+			return e.resumeClearedHold(ctx, current, persisted.UnclearSince, worker)
+		case verifyv1.VerdictFail:
+			failed, err := e.failUnclearHold(ctx, &current, cause, worker)
+			failedNow = failed.Phase == rollout.PhaseFailed
+			return failed, err
 		}
-		cause := fmt.Errorf("%w: inconclusive for %s at step %d/%d (%d%%)", errCanaryUnclear,
-			limit, current.StepIndex, current.StepTotal, current.StepWeight)
-		worker := rollout.Identity{Kind: "system", Name: "rollops"}
-		failed, err := e.failProgressive(ctx, lc, &current, &config.Config{}, current.Desired, cause, worker)
-		if failed == nil {
-			return current, err
-		}
-		expired = failed.Phase == rollout.PhaseFailed
-		return *failed, err
+		return e.markHoldChecked(ctx, current)
 	})
-	return r, expired, err
+	return r, failedNow, err
+}
+
+// recheckInterval is the step's own bake time, at least a minute and at most
+// half the limit, so a hold is measured again before it can expire.
+func recheckInterval(persisted stepperPersist, limit time.Duration) time.Duration {
+	interval := time.Minute
+	if idx := persisted.Snap.Context.Index; idx >= 0 && idx < len(persisted.Plan.Steps) {
+		interval = max(persisted.Plan.Steps[idx].Pause, time.Minute)
+	}
+	return min(interval, limit/2)
+}
+
+// measureHold runs the step's checks again: the target's health, then the
+// reviewed checks. It returns the failure to record when one fails.
+func (e *Engine) measureHold(ctx context.Context, r *rollout.Rollout) (verifyv1.Verdict, error, error) {
+	s, persisted, err := e.restoreControlStepper(*r)
+	if err != nil {
+		return "", nil, err
+	}
+	defer s.Stop()
+	tgt, err := e.buildTarget(ctx, r.TargetRef, r.Desired)
+	if err != nil {
+		return "", nil, err
+	}
+	defer closeTarget(tgt)
+	var healthErr error
+	switch e.stepHealth(ctx, tgt, true, &healthErr)(s.Context().Index, s.Context().Weight) {
+	case verifyv1.VerdictFail:
+		if healthErr == nil {
+			healthErr = errors.New("canary health failed while the canary was held")
+		}
+		return verifyv1.VerdictFail, healthErr, nil
+	case verifyv1.VerdictInconclusive:
+		return verifyv1.VerdictInconclusive, nil, nil
+	}
+	if len(r.Analysis) == 0 && len(r.SmokeTest) == 0 {
+		return verifyv1.VerdictPass, nil, nil
+	}
+	gate, verdict, err := e.observeCanaryChecks(ctx, r, s, persisted.Plan, persisted.EnteredAt)
+	if err != nil {
+		return "", nil, err
+	}
+	return verdict, canaryFailure(gate), nil
+}
+
+// resumeClearedHold continues the same step with a fresh bake. The first
+// UnclearSince stays until the step's checks pass at the end of that bake.
+func (e *Engine) resumeClearedHold(ctx context.Context, r rollout.Rollout, since time.Time, worker rollout.Identity) (rollout.Rollout, error) {
+	s, persisted, err := e.restoreControlStepper(r)
+	if err != nil {
+		return r, err
+	}
+	defer s.Stop()
+	lc, err := rollout.ResumeLifecycle(r.Phase, rollout.LifeContext{PlanProduced: true})
+	if err != nil {
+		return r, err
+	}
+	s.Resume()
+	if _, err := lc.Send(rollout.EventResume); err != nil {
+		return r, err
+	}
+	reason := "the canary checks cleared; the step's bake starts again"
+	return e.saveControlSince(withCommandReason(ctx, reason), &r, lc, s, persisted.Plan, e.now(), since, worker, event.DeploymentResumed, reason)
+}
+
+// failUnclearHold takes a held canary down the failure path.
+func (e *Engine) failUnclearHold(ctx context.Context, r *rollout.Rollout, cause error, worker rollout.Identity) (rollout.Rollout, error) {
+	lc, err := rollout.ResumeLifecycle(r.Phase, rollout.LifeContext{PlanProduced: true})
+	if err != nil {
+		return *r, err
+	}
+	if _, err := lc.Send(rollout.EventResume); err != nil {
+		return *r, err
+	}
+	failed, err := e.failProgressive(ctx, lc, r, &config.Config{}, r.Desired, cause, worker)
+	if failed == nil {
+		return *r, err
+	}
+	return *failed, err
+}
+
+// markHoldChecked records an unclear re-check; the deadline does not move.
+func (e *Engine) markHoldChecked(ctx context.Context, r rollout.Rollout) (rollout.Rollout, error) {
+	var persisted stepperPersist
+	if err := json.Unmarshal(r.StepperSnap, &persisted); err != nil {
+		return r, err
+	}
+	persisted.UnclearCheckedAt = e.now()
+	blob, err := json.Marshal(persisted)
+	if err != nil {
+		return r, err
+	}
+	r.StepperSnap = blob
+	r.UpdatedAt = e.now()
+	return r, e.store.SaveRollout(ctx, r)
 }

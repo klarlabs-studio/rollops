@@ -20,9 +20,17 @@ import (
 )
 
 // unclearAt50 answers every metric query, but the one taken at 50% (the
-// second canary sample) cannot be read.
+// second canary sample) cannot be read: a short provider outage.
 func unclearAt50(n int32) string {
 	if n == 2 {
+		return ""
+	}
+	return "0.1"
+}
+
+// unclearFrom50 cannot be read from the 50% step on: the outage lasts.
+func unclearFrom50(n int32) string {
+	if n >= 2 {
 		return ""
 	}
 	return "0.1"
@@ -32,7 +40,7 @@ func unclearAt50(n int32) string {
 // time limit (10 minutes by default), then counts as failed, exactly once,
 // with a cause that names it.
 func TestUnclearCanaryFailsAtTheTimeLimit(t *testing.T) {
-	_, status, tick, _, deploymentID, now, db := startCanaryWithMetrics(t, false, unclearAt50)
+	_, status, tick, _, deploymentID, now, db := startCanaryWithMetrics(t, false, unclearFrom50)
 	tick() // 10% passes
 	tick() // 50% is unclear
 	if r := status(); r.Phase != rollout.PhasePaused || r.StepWeight != 50 {
@@ -77,9 +85,15 @@ func TestOperatorPauseDoesNotTimeOut(t *testing.T) {
 	}
 }
 
-// Resuming before the limit restarts the bake and clears the deadline.
+// A person resuming before the limit restarts the bake and clears the
+// deadline, even while the readings are still unclear.
 func TestResumeBeforeTheLimitClearsIt(t *testing.T) {
-	eng, status, tick, _, deploymentID, _, db := startCanaryWithMetrics(t, false, unclearAt50)
+	eng, status, tick, _, deploymentID, _, db := startCanaryWithMetrics(t, false, func(n int32) string {
+		if n >= 2 && n <= 7 { // 50% and five re-checks in the hold
+			return ""
+		}
+		return "0.1"
+	})
 	tick()
 	tick() // paused, unclear
 	for range 5 {
@@ -101,7 +115,7 @@ func TestResumeBeforeTheLimitClearsIt(t *testing.T) {
 // recorded as failed and before the automatic rollback ran. Recovery after
 // the restart rolls back exactly once, however often it runs.
 func TestUnclearTimeoutAfterACrashRollsBackOnce(t *testing.T) {
-	eng, status, tick, _, deploymentID, _, db := startCanaryWithMetrics(t, true, unclearAt50)
+	eng, status, tick, _, deploymentID, _, db := startCanaryWithMetrics(t, true, unclearFrom50)
 	for range 13 { // 10%, unclear at 50%, then past the limit
 		tick()
 	}
@@ -173,7 +187,7 @@ func TestLateResumeWithoutADaemonFailsTheExpiredPause(t *testing.T) {
 // The limit can be set on the binding; the reviewed plan states it, and the
 // canary keeps the value it was admitted with.
 func TestTheBindingSetsTheUnclearLimit(t *testing.T) {
-	_, status, tick, _, deploymentID, now, db := startCanaryWithMetrics(t, false, unclearAt50,
+	_, status, tick, _, deploymentID, now, db := startCanaryWithMetrics(t, false, unclearFrom50,
 		func(env *environment.Environment, _ *sqlite.Store, _ *time.Time) {
 			env.Targets[0].CanaryInconclusiveTimeout = 20 * time.Minute
 		})
@@ -273,4 +287,87 @@ func TestDeploymentStatusShowsTheCanaryHold(t *testing.T) {
 			t.Fatalf("hold = %v on a running canary", h)
 		}
 	})
+}
+
+// While a canary holds on an unclear reading, the daemon measures again at
+// the step's interval. A short outage that clears resumes the SAME step with
+// a fresh bake; it never skips to the next weight and is not rolled back.
+func TestUnclearBlipThenPassResumesTheSameStep(t *testing.T) {
+	_, status, tick, _, deploymentID, _, db := startCanaryWithMetrics(t, false, unclearAt50)
+	tick() // 10% passes
+	tick() // 50% unclear: hold
+	if r := status(); r.Phase != rollout.PhasePaused || r.StepWeight != 50 {
+		t.Fatalf("phase %s at %d%%, want paused at 50%%", r.Phase, r.StepWeight)
+	}
+	tick() // re-check passes
+	if r := status(); r.Phase != rollout.PhaseDeploying || r.StepWeight != 50 {
+		t.Fatalf("after a passing re-check: %s at %d%%, want deploying at 50%% with a fresh bake", r.Phase, r.StepWeight)
+	}
+	tick() // the fresh bake ends and passes: 100%
+	if r := status(); r.StepWeight != 100 {
+		t.Fatalf("after the fresh bake: %s at %d%%, want 100%%", r.Phase, r.StepWeight)
+	}
+	for range 3 {
+		tick()
+	}
+	if r := status(); r.Phase == rollout.PhaseFailed || r.Phase == rollout.PhaseRolledBack || len(failures(t, db, deploymentID)) != 0 {
+		t.Fatalf("a short outage failed a healthy canary: %s", r.Phase)
+	}
+}
+
+// A failing re-check in the hold takes the failure path at once, without
+// waiting for the limit.
+func TestFailingRecheckInTheHoldFailsAtOnce(t *testing.T) {
+	_, status, tick, _, deploymentID, _, db := startCanaryWithMetrics(t, false, func(n int32) string {
+		switch n {
+		case 2:
+			return ""
+		case 3:
+			return "0.9" // errors above the reviewed 0.5
+		}
+		return "0.1"
+	})
+	tick()
+	tick()
+	tick()
+	r := status()
+	got := failures(t, db, deploymentID)
+	if r.Phase != rollout.PhaseFailed || r.StepWeight > 50 || len(got) != 1 ||
+		got[0].Metadata[event.FailureCauseKey] != event.FailureCauseCanaryAnalysis {
+		t.Fatalf("phase %s at %d%%, failures %+v: want failed at once with cause %q", r.Phase, r.StepWeight, got, event.FailureCauseCanaryAnalysis)
+	}
+}
+
+// Unclear, then a pass that does not survive the fresh bake, then unclear
+// again: the deadline still counts from the first unclear reading, so
+// flapping cannot extend it.
+func TestFlappingKeepsTheFirstDeadline(t *testing.T) {
+	_, status, tick, _, deploymentID, now, db := startCanaryWithMetrics(t, false, func(n int32) string {
+		if n == 1 || n == 3 {
+			return "0.1"
+		}
+		return ""
+	})
+	tick()
+	tick() // first unclear reading
+	first := *now
+	tick() // re-check passes: same step, fresh bake
+	if r := status(); r.Phase != rollout.PhaseDeploying || r.StepWeight != 50 {
+		t.Fatalf("after the pass: %s at %d%%, want deploying at 50%%", r.Phase, r.StepWeight)
+	}
+	tick() // the bake ends unclear: hold again
+	want := first.Add(engine.UnclearTimeout).UTC().Format(time.RFC3339)
+	if r := status(); r.Phase != rollout.PhasePaused || !strings.Contains(r.Note, "counts as failed at "+want) {
+		t.Fatalf("second hold: %s, note %q; want the deadline %s from the first reading", r.Phase, r.Note, want)
+	}
+	for now.Before(first.Add(engine.UnclearTimeout - time.Minute)) {
+		tick()
+	}
+	if r := status(); r.Phase != rollout.PhasePaused {
+		t.Fatalf("phase %s a minute before the first deadline, want paused", r.Phase)
+	}
+	tick()
+	if r := status(); r.Phase != rollout.PhaseFailed || len(failures(t, db, deploymentID)) != 1 {
+		t.Fatalf("phase %s at the first deadline, want failed once", r.Phase)
+	}
 }

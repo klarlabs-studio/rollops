@@ -32,7 +32,46 @@ type stepperPersist struct {
 	// UnclearSince is set while the rollout is paused because its checks
 	// were inconclusive. Past UnclearTimeout that pause counts as a failure
 	// (ADR-0011 item 2). A person's pause leaves it zero and never expires.
+	//
+	// It is carried while the canary stays on the same step, also after a
+	// passing re-check resumed it: a pass that does not survive the fresh
+	// bake keeps the first deadline, so flapping cannot extend it.
 	UnclearSince time.Time `json:"unclear_since,omitzero"`
+	// UnclearCheckedAt is when the hold was last measured again.
+	UnclearCheckedAt time.Time `json:"unclear_checked_at,omitzero"`
+}
+
+// carriedUnclear returns the unclear marks of the stored snapshot while the
+// stepper is still on the step they belong to, and zero once it moved on.
+func carriedUnclear(r *rollout.Rollout, s *progressive.Stepper) (since, checked time.Time) {
+	var prior stepperPersist
+	if len(r.StepperSnap) == 0 || json.Unmarshal(r.StepperSnap, &prior) != nil || prior.UnclearSince.IsZero() {
+		return time.Time{}, time.Time{}
+	}
+	if prior.Snap.Context.Index != s.Context().Index {
+		return time.Time{}, time.Time{}
+	}
+	return prior.UnclearSince, prior.UnclearCheckedAt
+}
+
+// persistStepper encodes the stepper state, carrying the unclear marks of
+// the current step.
+func persistStepper(r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) ([]byte, error) {
+	since, checked := carriedUnclear(r, s)
+	return json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt, UnclearSince: since, UnclearCheckedAt: checked})
+}
+
+// canaryFailure is the failure a failing check of the given gate records.
+func canaryFailure(gate string) error {
+	switch gate {
+	case GateHTTP:
+		return errCanaryHTTP
+	case GateTCP:
+		return errCanaryTCP
+	case GateSmoke:
+		return errCanaryCommand
+	}
+	return errCanaryAnalysis
 }
 
 // UnclearTimeout is how long a canary may hold its weight on inconclusive
@@ -417,16 +456,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 			switch verdict {
 			case verifyv1.VerdictPass:
 			case verifyv1.VerdictFail:
-				cause := errCanaryAnalysis
-				switch gate {
-				case GateHTTP:
-					cause = errCanaryHTTP
-				case GateTCP:
-					cause = errCanaryTCP
-				case GateSmoke:
-					cause = errCanaryCommand
-				}
-				return e.failProgressive(ctx, lc, r, cfg, r.Desired, cause, actor)
+				return e.failProgressive(ctx, lc, r, cfg, r.Desired, canaryFailure(gate), actor)
 			default:
 				reason := "canary metrics are inconclusive"
 				switch gate {
@@ -482,8 +512,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
 	}
 
-	snap := s.Snapshot()
-	blob, err := json.Marshal(stepperPersist{Plan: plan, Snap: snap, EnteredAt: enteredAt})
+	blob, err := persistStepper(r, s, plan, enteredAt)
 	if err != nil {
 		return nil, fmt.Errorf("engine: stepper snapshot: %w", err)
 	}
@@ -512,7 +541,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 // checkpointControlledStep ties a delivery control request to the exact stepper state, even
 // when the process loses the first write response before a bake has begun.
 func (e *Engine) checkpointControlledStep(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) error {
-	checkpoint, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
+	checkpoint, err := persistStepper(r, s, plan, enteredAt)
 	if err != nil {
 		return err
 	}
@@ -524,7 +553,7 @@ func (e *Engine) checkpointControlledStep(ctx context.Context, r *rollout.Rollou
 // observeCanaryChecks checkpoints the due bake before contacting a provider so
 // recovery can retry an interrupted observation without applying again.
 func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (string, verifyv1.Verdict, error) {
-	checkpoint, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
+	checkpoint, err := persistStepper(r, s, plan, enteredAt)
 	if err != nil {
 		return "", "", err
 	}
@@ -675,7 +704,9 @@ func (e *Engine) saveProgressivePause(ctx context.Context, r *rollout.Rollout, l
 	var since time.Time
 	note := reason
 	if unclear {
-		since = e.now()
+		if since, _ = carriedUnclear(r, s); since.IsZero() {
+			since = e.now()
+		}
 		note = fmt.Sprintf("%s; counts as failed at %s unless the checks clear or it is resumed",
 			reason, since.Add(unclearLimit(plan)).UTC().Format(time.RFC3339))
 	}
