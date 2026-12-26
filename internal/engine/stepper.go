@@ -28,7 +28,16 @@ type stepperPersist struct {
 	Plan      progressive.Plan                           `json:"plan"`
 	Snap      statekit.Snapshot[progressive.StepContext] `json:"snap"`
 	EnteredAt time.Time                                  `json:"entered_at"`
+	// UnclearSince is set while the rollout is paused because its checks
+	// were inconclusive. Past UnclearTimeout that pause counts as a failure
+	// (ADR-0011 item 2). A person's pause leaves it zero and never expires.
+	UnclearSince time.Time `json:"unclear_since,omitzero"`
 }
+
+// UnclearTimeout is how long a canary may hold its weight on inconclusive
+// checks before that counts as a failure (ADR-0011 item 2). There is no way
+// to switch it off.
+const UnclearTimeout = 10 * time.Minute
 
 // Tick advances an in-flight canary one due step. The target lease is
 // re-acquired for this call and released when it returns; occupancy between
@@ -235,6 +244,7 @@ var (
 	errCanaryTCP       = errors.New("canary TCP probe connection was refused")
 	errCanaryHTTP      = errors.New("canary HTTP probe returned an unexpected status")
 	errCanaryCommand   = errors.New("canary smoke command returned an unexpected exit code")
+	errCanaryUnclear   = errors.New("canary checks stayed inconclusive past the time limit")
 )
 
 func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted bool, healthErr *error) progressive.StepHealth {
@@ -419,7 +429,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 					reason = "canary smoke command is inconclusive"
 				}
 				worker := rollout.Identity{Kind: "system", Name: "rollops"}
-				paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason)
+				paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason, true)
 				return &paused, err
 			}
 		}
@@ -583,6 +593,8 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryTCP)
 			case errors.Is(runErr, errCanaryCommand):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryCommand)
+			case errors.Is(runErr, errCanaryUnclear):
+				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryUnclear)
 			}
 		} else if errors.Is(runErr, errTargetUnhealthy) {
 			switch r.Strategy {
@@ -628,7 +640,7 @@ func (e *Engine) pauseCanary(ctx context.Context, r rollout.Rollout, by rollout.
 	if err != nil {
 		return r, err
 	}
-	return e.saveProgressivePause(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, "paused")
+	return e.saveProgressivePause(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, "paused", false)
 }
 
 func (e *Engine) holdForInconclusiveHealth(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (*rollout.Rollout, error) {
@@ -639,16 +651,25 @@ func (e *Engine) holdForInconclusiveHealth(ctx context.Context, r *rollout.Rollo
 	cur := s.Context()
 	r.StepIndex, r.StepTotal, r.StepWeight = cur.Index+1, len(plan.Steps), cur.Weight
 	actor := rollout.Identity{Kind: "system", Name: "rollops"}
-	paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, actor, reason)
+	paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, actor, reason, true)
 	return &paused, err
 }
 
-func (e *Engine) saveProgressivePause(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+// saveProgressivePause holds the canary at its weight. unclear marks a pause
+// for inconclusive checks, which expires after UnclearTimeout.
+func (e *Engine) saveProgressivePause(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, actor rollout.Identity, reason string, unclear bool) (rollout.Rollout, error) {
 	s.Pause()
 	if _, err := lc.Send(rollout.EventPause); err != nil {
 		return *r, err
 	}
-	return e.saveControl(ctx, r, lc, s, plan, enteredAt, actor, event.DeploymentPaused, reason)
+	var since time.Time
+	note := reason
+	if unclear {
+		since = e.now()
+		note = fmt.Sprintf("%s; counts as failed at %s unless the checks clear or it is resumed",
+			reason, since.Add(UnclearTimeout).UTC().Format(time.RFC3339))
+	}
+	return e.saveControlSince(ctx, r, lc, s, plan, enteredAt, since, actor, event.DeploymentPaused, note)
 }
 
 // Resume continues an operator-paused canary. The current-step bake restarts
@@ -805,7 +826,11 @@ func (e *Engine) restoreControlStepper(r rollout.Rollout) (*progressive.Stepper,
 }
 
 func (e *Engine) saveControl(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, by rollout.Identity, kind event.Type, detail string) (rollout.Rollout, error) {
-	blob, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
+	return e.saveControlSince(ctx, r, lc, s, plan, enteredAt, time.Time{}, by, kind, detail)
+}
+
+func (e *Engine) saveControlSince(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt, unclearSince time.Time, by rollout.Identity, kind event.Type, detail string) (rollout.Rollout, error) {
+	blob, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt, UnclearSince: unclearSince})
 	if err != nil {
 		return *r, fmt.Errorf("engine: stepper snapshot: %w", err)
 	}

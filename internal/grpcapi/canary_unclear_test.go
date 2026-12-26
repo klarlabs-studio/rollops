@@ -1,0 +1,143 @@
+package grpcapi
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"go.klarlabs.de/rollops/internal/api/catalog"
+	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/domain/event"
+	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/engine"
+	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/security"
+)
+
+// unclearAt50 answers every metric query, but the one taken at 50% (the
+// second canary sample) cannot be read.
+func unclearAt50(n int32) string {
+	if n == 2 {
+		return ""
+	}
+	return "0.1"
+}
+
+// #400: a canary paused on an unclear reading holds its weight until the
+// time limit (10 minutes by default), then counts as failed, exactly once,
+// with a cause that names it.
+func TestUnclearCanaryFailsAtTheTimeLimit(t *testing.T) {
+	_, status, tick, _, deploymentID, now, db := startCanaryWithMetrics(t, false, unclearAt50)
+	tick() // 10% passes
+	tick() // 50% is unclear
+	if r := status(); r.Phase != rollout.PhasePaused || r.StepWeight != 50 {
+		t.Fatalf("phase %s at %d%%, want paused at 50%%", r.Phase, r.StepWeight)
+	}
+	for range 8 { // up to 9 minutes into the pause
+		tick()
+		if r := status(); r.Phase != rollout.PhasePaused {
+			t.Fatalf("phase %s at %s, want still paused before the limit", r.Phase, now.Format(time.TimeOnly))
+		}
+	}
+	tick()
+	tick() // past 10 minutes
+	r := status()
+	if r.Phase != rollout.PhaseFailed || r.StepWeight > 50 {
+		t.Fatalf("phase %s at %d%% past the limit, want failed at 50%%", r.Phase, r.StepWeight)
+	}
+	got := failures(t, db, deploymentID)
+	if len(got) != 1 || got[0].Metadata[event.FailureCauseKey] != event.FailureCauseCanaryUnclear {
+		t.Fatalf("failure events %+v, want one with cause %q", got, event.FailureCauseCanaryUnclear)
+	}
+	tick()
+	tick()
+	if n := len(failures(t, db, deploymentID)); n != 1 {
+		t.Fatalf("%d failure events after more ticks, want still one", n)
+	}
+}
+
+// A person's pause is not a measurement and never times out.
+func TestOperatorPauseDoesNotTimeOut(t *testing.T) {
+	eng, status, tick, _, _, _, _ := startCanaryWithMetrics(t, false, func(int32) string { return "0.1" })
+	r := status()
+	id, err := identity.ParsePlanID(r.ID)
+	mustDeploy(t, err)
+	_, err = eng.PauseAdmitted(t.Context(), id, rollout.Identity{Kind: "human", Name: "admin"}, "hold for the demo")
+	mustDeploy(t, err)
+	for range 30 {
+		tick()
+	}
+	if r := status(); r.Phase != rollout.PhasePaused {
+		t.Fatalf("an operator's pause ended in %s after 30 minutes", r.Phase)
+	}
+}
+
+// Resuming before the limit restarts the bake and clears the deadline.
+func TestResumeBeforeTheLimitClearsIt(t *testing.T) {
+	eng, status, tick, _, deploymentID, _, db := startCanaryWithMetrics(t, false, unclearAt50)
+	tick()
+	tick() // paused, unclear
+	for range 5 {
+		tick()
+	}
+	id, err := identity.ParsePlanID(status().ID)
+	mustDeploy(t, err)
+	_, err = eng.ResumeAdmitted(t.Context(), id, rollout.Identity{Kind: "human", Name: "admin"}, "provider back")
+	mustDeploy(t, err)
+	for range 10 { // past the old deadline; readings are clear again
+		tick()
+	}
+	if r := status(); r.Phase == rollout.PhaseFailed || len(failures(t, db, deploymentID)) != 0 {
+		t.Fatalf("phase %s: the old deadline still applied after the resume", r.Phase)
+	}
+}
+
+// Point 2 of the review: the process dies after the expired pause is
+// recorded as failed and before the automatic rollback ran. Recovery after
+// the restart rolls back exactly once, however often it runs.
+func TestUnclearTimeoutAfterACrashRollsBackOnce(t *testing.T) {
+	eng, status, tick, _, deploymentID, _, db := startCanaryWithMetrics(t, true, unclearAt50)
+	for range 13 { // 10%, unclear at 50%, then past the limit
+		tick()
+	}
+	if r := status(); r.Phase != rollout.PhaseFailed {
+		t.Fatalf("phase %s, want failed before the crash", r.Phase)
+	}
+	// Restart: a fresh API over the same store and engine; nothing in memory
+	// survives but what was stored.
+	policy := security.DefaultRBACPolicy()
+	policy.DefineRole(security.Role{Name: "canary-undo", Grants: []security.Grant{{
+		Perm: security.PermRollback, Scope: security.Scope{TargetRef: "checkout/dev/app"},
+	}}})
+	policy.Bind("system:canary-rollback", "canary-undo")
+	api := catalog.New(t.Context(), eng, db, policy)
+	t.Cleanup(api.Wait)
+	for range 3 {
+		api.RecoverAutomaticRollbacks(t.Context())
+		mustDeploy(t, eng.RecoverStoredDeployments(t.Context()))
+	}
+	all, err := db.Events().ForAggregate(t.Context(), event.AggregateDeployment, string(deploymentID), port.Page{})
+	mustDeploy(t, err)
+	completed := 0
+	for _, e := range all {
+		if e.Type == event.RollbackCompleted {
+			completed++
+		}
+	}
+	if r := status(); r.Phase != rollout.PhaseRolledBack || completed != 1 {
+		t.Fatalf("phase %s with %d completed rollbacks, want rolled back exactly once", r.Phase, completed)
+	}
+}
+
+// The pause says when it will count as failed, so nobody has to know the
+// rule to see it coming.
+func TestUnclearPauseSaysWhenItFails(t *testing.T) {
+	_, status, tick, _, _, now, _ := startCanaryWithMetrics(t, false, unclearAt50)
+	tick()
+	tick()
+	r := status()
+	want := now.Add(engine.UnclearTimeout).UTC().Format(time.RFC3339)
+	if r.Phase != rollout.PhasePaused || !strings.Contains(r.Note, "counts as failed at "+want) {
+		t.Fatalf("paused note %q, want it to name %s", r.Note, want)
+	}
+}

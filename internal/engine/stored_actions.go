@@ -3,11 +3,14 @@ package engine
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/audit"
+	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -206,6 +209,8 @@ func (e *Engine) AutoRollbackAdmitted(ctx context.Context, id identity.PlanID, d
 				reason = "automatic rollback after canary TCP probe failure"
 			case event.FailureCauseCanaryCommand:
 				reason = "automatic rollback after canary smoke command failure"
+			case event.FailureCauseCanaryUnclear:
+				reason = "automatic rollback after canary checks stayed inconclusive past the time limit"
 			default:
 				return r, nil
 			}
@@ -360,10 +365,17 @@ func (e *Engine) RecoverStoredDeployments(ctx context.Context) error {
 	var errs []error
 	for _, r := range rs {
 		id, err := identity.ParsePlanID(r.ID)
-		if err != nil || r.Phase != rollout.PhaseDeploying {
+		if err != nil {
 			continue
 		}
-		_, err = e.advanceStoredDeployment(ctx, id)
+		switch r.Phase {
+		case rollout.PhaseDeploying:
+			_, err = e.advanceStoredDeployment(ctx, id)
+		case rollout.PhasePaused:
+			_, err = e.expireUnclearPause(ctx, id)
+		default:
+			continue
+		}
 		if err != nil && !errors.Is(err, ErrTargetBusy) {
 			errs = append(errs, err)
 		}
@@ -403,5 +415,39 @@ func (e *Engine) advanceStoredDeployment(ctx context.Context, id identity.PlanID
 		}
 		next, err := e.recoverInterrupted(ctx, current, "the rollout was interrupted before it recorded progress")
 		return *next, err
+	})
+}
+
+// expireUnclearPause fails a canary that has held its weight on inconclusive
+// checks for longer than UnclearTimeout (ADR-0011 item 2). It runs under the
+// target lease and changes nothing before the deadline, for a person's pause,
+// or once the rollout has left the pause, so repeating it is harmless.
+func (e *Engine) expireUnclearPause(ctx context.Context, id identity.PlanID) (rollout.Rollout, error) {
+	return e.ControlStoredDeployment(ctx, id, func(current rollout.Rollout) (rollout.Rollout, error) {
+		if current.Phase != rollout.PhasePaused || len(current.StepperSnap) == 0 {
+			return current, nil
+		}
+		var persisted stepperPersist
+		if err := json.Unmarshal(current.StepperSnap, &persisted); err != nil {
+			return current, fmt.Errorf("engine: unclear pause %s: %w", id, err)
+		}
+		if persisted.UnclearSince.IsZero() || e.now().Sub(persisted.UnclearSince) < UnclearTimeout {
+			return current, nil
+		}
+		lc, err := rollout.ResumeLifecycle(current.Phase, rollout.LifeContext{PlanProduced: true})
+		if err != nil {
+			return current, err
+		}
+		if _, err := lc.Send(rollout.EventResume); err != nil {
+			return current, err
+		}
+		cause := fmt.Errorf("%w: inconclusive for %s at step %d/%d (%d%%)", errCanaryUnclear,
+			UnclearTimeout, current.StepIndex, current.StepTotal, current.StepWeight)
+		worker := rollout.Identity{Kind: "system", Name: "rollops"}
+		failed, err := e.failProgressive(ctx, lc, &current, &config.Config{}, current.Desired, cause, worker)
+		if failed == nil {
+			return current, err
+		}
+		return *failed, err
 	})
 }
