@@ -2,13 +2,18 @@
 
 ## Unreleased
 
+## v1.4.0 - Drift shows what the watch checked, and failures stay visible
+
 Upgrade notes:
 
 - **Upgrade in this order, so nobody is paged by surprise.**
   1. Move the image to this release and wait for the watch to poll at least
      once (60 seconds by default).
-  2. Before the alerts exist, look at `rollops_target_unobserved` (or
-     `rollops target-drift`, column `observation`). Every target it lists
+  2. Before the alerts exist, look at the three new gauges.
+     `rollops_target_failing` and `rollops_image_automation_failing` name
+     each watched target and image declaration whose last attempt failed;
+     fix or explain each one. `rollops_target_unobserved` (or
+     `rollops target-drift`, column `observation`): every target it lists
      has a settled rollout that no watch checks: a one-shot deploy, or a
      target whose watch was removed. For each one, either **watch it**
      (declare its release in a watched repository) or **retire it** (plan
@@ -21,7 +26,48 @@ Upgrade notes:
      them.
 
   No flag, environment variable or configuration field is added.
+- **One additive store migration.** The daemon adds a table for the watch's
+  drift checks. Going back to v1.3.0 is safe: it opens the database and
+  leaves the table unread.
 
+- **v1 targets are no longer shown as drifted after a release when nothing
+  is wrong** (#353). Until now the drift report, the dashboard and the API
+  compared a fingerprint taken before the deploy, so a v1 target could read
+  drifted after its release while the watch found it in sync. They now show
+  the result of the watch's own check, the one that records the drift
+  events, including a payload difference behind a matching fingerprint. A
+  check from before the rollout settled is not counted, and a settled target
+  without a recent check is `awaiting_observation`, then `unobserved`, never
+  in sync. Targets taken down by a completed workload retirement are left
+  out. The daemon stores the checks in a new table; going back to v1.3.0
+  leaves it unread and in place.
+- **An unobserved target raises an alert** (#353).
+  `rollops_target_unobserved{target}` is 1 for each target that is still
+  unobserved, and `RollopsTargetUnobserved` names it after another 15
+  minutes. Watch the target or retire it; see the upgrade order above.
+- **The drift report no longer slows down as history grows** (#353). It runs
+  on every watch poll and every dashboard load, and read every rollout and
+  the whole history table each time. It now reads the latest rollout of each
+  target and only that target's current phase: with 100,000 history rows,
+  306 ms and 108 MB per report became 18 ms and 196 KB.
+- **A failure that lasts is said again hourly** (#397). An identical failure
+  stays quiet after its escalation (#182), but every hour the log names the
+  target, the error and how long it has failed, for reconciles and for image
+  automation. Before, an expired registry credential was named ten times and
+  then never again, and the lines rotated out of the log.
+- **The metrics name what fails** (#397). `rollops_target_failing{target}` is
+  1 while a watched target's last reconcile failed, and
+  `rollops_image_automation_failing{declaration}` does the same for image
+  automation, which had no metric before. Both are bounded by the watch list.
+  A replica that loses the reconcile lease drops both, so only the leader
+  reports what fails.
+- **Alerts name the failing target** (#397). `RollopsTargetFailing` and
+  `RollopsImageAutomationFailing` fire per target or declaration after 15
+  minutes. Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml` to get them.
+- **A registry that refuses access is reported as that** (#397), not as
+  "signature does not verify": nothing was verified. The declared release is
+  still refused, now with "the registry refused access" and the hint that its
+  credential may have expired or lack pull access.
 - **The UI session cookie is marked `Secure`.** Browsers send it only over
   HTTPS (Chrome, Firefox and Safari 27 or later also on `http://localhost`),
   so the session token that stands in for the UI password never travels in
@@ -41,46 +87,9 @@ Upgrade notes:
   hidden. Each run now has a compose project of its own (`rollops-it-<pid>`)
   and removes only that project, after a pass, a failure, a failed setup, or
   Ctrl-C/SIGTERM, which also stops the running tests. A failed teardown fails
-  the run and says how to remove what is left. The dev Vault's root token is drawn
-  at random for each run instead of a fixed one written into the harness.
-- **v1 targets are no longer shown as drifted after a release when nothing
-  is wrong** (#353). Until now the drift report, the dashboard and the API
-  compared a fingerprint taken before the deploy, so a v1 target could read
-  drifted after its release while the watch found it in sync. They now show
-  the result of the watch's own check, the one that records the drift
-  events, including a payload difference behind a matching fingerprint. A
-  check from before the rollout settled is not counted, and a settled target
-  without a recent check is `awaiting_observation`, then `unobserved`, never
-  in sync. Targets taken down by a completed workload retirement are left
-  out. The daemon stores the checks in a new table; going back to v1.3.0
-  leaves it unread and in place.
-- **The drift report no longer slows down as history grows** (#353). It runs
-  on every watch poll and every dashboard load, and read every rollout and
-  the whole history table each time. It now reads the latest rollout of each
-  target and only that target's current phase: with 100,000 history rows,
-  306 ms and 108 MB per report became 18 ms and 196 KB.
-- **An unobserved target raises an alert** (#353).
-  `rollops_target_unobserved{target}` is 1 for each target that is still
-  unobserved, and `RollopsTargetUnobserved` names it after another 15
-  minutes. Watch the target or retire it; see the upgrade order above.
-- **A failure that lasts is said again hourly** (#397). An identical failure
-  stays quiet after its escalation (#182), but every hour the log names the
-  target, the error and how long it has failed, for reconciles and for image
-  automation. Before, an expired registry credential was named ten times and
-  then never again, and the lines rotated out of the log.
-- **The metrics name what fails** (#397). `rollops_target_failing{target}` is
-  1 while a watched target's last reconcile failed, and
-  `rollops_image_automation_failing{declaration}` does the same for image
-  automation, which had no metric before. Both are bounded by the watch list.
-  A replica that loses the reconcile lease drops both, so only the leader
-  reports what fails.
-- **Alerts name the failing target** (#397). `RollopsTargetFailing` and
-  `RollopsImageAutomationFailing` fire per target or declaration after 15
-  minutes. Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml` to get them.
-- **A registry that refuses access is reported as that** (#397), not as
-  "signature does not verify": nothing was verified. The declared release is
-  still refused, now with "the registry refused access" and the hint that its
-  credential may have expired or lack pull access.
+  the run and says how to remove what is left. The dev Vault's root token
+  is drawn at random for each run instead of a fixed one written into the
+  harness.
 - **The root `rollops.yaml` is gone** (#404). It was a v0 RolloutConfig that
   no v1 daemon reads, pinned to v0.34.15, and it read as the way rollopsd keeps
   itself current. rollopsd is pinned in
