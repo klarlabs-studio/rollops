@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/audit"
@@ -852,4 +853,37 @@ func (e *Engine) saveControlSince(ctx context.Context, r *rollout.Rollout, lc *r
 	}
 	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: by, Detail: detail})
 	return *r, nil
+}
+
+// CanaryHold says why a paused canary holds its weight and until when.
+type CanaryHold struct {
+	// Unclear is true when the checks were inconclusive, false for a
+	// person's pause.
+	Unclear bool
+	// FailsAt is when an unclear hold counts as a failed check; zero when
+	// there is no time limit.
+	FailsAt time.Time
+	Summary string
+}
+
+// CanaryHoldOf reads the hold of a paused canary from its stored state. It
+// changes nothing. A pause stored before v1.5.0 has no start, so it has no
+// time limit; it is recognised by the reason it was paused with.
+func CanaryHoldOf(r rollout.Rollout) (CanaryHold, bool) {
+	if r.Phase != rollout.PhasePaused || r.Strategy != rollout.StrategyCanary || len(r.StepperSnap) == 0 {
+		return CanaryHold{}, false
+	}
+	var persisted stepperPersist
+	if err := json.Unmarshal(r.StepperSnap, &persisted); err != nil {
+		return CanaryHold{}, false
+	}
+	if !persisted.UnclearSince.IsZero() {
+		failsAt := persisted.UnclearSince.Add(unclearLimit(persisted.Plan))
+		return CanaryHold{Unclear: true, FailsAt: failsAt,
+			Summary: "checks inconclusive; fails at " + failsAt.UTC().Format(time.RFC3339) + " unless they clear or it is resumed"}, true
+	}
+	if strings.HasSuffix(r.Note, " is inconclusive") || strings.HasSuffix(r.Note, " are inconclusive") {
+		return CanaryHold{Unclear: true, Summary: "paused before 1.5, no time limit"}, true
+	}
+	return CanaryHold{Summary: "paused by a person; no time limit"}, true
 }

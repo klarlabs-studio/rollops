@@ -5073,8 +5073,10 @@ type Deployment struct {
 	// first. It is what makes a rollback target readable from the record.
 	PreviousDeploymentId string `protobuf:"bytes,13,opt,name=previous_deployment_id,json=previousDeploymentId,proto3" json:"previous_deployment_id,omitempty"`
 	Revision             uint64 `protobuf:"varint,14,opt,name=revision,proto3" json:"revision,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// canary_hold is set while a canary is paused at its weight.
+	CanaryHold    *CanaryHold `protobuf:"bytes,15,opt,name=canary_hold,json=canaryHold,proto3" json:"canary_hold,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Deployment) Reset() {
@@ -5205,6 +5207,80 @@ func (x *Deployment) GetRevision() uint64 {
 	return 0
 }
 
+func (x *Deployment) GetCanaryHold() *CanaryHold {
+	if x != nil {
+		return x.CanaryHold
+	}
+	return nil
+}
+
+// CanaryHold says why a paused canary holds its weight, and until when.
+type CanaryHold struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// unclear is true when the canary's checks were inconclusive, false when a
+	// person paused it.
+	Unclear bool `protobuf:"varint,1,opt,name=unclear,proto3" json:"unclear,omitempty"`
+	// fails_at is when an unclear hold counts as a failed check (ADR-0011
+	// item 2). Unset for a person's pause and for a canary paused before
+	// v1.5.0: neither has a time limit.
+	FailsAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=fails_at,json=failsAt,proto3" json:"fails_at,omitempty"`
+	// summary says the same in one line for people.
+	Summary       string `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CanaryHold) Reset() {
+	*x = CanaryHold{}
+	mi := &file_rollops_v1_catalog_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CanaryHold) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CanaryHold) ProtoMessage() {}
+
+func (x *CanaryHold) ProtoReflect() protoreflect.Message {
+	mi := &file_rollops_v1_catalog_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CanaryHold.ProtoReflect.Descriptor instead.
+func (*CanaryHold) Descriptor() ([]byte, []int) {
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *CanaryHold) GetUnclear() bool {
+	if x != nil {
+		return x.Unclear
+	}
+	return false
+}
+
+func (x *CanaryHold) GetFailsAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FailsAt
+	}
+	return nil
+}
+
+func (x *CanaryHold) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
 // ApplyPlanRequest asks for a stored plan to be carried out.
 //
 // The strategy and the operations are not here. They come from the plan, so
@@ -5227,7 +5303,7 @@ type ApplyPlanRequest struct {
 
 func (x *ApplyPlanRequest) Reset() {
 	*x = ApplyPlanRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[61]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5239,7 +5315,7 @@ func (x *ApplyPlanRequest) String() string {
 func (*ApplyPlanRequest) ProtoMessage() {}
 
 func (x *ApplyPlanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[61]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5252,7 +5328,7 @@ func (x *ApplyPlanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyPlanRequest.ProtoReflect.Descriptor instead.
 func (*ApplyPlanRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{61}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ApplyPlanRequest) GetPlanId() string {
@@ -5292,7 +5368,7 @@ type GetDeploymentRequest struct {
 
 func (x *GetDeploymentRequest) Reset() {
 	*x = GetDeploymentRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[62]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5304,7 +5380,7 @@ func (x *GetDeploymentRequest) String() string {
 func (*GetDeploymentRequest) ProtoMessage() {}
 
 func (x *GetDeploymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[62]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5317,7 +5393,7 @@ func (x *GetDeploymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDeploymentRequest.ProtoReflect.Descriptor instead.
 func (*GetDeploymentRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{62}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *GetDeploymentRequest) GetId() string {
@@ -5339,7 +5415,7 @@ type ListDeploymentsRequest struct {
 
 func (x *ListDeploymentsRequest) Reset() {
 	*x = ListDeploymentsRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[63]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5351,7 +5427,7 @@ func (x *ListDeploymentsRequest) String() string {
 func (*ListDeploymentsRequest) ProtoMessage() {}
 
 func (x *ListDeploymentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[63]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5364,7 +5440,7 @@ func (x *ListDeploymentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDeploymentsRequest.ProtoReflect.Descriptor instead.
 func (*ListDeploymentsRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{63}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ListDeploymentsRequest) GetEnvironmentId() string {
@@ -5391,7 +5467,7 @@ type ListDeploymentsResponse struct {
 
 func (x *ListDeploymentsResponse) Reset() {
 	*x = ListDeploymentsResponse{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[64]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5403,7 +5479,7 @@ func (x *ListDeploymentsResponse) String() string {
 func (*ListDeploymentsResponse) ProtoMessage() {}
 
 func (x *ListDeploymentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[64]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5416,7 +5492,7 @@ func (x *ListDeploymentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDeploymentsResponse.ProtoReflect.Descriptor instead.
 func (*ListDeploymentsResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{64}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ListDeploymentsResponse) GetDeployments() []*Deployment {
@@ -5448,7 +5524,7 @@ type ReviewPlanRequest struct {
 
 func (x *ReviewPlanRequest) Reset() {
 	*x = ReviewPlanRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[65]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5460,7 +5536,7 @@ func (x *ReviewPlanRequest) String() string {
 func (*ReviewPlanRequest) ProtoMessage() {}
 
 func (x *ReviewPlanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[65]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5473,7 +5549,7 @@ func (x *ReviewPlanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewPlanRequest.ProtoReflect.Descriptor instead.
 func (*ReviewPlanRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{65}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ReviewPlanRequest) GetPlanId() string {
@@ -5525,7 +5601,7 @@ type Approval struct {
 
 func (x *Approval) Reset() {
 	*x = Approval{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[66]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5537,7 +5613,7 @@ func (x *Approval) String() string {
 func (*Approval) ProtoMessage() {}
 
 func (x *Approval) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[66]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5550,7 +5626,7 @@ func (x *Approval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Approval.ProtoReflect.Descriptor instead.
 func (*Approval) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{66}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *Approval) GetId() string {
@@ -5609,7 +5685,7 @@ type CancelDeploymentRequest struct {
 
 func (x *CancelDeploymentRequest) Reset() {
 	*x = CancelDeploymentRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[67]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5621,7 +5697,7 @@ func (x *CancelDeploymentRequest) String() string {
 func (*CancelDeploymentRequest) ProtoMessage() {}
 
 func (x *CancelDeploymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[67]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5634,7 +5710,7 @@ func (x *CancelDeploymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelDeploymentRequest.ProtoReflect.Descriptor instead.
 func (*CancelDeploymentRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{67}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *CancelDeploymentRequest) GetDeploymentId() string {
@@ -5669,7 +5745,7 @@ type PauseDeploymentRequest struct {
 
 func (x *PauseDeploymentRequest) Reset() {
 	*x = PauseDeploymentRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[68]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5681,7 +5757,7 @@ func (x *PauseDeploymentRequest) String() string {
 func (*PauseDeploymentRequest) ProtoMessage() {}
 
 func (x *PauseDeploymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[68]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5694,7 +5770,7 @@ func (x *PauseDeploymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseDeploymentRequest.ProtoReflect.Descriptor instead.
 func (*PauseDeploymentRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{68}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *PauseDeploymentRequest) GetDeploymentId() string {
@@ -5729,7 +5805,7 @@ type ResumeDeploymentRequest struct {
 
 func (x *ResumeDeploymentRequest) Reset() {
 	*x = ResumeDeploymentRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[69]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5741,7 +5817,7 @@ func (x *ResumeDeploymentRequest) String() string {
 func (*ResumeDeploymentRequest) ProtoMessage() {}
 
 func (x *ResumeDeploymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[69]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5754,7 +5830,7 @@ func (x *ResumeDeploymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeDeploymentRequest.ProtoReflect.Descriptor instead.
 func (*ResumeDeploymentRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{69}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ResumeDeploymentRequest) GetDeploymentId() string {
@@ -5793,7 +5869,7 @@ type PromoteDeploymentRequest struct {
 
 func (x *PromoteDeploymentRequest) Reset() {
 	*x = PromoteDeploymentRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[70]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5805,7 +5881,7 @@ func (x *PromoteDeploymentRequest) String() string {
 func (*PromoteDeploymentRequest) ProtoMessage() {}
 
 func (x *PromoteDeploymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[70]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5818,7 +5894,7 @@ func (x *PromoteDeploymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteDeploymentRequest.ProtoReflect.Descriptor instead.
 func (*PromoteDeploymentRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{70}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *PromoteDeploymentRequest) GetDeploymentId() string {
@@ -5856,7 +5932,7 @@ type RollbackDeploymentRequest struct {
 
 func (x *RollbackDeploymentRequest) Reset() {
 	*x = RollbackDeploymentRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[71]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5868,7 +5944,7 @@ func (x *RollbackDeploymentRequest) String() string {
 func (*RollbackDeploymentRequest) ProtoMessage() {}
 
 func (x *RollbackDeploymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[71]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5881,7 +5957,7 @@ func (x *RollbackDeploymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RollbackDeploymentRequest.ProtoReflect.Descriptor instead.
 func (*RollbackDeploymentRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{71}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *RollbackDeploymentRequest) GetDeploymentId() string {
@@ -5918,7 +5994,7 @@ type Verifier struct {
 
 func (x *Verifier) Reset() {
 	*x = Verifier{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[72]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5930,7 +6006,7 @@ func (x *Verifier) String() string {
 func (*Verifier) ProtoMessage() {}
 
 func (x *Verifier) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[72]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5943,7 +6019,7 @@ func (x *Verifier) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Verifier.ProtoReflect.Descriptor instead.
 func (*Verifier) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{72}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *Verifier) GetKind() string {
@@ -5979,7 +6055,7 @@ type Measurement struct {
 
 func (x *Measurement) Reset() {
 	*x = Measurement{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[73]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5991,7 +6067,7 @@ func (x *Measurement) String() string {
 func (*Measurement) ProtoMessage() {}
 
 func (x *Measurement) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[73]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6004,7 +6080,7 @@ func (x *Measurement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Measurement.ProtoReflect.Descriptor instead.
 func (*Measurement) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{73}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *Measurement) GetName() string {
@@ -6035,7 +6111,7 @@ type EvidenceRef struct {
 
 func (x *EvidenceRef) Reset() {
 	*x = EvidenceRef{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[74]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6047,7 +6123,7 @@ func (x *EvidenceRef) String() string {
 func (*EvidenceRef) ProtoMessage() {}
 
 func (x *EvidenceRef) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[74]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6060,7 +6136,7 @@ func (x *EvidenceRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvidenceRef.ProtoReflect.Descriptor instead.
 func (*EvidenceRef) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{74}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *EvidenceRef) GetKind() string {
@@ -6095,7 +6171,7 @@ type Check struct {
 
 func (x *Check) Reset() {
 	*x = Check{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[75]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6107,7 +6183,7 @@ func (x *Check) String() string {
 func (*Check) ProtoMessage() {}
 
 func (x *Check) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[75]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6120,7 +6196,7 @@ func (x *Check) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Check.ProtoReflect.Descriptor instead.
 func (*Check) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{75}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *Check) GetVerifier() *Verifier {
@@ -6192,7 +6268,7 @@ type VerificationRun struct {
 
 func (x *VerificationRun) Reset() {
 	*x = VerificationRun{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[76]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6204,7 +6280,7 @@ func (x *VerificationRun) String() string {
 func (*VerificationRun) ProtoMessage() {}
 
 func (x *VerificationRun) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[76]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6217,7 +6293,7 @@ func (x *VerificationRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerificationRun.ProtoReflect.Descriptor instead.
 func (*VerificationRun) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{76}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *VerificationRun) GetId() string {
@@ -6290,7 +6366,7 @@ type VerifyDeploymentRequest struct {
 
 func (x *VerifyDeploymentRequest) Reset() {
 	*x = VerifyDeploymentRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[77]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6302,7 +6378,7 @@ func (x *VerifyDeploymentRequest) String() string {
 func (*VerifyDeploymentRequest) ProtoMessage() {}
 
 func (x *VerifyDeploymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[77]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6315,7 +6391,7 @@ func (x *VerifyDeploymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyDeploymentRequest.ProtoReflect.Descriptor instead.
 func (*VerifyDeploymentRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{77}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *VerifyDeploymentRequest) GetDeploymentId() string {
@@ -6349,7 +6425,7 @@ type VerifyDeploymentResponse struct {
 
 func (x *VerifyDeploymentResponse) Reset() {
 	*x = VerifyDeploymentResponse{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[78]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6361,7 +6437,7 @@ func (x *VerifyDeploymentResponse) String() string {
 func (*VerifyDeploymentResponse) ProtoMessage() {}
 
 func (x *VerifyDeploymentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[78]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6374,7 +6450,7 @@ func (x *VerifyDeploymentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyDeploymentResponse.ProtoReflect.Descriptor instead.
 func (*VerifyDeploymentResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{78}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *VerifyDeploymentResponse) GetDeployment() *Deployment {
@@ -6400,7 +6476,7 @@ type GetVerificationRunRequest struct {
 
 func (x *GetVerificationRunRequest) Reset() {
 	*x = GetVerificationRunRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[79]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6412,7 +6488,7 @@ func (x *GetVerificationRunRequest) String() string {
 func (*GetVerificationRunRequest) ProtoMessage() {}
 
 func (x *GetVerificationRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[79]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6425,7 +6501,7 @@ func (x *GetVerificationRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVerificationRunRequest.ProtoReflect.Descriptor instead.
 func (*GetVerificationRunRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{79}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *GetVerificationRunRequest) GetId() string {
@@ -6462,7 +6538,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[80]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6474,7 +6550,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[80]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6487,7 +6563,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{80}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *Event) GetId() string {
@@ -6587,7 +6663,7 @@ type ListDeploymentEventsRequest struct {
 
 func (x *ListDeploymentEventsRequest) Reset() {
 	*x = ListDeploymentEventsRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[81]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6599,7 +6675,7 @@ func (x *ListDeploymentEventsRequest) String() string {
 func (*ListDeploymentEventsRequest) ProtoMessage() {}
 
 func (x *ListDeploymentEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[81]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6612,7 +6688,7 @@ func (x *ListDeploymentEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDeploymentEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListDeploymentEventsRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{81}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ListDeploymentEventsRequest) GetDeploymentId() string {
@@ -6646,7 +6722,7 @@ type ListDeploymentEventsResponse struct {
 
 func (x *ListDeploymentEventsResponse) Reset() {
 	*x = ListDeploymentEventsResponse{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[82]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6658,7 +6734,7 @@ func (x *ListDeploymentEventsResponse) String() string {
 func (*ListDeploymentEventsResponse) ProtoMessage() {}
 
 func (x *ListDeploymentEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[82]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6671,7 +6747,7 @@ func (x *ListDeploymentEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDeploymentEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListDeploymentEventsResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{82}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ListDeploymentEventsResponse) GetEvents() []*Event {
@@ -6701,7 +6777,7 @@ type ListTargetHistoryRequest struct {
 
 func (x *ListTargetHistoryRequest) Reset() {
 	*x = ListTargetHistoryRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[83]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6713,7 +6789,7 @@ func (x *ListTargetHistoryRequest) String() string {
 func (*ListTargetHistoryRequest) ProtoMessage() {}
 
 func (x *ListTargetHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[83]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6726,7 +6802,7 @@ func (x *ListTargetHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTargetHistoryRequest.ProtoReflect.Descriptor instead.
 func (*ListTargetHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{83}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ListTargetHistoryRequest) GetTargetRef() string {
@@ -6760,7 +6836,7 @@ type ListTargetHistoryResponse struct {
 
 func (x *ListTargetHistoryResponse) Reset() {
 	*x = ListTargetHistoryResponse{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[84]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6772,7 +6848,7 @@ func (x *ListTargetHistoryResponse) String() string {
 func (*ListTargetHistoryResponse) ProtoMessage() {}
 
 func (x *ListTargetHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[84]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6785,7 +6861,7 @@ func (x *ListTargetHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTargetHistoryResponse.ProtoReflect.Descriptor instead.
 func (*ListTargetHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{84}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ListTargetHistoryResponse) GetRecords() []*TargetHistoryRecord {
@@ -6817,7 +6893,7 @@ type TargetHistoryRecord struct {
 
 func (x *TargetHistoryRecord) Reset() {
 	*x = TargetHistoryRecord{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[85]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6829,7 +6905,7 @@ func (x *TargetHistoryRecord) String() string {
 func (*TargetHistoryRecord) ProtoMessage() {}
 
 func (x *TargetHistoryRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[85]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6842,7 +6918,7 @@ func (x *TargetHistoryRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TargetHistoryRecord.ProtoReflect.Descriptor instead.
 func (*TargetHistoryRecord) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{85}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *TargetHistoryRecord) GetRolloutId() string {
@@ -6901,7 +6977,7 @@ type RiskHistory struct {
 
 func (x *RiskHistory) Reset() {
 	*x = RiskHistory{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[86]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6913,7 +6989,7 @@ func (x *RiskHistory) String() string {
 func (*RiskHistory) ProtoMessage() {}
 
 func (x *RiskHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[86]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6926,7 +7002,7 @@ func (x *RiskHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RiskHistory.ProtoReflect.Descriptor instead.
 func (*RiskHistory) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{86}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *RiskHistory) GetLookback() int32 {
@@ -6962,7 +7038,7 @@ type GetFleetStatusRequest struct {
 
 func (x *GetFleetStatusRequest) Reset() {
 	*x = GetFleetStatusRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[87]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6974,7 +7050,7 @@ func (x *GetFleetStatusRequest) String() string {
 func (*GetFleetStatusRequest) ProtoMessage() {}
 
 func (x *GetFleetStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[87]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6987,7 +7063,7 @@ func (x *GetFleetStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFleetStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetFleetStatusRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{87}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *GetFleetStatusRequest) GetFilter() string {
@@ -7020,7 +7096,7 @@ type GetFleetStatusResponse struct {
 
 func (x *GetFleetStatusResponse) Reset() {
 	*x = GetFleetStatusResponse{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[88]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7032,7 +7108,7 @@ func (x *GetFleetStatusResponse) String() string {
 func (*GetFleetStatusResponse) ProtoMessage() {}
 
 func (x *GetFleetStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[88]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7045,7 +7121,7 @@ func (x *GetFleetStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFleetStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetFleetStatusResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{88}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *GetFleetStatusResponse) GetName() string {
@@ -7118,7 +7194,7 @@ type FleetTarget struct {
 
 func (x *FleetTarget) Reset() {
 	*x = FleetTarget{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[89]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7130,7 +7206,7 @@ func (x *FleetTarget) String() string {
 func (*FleetTarget) ProtoMessage() {}
 
 func (x *FleetTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[89]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7143,7 +7219,7 @@ func (x *FleetTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetTarget.ProtoReflect.Descriptor instead.
 func (*FleetTarget) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{89}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *FleetTarget) GetTargetRef() string {
@@ -7184,7 +7260,7 @@ type ListTargetDriftRequest struct {
 
 func (x *ListTargetDriftRequest) Reset() {
 	*x = ListTargetDriftRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[90]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7196,7 +7272,7 @@ func (x *ListTargetDriftRequest) String() string {
 func (*ListTargetDriftRequest) ProtoMessage() {}
 
 func (x *ListTargetDriftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[90]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7209,7 +7285,7 @@ func (x *ListTargetDriftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTargetDriftRequest.ProtoReflect.Descriptor instead.
 func (*ListTargetDriftRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{90}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *ListTargetDriftRequest) GetPage() *PageRequest {
@@ -7230,7 +7306,7 @@ type ListTargetDriftResponse struct {
 
 func (x *ListTargetDriftResponse) Reset() {
 	*x = ListTargetDriftResponse{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[91]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7242,7 +7318,7 @@ func (x *ListTargetDriftResponse) String() string {
 func (*ListTargetDriftResponse) ProtoMessage() {}
 
 func (x *ListTargetDriftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[91]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7255,7 +7331,7 @@ func (x *ListTargetDriftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTargetDriftResponse.ProtoReflect.Descriptor instead.
 func (*ListTargetDriftResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{91}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ListTargetDriftResponse) GetTargets() []*TargetDrift {
@@ -7302,7 +7378,7 @@ type TargetDrift struct {
 
 func (x *TargetDrift) Reset() {
 	*x = TargetDrift{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[92]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7314,7 +7390,7 @@ func (x *TargetDrift) String() string {
 func (*TargetDrift) ProtoMessage() {}
 
 func (x *TargetDrift) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[92]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7327,7 +7403,7 @@ func (x *TargetDrift) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TargetDrift.ProtoReflect.Descriptor instead.
 func (*TargetDrift) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{92}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *TargetDrift) GetTargetRef() string {
@@ -7403,7 +7479,7 @@ type ListRecentTargetActivityRequest struct {
 
 func (x *ListRecentTargetActivityRequest) Reset() {
 	*x = ListRecentTargetActivityRequest{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[93]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7415,7 +7491,7 @@ func (x *ListRecentTargetActivityRequest) String() string {
 func (*ListRecentTargetActivityRequest) ProtoMessage() {}
 
 func (x *ListRecentTargetActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[93]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7428,7 +7504,7 @@ func (x *ListRecentTargetActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRecentTargetActivityRequest.ProtoReflect.Descriptor instead.
 func (*ListRecentTargetActivityRequest) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{93}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ListRecentTargetActivityRequest) GetPage() *PageRequest {
@@ -7448,7 +7524,7 @@ type ListRecentTargetActivityResponse struct {
 
 func (x *ListRecentTargetActivityResponse) Reset() {
 	*x = ListRecentTargetActivityResponse{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[94]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7460,7 +7536,7 @@ func (x *ListRecentTargetActivityResponse) String() string {
 func (*ListRecentTargetActivityResponse) ProtoMessage() {}
 
 func (x *ListRecentTargetActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[94]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7473,7 +7549,7 @@ func (x *ListRecentTargetActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRecentTargetActivityResponse.ProtoReflect.Descriptor instead.
 func (*ListRecentTargetActivityResponse) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{94}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ListRecentTargetActivityResponse) GetRecords() []*RecentTargetActivity {
@@ -7507,7 +7583,7 @@ type RecentTargetActivity struct {
 
 func (x *RecentTargetActivity) Reset() {
 	*x = RecentTargetActivity{}
-	mi := &file_rollops_v1_catalog_proto_msgTypes[95]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7519,7 +7595,7 @@ func (x *RecentTargetActivity) String() string {
 func (*RecentTargetActivity) ProtoMessage() {}
 
 func (x *RecentTargetActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_rollops_v1_catalog_proto_msgTypes[95]
+	mi := &file_rollops_v1_catalog_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7532,7 +7608,7 @@ func (x *RecentTargetActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentTargetActivity.ProtoReflect.Descriptor instead.
 func (*RecentTargetActivity) Descriptor() ([]byte, []int) {
-	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{95}
+	return file_rollops_v1_catalog_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *RecentTargetActivity) GetTargetRef() string {
@@ -8016,7 +8092,7 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"N\n" +
 	"\aTrigger\x12+\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x17.rollops.v1.TriggerTypeR\x04type\x12\x16\n" +
-	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xe3\x04\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"\x9c\x05\n" +
 	"\n" +
 	"Deployment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
@@ -8038,7 +8114,14 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\vfinished_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"finishedAt\x124\n" +
 	"\x16previous_deployment_id\x18\r \x01(\tR\x14previousDeploymentId\x12\x1a\n" +
-	"\brevision\x18\x0e \x01(\x04R\brevision\"\x89\x01\n" +
+	"\brevision\x18\x0e \x01(\x04R\brevision\x127\n" +
+	"\vcanary_hold\x18\x0f \x01(\v2\x16.rollops.v1.CanaryHoldR\n" +
+	"canaryHold\"w\n" +
+	"\n" +
+	"CanaryHold\x12\x18\n" +
+	"\aunclear\x18\x01 \x01(\bR\aunclear\x125\n" +
+	"\bfails_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\afailsAt\x12\x18\n" +
+	"\asummary\x18\x03 \x01(\tR\asummary\"\x89\x01\n" +
 	"\x10ApplyPlanRequest\x12\x17\n" +
 	"\aplan_id\x18\x01 \x01(\tR\x06planId\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12'\n" +
@@ -8363,7 +8446,7 @@ func file_rollops_v1_catalog_proto_rawDescGZIP() []byte {
 }
 
 var file_rollops_v1_catalog_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_rollops_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 111)
+var file_rollops_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 112)
 var file_rollops_v1_catalog_proto_goTypes = []any{
 	(DeploymentStatus)(0),                    // 0: rollops.v1.DeploymentStatus
 	(Strategy)(0),                            // 1: rollops.v1.Strategy
@@ -8436,137 +8519,138 @@ var file_rollops_v1_catalog_proto_goTypes = []any{
 	(*GetPlanRequest)(nil),                   // 68: rollops.v1.GetPlanRequest
 	(*Trigger)(nil),                          // 69: rollops.v1.Trigger
 	(*Deployment)(nil),                       // 70: rollops.v1.Deployment
-	(*ApplyPlanRequest)(nil),                 // 71: rollops.v1.ApplyPlanRequest
-	(*GetDeploymentRequest)(nil),             // 72: rollops.v1.GetDeploymentRequest
-	(*ListDeploymentsRequest)(nil),           // 73: rollops.v1.ListDeploymentsRequest
-	(*ListDeploymentsResponse)(nil),          // 74: rollops.v1.ListDeploymentsResponse
-	(*ReviewPlanRequest)(nil),                // 75: rollops.v1.ReviewPlanRequest
-	(*Approval)(nil),                         // 76: rollops.v1.Approval
-	(*CancelDeploymentRequest)(nil),          // 77: rollops.v1.CancelDeploymentRequest
-	(*PauseDeploymentRequest)(nil),           // 78: rollops.v1.PauseDeploymentRequest
-	(*ResumeDeploymentRequest)(nil),          // 79: rollops.v1.ResumeDeploymentRequest
-	(*PromoteDeploymentRequest)(nil),         // 80: rollops.v1.PromoteDeploymentRequest
-	(*RollbackDeploymentRequest)(nil),        // 81: rollops.v1.RollbackDeploymentRequest
-	(*Verifier)(nil),                         // 82: rollops.v1.Verifier
-	(*Measurement)(nil),                      // 83: rollops.v1.Measurement
-	(*EvidenceRef)(nil),                      // 84: rollops.v1.EvidenceRef
-	(*Check)(nil),                            // 85: rollops.v1.Check
-	(*VerificationRun)(nil),                  // 86: rollops.v1.VerificationRun
-	(*VerifyDeploymentRequest)(nil),          // 87: rollops.v1.VerifyDeploymentRequest
-	(*VerifyDeploymentResponse)(nil),         // 88: rollops.v1.VerifyDeploymentResponse
-	(*GetVerificationRunRequest)(nil),        // 89: rollops.v1.GetVerificationRunRequest
-	(*Event)(nil),                            // 90: rollops.v1.Event
-	(*ListDeploymentEventsRequest)(nil),      // 91: rollops.v1.ListDeploymentEventsRequest
-	(*ListDeploymentEventsResponse)(nil),     // 92: rollops.v1.ListDeploymentEventsResponse
-	(*ListTargetHistoryRequest)(nil),         // 93: rollops.v1.ListTargetHistoryRequest
-	(*ListTargetHistoryResponse)(nil),        // 94: rollops.v1.ListTargetHistoryResponse
-	(*TargetHistoryRecord)(nil),              // 95: rollops.v1.TargetHistoryRecord
-	(*RiskHistory)(nil),                      // 96: rollops.v1.RiskHistory
-	(*GetFleetStatusRequest)(nil),            // 97: rollops.v1.GetFleetStatusRequest
-	(*GetFleetStatusResponse)(nil),           // 98: rollops.v1.GetFleetStatusResponse
-	(*FleetTarget)(nil),                      // 99: rollops.v1.FleetTarget
-	(*ListTargetDriftRequest)(nil),           // 100: rollops.v1.ListTargetDriftRequest
-	(*ListTargetDriftResponse)(nil),          // 101: rollops.v1.ListTargetDriftResponse
-	(*TargetDrift)(nil),                      // 102: rollops.v1.TargetDrift
-	(*ListRecentTargetActivityRequest)(nil),  // 103: rollops.v1.ListRecentTargetActivityRequest
-	(*ListRecentTargetActivityResponse)(nil), // 104: rollops.v1.ListRecentTargetActivityResponse
-	(*RecentTargetActivity)(nil),             // 105: rollops.v1.RecentTargetActivity
-	nil,                                      // 106: rollops.v1.Project.LabelsEntry
-	nil,                                      // 107: rollops.v1.CreateProjectRequest.LabelsEntry
-	nil,                                      // 108: rollops.v1.TargetSpec.ConfigEntry
-	nil,                                      // 109: rollops.v1.TargetSpec.LabelsEntry
-	nil,                                      // 110: rollops.v1.TargetBinding.LabelsEntry
-	nil,                                      // 111: rollops.v1.Environment.LabelsEntry
-	nil,                                      // 112: rollops.v1.CreateEnvironmentRequest.VariablesEntry
-	nil,                                      // 113: rollops.v1.CreateEnvironmentRequest.LabelsEntry
-	nil,                                      // 114: rollops.v1.Artifact.MetadataEntry
-	nil,                                      // 115: rollops.v1.RegisterArtifactRequest.MetadataEntry
-	nil,                                      // 116: rollops.v1.Release.LabelsEntry
-	nil,                                      // 117: rollops.v1.Release.AnnotationsEntry
-	nil,                                      // 118: rollops.v1.CreateReleaseRequest.LabelsEntry
-	nil,                                      // 119: rollops.v1.CreateReleaseRequest.AnnotationsEntry
-	nil,                                      // 120: rollops.v1.Event.MetadataEntry
-	(*timestamppb.Timestamp)(nil),            // 121: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),              // 122: google.protobuf.Duration
+	(*CanaryHold)(nil),                       // 71: rollops.v1.CanaryHold
+	(*ApplyPlanRequest)(nil),                 // 72: rollops.v1.ApplyPlanRequest
+	(*GetDeploymentRequest)(nil),             // 73: rollops.v1.GetDeploymentRequest
+	(*ListDeploymentsRequest)(nil),           // 74: rollops.v1.ListDeploymentsRequest
+	(*ListDeploymentsResponse)(nil),          // 75: rollops.v1.ListDeploymentsResponse
+	(*ReviewPlanRequest)(nil),                // 76: rollops.v1.ReviewPlanRequest
+	(*Approval)(nil),                         // 77: rollops.v1.Approval
+	(*CancelDeploymentRequest)(nil),          // 78: rollops.v1.CancelDeploymentRequest
+	(*PauseDeploymentRequest)(nil),           // 79: rollops.v1.PauseDeploymentRequest
+	(*ResumeDeploymentRequest)(nil),          // 80: rollops.v1.ResumeDeploymentRequest
+	(*PromoteDeploymentRequest)(nil),         // 81: rollops.v1.PromoteDeploymentRequest
+	(*RollbackDeploymentRequest)(nil),        // 82: rollops.v1.RollbackDeploymentRequest
+	(*Verifier)(nil),                         // 83: rollops.v1.Verifier
+	(*Measurement)(nil),                      // 84: rollops.v1.Measurement
+	(*EvidenceRef)(nil),                      // 85: rollops.v1.EvidenceRef
+	(*Check)(nil),                            // 86: rollops.v1.Check
+	(*VerificationRun)(nil),                  // 87: rollops.v1.VerificationRun
+	(*VerifyDeploymentRequest)(nil),          // 88: rollops.v1.VerifyDeploymentRequest
+	(*VerifyDeploymentResponse)(nil),         // 89: rollops.v1.VerifyDeploymentResponse
+	(*GetVerificationRunRequest)(nil),        // 90: rollops.v1.GetVerificationRunRequest
+	(*Event)(nil),                            // 91: rollops.v1.Event
+	(*ListDeploymentEventsRequest)(nil),      // 92: rollops.v1.ListDeploymentEventsRequest
+	(*ListDeploymentEventsResponse)(nil),     // 93: rollops.v1.ListDeploymentEventsResponse
+	(*ListTargetHistoryRequest)(nil),         // 94: rollops.v1.ListTargetHistoryRequest
+	(*ListTargetHistoryResponse)(nil),        // 95: rollops.v1.ListTargetHistoryResponse
+	(*TargetHistoryRecord)(nil),              // 96: rollops.v1.TargetHistoryRecord
+	(*RiskHistory)(nil),                      // 97: rollops.v1.RiskHistory
+	(*GetFleetStatusRequest)(nil),            // 98: rollops.v1.GetFleetStatusRequest
+	(*GetFleetStatusResponse)(nil),           // 99: rollops.v1.GetFleetStatusResponse
+	(*FleetTarget)(nil),                      // 100: rollops.v1.FleetTarget
+	(*ListTargetDriftRequest)(nil),           // 101: rollops.v1.ListTargetDriftRequest
+	(*ListTargetDriftResponse)(nil),          // 102: rollops.v1.ListTargetDriftResponse
+	(*TargetDrift)(nil),                      // 103: rollops.v1.TargetDrift
+	(*ListRecentTargetActivityRequest)(nil),  // 104: rollops.v1.ListRecentTargetActivityRequest
+	(*ListRecentTargetActivityResponse)(nil), // 105: rollops.v1.ListRecentTargetActivityResponse
+	(*RecentTargetActivity)(nil),             // 106: rollops.v1.RecentTargetActivity
+	nil,                                      // 107: rollops.v1.Project.LabelsEntry
+	nil,                                      // 108: rollops.v1.CreateProjectRequest.LabelsEntry
+	nil,                                      // 109: rollops.v1.TargetSpec.ConfigEntry
+	nil,                                      // 110: rollops.v1.TargetSpec.LabelsEntry
+	nil,                                      // 111: rollops.v1.TargetBinding.LabelsEntry
+	nil,                                      // 112: rollops.v1.Environment.LabelsEntry
+	nil,                                      // 113: rollops.v1.CreateEnvironmentRequest.VariablesEntry
+	nil,                                      // 114: rollops.v1.CreateEnvironmentRequest.LabelsEntry
+	nil,                                      // 115: rollops.v1.Artifact.MetadataEntry
+	nil,                                      // 116: rollops.v1.RegisterArtifactRequest.MetadataEntry
+	nil,                                      // 117: rollops.v1.Release.LabelsEntry
+	nil,                                      // 118: rollops.v1.Release.AnnotationsEntry
+	nil,                                      // 119: rollops.v1.CreateReleaseRequest.LabelsEntry
+	nil,                                      // 120: rollops.v1.CreateReleaseRequest.AnnotationsEntry
+	nil,                                      // 121: rollops.v1.Event.MetadataEntry
+	(*timestamppb.Timestamp)(nil),            // 122: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),              // 123: google.protobuf.Duration
 }
 var file_rollops_v1_catalog_proto_depIdxs = []int32{
-	121, // 0: rollops.v1.Retirement.admitted_at:type_name -> google.protobuf.Timestamp
-	121, // 1: rollops.v1.Retirement.completed_at:type_name -> google.protobuf.Timestamp
+	122, // 0: rollops.v1.Retirement.admitted_at:type_name -> google.protobuf.Timestamp
+	122, // 1: rollops.v1.Retirement.completed_at:type_name -> google.protobuf.Timestamp
 	5,   // 2: rollops.v1.Principal.type:type_name -> rollops.v1.PrincipalType
-	106, // 3: rollops.v1.Project.labels:type_name -> rollops.v1.Project.LabelsEntry
-	121, // 4: rollops.v1.Project.created_at:type_name -> google.protobuf.Timestamp
-	121, // 5: rollops.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
-	107, // 6: rollops.v1.CreateProjectRequest.labels:type_name -> rollops.v1.CreateProjectRequest.LabelsEntry
+	107, // 3: rollops.v1.Project.labels:type_name -> rollops.v1.Project.LabelsEntry
+	122, // 4: rollops.v1.Project.created_at:type_name -> google.protobuf.Timestamp
+	122, // 5: rollops.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
+	108, // 6: rollops.v1.CreateProjectRequest.labels:type_name -> rollops.v1.CreateProjectRequest.LabelsEntry
 	16,  // 7: rollops.v1.ListProjectsRequest.page:type_name -> rollops.v1.PageRequest
 	18,  // 8: rollops.v1.ListProjectsResponse.projects:type_name -> rollops.v1.Project
-	122, // 9: rollops.v1.CanaryStep.pause:type_name -> google.protobuf.Duration
+	123, // 9: rollops.v1.CanaryStep.pause:type_name -> google.protobuf.Duration
 	25,  // 10: rollops.v1.PrometheusCheck.metrics:type_name -> rollops.v1.PrometheusMetric
-	122, // 11: rollops.v1.PrometheusCheck.interval:type_name -> google.protobuf.Duration
-	122, // 12: rollops.v1.HTTPProbe.timeout:type_name -> google.protobuf.Duration
-	122, // 13: rollops.v1.TCPProbe.timeout:type_name -> google.protobuf.Duration
-	122, // 14: rollops.v1.CommandCheck.timeout:type_name -> google.protobuf.Duration
+	123, // 11: rollops.v1.PrometheusCheck.interval:type_name -> google.protobuf.Duration
+	123, // 12: rollops.v1.HTTPProbe.timeout:type_name -> google.protobuf.Duration
+	123, // 13: rollops.v1.TCPProbe.timeout:type_name -> google.protobuf.Duration
+	123, // 14: rollops.v1.CommandCheck.timeout:type_name -> google.protobuf.Duration
 	32,  // 15: rollops.v1.MetricPluginCheck.metrics:type_name -> rollops.v1.PluginMetric
-	122, // 16: rollops.v1.MetricPluginCheck.interval:type_name -> google.protobuf.Duration
-	108, // 17: rollops.v1.TargetSpec.config:type_name -> rollops.v1.TargetSpec.ConfigEntry
-	109, // 18: rollops.v1.TargetSpec.labels:type_name -> rollops.v1.TargetSpec.LabelsEntry
+	123, // 16: rollops.v1.MetricPluginCheck.interval:type_name -> google.protobuf.Duration
+	109, // 17: rollops.v1.TargetSpec.config:type_name -> rollops.v1.TargetSpec.ConfigEntry
+	110, // 18: rollops.v1.TargetSpec.labels:type_name -> rollops.v1.TargetSpec.LabelsEntry
 	24,  // 19: rollops.v1.TargetSpec.canary_steps:type_name -> rollops.v1.CanaryStep
 	26,  // 20: rollops.v1.TargetSpec.prometheus:type_name -> rollops.v1.PrometheusCheck
 	27,  // 21: rollops.v1.TargetSpec.http_probe:type_name -> rollops.v1.HTTPProbe
 	29,  // 22: rollops.v1.TargetSpec.command_check:type_name -> rollops.v1.CommandCheck
 	28,  // 23: rollops.v1.TargetSpec.tcp_probe:type_name -> rollops.v1.TCPProbe
-	96,  // 24: rollops.v1.TargetSpec.approval_risk_history:type_name -> rollops.v1.RiskHistory
+	97,  // 24: rollops.v1.TargetSpec.approval_risk_history:type_name -> rollops.v1.RiskHistory
 	30,  // 25: rollops.v1.TargetSpec.feature_flag:type_name -> rollops.v1.FeatureFlagControl
 	31,  // 26: rollops.v1.TargetSpec.gateway_traffic:type_name -> rollops.v1.GatewayTraffic
 	33,  // 27: rollops.v1.TargetSpec.metric_plugin:type_name -> rollops.v1.MetricPluginCheck
-	122, // 28: rollops.v1.TargetSpec.canary_inconclusive_timeout:type_name -> google.protobuf.Duration
-	110, // 29: rollops.v1.TargetBinding.labels:type_name -> rollops.v1.TargetBinding.LabelsEntry
+	123, // 28: rollops.v1.TargetSpec.canary_inconclusive_timeout:type_name -> google.protobuf.Duration
+	111, // 29: rollops.v1.TargetBinding.labels:type_name -> rollops.v1.TargetBinding.LabelsEntry
 	24,  // 30: rollops.v1.TargetBinding.canary_steps:type_name -> rollops.v1.CanaryStep
-	96,  // 31: rollops.v1.TargetBinding.approval_risk_history:type_name -> rollops.v1.RiskHistory
-	122, // 32: rollops.v1.TargetBinding.canary_inconclusive_timeout:type_name -> google.protobuf.Duration
+	97,  // 31: rollops.v1.TargetBinding.approval_risk_history:type_name -> rollops.v1.RiskHistory
+	123, // 32: rollops.v1.TargetBinding.canary_inconclusive_timeout:type_name -> google.protobuf.Duration
 	4,   // 33: rollops.v1.PolicyBinding.mode:type_name -> rollops.v1.PolicyMode
-	122, // 34: rollops.v1.Lifecycle.ttl:type_name -> google.protobuf.Duration
+	123, // 34: rollops.v1.Lifecycle.ttl:type_name -> google.protobuf.Duration
 	3,   // 35: rollops.v1.Environment.kind:type_name -> rollops.v1.EnvironmentKind
 	35,  // 36: rollops.v1.Environment.targets:type_name -> rollops.v1.TargetBinding
 	36,  // 37: rollops.v1.Environment.policies:type_name -> rollops.v1.PolicyBinding
-	111, // 38: rollops.v1.Environment.labels:type_name -> rollops.v1.Environment.LabelsEntry
+	112, // 38: rollops.v1.Environment.labels:type_name -> rollops.v1.Environment.LabelsEntry
 	37,  // 39: rollops.v1.Environment.lifecycle:type_name -> rollops.v1.Lifecycle
 	3,   // 40: rollops.v1.CreateEnvironmentRequest.kind:type_name -> rollops.v1.EnvironmentKind
 	34,  // 41: rollops.v1.CreateEnvironmentRequest.targets:type_name -> rollops.v1.TargetSpec
 	36,  // 42: rollops.v1.CreateEnvironmentRequest.policies:type_name -> rollops.v1.PolicyBinding
-	112, // 43: rollops.v1.CreateEnvironmentRequest.variables:type_name -> rollops.v1.CreateEnvironmentRequest.VariablesEntry
-	113, // 44: rollops.v1.CreateEnvironmentRequest.labels:type_name -> rollops.v1.CreateEnvironmentRequest.LabelsEntry
+	113, // 43: rollops.v1.CreateEnvironmentRequest.variables:type_name -> rollops.v1.CreateEnvironmentRequest.VariablesEntry
+	114, // 44: rollops.v1.CreateEnvironmentRequest.labels:type_name -> rollops.v1.CreateEnvironmentRequest.LabelsEntry
 	37,  // 45: rollops.v1.CreateEnvironmentRequest.lifecycle:type_name -> rollops.v1.Lifecycle
 	16,  // 46: rollops.v1.ListEnvironmentsRequest.page:type_name -> rollops.v1.PageRequest
 	38,  // 47: rollops.v1.ListEnvironmentsResponse.environments:type_name -> rollops.v1.Environment
 	6,   // 48: rollops.v1.Artifact.kind:type_name -> rollops.v1.ArtifactKind
-	114, // 49: rollops.v1.Artifact.metadata:type_name -> rollops.v1.Artifact.MetadataEntry
+	115, // 49: rollops.v1.Artifact.metadata:type_name -> rollops.v1.Artifact.MetadataEntry
 	44,  // 50: rollops.v1.Artifact.provenance:type_name -> rollops.v1.DocumentRef
 	44,  // 51: rollops.v1.Artifact.sboms:type_name -> rollops.v1.DocumentRef
 	44,  // 52: rollops.v1.Artifact.signatures:type_name -> rollops.v1.DocumentRef
-	121, // 53: rollops.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
+	122, // 53: rollops.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
 	6,   // 54: rollops.v1.RegisterArtifactRequest.kind:type_name -> rollops.v1.ArtifactKind
-	115, // 55: rollops.v1.RegisterArtifactRequest.metadata:type_name -> rollops.v1.RegisterArtifactRequest.MetadataEntry
+	116, // 55: rollops.v1.RegisterArtifactRequest.metadata:type_name -> rollops.v1.RegisterArtifactRequest.MetadataEntry
 	44,  // 56: rollops.v1.RegisterArtifactRequest.provenance:type_name -> rollops.v1.DocumentRef
 	44,  // 57: rollops.v1.RegisterArtifactRequest.sboms:type_name -> rollops.v1.DocumentRef
 	44,  // 58: rollops.v1.RegisterArtifactRequest.signatures:type_name -> rollops.v1.DocumentRef
 	16,  // 59: rollops.v1.ListArtifactsRequest.page:type_name -> rollops.v1.PageRequest
 	46,  // 60: rollops.v1.ListArtifactsResponse.artifacts:type_name -> rollops.v1.Artifact
-	122, // 61: rollops.v1.DatabaseCommand.timeout:type_name -> google.protobuf.Duration
+	123, // 61: rollops.v1.DatabaseCommand.timeout:type_name -> google.protobuf.Duration
 	51,  // 62: rollops.v1.DatabaseHooks.forward:type_name -> rollops.v1.DatabaseCommand
 	51,  // 63: rollops.v1.DatabaseHooks.reverse:type_name -> rollops.v1.DatabaseCommand
 	45,  // 64: rollops.v1.Release.artifacts:type_name -> rollops.v1.ReleaseArtifact
 	43,  // 65: rollops.v1.Release.source:type_name -> rollops.v1.Source
 	44,  // 66: rollops.v1.Release.provenance:type_name -> rollops.v1.DocumentRef
 	17,  // 67: rollops.v1.Release.created_by:type_name -> rollops.v1.Principal
-	121, // 68: rollops.v1.Release.created_at:type_name -> google.protobuf.Timestamp
-	116, // 69: rollops.v1.Release.labels:type_name -> rollops.v1.Release.LabelsEntry
-	117, // 70: rollops.v1.Release.annotations:type_name -> rollops.v1.Release.AnnotationsEntry
+	122, // 68: rollops.v1.Release.created_at:type_name -> google.protobuf.Timestamp
+	117, // 69: rollops.v1.Release.labels:type_name -> rollops.v1.Release.LabelsEntry
+	118, // 70: rollops.v1.Release.annotations:type_name -> rollops.v1.Release.AnnotationsEntry
 	52,  // 71: rollops.v1.Release.database:type_name -> rollops.v1.DatabaseHooks
 	45,  // 72: rollops.v1.CreateReleaseRequest.artifacts:type_name -> rollops.v1.ReleaseArtifact
 	43,  // 73: rollops.v1.CreateReleaseRequest.source:type_name -> rollops.v1.Source
 	44,  // 74: rollops.v1.CreateReleaseRequest.provenance:type_name -> rollops.v1.DocumentRef
-	118, // 75: rollops.v1.CreateReleaseRequest.labels:type_name -> rollops.v1.CreateReleaseRequest.LabelsEntry
-	119, // 76: rollops.v1.CreateReleaseRequest.annotations:type_name -> rollops.v1.CreateReleaseRequest.AnnotationsEntry
+	119, // 75: rollops.v1.CreateReleaseRequest.labels:type_name -> rollops.v1.CreateReleaseRequest.LabelsEntry
+	120, // 76: rollops.v1.CreateReleaseRequest.annotations:type_name -> rollops.v1.CreateReleaseRequest.AnnotationsEntry
 	52,  // 77: rollops.v1.CreateReleaseRequest.database:type_name -> rollops.v1.DatabaseHooks
 	16,  // 78: rollops.v1.ListReleasesRequest.page:type_name -> rollops.v1.PageRequest
 	53,  // 79: rollops.v1.ListReleasesResponse.releases:type_name -> rollops.v1.Release
@@ -8583,129 +8667,131 @@ var file_rollops_v1_catalog_proto_depIdxs = []int32{
 	64,  // 90: rollops.v1.Plan.policy:type_name -> rollops.v1.Decision
 	65,  // 91: rollops.v1.Plan.rollback:type_name -> rollops.v1.RollbackPlan
 	17,  // 92: rollops.v1.Plan.created_by:type_name -> rollops.v1.Principal
-	121, // 93: rollops.v1.Plan.created_at:type_name -> google.protobuf.Timestamp
-	121, // 94: rollops.v1.Plan.expires_at:type_name -> google.protobuf.Timestamp
-	121, // 95: rollops.v1.Plan.scheduled_for:type_name -> google.protobuf.Timestamp
+	122, // 93: rollops.v1.Plan.created_at:type_name -> google.protobuf.Timestamp
+	122, // 94: rollops.v1.Plan.expires_at:type_name -> google.protobuf.Timestamp
+	122, // 95: rollops.v1.Plan.scheduled_for:type_name -> google.protobuf.Timestamp
 	1,   // 96: rollops.v1.CreatePlanRequest.strategy:type_name -> rollops.v1.Strategy
-	121, // 97: rollops.v1.CreatePlanRequest.scheduled_for:type_name -> google.protobuf.Timestamp
+	122, // 97: rollops.v1.CreatePlanRequest.scheduled_for:type_name -> google.protobuf.Timestamp
 	2,   // 98: rollops.v1.Trigger.type:type_name -> rollops.v1.TriggerType
 	1,   // 99: rollops.v1.Deployment.strategy:type_name -> rollops.v1.Strategy
 	0,   // 100: rollops.v1.Deployment.status:type_name -> rollops.v1.DeploymentStatus
 	69,  // 101: rollops.v1.Deployment.trigger:type_name -> rollops.v1.Trigger
 	17,  // 102: rollops.v1.Deployment.actor:type_name -> rollops.v1.Principal
-	121, // 103: rollops.v1.Deployment.created_at:type_name -> google.protobuf.Timestamp
-	121, // 104: rollops.v1.Deployment.started_at:type_name -> google.protobuf.Timestamp
-	121, // 105: rollops.v1.Deployment.finished_at:type_name -> google.protobuf.Timestamp
-	16,  // 106: rollops.v1.ListDeploymentsRequest.page:type_name -> rollops.v1.PageRequest
-	70,  // 107: rollops.v1.ListDeploymentsResponse.deployments:type_name -> rollops.v1.Deployment
-	17,  // 108: rollops.v1.Approval.principal:type_name -> rollops.v1.Principal
-	121, // 109: rollops.v1.Approval.created_at:type_name -> google.protobuf.Timestamp
-	82,  // 110: rollops.v1.Check.verifier:type_name -> rollops.v1.Verifier
-	9,   // 111: rollops.v1.Check.verdict:type_name -> rollops.v1.Verdict
-	83,  // 112: rollops.v1.Check.measurements:type_name -> rollops.v1.Measurement
-	121, // 113: rollops.v1.Check.started_at:type_name -> google.protobuf.Timestamp
-	121, // 114: rollops.v1.Check.finished_at:type_name -> google.protobuf.Timestamp
-	84,  // 115: rollops.v1.Check.evidence:type_name -> rollops.v1.EvidenceRef
-	9,   // 116: rollops.v1.VerificationRun.verdict:type_name -> rollops.v1.Verdict
-	85,  // 117: rollops.v1.VerificationRun.checks:type_name -> rollops.v1.Check
-	121, // 118: rollops.v1.VerificationRun.started_at:type_name -> google.protobuf.Timestamp
-	121, // 119: rollops.v1.VerificationRun.finished_at:type_name -> google.protobuf.Timestamp
-	17,  // 120: rollops.v1.VerificationRun.actor:type_name -> rollops.v1.Principal
-	70,  // 121: rollops.v1.VerifyDeploymentResponse.deployment:type_name -> rollops.v1.Deployment
-	86,  // 122: rollops.v1.VerifyDeploymentResponse.run:type_name -> rollops.v1.VerificationRun
-	121, // 123: rollops.v1.Event.time:type_name -> google.protobuf.Timestamp
-	17,  // 124: rollops.v1.Event.principal:type_name -> rollops.v1.Principal
-	120, // 125: rollops.v1.Event.metadata:type_name -> rollops.v1.Event.MetadataEntry
-	16,  // 126: rollops.v1.ListDeploymentEventsRequest.page:type_name -> rollops.v1.PageRequest
-	90,  // 127: rollops.v1.ListDeploymentEventsResponse.events:type_name -> rollops.v1.Event
-	16,  // 128: rollops.v1.ListTargetHistoryRequest.page:type_name -> rollops.v1.PageRequest
-	95,  // 129: rollops.v1.ListTargetHistoryResponse.records:type_name -> rollops.v1.TargetHistoryRecord
-	17,  // 130: rollops.v1.TargetHistoryRecord.actor:type_name -> rollops.v1.Principal
-	121, // 131: rollops.v1.TargetHistoryRecord.at:type_name -> google.protobuf.Timestamp
-	16,  // 132: rollops.v1.GetFleetStatusRequest.page:type_name -> rollops.v1.PageRequest
-	99,  // 133: rollops.v1.GetFleetStatusResponse.members:type_name -> rollops.v1.FleetTarget
-	16,  // 134: rollops.v1.ListTargetDriftRequest.page:type_name -> rollops.v1.PageRequest
-	102, // 135: rollops.v1.ListTargetDriftResponse.targets:type_name -> rollops.v1.TargetDrift
-	121, // 136: rollops.v1.TargetDrift.observed_at:type_name -> google.protobuf.Timestamp
-	16,  // 137: rollops.v1.ListRecentTargetActivityRequest.page:type_name -> rollops.v1.PageRequest
-	105, // 138: rollops.v1.ListRecentTargetActivityResponse.records:type_name -> rollops.v1.RecentTargetActivity
-	17,  // 139: rollops.v1.RecentTargetActivity.initiator:type_name -> rollops.v1.Principal
-	121, // 140: rollops.v1.RecentTargetActivity.updated_at:type_name -> google.protobuf.Timestamp
-	23,  // 141: rollops.v1.TargetSpec.ConfigEntry.value:type_name -> rollops.v1.Value
-	23,  // 142: rollops.v1.CreateEnvironmentRequest.VariablesEntry.value:type_name -> rollops.v1.Value
-	19,  // 143: rollops.v1.RollOps.CreateProject:input_type -> rollops.v1.CreateProjectRequest
-	20,  // 144: rollops.v1.RollOps.GetProject:input_type -> rollops.v1.GetProjectRequest
-	21,  // 145: rollops.v1.RollOps.ListProjects:input_type -> rollops.v1.ListProjectsRequest
-	39,  // 146: rollops.v1.RollOps.CreateEnvironment:input_type -> rollops.v1.CreateEnvironmentRequest
-	40,  // 147: rollops.v1.RollOps.GetEnvironment:input_type -> rollops.v1.GetEnvironmentRequest
-	41,  // 148: rollops.v1.RollOps.ListEnvironments:input_type -> rollops.v1.ListEnvironmentsRequest
-	47,  // 149: rollops.v1.RollOps.RegisterArtifact:input_type -> rollops.v1.RegisterArtifactRequest
-	48,  // 150: rollops.v1.RollOps.GetArtifact:input_type -> rollops.v1.GetArtifactRequest
-	49,  // 151: rollops.v1.RollOps.ListArtifacts:input_type -> rollops.v1.ListArtifactsRequest
-	54,  // 152: rollops.v1.RollOps.CreateRelease:input_type -> rollops.v1.CreateReleaseRequest
-	55,  // 153: rollops.v1.RollOps.GetRelease:input_type -> rollops.v1.GetReleaseRequest
-	56,  // 154: rollops.v1.RollOps.ListReleases:input_type -> rollops.v1.ListReleasesRequest
-	67,  // 155: rollops.v1.RollOps.CreatePlan:input_type -> rollops.v1.CreatePlanRequest
-	68,  // 156: rollops.v1.RollOps.GetPlan:input_type -> rollops.v1.GetPlanRequest
-	71,  // 157: rollops.v1.RollOps.ApplyPlan:input_type -> rollops.v1.ApplyPlanRequest
-	72,  // 158: rollops.v1.RollOps.GetDeployment:input_type -> rollops.v1.GetDeploymentRequest
-	73,  // 159: rollops.v1.RollOps.ListDeployments:input_type -> rollops.v1.ListDeploymentsRequest
-	75,  // 160: rollops.v1.RollOps.ReviewPlan:input_type -> rollops.v1.ReviewPlanRequest
-	77,  // 161: rollops.v1.RollOps.CancelDeployment:input_type -> rollops.v1.CancelDeploymentRequest
-	78,  // 162: rollops.v1.RollOps.PauseDeployment:input_type -> rollops.v1.PauseDeploymentRequest
-	79,  // 163: rollops.v1.RollOps.ResumeDeployment:input_type -> rollops.v1.ResumeDeploymentRequest
-	80,  // 164: rollops.v1.RollOps.PromoteDeployment:input_type -> rollops.v1.PromoteDeploymentRequest
-	81,  // 165: rollops.v1.RollOps.RollbackDeployment:input_type -> rollops.v1.RollbackDeploymentRequest
-	10,  // 166: rollops.v1.RollOps.CreateRetirementPlan:input_type -> rollops.v1.CreateRetirementPlanRequest
-	11,  // 167: rollops.v1.RollOps.ExecuteRetirement:input_type -> rollops.v1.ExecuteRetirementRequest
-	12,  // 168: rollops.v1.RollOps.GetRetirement:input_type -> rollops.v1.GetRetirementRequest
-	87,  // 169: rollops.v1.RollOps.VerifyDeployment:input_type -> rollops.v1.VerifyDeploymentRequest
-	89,  // 170: rollops.v1.RollOps.GetVerificationRun:input_type -> rollops.v1.GetVerificationRunRequest
-	14,  // 171: rollops.v1.RollOps.SetFreeze:input_type -> rollops.v1.SetFreezeRequest
-	91,  // 172: rollops.v1.RollOps.ListDeploymentEvents:input_type -> rollops.v1.ListDeploymentEventsRequest
-	93,  // 173: rollops.v1.RollOps.ListTargetHistory:input_type -> rollops.v1.ListTargetHistoryRequest
-	103, // 174: rollops.v1.RollOps.ListRecentTargetActivity:input_type -> rollops.v1.ListRecentTargetActivityRequest
-	97,  // 175: rollops.v1.RollOps.GetFleetStatus:input_type -> rollops.v1.GetFleetStatusRequest
-	100, // 176: rollops.v1.RollOps.ListTargetDrift:input_type -> rollops.v1.ListTargetDriftRequest
-	18,  // 177: rollops.v1.RollOps.CreateProject:output_type -> rollops.v1.Project
-	18,  // 178: rollops.v1.RollOps.GetProject:output_type -> rollops.v1.Project
-	22,  // 179: rollops.v1.RollOps.ListProjects:output_type -> rollops.v1.ListProjectsResponse
-	38,  // 180: rollops.v1.RollOps.CreateEnvironment:output_type -> rollops.v1.Environment
-	38,  // 181: rollops.v1.RollOps.GetEnvironment:output_type -> rollops.v1.Environment
-	42,  // 182: rollops.v1.RollOps.ListEnvironments:output_type -> rollops.v1.ListEnvironmentsResponse
-	46,  // 183: rollops.v1.RollOps.RegisterArtifact:output_type -> rollops.v1.Artifact
-	46,  // 184: rollops.v1.RollOps.GetArtifact:output_type -> rollops.v1.Artifact
-	50,  // 185: rollops.v1.RollOps.ListArtifacts:output_type -> rollops.v1.ListArtifactsResponse
-	53,  // 186: rollops.v1.RollOps.CreateRelease:output_type -> rollops.v1.Release
-	53,  // 187: rollops.v1.RollOps.GetRelease:output_type -> rollops.v1.Release
-	57,  // 188: rollops.v1.RollOps.ListReleases:output_type -> rollops.v1.ListReleasesResponse
-	66,  // 189: rollops.v1.RollOps.CreatePlan:output_type -> rollops.v1.Plan
-	66,  // 190: rollops.v1.RollOps.GetPlan:output_type -> rollops.v1.Plan
-	70,  // 191: rollops.v1.RollOps.ApplyPlan:output_type -> rollops.v1.Deployment
-	70,  // 192: rollops.v1.RollOps.GetDeployment:output_type -> rollops.v1.Deployment
-	74,  // 193: rollops.v1.RollOps.ListDeployments:output_type -> rollops.v1.ListDeploymentsResponse
-	76,  // 194: rollops.v1.RollOps.ReviewPlan:output_type -> rollops.v1.Approval
-	70,  // 195: rollops.v1.RollOps.CancelDeployment:output_type -> rollops.v1.Deployment
-	70,  // 196: rollops.v1.RollOps.PauseDeployment:output_type -> rollops.v1.Deployment
-	70,  // 197: rollops.v1.RollOps.ResumeDeployment:output_type -> rollops.v1.Deployment
-	70,  // 198: rollops.v1.RollOps.PromoteDeployment:output_type -> rollops.v1.Deployment
-	70,  // 199: rollops.v1.RollOps.RollbackDeployment:output_type -> rollops.v1.Deployment
-	66,  // 200: rollops.v1.RollOps.CreateRetirementPlan:output_type -> rollops.v1.Plan
-	13,  // 201: rollops.v1.RollOps.ExecuteRetirement:output_type -> rollops.v1.Retirement
-	13,  // 202: rollops.v1.RollOps.GetRetirement:output_type -> rollops.v1.Retirement
-	88,  // 203: rollops.v1.RollOps.VerifyDeployment:output_type -> rollops.v1.VerifyDeploymentResponse
-	86,  // 204: rollops.v1.RollOps.GetVerificationRun:output_type -> rollops.v1.VerificationRun
-	15,  // 205: rollops.v1.RollOps.SetFreeze:output_type -> rollops.v1.FreezeState
-	92,  // 206: rollops.v1.RollOps.ListDeploymentEvents:output_type -> rollops.v1.ListDeploymentEventsResponse
-	94,  // 207: rollops.v1.RollOps.ListTargetHistory:output_type -> rollops.v1.ListTargetHistoryResponse
-	104, // 208: rollops.v1.RollOps.ListRecentTargetActivity:output_type -> rollops.v1.ListRecentTargetActivityResponse
-	98,  // 209: rollops.v1.RollOps.GetFleetStatus:output_type -> rollops.v1.GetFleetStatusResponse
-	101, // 210: rollops.v1.RollOps.ListTargetDrift:output_type -> rollops.v1.ListTargetDriftResponse
-	177, // [177:211] is the sub-list for method output_type
-	143, // [143:177] is the sub-list for method input_type
-	143, // [143:143] is the sub-list for extension type_name
-	143, // [143:143] is the sub-list for extension extendee
-	0,   // [0:143] is the sub-list for field type_name
+	122, // 103: rollops.v1.Deployment.created_at:type_name -> google.protobuf.Timestamp
+	122, // 104: rollops.v1.Deployment.started_at:type_name -> google.protobuf.Timestamp
+	122, // 105: rollops.v1.Deployment.finished_at:type_name -> google.protobuf.Timestamp
+	71,  // 106: rollops.v1.Deployment.canary_hold:type_name -> rollops.v1.CanaryHold
+	122, // 107: rollops.v1.CanaryHold.fails_at:type_name -> google.protobuf.Timestamp
+	16,  // 108: rollops.v1.ListDeploymentsRequest.page:type_name -> rollops.v1.PageRequest
+	70,  // 109: rollops.v1.ListDeploymentsResponse.deployments:type_name -> rollops.v1.Deployment
+	17,  // 110: rollops.v1.Approval.principal:type_name -> rollops.v1.Principal
+	122, // 111: rollops.v1.Approval.created_at:type_name -> google.protobuf.Timestamp
+	83,  // 112: rollops.v1.Check.verifier:type_name -> rollops.v1.Verifier
+	9,   // 113: rollops.v1.Check.verdict:type_name -> rollops.v1.Verdict
+	84,  // 114: rollops.v1.Check.measurements:type_name -> rollops.v1.Measurement
+	122, // 115: rollops.v1.Check.started_at:type_name -> google.protobuf.Timestamp
+	122, // 116: rollops.v1.Check.finished_at:type_name -> google.protobuf.Timestamp
+	85,  // 117: rollops.v1.Check.evidence:type_name -> rollops.v1.EvidenceRef
+	9,   // 118: rollops.v1.VerificationRun.verdict:type_name -> rollops.v1.Verdict
+	86,  // 119: rollops.v1.VerificationRun.checks:type_name -> rollops.v1.Check
+	122, // 120: rollops.v1.VerificationRun.started_at:type_name -> google.protobuf.Timestamp
+	122, // 121: rollops.v1.VerificationRun.finished_at:type_name -> google.protobuf.Timestamp
+	17,  // 122: rollops.v1.VerificationRun.actor:type_name -> rollops.v1.Principal
+	70,  // 123: rollops.v1.VerifyDeploymentResponse.deployment:type_name -> rollops.v1.Deployment
+	87,  // 124: rollops.v1.VerifyDeploymentResponse.run:type_name -> rollops.v1.VerificationRun
+	122, // 125: rollops.v1.Event.time:type_name -> google.protobuf.Timestamp
+	17,  // 126: rollops.v1.Event.principal:type_name -> rollops.v1.Principal
+	121, // 127: rollops.v1.Event.metadata:type_name -> rollops.v1.Event.MetadataEntry
+	16,  // 128: rollops.v1.ListDeploymentEventsRequest.page:type_name -> rollops.v1.PageRequest
+	91,  // 129: rollops.v1.ListDeploymentEventsResponse.events:type_name -> rollops.v1.Event
+	16,  // 130: rollops.v1.ListTargetHistoryRequest.page:type_name -> rollops.v1.PageRequest
+	96,  // 131: rollops.v1.ListTargetHistoryResponse.records:type_name -> rollops.v1.TargetHistoryRecord
+	17,  // 132: rollops.v1.TargetHistoryRecord.actor:type_name -> rollops.v1.Principal
+	122, // 133: rollops.v1.TargetHistoryRecord.at:type_name -> google.protobuf.Timestamp
+	16,  // 134: rollops.v1.GetFleetStatusRequest.page:type_name -> rollops.v1.PageRequest
+	100, // 135: rollops.v1.GetFleetStatusResponse.members:type_name -> rollops.v1.FleetTarget
+	16,  // 136: rollops.v1.ListTargetDriftRequest.page:type_name -> rollops.v1.PageRequest
+	103, // 137: rollops.v1.ListTargetDriftResponse.targets:type_name -> rollops.v1.TargetDrift
+	122, // 138: rollops.v1.TargetDrift.observed_at:type_name -> google.protobuf.Timestamp
+	16,  // 139: rollops.v1.ListRecentTargetActivityRequest.page:type_name -> rollops.v1.PageRequest
+	106, // 140: rollops.v1.ListRecentTargetActivityResponse.records:type_name -> rollops.v1.RecentTargetActivity
+	17,  // 141: rollops.v1.RecentTargetActivity.initiator:type_name -> rollops.v1.Principal
+	122, // 142: rollops.v1.RecentTargetActivity.updated_at:type_name -> google.protobuf.Timestamp
+	23,  // 143: rollops.v1.TargetSpec.ConfigEntry.value:type_name -> rollops.v1.Value
+	23,  // 144: rollops.v1.CreateEnvironmentRequest.VariablesEntry.value:type_name -> rollops.v1.Value
+	19,  // 145: rollops.v1.RollOps.CreateProject:input_type -> rollops.v1.CreateProjectRequest
+	20,  // 146: rollops.v1.RollOps.GetProject:input_type -> rollops.v1.GetProjectRequest
+	21,  // 147: rollops.v1.RollOps.ListProjects:input_type -> rollops.v1.ListProjectsRequest
+	39,  // 148: rollops.v1.RollOps.CreateEnvironment:input_type -> rollops.v1.CreateEnvironmentRequest
+	40,  // 149: rollops.v1.RollOps.GetEnvironment:input_type -> rollops.v1.GetEnvironmentRequest
+	41,  // 150: rollops.v1.RollOps.ListEnvironments:input_type -> rollops.v1.ListEnvironmentsRequest
+	47,  // 151: rollops.v1.RollOps.RegisterArtifact:input_type -> rollops.v1.RegisterArtifactRequest
+	48,  // 152: rollops.v1.RollOps.GetArtifact:input_type -> rollops.v1.GetArtifactRequest
+	49,  // 153: rollops.v1.RollOps.ListArtifacts:input_type -> rollops.v1.ListArtifactsRequest
+	54,  // 154: rollops.v1.RollOps.CreateRelease:input_type -> rollops.v1.CreateReleaseRequest
+	55,  // 155: rollops.v1.RollOps.GetRelease:input_type -> rollops.v1.GetReleaseRequest
+	56,  // 156: rollops.v1.RollOps.ListReleases:input_type -> rollops.v1.ListReleasesRequest
+	67,  // 157: rollops.v1.RollOps.CreatePlan:input_type -> rollops.v1.CreatePlanRequest
+	68,  // 158: rollops.v1.RollOps.GetPlan:input_type -> rollops.v1.GetPlanRequest
+	72,  // 159: rollops.v1.RollOps.ApplyPlan:input_type -> rollops.v1.ApplyPlanRequest
+	73,  // 160: rollops.v1.RollOps.GetDeployment:input_type -> rollops.v1.GetDeploymentRequest
+	74,  // 161: rollops.v1.RollOps.ListDeployments:input_type -> rollops.v1.ListDeploymentsRequest
+	76,  // 162: rollops.v1.RollOps.ReviewPlan:input_type -> rollops.v1.ReviewPlanRequest
+	78,  // 163: rollops.v1.RollOps.CancelDeployment:input_type -> rollops.v1.CancelDeploymentRequest
+	79,  // 164: rollops.v1.RollOps.PauseDeployment:input_type -> rollops.v1.PauseDeploymentRequest
+	80,  // 165: rollops.v1.RollOps.ResumeDeployment:input_type -> rollops.v1.ResumeDeploymentRequest
+	81,  // 166: rollops.v1.RollOps.PromoteDeployment:input_type -> rollops.v1.PromoteDeploymentRequest
+	82,  // 167: rollops.v1.RollOps.RollbackDeployment:input_type -> rollops.v1.RollbackDeploymentRequest
+	10,  // 168: rollops.v1.RollOps.CreateRetirementPlan:input_type -> rollops.v1.CreateRetirementPlanRequest
+	11,  // 169: rollops.v1.RollOps.ExecuteRetirement:input_type -> rollops.v1.ExecuteRetirementRequest
+	12,  // 170: rollops.v1.RollOps.GetRetirement:input_type -> rollops.v1.GetRetirementRequest
+	88,  // 171: rollops.v1.RollOps.VerifyDeployment:input_type -> rollops.v1.VerifyDeploymentRequest
+	90,  // 172: rollops.v1.RollOps.GetVerificationRun:input_type -> rollops.v1.GetVerificationRunRequest
+	14,  // 173: rollops.v1.RollOps.SetFreeze:input_type -> rollops.v1.SetFreezeRequest
+	92,  // 174: rollops.v1.RollOps.ListDeploymentEvents:input_type -> rollops.v1.ListDeploymentEventsRequest
+	94,  // 175: rollops.v1.RollOps.ListTargetHistory:input_type -> rollops.v1.ListTargetHistoryRequest
+	104, // 176: rollops.v1.RollOps.ListRecentTargetActivity:input_type -> rollops.v1.ListRecentTargetActivityRequest
+	98,  // 177: rollops.v1.RollOps.GetFleetStatus:input_type -> rollops.v1.GetFleetStatusRequest
+	101, // 178: rollops.v1.RollOps.ListTargetDrift:input_type -> rollops.v1.ListTargetDriftRequest
+	18,  // 179: rollops.v1.RollOps.CreateProject:output_type -> rollops.v1.Project
+	18,  // 180: rollops.v1.RollOps.GetProject:output_type -> rollops.v1.Project
+	22,  // 181: rollops.v1.RollOps.ListProjects:output_type -> rollops.v1.ListProjectsResponse
+	38,  // 182: rollops.v1.RollOps.CreateEnvironment:output_type -> rollops.v1.Environment
+	38,  // 183: rollops.v1.RollOps.GetEnvironment:output_type -> rollops.v1.Environment
+	42,  // 184: rollops.v1.RollOps.ListEnvironments:output_type -> rollops.v1.ListEnvironmentsResponse
+	46,  // 185: rollops.v1.RollOps.RegisterArtifact:output_type -> rollops.v1.Artifact
+	46,  // 186: rollops.v1.RollOps.GetArtifact:output_type -> rollops.v1.Artifact
+	50,  // 187: rollops.v1.RollOps.ListArtifacts:output_type -> rollops.v1.ListArtifactsResponse
+	53,  // 188: rollops.v1.RollOps.CreateRelease:output_type -> rollops.v1.Release
+	53,  // 189: rollops.v1.RollOps.GetRelease:output_type -> rollops.v1.Release
+	57,  // 190: rollops.v1.RollOps.ListReleases:output_type -> rollops.v1.ListReleasesResponse
+	66,  // 191: rollops.v1.RollOps.CreatePlan:output_type -> rollops.v1.Plan
+	66,  // 192: rollops.v1.RollOps.GetPlan:output_type -> rollops.v1.Plan
+	70,  // 193: rollops.v1.RollOps.ApplyPlan:output_type -> rollops.v1.Deployment
+	70,  // 194: rollops.v1.RollOps.GetDeployment:output_type -> rollops.v1.Deployment
+	75,  // 195: rollops.v1.RollOps.ListDeployments:output_type -> rollops.v1.ListDeploymentsResponse
+	77,  // 196: rollops.v1.RollOps.ReviewPlan:output_type -> rollops.v1.Approval
+	70,  // 197: rollops.v1.RollOps.CancelDeployment:output_type -> rollops.v1.Deployment
+	70,  // 198: rollops.v1.RollOps.PauseDeployment:output_type -> rollops.v1.Deployment
+	70,  // 199: rollops.v1.RollOps.ResumeDeployment:output_type -> rollops.v1.Deployment
+	70,  // 200: rollops.v1.RollOps.PromoteDeployment:output_type -> rollops.v1.Deployment
+	70,  // 201: rollops.v1.RollOps.RollbackDeployment:output_type -> rollops.v1.Deployment
+	66,  // 202: rollops.v1.RollOps.CreateRetirementPlan:output_type -> rollops.v1.Plan
+	13,  // 203: rollops.v1.RollOps.ExecuteRetirement:output_type -> rollops.v1.Retirement
+	13,  // 204: rollops.v1.RollOps.GetRetirement:output_type -> rollops.v1.Retirement
+	89,  // 205: rollops.v1.RollOps.VerifyDeployment:output_type -> rollops.v1.VerifyDeploymentResponse
+	87,  // 206: rollops.v1.RollOps.GetVerificationRun:output_type -> rollops.v1.VerificationRun
+	15,  // 207: rollops.v1.RollOps.SetFreeze:output_type -> rollops.v1.FreezeState
+	93,  // 208: rollops.v1.RollOps.ListDeploymentEvents:output_type -> rollops.v1.ListDeploymentEventsResponse
+	95,  // 209: rollops.v1.RollOps.ListTargetHistory:output_type -> rollops.v1.ListTargetHistoryResponse
+	105, // 210: rollops.v1.RollOps.ListRecentTargetActivity:output_type -> rollops.v1.ListRecentTargetActivityResponse
+	99,  // 211: rollops.v1.RollOps.GetFleetStatus:output_type -> rollops.v1.GetFleetStatusResponse
+	102, // 212: rollops.v1.RollOps.ListTargetDrift:output_type -> rollops.v1.ListTargetDriftResponse
+	179, // [179:213] is the sub-list for method output_type
+	145, // [145:179] is the sub-list for method input_type
+	145, // [145:145] is the sub-list for extension type_name
+	145, // [145:145] is the sub-list for extension extendee
+	0,   // [0:145] is the sub-list for field type_name
 }
 
 func init() { file_rollops_v1_catalog_proto_init() }
@@ -8719,14 +8805,14 @@ func file_rollops_v1_catalog_proto_init() {
 		(*Value_Secret)(nil),
 	}
 	file_rollops_v1_catalog_proto_msgTypes[56].OneofWrappers = []any{}
-	file_rollops_v1_catalog_proto_msgTypes[65].OneofWrappers = []any{}
+	file_rollops_v1_catalog_proto_msgTypes[66].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rollops_v1_catalog_proto_rawDesc), len(file_rollops_v1_catalog_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   111,
+			NumMessages:   112,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

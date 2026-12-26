@@ -36,6 +36,8 @@ export const RolloutSchema = z.object({
   stepIndex: z.number().nullish().transform((v) => v ?? 0),
   stepTotal: z.number().nullish().transform((v) => v ?? 0),
   stepWeight: z.number().nullish().transform((v) => v ?? 0),
+  // Why a paused canary holds and until when (ADR-0011 item 2).
+  hold: z.string().nullish().transform((v) => v ?? ''),
 });
 
 export const DashboardSchema = z.object({

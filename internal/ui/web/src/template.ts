@@ -123,6 +123,7 @@ export const template = `
             <span class="att-target">{{ a.target }}</span>
             <span :class="cls(a.phase)">{{ a.phase }}</span>
             <span v-if="a.by" class="mono">{{ a.by }}</span>
+            <span v-if="a.hold" class="att-hold">{{ a.hold }}</span>
           </button>
           <span v-if="a.kind==='active' && a.rolloutID?.startsWith('dep_') && (a.phase==='deploying' || a.phase==='paused')" class="att-actions">
             <button v-if="a.phase==='deploying'" :disabled="busy" @click="pause(a.rolloutID)">Pause canary</button>

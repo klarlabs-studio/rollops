@@ -865,6 +865,24 @@ message Deployment {
   string previous_deployment_id = 13;
 
   uint64 revision = 14;
+
+  // canary_hold is set while a canary is paused at its weight.
+  CanaryHold canary_hold = 15;
+}
+
+// CanaryHold says why a paused canary holds its weight, and until when.
+message CanaryHold {
+  // unclear is true when the canary's checks were inconclusive, false when a
+  // person paused it.
+  bool unclear = 1;
+
+  // fails_at is when an unclear hold counts as a failed check (ADR-0011
+  // item 2). Unset for a person's pause and for a canary paused before
+  // v1.5.0: neither has a time limit.
+  google.protobuf.Timestamp fails_at = 2;
+
+  // summary says the same in one line for people.
+  string summary = 3;
 }
 
 // ApplyPlanRequest asks for a stored plan to be carried out.

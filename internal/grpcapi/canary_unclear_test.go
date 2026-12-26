@@ -1,12 +1,14 @@
 package grpcapi
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/event"
@@ -212,4 +214,63 @@ func TestThePlanStatesASetUnclearLimit(t *testing.T) {
 		}
 	}
 	t.Fatalf("plan changes %+v do not state the 45m limit", p.Operations[0].Diff.Changes)
+}
+
+// Status shows why a paused canary holds and until when, so nobody needs a
+// gauge or the rule to see the deadline coming (ADR-0011 item 2).
+func TestDeploymentStatusShowsTheCanaryHold(t *testing.T) {
+	policy := security.DefaultRBACPolicy()
+	admin := catalog.WithCaller(t.Context(), rollout.Identity{Kind: "human", Name: "admin"})
+	hold := func(eng *engine.Engine, db *sqlite.Store, id identity.DeploymentID) *pb.CanaryHold {
+		t.Helper()
+		api := catalog.New(t.Context(), eng, db, policy)
+		t.Cleanup(api.Wait)
+		d, err := api.GetDeployment(admin, &pb.GetDeploymentRequest{Id: string(id)})
+		mustDeploy(t, err)
+		return d.GetCanaryHold()
+	}
+
+	t.Run("unclear", func(t *testing.T) {
+		eng, _, tick, _, id, now, db := startCanaryWithMetrics(t, false, unclearAt50)
+		tick()
+		tick()
+		h := hold(eng, db, id)
+		if !h.GetUnclear() || !h.GetFailsAt().AsTime().Equal(now.Add(engine.UnclearTimeout)) || !strings.Contains(h.GetSummary(), "fails at") {
+			t.Fatalf("hold = %v, want unclear, failing at %s", h, now.Add(engine.UnclearTimeout))
+		}
+	})
+	t.Run("a person's pause", func(t *testing.T) {
+		eng, status, _, _, id, _, db := startCanaryWithMetrics(t, false, func(int32) string { return "0.1" })
+		planID, err := identity.ParsePlanID(status().ID)
+		mustDeploy(t, err)
+		_, err = eng.PauseAdmitted(t.Context(), planID, rollout.Identity{Kind: "human", Name: "admin"}, "demo")
+		mustDeploy(t, err)
+		h := hold(eng, db, id)
+		if h == nil || h.GetUnclear() || h.GetFailsAt() != nil || h.GetSummary() != "paused by a person; no time limit" {
+			t.Fatalf("hold = %v, want a person's pause without a limit", h)
+		}
+	})
+	t.Run("paused before 1.5", func(t *testing.T) {
+		eng, status, tick, _, id, _, db := startCanaryWithMetrics(t, false, unclearAt50)
+		tick()
+		tick()
+		// What v1.4.0 stored: the same pause without its start.
+		r := status()
+		var snap map[string]any
+		mustDeploy(t, json.Unmarshal(r.StepperSnap, &snap))
+		delete(snap, "unclear_since")
+		r.StepperSnap, _ = json.Marshal(snap)
+		r.Note = "canary metrics are inconclusive"
+		mustDeploy(t, db.SaveRollout(t.Context(), r))
+		h := hold(eng, db, id)
+		if !h.GetUnclear() || h.GetFailsAt() != nil || h.GetSummary() != "paused before 1.5, no time limit" {
+			t.Fatalf("hold = %v, want an unclear pause from before 1.5 without a limit", h)
+		}
+	})
+	t.Run("not paused", func(t *testing.T) {
+		eng, _, _, _, id, _, db := startCanaryWithMetrics(t, false, func(int32) string { return "0.1" })
+		if h := hold(eng, db, id); h != nil {
+			t.Fatalf("hold = %v on a running canary", h)
+		}
+	})
 }

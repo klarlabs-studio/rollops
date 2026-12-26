@@ -180,6 +180,25 @@ func TestAPI_DashboardCarriesRiskActorAndTime(t *testing.T) {
 	}
 }
 
+// A paused canary says on the dashboard why it holds and until when, the
+// same line the deployment status shows (ADR-0011 item 2).
+func TestAPI_DashboardShowsTheCanaryHold(t *testing.T) {
+	since := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	snap := []byte(`{"plan":{"Strategy":"canary","Steps":[{"Weight":50},{"Weight":100}],"InconclusiveTimeout":1800000000000},"unclear_since":"2026-06-10T12:00:00Z"}`)
+	be := &fakeBackend{rollouts: []rollout.Rollout{{
+		ID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePaused, Strategy: rollout.StrategyCanary,
+		StepperSnap: snap, UpdatedAt: since,
+	}}}
+	rr := doAsCtx(srv(be, WithPolicy(testPolicy())), "GET", "/ui/api/dashboard", "", WithIdentity(t.Context(), viewer))
+	var d dashboardJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &d); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got, want := d.Rollouts[0].Hold, "checks inconclusive; fails at 2026-06-10T12:30:00Z unless they clear or it is resumed"; got != want {
+		t.Fatalf("hold = %q, want %q", got, want)
+	}
+}
+
 func TestAPI_TargetDetail(t *testing.T) {
 	const ref = "a/prod/api"
 	policy := testPolicy()

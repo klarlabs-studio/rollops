@@ -225,6 +225,9 @@ type rolloutJSON struct {
 	StepIndex  int     `json:"stepIndex"`  // progressive step passed (1-based, 0 = not stepping)
 	StepTotal  int     `json:"stepTotal"`  // total steps in the strategy plan
 	StepWeight int     `json:"stepWeight"` // traffic % of the current step
+	// Hold says why a paused canary holds its weight and until when: the
+	// same line deployment status shows (ADR-0011 item 2).
+	Hold string `json:"hold,omitempty"`
 }
 
 type pendingScheduleJSON struct {
@@ -278,12 +281,16 @@ func (s *Server) apiDashboard(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		counts[string(rl.Phase)]++
-		rs = append(rs, rolloutJSON{
+		view := rolloutJSON{
 			ID: deploymentDisplayID(rl.ID), Target: rl.TargetRef, Phase: string(rl.Phase), Strategy: string(rl.Strategy),
 			By: rl.Initiator.Kind + "/" + rl.Initiator.Name, ByKind: rl.Initiator.Kind,
 			Risk: rl.RiskScore, At: rl.UpdatedAt.UTC().Format(time.RFC3339),
 			StepIndex: rl.StepIndex, StepTotal: rl.StepTotal, StepWeight: rl.StepWeight,
-		})
+		}
+		if hold, ok := engine.CanaryHoldOf(rl); ok {
+			view.Hold = hold.Summary
+		}
+		rs = append(rs, view)
 	}
 	drift, _ := s.be.DriftReport(ctx)
 	dj := make([]driftJSON, 0, len(drift))
