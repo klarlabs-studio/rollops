@@ -87,7 +87,11 @@ func writeResult(out *strings.Builder, msg proto.Message) {
 		if id == "" {
 			id = v.GetRolloutId()
 		}
-		fmt.Fprintf(out, "%s\t%s\t%s\tdrifted=%t\tobservation=%s\n", v.GetTargetRef(), v.GetPhase(), id, v.GetDrifted(), orDash(v.GetObservation()))
+		checked := "-"
+		if v.GetObservedAt() != nil {
+			checked = v.GetObservedAt().AsTime().UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(out, "%s\t%s\t%s\tdrifted=%t\tobservation=%s\tchecked=%s\n", v.GetTargetRef(), v.GetPhase(), id, v.GetDrifted(), orDash(v.GetObservation()), checked)
 	case *pb.ListTargetDriftResponse:
 		writePage(out, v.GetTargets(), v.GetNextPageToken())
 	case *pb.TargetHistoryRecord:
