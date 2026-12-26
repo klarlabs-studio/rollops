@@ -105,8 +105,15 @@ func (e *Engine) PauseAdmitted(ctx context.Context, id identity.PlanID, actor ro
 	return e.controlProgressive(ctx, id, actor, reason, "pause", rollout.PhaseDeploying, rollout.PhasePaused, e.pauseCanary)
 }
 
-// ResumeAdmitted resumes a held deployment and restarts any current bake.
+// ResumeAdmitted resumes a held deployment and restarts any current bake. A
+// canary paused on inconclusive checks past UnclearTimeout fails instead: the
+// limit holds without a daemon too (INV-008).
 func (e *Engine) ResumeAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+	failed, expired, err := e.expireUnclearPause(ctx, id)
+	if expired {
+		return failed, errors.Join(fmt.Errorf("%w: the canary's checks stayed inconclusive past %s, so it failed instead of resuming",
+			ErrDeploymentState, UnclearTimeout), err)
+	}
 	return e.controlProgressive(ctx, id, actor, reason, "resume", rollout.PhasePaused, rollout.PhaseDeploying, e.resumeProgressive)
 }
 
@@ -372,7 +379,7 @@ func (e *Engine) RecoverStoredDeployments(ctx context.Context) error {
 		case rollout.PhaseDeploying:
 			_, err = e.advanceStoredDeployment(ctx, id)
 		case rollout.PhasePaused:
-			_, err = e.expireUnclearPause(ctx, id)
+			_, _, err = e.expireUnclearPause(ctx, id)
 		default:
 			continue
 		}
@@ -422,8 +429,10 @@ func (e *Engine) advanceStoredDeployment(ctx context.Context, id identity.PlanID
 // checks for longer than UnclearTimeout (ADR-0011 item 2). It runs under the
 // target lease and changes nothing before the deadline, for a person's pause,
 // or once the rollout has left the pause, so repeating it is harmless.
-func (e *Engine) expireUnclearPause(ctx context.Context, id identity.PlanID) (rollout.Rollout, error) {
-	return e.ControlStoredDeployment(ctx, id, func(current rollout.Rollout) (rollout.Rollout, error) {
+// It reports whether this call expired the pause.
+func (e *Engine) expireUnclearPause(ctx context.Context, id identity.PlanID) (rollout.Rollout, bool, error) {
+	expired := false
+	r, err := e.ControlStoredDeployment(ctx, id, func(current rollout.Rollout) (rollout.Rollout, error) {
 		if current.Phase != rollout.PhasePaused || len(current.StepperSnap) == 0 {
 			return current, nil
 		}
@@ -448,6 +457,8 @@ func (e *Engine) expireUnclearPause(ctx context.Context, id identity.PlanID) (ro
 		if failed == nil {
 			return current, err
 		}
+		expired = failed.Phase == rollout.PhaseFailed
 		return *failed, err
 	})
+	return r, expired, err
 }

@@ -1,6 +1,7 @@
 package grpcapi
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,28 @@ func TestUnclearPauseSaysWhenItFails(t *testing.T) {
 	want := now.Add(engine.UnclearTimeout).UTC().Format(time.RFC3339)
 	if r.Phase != rollout.PhasePaused || !strings.Contains(r.Note, "counts as failed at "+want) {
 		t.Fatalf("paused note %q, want it to name %s", r.Note, want)
+	}
+}
+
+// Without a daemon nothing expires the pause on its own (INV-008). A late
+// resume must not carry on past the limit as if it had not passed: it
+// records the failure, once, and says so.
+func TestLateResumeWithoutADaemonFailsTheExpiredPause(t *testing.T) {
+	eng, status, tick, _, deploymentID, now, db := startCanaryWithMetrics(t, false, unclearAt50)
+	tick()
+	tick()                                              // paused, unclear at 50%
+	*now = now.Add(engine.UnclearTimeout + time.Minute) // no recovery loop runs meanwhile
+	id, err := identity.ParsePlanID(status().ID)
+	mustDeploy(t, err)
+	_, err = eng.ResumeAdmitted(t.Context(), id, rollout.Identity{Kind: "human", Name: "admin"}, "back from lunch")
+	if !errors.Is(err, engine.ErrDeploymentState) {
+		t.Fatalf("late resume error = %v, want ErrDeploymentState", err)
+	}
+	if r := status(); r.Phase != rollout.PhaseFailed {
+		t.Fatalf("phase %s after a late resume, want failed", r.Phase)
+	}
+	_, _ = eng.ResumeAdmitted(t.Context(), id, rollout.Identity{Kind: "human", Name: "admin"}, "again")
+	if n := len(failures(t, db, deploymentID)); n != 1 {
+		t.Fatalf("%d failure events, want one", n)
 	}
 }
