@@ -11,6 +11,9 @@
   1 while a watched target's last reconcile failed, and
   `rollops_image_automation_failing{declaration}` does the same for image
   automation, which had no metric before. Both are bounded by the watch list.
+- **Alerts name the failing target** (#397). `RollopsTargetFailing` and
+  `RollopsImageAutomationFailing` fire per target or declaration after 15
+  minutes. Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml` to get them.
 
 ## v1.3.0 - Current kubectl, and rollopsd gets time to start
 
