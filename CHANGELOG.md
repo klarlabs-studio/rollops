@@ -22,6 +22,11 @@ Upgrade notes:
 
   No flag, environment variable or configuration field is added.
 
+- **The UI session cookie is marked `Secure`.** Browsers send it only over
+  HTTPS or to `localhost`, so the session token that stands in for the UI
+  password never travels in plain text. Reach the dashboard over HTTPS (its
+  own TLS or a TLS-terminating proxy); over plain HTTP on another host name
+  the browser no longer keeps the session.
 - **`make integration` takes its containers down however it ends** (#378).
   Before, every run that reached the tests left its five servers running,
   ports and well-known credentials included, and a failed teardown was

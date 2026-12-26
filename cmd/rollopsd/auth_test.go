@@ -51,6 +51,17 @@ func TestAuthGate_CookieSession(t *testing.T) {
 	if !session.HttpOnly {
 		t.Error("session cookie must be HttpOnly")
 	}
+	// The session token stands in for the password, so the browser must only
+	// ever send it over HTTPS. rollopsd serves routable binds over its own TLS
+	// and loopback binds behind a TLS proxy or to localhost, where browsers
+	// accept Secure cookies too; it cannot see a proxy's TLS, so the flag is
+	// set always rather than derived from the request.
+	if !session.Secure {
+		t.Error("session cookie must be Secure")
+	}
+	if session.SameSite != http.SameSiteLaxMode || session.Path != "/ui" {
+		t.Errorf("session cookie SameSite=%v Path=%q, want Lax and /ui", session.SameSite, session.Path)
+	}
 
 	// 3. Cookie alone (no basic auth) → 200, simulating the SPA's fetch().
 	req = httptest.NewRequest("GET", "/ui/api/dashboard", nil)

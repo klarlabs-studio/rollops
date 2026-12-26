@@ -49,6 +49,11 @@ finer-grained goes in `ROLLOPS_POLICY_FILE`.
 
 The browser dashboard uses basic-auth (`ROLLOPS_UI_USER` / `ROLLOPS_UI_PASSWORD`)
 exchanged for a session cookie, or an OIDC bearer token when OIDC is configured.
+The session cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, scoped to `/ui`:
+browsers send it only over HTTPS, or to `localhost`. Reach the dashboard over
+HTTPS, through rollopsd's own TLS or a TLS-terminating proxy; over plain HTTP on
+any other host name the browser does not send the cookie back, and every request
+asks for the password again.
 
 ## Limitations
 

@@ -648,6 +648,11 @@ func basicAuth(next http.Handler) http.Handler {
 			Value:    sess.Token().String(),
 			Path:     "/ui",
 			HttpOnly: true,
+			// Always Secure: a routable bind is served over rollopsd's own
+			// TLS, a loopback bind behind a TLS proxy or to localhost, where
+			// browsers accept Secure cookies too. rollopsd cannot see a
+			// proxy's TLS, so the flag is not derived from the request.
+			Secure:   true,
 			SameSite: http.SameSiteLaxMode,
 		})
 		next.ServeHTTP(w, r.WithContext(ui.WithIdentity(r.Context(), uiIdentity)))
