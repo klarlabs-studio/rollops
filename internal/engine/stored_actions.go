@@ -106,13 +106,13 @@ func (e *Engine) PauseAdmitted(ctx context.Context, id identity.PlanID, actor ro
 }
 
 // ResumeAdmitted resumes a held deployment and restarts any current bake. A
-// canary paused on inconclusive checks past UnclearTimeout fails instead: the
+// canary paused on inconclusive checks past its limit fails instead: the
 // limit holds without a daemon too (INV-008).
 func (e *Engine) ResumeAdmitted(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string) (rollout.Rollout, error) {
 	failed, expired, err := e.expireUnclearPause(ctx, id)
 	if expired {
-		return failed, errors.Join(fmt.Errorf("%w: the canary's checks stayed inconclusive past %s, so it failed instead of resuming",
-			ErrDeploymentState, UnclearTimeout), err)
+		return failed, errors.Join(fmt.Errorf("%w: the canary's checks stayed inconclusive past its time limit, so it failed instead of resuming",
+			ErrDeploymentState), err)
 	}
 	return e.controlProgressive(ctx, id, actor, reason, "resume", rollout.PhasePaused, rollout.PhaseDeploying, e.resumeProgressive)
 }
@@ -426,7 +426,7 @@ func (e *Engine) advanceStoredDeployment(ctx context.Context, id identity.PlanID
 }
 
 // expireUnclearPause fails a canary that has held its weight on inconclusive
-// checks for longer than UnclearTimeout (ADR-0011 item 2). It runs under the
+// checks for longer than its limit (ADR-0011 item 2). It runs under the
 // target lease and changes nothing before the deadline, for a person's pause,
 // or once the rollout has left the pause, so repeating it is harmless.
 // It reports whether this call expired the pause.
@@ -440,7 +440,8 @@ func (e *Engine) expireUnclearPause(ctx context.Context, id identity.PlanID) (ro
 		if err := json.Unmarshal(current.StepperSnap, &persisted); err != nil {
 			return current, fmt.Errorf("engine: unclear pause %s: %w", id, err)
 		}
-		if persisted.UnclearSince.IsZero() || e.now().Sub(persisted.UnclearSince) < UnclearTimeout {
+		limit := unclearLimit(persisted.Plan)
+		if persisted.UnclearSince.IsZero() || e.now().Sub(persisted.UnclearSince) < limit {
 			return current, nil
 		}
 		lc, err := rollout.ResumeLifecycle(current.Phase, rollout.LifeContext{PlanProduced: true})
@@ -451,7 +452,7 @@ func (e *Engine) expireUnclearPause(ctx context.Context, id identity.PlanID) (ro
 			return current, err
 		}
 		cause := fmt.Errorf("%w: inconclusive for %s at step %d/%d (%d%%)", errCanaryUnclear,
-			UnclearTimeout, current.StepIndex, current.StepTotal, current.StepWeight)
+			limit, current.StepIndex, current.StepTotal, current.StepWeight)
 		worker := rollout.Identity{Kind: "system", Name: "rollops"}
 		failed, err := e.failProgressive(ctx, lc, &current, &config.Config{}, current.Desired, cause, worker)
 		if failed == nil {

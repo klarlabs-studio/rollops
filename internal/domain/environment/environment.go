@@ -65,18 +65,22 @@ const (
 // enum here would make the domain the list of every plugin that will ever
 // exist (ADR-0002).
 type TargetBinding struct {
-	Name           string
-	Driver         string
-	Config         map[string]value.Ref
-	Labels         map[string]string
-	CanarySteps    []deployment.CanaryStep
-	FeatureFlag    deployment.FeatureFlag
-	GatewayTraffic deployment.GatewayTraffic
-	Prometheus     *verification.PrometheusCheck
-	MetricPlugin   *verification.MetricPluginCheck
-	HTTPProbe      *verification.HTTPProbe
-	TCPProbe       *verification.TCPProbe
-	CommandCheck   *verification.CommandCheck
+	Name        string
+	Driver      string
+	Config      map[string]value.Ref
+	Labels      map[string]string
+	CanarySteps []deployment.CanaryStep
+	// CanaryInconclusiveTimeout is how long a canary may hold its weight on
+	// inconclusive checks before that counts as a failure. Zero means
+	// deployment.DefaultCanaryInconclusiveTimeout; it cannot be switched off.
+	CanaryInconclusiveTimeout time.Duration
+	FeatureFlag               deployment.FeatureFlag
+	GatewayTraffic            deployment.GatewayTraffic
+	Prometheus                *verification.PrometheusCheck
+	MetricPlugin              *verification.MetricPluginCheck
+	HTTPProbe                 *verification.HTTPProbe
+	TCPProbe                  *verification.TCPProbe
+	CommandCheck              *verification.CommandCheck
 	// ApprovalRiskThreshold requires approval at or above the configured score. Zero disables it.
 	ApprovalRiskThreshold float64
 	ApprovalRiskHistory   policy.RiskHistory
@@ -104,6 +108,12 @@ func (b TargetBinding) Validate() error {
 		if err := deployment.ValidateCanarySteps(b.CanarySteps); err != nil {
 			return err
 		}
+	}
+	if err := deployment.ValidateCanaryInconclusiveTimeout(b.CanaryInconclusiveTimeout); err != nil {
+		return fmt.Errorf("environment: target binding %q: %w", b.Name, err)
+	}
+	if b.CanaryInconclusiveTimeout != 0 && len(b.CanarySteps) == 0 {
+		return fmt.Errorf("environment: target binding %q sets a canary inconclusive timeout without canary steps", b.Name)
 	}
 	if b.FeatureFlag != (deployment.FeatureFlag{}) {
 		if err := b.FeatureFlag.Validate(); err != nil {
@@ -312,4 +322,12 @@ func (e Environment) String() string {
 		targets = append(targets, t.String())
 	}
 	return fmt.Sprintf("%s (%s): %s", e.Name, e.Kind, strings.Join(targets, ", "))
+}
+
+// InconclusiveLimit is the binding's effective canary inconclusive timeout.
+func (b TargetBinding) InconclusiveLimit() time.Duration {
+	if b.CanaryInconclusiveTimeout == 0 {
+		return deployment.DefaultCanaryInconclusiveTimeout
+	}
+	return b.CanaryInconclusiveTimeout
 }

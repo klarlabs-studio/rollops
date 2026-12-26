@@ -35,9 +35,17 @@ type stepperPersist struct {
 }
 
 // UnclearTimeout is how long a canary may hold its weight on inconclusive
-// checks before that counts as a failure (ADR-0011 item 2). There is no way
-// to switch it off.
-const UnclearTimeout = 10 * time.Minute
+// checks before that counts as a failure, unless its binding sets another
+// limit (ADR-0011 item 2). There is no way to switch it off.
+const UnclearTimeout = deployment.DefaultCanaryInconclusiveTimeout
+
+// unclearLimit is the limit the canary was admitted with.
+func unclearLimit(plan progressive.Plan) time.Duration {
+	if plan.InconclusiveTimeout > 0 {
+		return plan.InconclusiveTimeout
+	}
+	return UnclearTimeout
+}
 
 // Tick advances an in-flight canary one due step. The target lease is
 // re-acquired for this call and released when it returns; occupancy between
@@ -656,7 +664,8 @@ func (e *Engine) holdForInconclusiveHealth(ctx context.Context, r *rollout.Rollo
 }
 
 // saveProgressivePause holds the canary at its weight. unclear marks a pause
-// for inconclusive checks, which expires after UnclearTimeout.
+// for inconclusive checks, which expires after the canary's limit. Only an
+// admitted (v1) deployment pauses on inconclusive evidence (stepHealth).
 func (e *Engine) saveProgressivePause(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, actor rollout.Identity, reason string, unclear bool) (rollout.Rollout, error) {
 	s.Pause()
 	if _, err := lc.Send(rollout.EventPause); err != nil {
@@ -667,7 +676,7 @@ func (e *Engine) saveProgressivePause(ctx context.Context, r *rollout.Rollout, l
 	if unclear {
 		since = e.now()
 		note = fmt.Sprintf("%s; counts as failed at %s unless the checks clear or it is resumed",
-			reason, since.Add(UnclearTimeout).UTC().Format(time.RFC3339))
+			reason, since.Add(unclearLimit(plan)).UTC().Format(time.RFC3339))
 	}
 	return e.saveControlSince(ctx, r, lc, s, plan, enteredAt, since, actor, event.DeploymentPaused, note)
 }

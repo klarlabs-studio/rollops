@@ -14,6 +14,7 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -187,6 +188,10 @@ type Environment struct {
 type Strategy struct {
 	Type  string         `yaml:"type" json:"type"` // rolling | canary | blue-green
 	Steps []StrategyStep `yaml:"steps,omitempty" json:"steps,omitempty"`
+	// InconclusiveTimeout is a reviewed v1 canary's limit on an inconclusive
+	// pause, from its environment binding; zero means the default. It is not
+	// a rollout-file field: v0 rollouts have no stored deployment to expire.
+	InconclusiveTimeout time.Duration `yaml:"-" json:"inconclusiveTimeout,omitempty"`
 }
 
 // StrategyStep is one traffic-shifting increment.

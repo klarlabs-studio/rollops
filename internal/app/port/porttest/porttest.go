@@ -99,7 +99,9 @@ func (f *fixture) environment(t *testing.T, p identity.ProjectID, name string) e
 			{Name: "primary", Driver: "kubernetes", Config: map[string]value.Ref{
 				"namespace": value.Literal("default"),
 			}},
-			{Name: "secondary", Driver: "kubernetes"},
+			{Name: "secondary", Driver: "kubernetes",
+				CanarySteps:               []deployment.CanaryStep{{Weight: 50, Pause: time.Minute}, {Weight: 100}},
+				CanaryInconclusiveTimeout: 17*time.Minute + 500*time.Millisecond},
 		},
 		Policies:  []environment.PolicyBinding{{Name: "no-friday", Ref: "policies/no-friday.cel", Mode: environment.PolicyEnforce}},
 		Variables: map[string]value.Ref{"region": value.Literal("eu-central-1")},

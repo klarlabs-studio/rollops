@@ -8,11 +8,13 @@ import (
 
 	"go.klarlabs.de/rollops/internal/api/catalog"
 	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/domain/environment"
 	"go.klarlabs.de/rollops/internal/domain/event"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
+	"go.klarlabs.de/rollops/internal/store/sqlite"
 )
 
 // unclearAt50 answers every metric query, but the one taken at 50% (the
@@ -164,4 +166,50 @@ func TestLateResumeWithoutADaemonFailsTheExpiredPause(t *testing.T) {
 	if n := len(failures(t, db, deploymentID)); n != 1 {
 		t.Fatalf("%d failure events, want one", n)
 	}
+}
+
+// The limit can be set on the binding; the reviewed plan states it, and the
+// canary keeps the value it was admitted with.
+func TestTheBindingSetsTheUnclearLimit(t *testing.T) {
+	_, status, tick, _, deploymentID, now, db := startCanaryWithMetrics(t, false, unclearAt50,
+		func(env *environment.Environment, _ *sqlite.Store, _ *time.Time) {
+			env.Targets[0].CanaryInconclusiveTimeout = 20 * time.Minute
+		})
+	tick()
+	tick() // paused, unclear at 50%
+	want := now.Add(20 * time.Minute).UTC().Format(time.RFC3339)
+	if r := status(); !strings.Contains(r.Note, "counts as failed at "+want) {
+		t.Fatalf("paused note %q, want it to name %s", r.Note, want)
+	}
+	for range 15 {
+		tick()
+	}
+	if r := status(); r.Phase != rollout.PhasePaused {
+		t.Fatalf("phase %s 15 minutes into a 20-minute limit, want paused", r.Phase)
+	}
+	for range 6 {
+		tick()
+	}
+	if r := status(); r.Phase != rollout.PhaseFailed || len(failures(t, db, deploymentID)) != 1 {
+		t.Fatalf("phase %s past the 20-minute limit, want failed once", r.Phase)
+	}
+}
+
+// A plan states the limit it was reviewed with, so a reader sees it and a
+// change of the binding afterwards makes the plan stale.
+func TestThePlanStatesASetUnclearLimit(t *testing.T) {
+	_, status, _, _, _, _, db := startCanaryWithMetrics(t, false, unclearAt50,
+		func(env *environment.Environment, _ *sqlite.Store, _ *time.Time) {
+			env.Targets[0].CanaryInconclusiveTimeout = 45 * time.Minute
+		})
+	id, err := identity.ParsePlanID(status().ID)
+	mustDeploy(t, err)
+	p, err := db.Plans().Get(t.Context(), id)
+	mustDeploy(t, err)
+	for _, c := range p.Operations[0].Diff.Changes {
+		if c.Path == "strategy.canary.inconclusiveTimeout" && c.To == "45m0s" {
+			return
+		}
+	}
+	t.Fatalf("plan changes %+v do not state the 45m limit", p.Operations[0].Diff.Changes)
 }

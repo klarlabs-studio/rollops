@@ -248,6 +248,27 @@ func runReleaseLifecycle(t *testing.T, ctx context.Context, app *App, command fu
 	}
 	run(new(pb.ListEnvironmentsResponse), "environment", "list", project)
 
+	// ADR-0011 item 2: the canary limit is set in the request file as an
+	// operator writes it, shows on a read, and cannot be switched off.
+	canaryEnv := func(name, limit string) string {
+		t.Helper()
+		path := filepath.Join(dir, name+".json")
+		body := `{"projectId":"` + project + `","name":"` + name + `","kind":"ENVIRONMENT_KIND_STAGING","targets":[{"name":"app","driver":"kubernetes",` +
+			`"config":{"ref":{"literal":"` + ref + `-` + name + `"},"namespace":{"literal":"checkout"}},` +
+			`"canarySteps":[{"weight":50,"pause":"60s"},{"weight":100}],"canaryInconclusiveTimeout":"` + limit + `"}]}`
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	limited := new(pb.Environment)
+	run(limited, "environment", "create", canaryEnv("canary", "1800s"))
+	run(new(pb.Environment), "environment", "get", limited.GetId())
+	if !strings.Contains(out.String(), `"canary_inconclusive_timeout":"1800s"`) {
+		t.Fatalf("environment get does not show the canary limit: %s", out)
+	}
+	failure("INVALID_ARGUMENT", 2, "environment", "create", canaryEnv("too-short", "30s"))
+
 	img := digest.Of([]byte("image")).String()
 	art := new(pb.Artifact)
 	run(art, "artifact", "register", write("artifact", &pb.RegisterArtifactRequest{ProjectId: project,

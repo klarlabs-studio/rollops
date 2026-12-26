@@ -15,6 +15,7 @@ import (
 
 	mcpserver "go.klarlabs.de/mcp"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"go.klarlabs.de/rollops/internal/api"
 	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
@@ -280,6 +281,19 @@ func TestTypedTools(t *testing.T) {
 	mcpRequire(t, err)
 	if inspected["id"] != env.GetId() || bytes.Contains(wire, []byte("private-db-reference")) || bytes.Contains(wire, []byte("example.com/catalog")) {
 		t.Fatalf("unexpected environment projection: %s", wire)
+	}
+	// ADR-0011 item 2: an agent sees how long an unclear canary may hold.
+	canary, err := service.CreateEnvironment(adminAPI, &pb.CreateEnvironmentRequest{
+		ProjectId: project.GetId(), Name: "canary", Kind: pb.EnvironmentKind_ENVIRONMENT_KIND_STAGING,
+		Targets: []*pb.TargetSpec{{Name: "api", Driver: "kubernetes", Config: map[string]*pb.Value{
+			"ref": literal(ref + "-canary"), "namespace": literal("catalog"),
+		}, CanarySteps: []*pb.CanaryStep{{Weight: 50, Pause: durationpb.New(time.Minute)}, {Weight: 100}},
+			CanaryInconclusiveTimeout: durationpb.New(45 * time.Minute)}},
+	})
+	mcpRequire(t, err)
+	canaryView := testCall("reader", "inspect_environment", map[string]any{"environment_id": canary.GetId()}, http.StatusOK, "")
+	if wire, _ := json.Marshal(canaryView); !bytes.Contains(wire, []byte(`"canary_inconclusive_timeout":"2700s"`)) {
+		t.Fatalf("inspect_environment does not show the canary limit: %s", wire)
 	}
 	artifacts := testCall("reader", "list_artifacts", map[string]any{"project_id": project.GetId(), "page_size": 1}, http.StatusOK, "")
 	if items, ok := artifacts["artifacts"].([]any); !ok || len(items) != 1 || items[0].(map[string]any)["id"] != art.GetId() {
