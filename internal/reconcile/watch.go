@@ -315,6 +315,8 @@ func (w *Watcher) logOutcomes(outcomes []RepoOutcome) {
 				}
 			case failFresh:
 				w.logf("reconcile %s: %v", o.Repo, o.Err)
+			case failRemind:
+				w.logf("reconcile %s: still failing for %s — %v", o.Repo, w.failures.failingFor(o.Repo).Round(time.Minute), o.Err)
 			case failQuiet:
 				// Same refusal already named. Silence is the feature (#182).
 			}

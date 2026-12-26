@@ -1,6 +1,9 @@
 package reconcile
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // imageReports decides which image automation results are worth a log line.
 // Image automation runs on every poll, so logging each result repeated the
@@ -8,8 +11,9 @@ import "sync"
 // relearned). Per declaration:
 //
 //   - a failure is named once, escalated once after stuckAfterCycles identical
-//     polls, and then quiet until its text changes or the declaration
-//     succeeds (the failStreak rule reconcile errors follow);
+//     polls, reminded of every failureReminderEvery, and otherwise quiet until
+//     its text changes or the declaration succeeds (the failStreak rule
+//     reconcile errors follow);
 //   - a steady status (pending, awaiting-release, refused) is said once per
 //     change;
 //   - an event (bumped, proposed) is always said;
@@ -50,6 +54,8 @@ func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err er
 			}
 		case failEscalate:
 			w.logf("image automation %s: still failing after %d identical polls — %v", declaration, stuckAfterCycles, err)
+		case failRemind:
+			w.logf("image automation %s: still failing for %s — %v", declaration, reports.failures.failingFor(key).Round(time.Minute), err)
 		case failQuiet:
 		}
 		return

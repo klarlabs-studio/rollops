@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A failure that lasts is said again hourly** (#397). An identical failure
+  stays quiet after its escalation (#182), but every hour the log names the
+  target, the error and how long it has failed, for reconciles and for image
+  automation. Before, an expired registry credential was named ten times and
+  then never again, and the lines rotated out of the log.
+
 ## v1.3.0 - Current kubectl, and rollopsd gets time to start
 
 Upgrade notes:

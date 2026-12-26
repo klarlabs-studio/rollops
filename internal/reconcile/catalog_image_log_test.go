@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/config"
 )
@@ -75,3 +76,32 @@ func TestImageAutomationReportsEachDeclarationOncePerChange(t *testing.T) {
 		t.Fatalf("proposals logged %q, want every proposal and nothing for current", got)
 	}
 }
+
+// #397: the reminder reaches the log with the declaration, how long it has
+// failed and why.
+func TestImageAutomationRemindsOfALastingFailure(t *testing.T) {
+	var lines []string
+	w, err := NewWatcher(t.Context(), nil, t.TempDir(), nil, WithLogger(func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}))
+	mustWatch(t, err)
+	clock := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	w.imageReports.failures.now = func() time.Time { return clock }
+	api := &watched{spec: RepoSpec{Name: "vorhut", Ref: config.RepoRef{Path: ".rollops/v1/api.json"}}}
+	denied := errors.New("image automation could not list registry tags: DENIED: denied")
+	for range stuckAfterCycles {
+		w.reportImageAutomation(api, ImageOutcomeError, denied)
+	}
+	lines = nil
+	clock = clock.Add(failureReminderEvery)
+	w.reportImageAutomation(api, ImageOutcomeError, denied)
+	if len(lines) != 1 {
+		t.Fatalf("an hour into the failure logged %q, want one reminder", lines)
+	}
+	for _, want := range []string{"vorhut: .rollops/v1/api.json", "still failing for 1h0m", "DENIED: denied"} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("reminder %q does not contain %q", lines[0], want)
+		}
+	}
+}
+

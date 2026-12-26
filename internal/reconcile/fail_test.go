@@ -146,3 +146,80 @@ func TestFailStreak_PermanentHoldExpires(t *testing.T) {
 		t.Fatal("a refusal that repeats after the retry must be held again")
 	}
 }
+
+// #397: an expired registry credential was named ten times and then never
+// again; days later the log held only healthy lines. Silence about an
+// identical failure stays (#182), but a failure that lasts is said again
+// hourly, with how long it has lasted.
+func TestFailStreak_RemindsHourlyOfALastingFailure(t *testing.T) {
+	start := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	clock := start
+	f := newFailStreak(3)
+	f.now = func() time.Time { return clock }
+	tick := func(err error) failVerdict {
+		v := f.noteError("repo", err)
+		clock = clock.Add(time.Minute)
+		return v
+	}
+	listTags := errors.New("image automation could not list registry tags: DENIED: denied")
+
+	for i, want := range []failVerdict{failFresh, failFresh, failEscalate, failQuiet} {
+		if got := tick(listTags); got != want {
+			t.Fatalf("tick %d = %v, want %v", i+1, got, want)
+		}
+	}
+	escalated := start.Add(2 * time.Minute)
+
+	clock = escalated.Add(failureReminderEvery - time.Second)
+	if got := tick(listTags); got != failQuiet {
+		t.Fatalf("just under an hour after the escalation = %v, want quiet", got)
+	}
+	clock = escalated.Add(failureReminderEvery)
+	if got := f.failingFor("repo"); got != failureReminderEvery+2*time.Minute {
+		t.Fatalf("failingFor = %s, want %s since the first sighting", got, failureReminderEvery+2*time.Minute)
+	}
+	if got := tick(listTags); got != failRemind {
+		t.Fatalf("an hour after the escalation = %v, want a reminder", got)
+	}
+	if got := tick(listTags); got != failQuiet {
+		t.Fatalf("right after a reminder = %v, want quiet", got)
+	}
+	clock = clock.Add(failureReminderEvery)
+	if got := tick(listTags); got != failRemind {
+		t.Fatalf("another hour on = %v, want a second reminder", got)
+	}
+
+	// A changed text is news, but the target has not stopped failing.
+	before := f.failingFor("repo")
+	if got := tick(errors.New("signature does not verify")); got != failFresh {
+		t.Fatalf("changed text = %v, want fresh", got)
+	}
+	if got := f.failingFor("repo"); got < before {
+		t.Fatalf("failingFor after a changed text = %s, want it to keep counting from %s", got, before)
+	}
+
+	f.noteError("repo", nil)
+	if got := f.failingFor("repo"); got != 0 {
+		t.Fatalf("failingFor after a success = %s, want 0", got)
+	}
+}
+
+// A permanent refusal escalates on its first sighting and is retried only after
+// its hold; the retry an hour on is the reminder.
+func TestFailStreak_RemindsOfALastingPermanentFailure(t *testing.T) {
+	clock := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	f := newFailStreak(10)
+	f.now = func() time.Time { return clock }
+	forbidden := errors.New(`Forbidden: deployments.apps "shop" is forbidden`)
+	if got := f.noteError("repo", forbidden); got != failEscalate {
+		t.Fatalf("first Forbidden = %v, want escalate", got)
+	}
+	clock = clock.Add(permanentHoldFor + time.Second)
+	if got := f.noteError("repo", forbidden); got != failQuiet {
+		t.Fatalf("retry after the hold = %v, want quiet", got)
+	}
+	clock = clock.Add(failureReminderEvery)
+	if got := f.noteError("repo", forbidden); got != failRemind {
+		t.Fatalf("retry an hour on = %v, want a reminder", got)
+	}
+}
