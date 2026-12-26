@@ -209,7 +209,11 @@ func TestTheDevVaultTokenIsRandomPerRun(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &compose); err != nil {
 		t.Fatal(err)
 	}
-	want := "VAULT_DEV_ROOT_TOKEN_ID=${ROLLOPS_IT_VAULT_TOKEN:-}"
+	// No default: an empty one is still read as a credential with a literal
+	// fallback, and ":?" would make compose refuse the teardown command
+	// run.sh prints when the variable is unset. Unset, compose substitutes
+	// an empty token and Vault dev mode picks a random one.
+	want := "VAULT_DEV_ROOT_TOKEN_ID=${ROLLOPS_IT_VAULT_TOKEN}"
 	found := false
 	for _, env := range compose.Services["vault"].Environment {
 		if strings.HasPrefix(env, "VAULT_DEV_ROOT_TOKEN_ID=") {
