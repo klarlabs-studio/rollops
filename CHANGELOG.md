@@ -8,6 +8,13 @@ Upgrade notes:
   alerts below. Without it the metrics are exposed but nothing alerts on them.
   No flag, environment variable or configuration field is added.
 
+- **`make integration` takes its containers down however it ends** (#378).
+  Before, every run that reached the tests left its five servers running,
+  ports and well-known credentials included, and a failed teardown was
+  hidden. Each run now has a compose project of its own (`rollops-it-<pid>`)
+  and removes only that project, after a pass, a failure, a failed setup, or
+  Ctrl-C/SIGTERM, which also stops the running tests. A failed teardown fails
+  the run and says how to remove what is left.
 - **A failure that lasts is said again hourly** (#397). An identical failure
   stays quiet after its escalation (#182), but every hour the log names the
   target, the error and how long it has failed, for reconciles and for image
