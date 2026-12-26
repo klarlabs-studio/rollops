@@ -100,8 +100,15 @@ func TestNoxGateRunsCIsCommands(t *testing.T) {
 	if strings.Contains(script, "git archive") || strings.Contains(script, "git -C \"$root\" archive") {
 		t.Errorf("%s must not export with git archive: export-ignore and export-subst would change what it scans", noxGateScript)
 	}
-	if regexp.MustCompile(`nox_\d+\.\d+\.\d+_`).MatchString(script) {
-		t.Errorf("%s must not pin a nox version of its own; it reads ci.yml's", noxGateScript)
+	// No pin of its own in any spelling: not version="1.72.0", not a
+	// checksum. The image digest is the one 64-hex value allowed.
+	if v := regexp.MustCompile(`\d+\.\d+\.\d+`).FindString(script); v != "" {
+		t.Errorf("%s must not pin a nox version of its own (found %s); it reads ci.yml's", noxGateScript, v)
+	}
+	for _, line := range strings.Split(script, "\n") {
+		if regexp.MustCompile(`[0-9a-f]{64}`).MatchString(line) && !strings.Contains(line, "NOX_GATE_IMAGE=") {
+			t.Errorf("%s must not pin a checksum of its own; it reads ci.yml's: %s", noxGateScript, strings.TrimSpace(line))
+		}
 	}
 	image := regexp.MustCompile(`(?m)^\s*readonly\s+NOX_GATE_IMAGE="([^"]+)"`).FindStringSubmatch(script)
 	if image == nil || !regexp.MustCompile(`@sha256:[0-9a-f]{64}$`).MatchString(image[1]) {
