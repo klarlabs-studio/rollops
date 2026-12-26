@@ -14,7 +14,7 @@ import (
 // but not wired in or required). An integration the operator chooses is
 // fine; a sibling tool's code compiled in is not. Libraries RollOps really
 // uses (statekit, fortify, bolt, mcp) are not tools.
-var siblingTools = []string{"mnemos", "kiln", "warden", "nox", "netrun", "roady", "tokenops", "vorhut"}
+var siblingModules = []string{"mnemos", "kiln", "warden", "nox", "netrun", "roady", "tokenops", "vorhut"}
 
 func TestRollOpsDependsOnNoSiblingTool(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(moduleRoot(t), "go.mod"))
@@ -30,7 +30,7 @@ func TestRollOpsDependsOnNoSiblingTool(t *testing.T) {
 		if fields[0] == "require" && len(fields) > 1 {
 			path = fields[1]
 		}
-		for _, tool := range siblingTools {
+		for _, tool := range siblingModules {
 			for _, owner := range []string{"go.klarlabs.de/", "github.com/klarlabs-studio/", "github.com/felixgeelhaar/"} {
 				if path == owner+tool || strings.HasPrefix(path, owner+tool+"/") {
 					t.Errorf("go.mod requires %s, a sibling tool", path)
