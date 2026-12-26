@@ -57,7 +57,10 @@ spec:
           # container) and lets a watch trust its own signing key (ADR-0013,
           # admissionKeyFile under /etc/rollops/watch-keys, mounted below); v1.2.3
           # lets a declaration's imagePolicy.merge: manual leave a proposal's merge
-          # to a person; v1.3.0 carries kubectl 1.37 (API servers 1.36 to 1.38).
+          # to a person; v1.3.0 carries kubectl 1.37 (API servers 1.36 to 1.38);
+          # v1.4.0 reports drift from the watch's own check and exports the
+          # rollops_target_unobserved gauge (look at it before re-applying
+          # rollopsd-monitoring.yaml; see the v1.4.0 upgrade notes).
           # A DesiredRelease with "workload" needs v1.2.0 or later, and v1.2.1 or later
           # in a catalogBatch watch; a watch with admissionKeyFile needs v1.2.2, and a
           # declaration with imagePolicy.merge needs v1.2.3. The digest is the
@@ -68,7 +71,7 @@ spec:
           # Rollback: re-apply v1.0.0@sha256:88fb1a73ea366f70a635f14eaa1cc8577584dd4040fb21e9fff2d03ce3582373
           # without the four ADR-0010 env entries, after removing any
           # catalog.declare grant (see the ADR).
-          image: ghcr.io/klarlabs-studio/rollopsd:v1.3.0@sha256:1ddb194eca86e51daf9f2c091b5761edeef26fa40a322d1d9ecffe3c79293a46
+          image: ghcr.io/klarlabs-studio/rollopsd:v1.4.0@sha256:de8a394ac939b6ddff8964b91c8ace553d920fa7c091eed9d5d889f871b9283b
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
