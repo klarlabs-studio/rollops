@@ -58,6 +58,7 @@ interface AttentionItem {
   phase: string;
   rolloutID?: string;
   by?: string;
+  hold?: string;
 }
 
 interface ApplicationRow {
@@ -776,6 +777,7 @@ const App = defineComponent({
           phase: r.phase,
           rolloutID: r.id,
           by: r.by,
+          hold: r.hold,
         });
         seen.add(key);
       }

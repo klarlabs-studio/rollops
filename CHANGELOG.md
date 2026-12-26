@@ -2,6 +2,63 @@
 
 ## Unreleased
 
+Upgrade notes:
+
+- **A canary with declared checks now runs them at every step.** Prometheus
+  analysis, HTTP and TCP probes and smoke commands run at the end of each
+  step's bake, not only the last. A canary of three steps queries its
+  provider and runs its probes three times instead of once; size rate limits
+  and command side effects for that. Declarations that were valid in v1.4.0
+  stay valid: nothing is refused.
+- **An inconclusive canary pause now ends after a time limit, 10 minutes by
+  default.** While it holds, the daemon measures again at the step's
+  interval: a pass resumes the same step with a fresh bake, a failure fails
+  at once. A hold on target health now resumes on its own once health is
+  back; it used to wait for `resume`. If the checks stay unreadable and
+  nobody resumes, the deployment
+  fails with cause `canary-unclear`, and a reviewed automatic rollback
+  restores the previous release. Set a target's limit with
+  `canaryInconclusiveTimeout` (1 minute to 24 hours); it cannot be switched
+  off. A pause you set yourself with `pause` never expires. Canaries already
+  paused before the upgrade have no deadline and are not ended by it:
+  `rollops deployment status` and the dashboard mark them "paused before 1.5,
+  no time limit". Check them after the upgrade.
+- **One additive store migration.** Target bindings gain a column for the
+  canary limit. Going back to v1.4.0 is safe: it ignores the column, and a
+  target with a set limit then uses no limit at all.
+
+Added:
+
+- **Releases are signed and carry signed provenance** (#381). The rollopsd
+  image is signed keyless by the release workflow's identity for the tag, and
+  carries a signed SLSA v1 provenance attestation that names the tagged
+  commit; `checksums.txt` is signed the same way. The release run verifies
+  both before it moves `:latest`, which now happens only after that. The
+  commands to check a release yourself are in `docs/release-checklist.md`.
+  These are the checks rollopsd applies to the apps it admits; whether
+  rollopsd admits its own image is a separate decision.
+
+Changed:
+
+- RollOps no longer depends on `go.klarlabs.de/mnemos`, `go.klarlabs.de/axi`
+  or `github.com/felixgeelhaar/decisionkit`. They were pinned by blank
+  imports in `internal/stack` and used nowhere. RollOps requires no sibling
+  tool, and a test checks `go.mod` for that. Nothing changes at runtime.
+
+Fixed:
+
+- A canary ran its declared checks only at its last step, so a version that
+  answered with errors took every earlier step's weight before it failed
+  (#399). Only a pass now raises the weight.
+- A canary paused on inconclusive checks held its weight and the target
+  indefinitely (#400). `rollops deployment status` (field `canary_hold`) and
+  the dashboard show why a canary holds and when it will fail; a late
+  `resume`, also without a daemon, fails it instead of continuing.
+- A canary's checks could outlast the two-minute target lease, so another
+  replica could take the target while the first was still deciding (#413).
+  The lease is renewed before each check, and a tick that lost it stops
+  without acting.
+
 ## v1.4.0 - Drift shows what the watch checked, and failures stay visible
 
 Upgrade notes:

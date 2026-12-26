@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.klarlabs.de/rollops/internal/audit"
@@ -28,6 +29,62 @@ type stepperPersist struct {
 	Plan      progressive.Plan                           `json:"plan"`
 	Snap      statekit.Snapshot[progressive.StepContext] `json:"snap"`
 	EnteredAt time.Time                                  `json:"entered_at"`
+	// UnclearSince is set while the rollout is paused because its checks
+	// were inconclusive. Past UnclearTimeout that pause counts as a failure
+	// (ADR-0011 item 2). A person's pause leaves it zero and never expires.
+	//
+	// It is carried while the canary stays on the same step, also after a
+	// passing re-check resumed it: a pass that does not survive the fresh
+	// bake keeps the first deadline, so flapping cannot extend it.
+	UnclearSince time.Time `json:"unclear_since,omitzero"`
+	// UnclearCheckedAt is when the hold was last measured again.
+	UnclearCheckedAt time.Time `json:"unclear_checked_at,omitzero"`
+}
+
+// carriedUnclear returns the unclear marks of the stored snapshot while the
+// stepper is still on the step they belong to, and zero once it moved on.
+func carriedUnclear(r *rollout.Rollout, s *progressive.Stepper) (since, checked time.Time) {
+	var prior stepperPersist
+	if len(r.StepperSnap) == 0 || json.Unmarshal(r.StepperSnap, &prior) != nil || prior.UnclearSince.IsZero() {
+		return time.Time{}, time.Time{}
+	}
+	if prior.Snap.Context.Index != s.Context().Index {
+		return time.Time{}, time.Time{}
+	}
+	return prior.UnclearSince, prior.UnclearCheckedAt
+}
+
+// persistStepper encodes the stepper state, carrying the unclear marks of
+// the current step.
+func persistStepper(r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) ([]byte, error) {
+	since, checked := carriedUnclear(r, s)
+	return json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt, UnclearSince: since, UnclearCheckedAt: checked})
+}
+
+// canaryFailure is the failure a failing check of the given gate records.
+func canaryFailure(gate string) error {
+	switch gate {
+	case GateHTTP:
+		return errCanaryHTTP
+	case GateTCP:
+		return errCanaryTCP
+	case GateSmoke:
+		return errCanaryCommand
+	}
+	return errCanaryAnalysis
+}
+
+// UnclearTimeout is how long a canary may hold its weight on inconclusive
+// checks before that counts as a failure, unless its binding sets another
+// limit (ADR-0011 item 2). There is no way to switch it off.
+const UnclearTimeout = deployment.DefaultCanaryInconclusiveTimeout
+
+// unclearLimit is the limit the canary was admitted with.
+func unclearLimit(plan progressive.Plan) time.Duration {
+	if plan.InconclusiveTimeout > 0 {
+		return plan.InconclusiveTimeout
+	}
+	return UnclearTimeout
 }
 
 // Tick advances an in-flight canary one due step. The target lease is
@@ -235,6 +292,7 @@ var (
 	errCanaryTCP       = errors.New("canary TCP probe connection was refused")
 	errCanaryHTTP      = errors.New("canary HTTP probe returned an unexpected status")
 	errCanaryCommand   = errors.New("canary smoke command returned an unexpected exit code")
+	errCanaryUnclear   = errors.New("canary checks stayed inconclusive past the time limit")
 )
 
 func (e *Engine) stepHealth(ctx context.Context, tgt *targetv1.Bound, admitted bool, healthErr *error) progressive.StepHealth {
@@ -386,7 +444,11 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 				return r, err
 			}
 		}
-		if checkCanary && idx == len(plan.Steps)-1 {
+		// The declared checks run at the end of every step's bake, and only a
+		// pass raises the weight (#399, ADR-0011 item 1.4). They ran at the
+		// last step only, so a version whose figures failed took every
+		// earlier step's weight first.
+		if checkCanary {
 			gate, verdict, err := e.observeCanaryChecks(ctx, r, s, plan, enteredAt)
 			if err != nil {
 				return r, err
@@ -394,16 +456,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 			switch verdict {
 			case verifyv1.VerdictPass:
 			case verifyv1.VerdictFail:
-				cause := errCanaryAnalysis
-				switch gate {
-				case GateHTTP:
-					cause = errCanaryHTTP
-				case GateTCP:
-					cause = errCanaryTCP
-				case GateSmoke:
-					cause = errCanaryCommand
-				}
-				return e.failProgressive(ctx, lc, r, cfg, r.Desired, cause, actor)
+				return e.failProgressive(ctx, lc, r, cfg, r.Desired, canaryFailure(gate), actor)
 			default:
 				reason := "canary metrics are inconclusive"
 				switch gate {
@@ -415,7 +468,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 					reason = "canary smoke command is inconclusive"
 				}
 				worker := rollout.Identity{Kind: "system", Name: "rollops"}
-				paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason)
+				paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, worker, reason, true)
 				return &paused, err
 			}
 		}
@@ -459,8 +512,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 		return e.failProgressive(ctx, lc, r, cfg, r.Desired, err, actor)
 	}
 
-	snap := s.Snapshot()
-	blob, err := json.Marshal(stepperPersist{Plan: plan, Snap: snap, EnteredAt: enteredAt})
+	blob, err := persistStepper(r, s, plan, enteredAt)
 	if err != nil {
 		return nil, fmt.Errorf("engine: stepper snapshot: %w", err)
 	}
@@ -489,7 +541,7 @@ func (e *Engine) driveStepper(ctx context.Context, lc *rollout.Lifecycle, r *rol
 // checkpointControlledStep ties a delivery control request to the exact stepper state, even
 // when the process loses the first write response before a bake has begun.
 func (e *Engine) checkpointControlledStep(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) error {
-	checkpoint, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
+	checkpoint, err := persistStepper(r, s, plan, enteredAt)
 	if err != nil {
 		return err
 	}
@@ -501,7 +553,7 @@ func (e *Engine) checkpointControlledStep(ctx context.Context, r *rollout.Rollou
 // observeCanaryChecks checkpoints the due bake before contacting a provider so
 // recovery can retry an interrupted observation without applying again.
 func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (string, verifyv1.Verdict, error) {
-	checkpoint, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
+	checkpoint, err := persistStepper(r, s, plan, enteredAt)
 	if err != nil {
 		return "", "", err
 	}
@@ -521,6 +573,9 @@ func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s 
 		if check.run == nil {
 			continue
 		}
+		if err := e.renewTargetLease(ctx, r.TargetRef); err != nil {
+			return check.name, "", err
+		}
 		result := executeCheck(ctx, req, check)
 		if result.Verdict != verifyv1.VerdictPass {
 			return check.name, result.Verdict, ctx.Err()
@@ -531,6 +586,9 @@ func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s 
 		return GateAnalysis, verifyv1.VerdictError, nil
 	}
 	if metrics.run != nil {
+		if err := e.renewTargetLease(ctx, r.TargetRef); err != nil {
+			return GateAnalysis, "", err
+		}
 		result := executeCheck(ctx, req, metrics)
 		return GateAnalysis, result.Verdict, ctx.Err()
 	}
@@ -573,6 +631,8 @@ func (e *Engine) failProgressive(ctx context.Context, lc *rollout.Lifecycle, r *
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryTCP)
 			case errors.Is(runErr, errCanaryCommand):
 				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryCommand)
+			case errors.Is(runErr, errCanaryUnclear):
+				ctx = context.WithValue(ctx, deploymentFailureCauseKey{}, event.FailureCauseCanaryUnclear)
 			}
 		} else if errors.Is(runErr, errTargetUnhealthy) {
 			switch r.Strategy {
@@ -618,7 +678,7 @@ func (e *Engine) pauseCanary(ctx context.Context, r rollout.Rollout, by rollout.
 	if err != nil {
 		return r, err
 	}
-	return e.saveProgressivePause(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, "paused")
+	return e.saveProgressivePause(ctx, &r, lc, s, persisted.Plan, persisted.EnteredAt, by, "paused", false)
 }
 
 func (e *Engine) holdForInconclusiveHealth(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time) (*rollout.Rollout, error) {
@@ -629,16 +689,28 @@ func (e *Engine) holdForInconclusiveHealth(ctx context.Context, r *rollout.Rollo
 	cur := s.Context()
 	r.StepIndex, r.StepTotal, r.StepWeight = cur.Index+1, len(plan.Steps), cur.Weight
 	actor := rollout.Identity{Kind: "system", Name: "rollops"}
-	paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, actor, reason)
+	paused, err := e.saveProgressivePause(withCommandReason(ctx, reason), r, lc, s, plan, enteredAt, actor, reason, true)
 	return &paused, err
 }
 
-func (e *Engine) saveProgressivePause(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, actor rollout.Identity, reason string) (rollout.Rollout, error) {
+// saveProgressivePause holds the canary at its weight. unclear marks a pause
+// for inconclusive checks, which expires after the canary's limit. Only an
+// admitted (v1) deployment pauses on inconclusive evidence (stepHealth).
+func (e *Engine) saveProgressivePause(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, actor rollout.Identity, reason string, unclear bool) (rollout.Rollout, error) {
 	s.Pause()
 	if _, err := lc.Send(rollout.EventPause); err != nil {
 		return *r, err
 	}
-	return e.saveControl(ctx, r, lc, s, plan, enteredAt, actor, event.DeploymentPaused, reason)
+	var since time.Time
+	note := reason
+	if unclear {
+		if since, _ = carriedUnclear(r, s); since.IsZero() {
+			since = e.now()
+		}
+		note = fmt.Sprintf("%s; counts as failed at %s unless the checks clear or it is resumed",
+			reason, since.Add(unclearLimit(plan)).UTC().Format(time.RFC3339))
+	}
+	return e.saveControlSince(ctx, r, lc, s, plan, enteredAt, since, actor, event.DeploymentPaused, note)
 }
 
 // Resume continues an operator-paused canary. The current-step bake restarts
@@ -795,7 +867,11 @@ func (e *Engine) restoreControlStepper(r rollout.Rollout) (*progressive.Stepper,
 }
 
 func (e *Engine) saveControl(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt time.Time, by rollout.Identity, kind event.Type, detail string) (rollout.Rollout, error) {
-	blob, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt})
+	return e.saveControlSince(ctx, r, lc, s, plan, enteredAt, time.Time{}, by, kind, detail)
+}
+
+func (e *Engine) saveControlSince(ctx context.Context, r *rollout.Rollout, lc *rollout.Lifecycle, s *progressive.Stepper, plan progressive.Plan, enteredAt, unclearSince time.Time, by rollout.Identity, kind event.Type, detail string) (rollout.Rollout, error) {
+	blob, err := json.Marshal(stepperPersist{Plan: plan, Snap: s.Snapshot(), EnteredAt: enteredAt, UnclearSince: unclearSince})
 	if err != nil {
 		return *r, fmt.Errorf("engine: stepper snapshot: %w", err)
 	}
@@ -808,4 +884,37 @@ func (e *Engine) saveControl(ctx context.Context, r *rollout.Rollout, lc *rollou
 	}
 	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase), Actor: by, Detail: detail})
 	return *r, nil
+}
+
+// CanaryHold says why a paused canary holds its weight and until when.
+type CanaryHold struct {
+	// Unclear is true when the checks were inconclusive, false for a
+	// person's pause.
+	Unclear bool
+	// FailsAt is when an unclear hold counts as a failed check; zero when
+	// there is no time limit.
+	FailsAt time.Time
+	Summary string
+}
+
+// CanaryHoldOf reads the hold of a paused canary from its stored state. It
+// changes nothing. A pause stored before v1.5.0 has no start, so it has no
+// time limit; it is recognised by the reason it was paused with.
+func CanaryHoldOf(r rollout.Rollout) (CanaryHold, bool) {
+	if r.Phase != rollout.PhasePaused || r.Strategy != rollout.StrategyCanary || len(r.StepperSnap) == 0 {
+		return CanaryHold{}, false
+	}
+	var persisted stepperPersist
+	if err := json.Unmarshal(r.StepperSnap, &persisted); err != nil {
+		return CanaryHold{}, false
+	}
+	if !persisted.UnclearSince.IsZero() {
+		failsAt := persisted.UnclearSince.Add(unclearLimit(persisted.Plan))
+		return CanaryHold{Unclear: true, FailsAt: failsAt,
+			Summary: "checks inconclusive; fails at " + failsAt.UTC().Format(time.RFC3339) + " unless they clear or it is resumed"}, true
+	}
+	if strings.HasSuffix(r.Note, " is inconclusive") || strings.HasSuffix(r.Note, " are inconclusive") {
+		return CanaryHold{Unclear: true, Summary: "paused before 1.5, no time limit"}, true
+	}
+	return CanaryHold{Summary: "paused by a person; no time limit"}, true
 }

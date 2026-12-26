@@ -78,6 +78,7 @@ func (s DeploymentService) releaseConfig(ctx context.Context, env environment.En
 		for _, step := range binding.CanarySteps {
 			cfg.Spec.Strategy.Steps = append(cfg.Spec.Strategy.Steps, config.StrategyStep{Weight: step.Weight, Pause: step.Pause.String()})
 		}
+		cfg.Spec.Strategy.InconclusiveTimeout = binding.CanaryInconclusiveTimeout
 	default:
 		return nil, artifact.Artifact{}, ErrUnsupportedPlan
 	}

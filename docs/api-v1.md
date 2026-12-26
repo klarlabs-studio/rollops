@@ -358,7 +358,9 @@ observations when creating the environment, then plan with `--strategy canary`.
 For example, set `[{"weight":25,"pause":"120s"},{"weight":100}]` for a
 two-minute bake followed by the final health gate. Weights must increase and
 end at 100. Rollops applies the workload once, then checks health at each
-configured stage. Traffic routing is outside this bake mode. An admitted
+configured stage. When the target declares checks (Prometheus metrics, an HTTP
+or TCP probe, or a smoke command), they run at the end of every step's bake,
+and only a pass raises the weight: a failure at 50% never reaches 100%. Traffic routing is outside this bake mode. An admitted
 bake resumes from its saved step after a daemon restart. The deploy command
 works in process and
 waits until the deployment reaches verification. If interrupted locally,
@@ -426,10 +428,37 @@ returns a conflict. The daemon resumes a rollback interrupted before an
 outcome was recorded and finishes verification if the reviewed baseline is
 already live. A recorded rollback failure waits for an explicit retry.
 
-If target health is inconclusive during a canary, Rollops pauses and records
-the reason on the deployment timeline. Use `rollops resume "$deployment_id"`
-after restoring health observation. Resume starts a fresh bake for the
-current step.
+If target health or a declared check is inconclusive during a canary, Rollops
+pauses at the current weight and records the reason on the deployment
+timeline. While it holds, the daemon measures again at the step's interval
+(its bake time, at least a minute, at most half the limit): a pass resumes
+the same step with a fresh bake, never the next weight; a failure fails the
+deployment at once; an unclear reading keeps holding. You can also use
+`rollops resume "$deployment_id"`, which starts a fresh bake for the current
+step and clears the deadline.
+
+An inconclusive pause has a time limit, 10 minutes unless the target sets
+another. It counts from the first unclear reading: a pass that does not
+survive the fresh bake keeps that start, so flapping cannot extend it. If the
+checks have not cleared and nobody resumed by then, the pause
+counts as a failed check: the deployment fails with cause `canary-unclear`,
+and a reviewed automatic rollback restores the previous release. A late
+resume fails it too. There is no way to switch the limit off; a canary must
+not hold part of the traffic indefinitely on evidence nobody can read. A
+pause you set yourself with `:pause` never expires.
+
+Set the limit per target with `"canaryInconclusiveTimeout": "1800s"` next to
+`canarySteps` in the create-environment request, between `60s` and `86400s`.
+One minute is the longest single check, so one full round always fits.
+Environment reads show the effective limit, the default included. A plan
+that uses a set limit lists it as `strategy.canary.inconclusiveTimeout`, and
+the deployment keeps the value it was admitted with.
+
+While a canary is paused, `rollops deployment status` and the dashboard show
+why it holds and until when: `canary_hold.unclear`, `canary_hold.fails_at`
+and a one-line `canary_hold.summary`. A pause from before v1.5.0 shows
+"paused before 1.5, no time limit": it has no deadline and is not ended by
+the upgrade.
 
 To opt in to automatic rollback, create a canary, rolling, direct, or blue-green plan with
 `--automatic-rollback true` (HTTP `automaticRollback`, gRPC and MCP
@@ -487,9 +516,10 @@ can be set up to 10 seconds. An unexpected status fails the check. A
 connection failure or timeout yields an inconclusive result. Either result
 blocks promotion, and `rollops verify` records the verdict.
 
-At the end of the final canary bake, an unexpected status fails the rollout.
+At the end of each canary step's bake, an unexpected status fails the rollout.
 A reviewed automatic rollback can then restore the previous release. An
-unavailable probe pauses the rollout, and resuming starts the final bake again.
+unavailable probe pauses the rollout, and resuming starts that step's bake
+again.
 
 Planning records a digest of the resolved probe without contacting the
 endpoint. An endpoint change before apply invalidates the plan. Verify and
@@ -512,7 +542,7 @@ in the v1 create-environment request.
 The check opens and closes one TCP connection. The timeout defaults to 5
 seconds and can be set up to 10 seconds. A refused connection fails the
 check and can trigger a reviewed canary rollback. A timeout or resolution
-failure is inconclusive and pauses a final canary bake. Both outcomes
+failure is inconclusive and pauses the canary at its current step. Both outcomes
 block promotion.
 
 The plan records a digest without opening a connection. Changing the
@@ -547,10 +577,10 @@ an explicit `min`, `max`, `sum`, or `any` reduction. Keep credentials out of
 queries and expressions.
 
 Planning records a digest of the check and endpoint without querying the
-provider. A change before apply invalidates the plan. After the final canary
-bake, Rollops uses the admitted check snapshot before entering verification.
-Missing or unusable observations pause the canary and record the reason.
-Resume restarts the final bake and checks again. Verify and promote also use
+provider. A change before apply invalidates the plan. After each canary step's
+bake, Rollops uses the admitted check snapshot before raising the weight or
+entering verification. Missing or unusable observations pause the canary and
+record the reason. Resume restarts that step's bake and checks again. Verify and promote also use
 the admitted check snapshot. Failed or incomplete measurements block
 promotion, and `rollops verify` records the verdict. Environment reads show
 whether a check is configured. Plans, environment reads, and verification

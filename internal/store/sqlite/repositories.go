@@ -377,9 +377,9 @@ func insertTargets(ctx context.Context, q querier, e environment.Environment) er
 			return err
 		}
 		if _, err := q.ExecContext(ctx,
-			`INSERT INTO target_bindings (environment_id, name, driver, config, labels, position, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history, approval_risk_condition, feature_flag_control, gateway_traffic, metric_plugin_check)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			e.ID, t.Name, t.Driver, config, labels, i, string(steps), string(check), string(probe), string(command), string(tcp), t.ApprovalRiskThreshold, string(riskHistory), t.ApprovalRiskCondition, string(flag), string(gateway), string(metricPlugin),
+			`INSERT INTO target_bindings (environment_id, name, driver, config, labels, position, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history, approval_risk_condition, feature_flag_control, gateway_traffic, metric_plugin_check, canary_inconclusive_timeout)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			e.ID, t.Name, t.Driver, config, labels, i, string(steps), string(check), string(probe), string(command), string(tcp), t.ApprovalRiskThreshold, string(riskHistory), t.ApprovalRiskCondition, string(flag), string(gateway), string(metricPlugin), int64(t.CanaryInconclusiveTimeout),
 		); err != nil {
 			return wrap("insert target binding", err)
 		}
@@ -392,7 +392,7 @@ func insertTargets(ctx context.Context, q querier, e environment.Environment) er
 // written with rather than one sorted by name.
 func withTargets(ctx context.Context, q querier, e environment.Environment) (environment.Environment, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT name, driver, config, labels, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history, approval_risk_condition, feature_flag_control, gateway_traffic, metric_plugin_check FROM target_bindings
+		`SELECT name, driver, config, labels, canary_steps, prometheus_check, http_probe, command_check, tcp_probe, approval_risk_threshold, approval_risk_history, approval_risk_condition, feature_flag_control, gateway_traffic, metric_plugin_check, canary_inconclusive_timeout FROM target_bindings
 		 WHERE environment_id = ? ORDER BY position`, e.ID)
 	if err != nil {
 		return environment.Environment{}, wrap("load target bindings", err)
@@ -403,7 +403,7 @@ func withTargets(ctx context.Context, q querier, e environment.Environment) (env
 			config, labels                                                              string
 			steps, check, probe, command, tcp, riskHistory, flag, gateway, metricPlugin []byte
 		)
-		if err := sc.Scan(&t.Name, &t.Driver, &config, &labels, &steps, &check, &probe, &command, &tcp, &t.ApprovalRiskThreshold, &riskHistory, &t.ApprovalRiskCondition, &flag, &gateway, &metricPlugin); err != nil {
+		if err := sc.Scan(&t.Name, &t.Driver, &config, &labels, &steps, &check, &probe, &command, &tcp, &t.ApprovalRiskThreshold, &riskHistory, &t.ApprovalRiskCondition, &flag, &gateway, &metricPlugin, &t.CanaryInconclusiveTimeout); err != nil {
 			return environment.TargetBinding{}, err
 		}
 		if t.Config, err = decodeRefMap(config); err != nil {

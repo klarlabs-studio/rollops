@@ -445,6 +445,12 @@ message TargetSpec {
   FeatureFlagControl feature_flag = 13;
   GatewayTraffic gateway_traffic = 14;
   MetricPluginCheck metric_plugin = 15;
+
+  // How long a canary may hold its weight while its checks are inconclusive
+  // before that counts as a failed check (ADR-0011 item 2). Unset means 10
+  // minutes. Allowed: 1 minute to 24 hours, and only with canary_steps; it
+  // cannot be switched off. Plans state a set value.
+  google.protobuf.Duration canary_inconclusive_timeout = 16;
 }
 
 // TargetBinding is what a read returns instead of a TargetSpec: the keys the
@@ -470,6 +476,10 @@ message TargetBinding {
   bool feature_flag_configured = 13;
   bool gateway_traffic_configured = 14;
   bool metric_plugin_configured = 15;
+
+  // The effective limit for an inconclusive canary: the set value, or the
+  // 10-minute default. Unset when the binding has no canary steps.
+  google.protobuf.Duration canary_inconclusive_timeout = 16;
 }
 
 // PolicyBinding puts a policy in force for an environment. Where it applies is
@@ -855,6 +865,24 @@ message Deployment {
   string previous_deployment_id = 13;
 
   uint64 revision = 14;
+
+  // canary_hold is set while a canary is paused at its weight.
+  CanaryHold canary_hold = 15;
+}
+
+// CanaryHold says why a paused canary holds its weight, and until when.
+message CanaryHold {
+  // unclear is true when the canary's checks were inconclusive, false when a
+  // person paused it.
+  bool unclear = 1;
+
+  // fails_at is when an unclear hold counts as a failed check (ADR-0011
+  // item 2). Unset for a person's pause and for a canary paused before
+  // v1.5.0: neither has a time limit.
+  google.protobuf.Timestamp fails_at = 2;
+
+  // summary says the same in one line for people.
+  string summary = 3;
 }
 
 // ApplyPlanRequest asks for a stored plan to be carried out.

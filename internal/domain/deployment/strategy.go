@@ -52,3 +52,22 @@ func ValidateCanarySteps(steps []CanaryStep) error {
 	}
 	return nil
 }
+
+// How long an inconclusive canary may hold its weight before that counts as
+// a failed check (ADR-0011 item 2). The limit can be set but not switched
+// off. One minute bounds every single check (metric analysis, probes, smoke
+// commands), so one full round always fits.
+const (
+	DefaultCanaryInconclusiveTimeout = 10 * time.Minute
+	MinCanaryInconclusiveTimeout     = time.Minute
+	MaxCanaryInconclusiveTimeout     = 24 * time.Hour
+)
+
+// ValidateCanaryInconclusiveTimeout accepts zero (the default) or a limit
+// between MinCanaryInconclusiveTimeout and MaxCanaryInconclusiveTimeout.
+func ValidateCanaryInconclusiveTimeout(d time.Duration) error {
+	if d == 0 || d >= MinCanaryInconclusiveTimeout && d <= MaxCanaryInconclusiveTimeout {
+		return nil
+	}
+	return fmt.Errorf("deployment: the canary inconclusive timeout must be between %s and %s; it cannot be switched off", MinCanaryInconclusiveTimeout, MaxCanaryInconclusiveTimeout)
+}

@@ -99,6 +99,9 @@ func assertTargets(t *testing.T, got, want []environment.TargetBinding) {
 		if !sameMap(got[i].Labels, want[i].Labels) {
 			t.Errorf("target %d labels = %v, want %v", i, got[i].Labels, want[i].Labels)
 		}
+		if got[i].CanaryInconclusiveTimeout != want[i].CanaryInconclusiveTimeout {
+			t.Errorf("target %d canary inconclusive timeout = %s, want %s", i, got[i].CanaryInconclusiveTimeout, want[i].CanaryInconclusiveTimeout)
+		}
 	}
 }
 

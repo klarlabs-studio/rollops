@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/value"
 )
@@ -335,3 +336,39 @@ func TestVariablesMustBeResolvable(t *testing.T) {
 type fakeResolver struct{}
 
 func (fakeResolver) ResolveSecret(string) (string, error) { return "the-real-kubeconfig", nil }
+
+// ADR-0011 item 2: how long an inconclusive canary may hold its weight can
+// be set, from one full round of checks (one minute bounds every check) to
+// a day, but not switched off: zero means the 10-minute default.
+func TestCanaryInconclusiveTimeoutBounds(t *testing.T) {
+	steps := []deployment.CanaryStep{{Weight: 50, Pause: time.Minute}, {Weight: 100}}
+	for _, tc := range []struct {
+		name    string
+		steps   []deployment.CanaryStep
+		timeout time.Duration
+		ok      bool
+	}{
+		{"unset means the default", steps, 0, true},
+		{"one minute", steps, time.Minute, true},
+		{"a day", steps, 24 * time.Hour, true},
+		{"shorter than a round of checks", steps, 59 * time.Second, false},
+		{"longer than a day", steps, 24*time.Hour + time.Second, false},
+		{"negative, an attempt to switch it off", steps, -time.Second, false},
+		{"without canary steps it means nothing", nil, 20 * time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := valid()
+			env.Targets[0].CanarySteps = tc.steps
+			env.Targets[0].CanaryInconclusiveTimeout = tc.timeout
+			if err := env.Validate(); (err == nil) != tc.ok {
+				t.Fatalf("Validate() = %v, want ok %v", err, tc.ok)
+			}
+		})
+	}
+	if got := (TargetBinding{}).InconclusiveLimit(); got != 10*time.Minute {
+		t.Fatalf("default limit %s, want 10m", got)
+	}
+	if got := (TargetBinding{CanaryInconclusiveTimeout: time.Hour}).InconclusiveLimit(); got != time.Hour {
+		t.Fatalf("set limit %s, want 1h", got)
+	}
+}

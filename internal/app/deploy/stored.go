@@ -503,6 +503,11 @@ func deploymentOperation(target string, a artifact.Artifact, strategy config.Str
 				To:   step.Pause,
 			})
 		}
+		// A set limit is reviewed like the steps; the default is left out so
+		// plans that do not set one keep their shape (ADR-0011 item 2).
+		if limit := strategy.InconclusiveTimeout; limit > 0 {
+			changes = append(changes, plan.Change{Path: "strategy.canary.inconclusiveTimeout", To: limit.String()})
+		}
 	}
 	changes = append(changes, checks...)
 	return plan.PlannedOperation{

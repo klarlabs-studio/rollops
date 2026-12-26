@@ -51,6 +51,10 @@ const FailureCauseCanaryAnalysis = "canary-analysis"
 // FailureCauseCanaryHTTP means a reviewed canary HTTP probe returned an unexpected status.
 const FailureCauseCanaryHTTP = "canary-http"
 
+// FailureCauseCanaryUnclear means a reviewed canary's checks stayed
+// inconclusive past its time limit, which counts as a failure (ADR-0011).
+const FailureCauseCanaryUnclear = "canary-unclear"
+
 // FailureCauseCanaryTCP means a reviewed canary TCP connection was refused.
 const FailureCauseCanaryTCP = "canary-tcp"
 

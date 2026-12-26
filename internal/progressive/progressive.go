@@ -24,6 +24,9 @@ type Step struct {
 type Plan struct {
 	Strategy string
 	Steps    []Step
+	// InconclusiveTimeout is the reviewed canary's limit on an inconclusive
+	// pause; zero means the default (ADR-0011 item 2).
+	InconclusiveTimeout time.Duration `json:",omitzero"`
 }
 
 // PlanFor resolves a config strategy into concrete steps. Canary uses the
@@ -37,7 +40,7 @@ func PlanFor(s config.Strategy) Plan {
 			steps = []Step{{Weight: 10}, {Weight: 50}, {Weight: 100}}
 		}
 		steps = ensureFull(steps)
-		return Plan{Strategy: "canary", Steps: steps}
+		return Plan{Strategy: "canary", Steps: steps, InconclusiveTimeout: s.InconclusiveTimeout}
 	case "blue-green", "direct":
 		return Plan{Strategy: s.Type, Steps: []Step{{Weight: 100}}}
 	default: // rolling

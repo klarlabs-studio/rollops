@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"fmt"
 	"maps"
 	"net/url"
 	"slices"
@@ -104,6 +105,7 @@ func environmentView(e environment.Environment) *pb.Environment {
 				CanarySteps: convert(t.CanarySteps, func(step deployment.CanaryStep) *pb.CanaryStep {
 					return &pb.CanaryStep{Weight: int32(step.Weight), Pause: durationpb.New(step.Pause)}
 				}),
+				CanaryInconclusiveTimeout: canaryLimitView(t),
 			}
 		}),
 		Policies: convert(e.Policies, func(p environment.PolicyBinding) *pb.PolicyBinding {
@@ -165,6 +167,13 @@ func environmentInput(p identity.ProjectID, req *pb.CreateEnvironmentRequest) (e
 				return environment.Environment{}, errInvalid
 			}
 			binding.CanarySteps = append(binding.CanarySteps, deployment.CanaryStep{Weight: int(step.GetWeight()), Pause: pause.AsDuration()})
+		}
+		if limit := target.GetCanaryInconclusiveTimeout(); limit != nil {
+			if limit.CheckValid() != nil || limit.AsDuration() <= 0 || !proto.Equal(limit, durationpb.New(limit.AsDuration())) {
+				return environment.Environment{}, fmt.Errorf("%w: canary_inconclusive_timeout must be between %s and %s; it cannot be switched off",
+					errInvalid, deployment.MinCanaryInconclusiveTimeout, deployment.MaxCanaryInconclusiveTimeout)
+			}
+			binding.CanaryInconclusiveTimeout = limit.AsDuration()
 		}
 		if check := target.GetPrometheus(); check != nil {
 			interval := check.GetInterval()
@@ -367,4 +376,13 @@ func databaseHooksInput(h *pb.DatabaseHooks) (release.DatabaseHooks, error) {
 		return release.DatabaseHooks{}, errInvalid
 	}
 	return hooks, nil
+}
+
+// canaryLimitView shows the effective limit for an inconclusive canary, the
+// default included, so a reader never has to know it.
+func canaryLimitView(t environment.TargetBinding) *durationpb.Duration {
+	if len(t.CanarySteps) == 0 {
+		return nil
+	}
+	return durationpb.New(t.InconclusiveLimit())
 }

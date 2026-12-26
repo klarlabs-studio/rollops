@@ -1,24 +1,15 @@
-// Package stack pins the Klarlatz/OSS components Rollops is assembled from
-// (TDD §2 Stack Mapping). The blank imports keep these modules as direct
-// dependencies and prove the whole stack resolves and compiles together
-// before any package wires them in. As each build phase consumes a component
-// for real, its import moves out of here into the consuming package.
+// Package stack documents the Klarlatz/OSS libraries RollOps is built on and
+// where each one is used. It imports none of them: a module is a dependency
+// only where a package uses it.
 //
-//	statekit    rollout lifecycle statechart
-//	axi         step execution kernel (imported as go.klarlabs.de/axi)
-//	fortify     resilience: retry / circuit-breaker / rate-limit / bulkhead
-//	decisionkit reserved pin (commitment/deadline risk; blast-radius is internal/risk)
-//	bolt        structured, compliance-grade audit + event logging
-//	mcp         MCP server for the agent surface (imported as go.klarlabs.de/mcp)
-//	mnemos      reserved pin (not a Store backend)
+//	statekit  rollout lifecycle and step statecharts (internal/rollout, internal/progressive, internal/engine)
+//	fortify   resilience: retry, circuit breaker (internal/step, internal/security)
+//	bolt      structured audit logging (internal/audit)
+//	mcp       MCP server for the agent surface (internal/mcp, cmd/rollopsd)
+//
+// RollOps requires no sibling tool (mnemos, kiln, warden, nox, netrun, roady,
+// …): it installs, starts and does its whole job without them. It may work
+// with one when the operator chooses that integration, such as a warden
+// source gate or kiln as an allowed builder, but none is compiled in or the
+// only choice. internal/stack/standalone_test.go checks go.mod.
 package stack
-
-import (
-	_ "github.com/felixgeelhaar/decisionkit/risk"
-	_ "go.klarlabs.de/axi"
-	_ "go.klarlabs.de/bolt"
-	_ "go.klarlabs.de/fortify"
-	_ "go.klarlabs.de/mcp"
-	_ "go.klarlabs.de/mnemos"
-	_ "go.klarlabs.de/statekit"
-)

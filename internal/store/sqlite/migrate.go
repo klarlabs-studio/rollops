@@ -86,6 +86,9 @@ var migration0033 string
 //go:embed migrations/0034_watch_observations.sql
 var migration0034 string
 
+//go:embed migrations/0035_canary_inconclusive_timeout.sql
+var migration0035 string
+
 // domainMigrations holds the schema for the domain model, starting above the
 // legacy baseline.
 var domainMigrations = []migration{
@@ -111,6 +114,7 @@ var domainMigrations = []migration{
 	{version: 32, name: "retirement_reactivation", sql: migration0032},
 	{version: 33, name: "metric_plugin_checks", sql: migration0033},
 	{version: 34, name: "watch_observations", sql: migration0034},
+	{version: 35, name: "canary_inconclusive_timeout", sql: migration0035},
 }
 
 // applyVersioned brings db up to the last migration in ms. Each migration runs

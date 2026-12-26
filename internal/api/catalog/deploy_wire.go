@@ -13,6 +13,7 @@ import (
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	verifyv1 "go.klarlabs.de/rollops/pkg/verify/v1"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 var strategies = map[pb.Strategy]deployment.Strategy{
@@ -127,6 +128,12 @@ func deploymentView(p plan.DeploymentPlan, r rollout.Rollout, source deploymentS
 	switch r.Phase {
 	case rollout.PhasePromoted, rollout.PhaseRolledBack, rollout.PhaseCancelled, rollout.PhaseFailed:
 		out.FinishedAt = stamp(r.UpdatedAt)
+	}
+	if hold, ok := engine.CanaryHoldOf(r); ok {
+		out.CanaryHold = &pb.CanaryHold{Unclear: hold.Unclear, Summary: hold.Summary}
+		if !hold.FailsAt.IsZero() {
+			out.CanaryHold.FailsAt = timestamppb.New(hold.FailsAt)
+		}
 	}
 	return out
 }

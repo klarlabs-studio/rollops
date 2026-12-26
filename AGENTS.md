@@ -137,9 +137,14 @@ and not to discard.
 
 ## Stack
 
-Build on the pinned stack, don't reinvent (see `internal/stack/stack.go`):
-`go.klarlabs.de/{statekit,axi,fortify,bolt,mcp,mnemos}` +
-`github.com/felixgeelhaar/decisionkit` (risk gate). Note `axi`/`mcp`, not `-go`.
-Risk feeds the policy engine as an **input** (spec §12.4) — it is not a parallel
+Build on the libraries already in use, don't reinvent (see
+`internal/stack/stack.go`): `go.klarlabs.de/{statekit,fortify,bolt,mcp}`. Note
+`mcp`, not `-go`. RollOps requires no sibling tool (mnemos, kiln, warden,
+nox, …): it installs, starts and does its whole job without them. Tools can
+use each other, but not wired in or required: an integration the operator
+chooses (a warden source gate, kiln as an allowed builder) is fine; compiled
+in, the only choice, or needed for the core job is not.
+`internal/stack/standalone_test.go` checks go.mod. The blast-radius risk score
+is `internal/risk`. Risk feeds the policy engine as an **input** (spec §12.4) — it is not a parallel
 authorization system. CEL stays the only bounded expression language; a second
 one requires an ADR.
