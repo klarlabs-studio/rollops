@@ -7,19 +7,14 @@
 # What ships is scanned: code, docs, READMEs, the changelog, example and
 # deployment manifests, the plugin registry, test data and the integration
 # harness. A finding there is fixed, or judged one by one in
-# .nox/baseline.json with its reason. Only nox's own files, generated output
-# and (for now) the agent notes stay excluded, each with its reason below.
+# .nox/baseline.json with its reason. Only nox's own files and generated
+# output stay excluded, each with its reason below.
 scan:
   exclude:
     # The baseline itself is a list of SHA-256 finding fingerprints, which
     # match high-entropy secret rules. vex.json is nox's other judgement file.
     - ".nox/baseline.json"
     - ".nox/vex.json"
-
-    # Agent OS notes: prose session logs and threads. They quote already-revoked
-    # credentials by design (e.g. the leaked PAT recorded as revoked), which
-    # SEC-435 reads as live secrets.
-    - "memory/"
 
     # This file: it documents the false-positive patterns it excludes, so the
     # rules match the explanations (IAC-351 fires on the comment describing
