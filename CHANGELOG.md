@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+Added:
+
+- **Every release carries SBOMs** (#414). Each archive has a CycloneDX SBOM
+  beside it (`<archive>.sbom.json`), named in `checksums.txt`, so the
+  manifest's one signature covers it too. Each platform image of rollopsd
+  (linux/amd64, linux/arm64) carries a signed CycloneDX attestation on its
+  own digest, signed by the release workflow's identity for the tag. The
+  release run verifies both before it moves `:latest`. The commands to check
+  them yourself are in `docs/release-checklist.md`.
+
 ## v1.5.0 - A canary checks every step and does not hold forever; the release signs itself
 
 Released 2026-12-26.

@@ -101,7 +101,23 @@ gh release download "$TAG" --repo klarlabs-studio/rollops --pattern 'checksums.t
 cosign verify-blob --bundle "rollops-$TAG/checksums.txt.bundle" \
   --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "rollops-$TAG/checksums.txt"
 (cd "rollops-$TAG" && shasum -a 256 -c checksums.txt --ignore-missing)
+
+# The SBOMs. Each archive's SBOM is named in checksums.txt, so the check above
+# covers it once it is downloaded beside the archives.
+gh release download "$TAG" --repo klarlabs-studio/rollops --pattern '*.sbom.json' --dir "rollops-$TAG"
+(cd "rollops-$TAG" && shasum -a 256 -c checksums.txt --ignore-missing)
+# Each platform image carries its own signed CycloneDX attestation, on the
+# platform digest, not on the index.
+for platform in linux/amd64 linux/arm64; do
+  PLATFORM_DIGEST=$(docker buildx imagetools inspect --raw "ghcr.io/klarlabs-studio/rollopsd@$DIGEST" |
+    jq -r --arg os "${platform%/*}" --arg arch "${platform#*/}" \
+      '.manifests[] | select(.platform.os == $os and .platform.architecture == $arch) | .digest')
+  cosign verify-attestation --type cyclonedx "ghcr.io/klarlabs-studio/rollopsd@$PLATFORM_DIGEST" \
+    --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" |
+    jq -r '.payload | @base64d | fromjson | .subject[].digest.sha256'   # must print $PLATFORM_DIGEST without "sha256:"
+done
 ```
 
-The pin PR names the digest and says that all three checks passed. The
+The pin PR names the digest and says that all four checks passed: signature,
+provenance, binaries and SBOMs. v1.5.0 and earlier carry no SBOMs. The
 image's BuildKit provenance inside the index is unsigned and is not relied on.
