@@ -210,6 +210,7 @@ func (w *Watcher) TickHint(ctx context.Context, repoHint string) []RepoOutcome {
 			return []RepoOutcome{{Err: fmt.Errorf("watch: acquire leader lease: %w", err)}}
 		}
 		if !ok {
+			w.forgetFailures()
 			return []RepoOutcome{{Err: ErrNotLeader}}
 		}
 	}

@@ -211,6 +211,28 @@ func (f *failStreak) clear(key string) {
 	delete(f.saidAt, key)
 }
 
+// clearAll drops every streak.
+func (f *failStreak) clearAll() {
+	if f == nil {
+		return
+	}
+	for k := range f.msg {
+		f.clear(k)
+	}
+}
+
+// forgetFailures drops every failure streak when this replica is not the
+// reconcile leader: what failed under its lease is the new leader's to report,
+// and a lease regained later must not report a duration from before.
+func (w *Watcher) forgetFailures() {
+	w.failures.clearAll()
+	if r := w.imageReports; r != nil {
+		r.mu.Lock()
+		r.failures.clearAll()
+		r.mu.Unlock()
+	}
+}
+
 // clearRepo drops every streak for a repo (the repo key itself and every
 // "repo/path" target under it). A Git change means desired state moved, so a
 // previously permanent refusal deserves another look.

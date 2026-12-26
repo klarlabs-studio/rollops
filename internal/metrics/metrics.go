@@ -91,6 +91,13 @@ func (m *Metrics) SetImageAutomationFailing(declaration string, failing bool) {
 	m.imageFailing.WithLabelValues(declaration).Set(boolGauge(failing))
 }
 
+// ResetFailing drops every failing series, for a replica that lost the
+// reconcile lease.
+func (m *Metrics) ResetFailing() {
+	m.targetFailing.Reset()
+	m.imageFailing.Reset()
+}
+
 func boolGauge(b bool) float64 {
 	if b {
 		return 1

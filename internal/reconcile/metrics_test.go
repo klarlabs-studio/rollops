@@ -17,6 +17,7 @@ type fakeSink struct {
 	// failing and imageFailing hold each label's last gauge value.
 	failing      map[string]bool
 	imageFailing map[string]bool
+	resets       int
 }
 
 func newFakeSink() *fakeSink {
@@ -34,17 +35,22 @@ func (f *fakeSink) SetTargetFailing(target string, failing bool) {
 func (f *fakeSink) SetImageAutomationFailing(declaration string, failing bool) {
 	f.imageFailing[declaration] = failing
 }
+func (f *fakeSink) ResetFailing() {
+	f.resets++
+	f.failing = map[string]bool{}
+	f.imageFailing = map[string]bool{}
+}
 
 // #397: rollops_reconcile_total{result="error"} could not say which target
 // failed, so the alert could not name it. Each target's state is a gauge; a
-// held failure is still failing, and a follower's tick says nothing.
+// held failure is still failing. (Not-leader comes alone and resets the
+// gauges: TestLosingTheLeaseForgetsWhatFailed.)
 func TestRecordTick_SetsEachTargetsFailingGauge(t *testing.T) {
 	sink := newFakeSink()
 	recordTick(sink, time.Second, []RepoOutcome{
 		{Repo: "a"},
 		{Repo: "b", Err: errors.New("signature does not verify")},
 		{Repo: "c/.rollops/v1/web.json", Err: errors.New("Forbidden"), held: true},
-		{Repo: "d", Err: ErrNotLeader},
 		{Repo: "e", WaitingOn: "shop-db"},
 	})
 	want := map[string]bool{"a": false, "b": true, "c/.rollops/v1/web.json": true, "e": false}
@@ -52,9 +58,6 @@ func TestRecordTick_SetsEachTargetsFailingGauge(t *testing.T) {
 		if got, ok := sink.failing[k]; !ok || got != v {
 			t.Errorf("failing[%q] = %v (set %v), want %v", k, got, ok, v)
 		}
-	}
-	if _, ok := sink.failing["d"]; ok {
-		t.Error("a follower's not-leader tick set the failing gauge")
 	}
 }
 

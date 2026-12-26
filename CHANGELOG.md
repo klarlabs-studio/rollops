@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Upgrade notes:
+
+- **Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml`** for the two new
+  alerts below. Without it the metrics are exposed but nothing alerts on them.
+  No flag, environment variable or configuration field is added.
+
 - **A failure that lasts is said again hourly** (#397). An identical failure
   stays quiet after its escalation (#182), but every hour the log names the
   target, the error and how long it has failed, for reconciles and for image
@@ -11,6 +17,8 @@
   1 while a watched target's last reconcile failed, and
   `rollops_image_automation_failing{declaration}` does the same for image
   automation, which had no metric before. Both are bounded by the watch list.
+  A replica that loses the reconcile lease drops both, so only the leader
+  reports what fails.
 - **Alerts name the failing target** (#397). `RollopsTargetFailing` and
   `RollopsImageAutomationFailing` fire per target or declaration after 15
   minutes. Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml` to get them.

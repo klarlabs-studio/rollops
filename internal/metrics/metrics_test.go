@@ -62,3 +62,17 @@ func TestMetrics_FailingGaugesNameTheirTarget(t *testing.T) {
 		}
 	}
 }
+
+// A replica that loses the lease drops every failing series it set.
+func TestMetrics_ResetFailingDropsEverySeries(t *testing.T) {
+	m := New()
+	m.SetTargetFailing("shop", true)
+	m.SetImageAutomationFailing("shop/.rollops/v1/api.json", true)
+	m.ResetFailing()
+	out := scrape(t, m)
+	for _, gone := range []string{`rollops_target_failing{`, `rollops_image_automation_failing{`} {
+		if strings.Contains(out, gone) {
+			t.Errorf("after ResetFailing the scrape still has %s\n---\n%s", gone, out)
+		}
+	}
+}
