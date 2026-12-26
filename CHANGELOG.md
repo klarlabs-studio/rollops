@@ -26,6 +26,11 @@ Upgrade notes:
   in sync. Targets taken down by a completed workload retirement are left
   out. The daemon stores the checks in a new table; going back to v1.3.0
   leaves it unread and in place.
+- **The drift report no longer slows down as history grows** (#353). It runs
+  on every watch poll and every dashboard load, and read every rollout and
+  the whole history table each time. It now reads the latest rollout of each
+  target and only that target's current phase: with 100,000 history rows,
+  306 ms and 108 MB per report became 18 ms and 196 KB.
 - **An unobserved target raises an alert** (#353).
   `rollops_target_unobserved{target}` is 1 for each target that is still
   unobserved, and `RollopsTargetUnobserved` names it after another 15

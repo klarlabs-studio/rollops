@@ -350,15 +350,30 @@ func (s *Store) LoadRollout(ctx context.Context, id string) (rollout.Rollout, er
 
 // ListRollouts returns the most recent rollouts, newest first.
 func (s *Store) ListRollouts(ctx context.Context, limit int) ([]rollout.Rollout, error) {
-	q := `SELECT id, target_ref, phase, strategy, manifest, risk_score, initiator_kind, initiator_name, step_index, step_total, step_weight, db_rollback_cmd, db_rollback_timeout, db_migrate_cmd, db_backward_compatible, db_migrate_timeout, db_migrate_when, delivery_traffic, delivery_flag, analysis, smoke_test, stepper_snap, rollback_blocked, note, created_at, updated_at,
-		COALESCE((SELECT checkpoint FROM reviewed_database_progress WHERE rollout_id = rollouts.id), ''),
-		COALESCE((SELECT checkpoint FROM reviewed_prune_progress WHERE rollout_id = rollouts.id), '')
-		FROM rollouts ORDER BY updated_at DESC`
+	q := rolloutColumns + ` FROM rollouts ORDER BY updated_at DESC`
 	args := []any{}
 	if limit > 0 {
 		q += ` LIMIT ?`
 		args = append(args, limit)
 	}
+	return s.queryRollouts(ctx, q, args...)
+}
+
+// LatestRollouts returns the most recently updated rollout of every target,
+// newest first. It picks one row per target through the target index and
+// decodes only those, instead of every rollout ever made (#353).
+func (s *Store) LatestRollouts(ctx context.Context) ([]rollout.Rollout, error) {
+	return s.queryRollouts(ctx, rolloutColumns+` FROM rollouts WHERE rowid IN (
+		SELECT (SELECT r.rowid FROM rollouts r WHERE r.target_ref = t.target_ref ORDER BY r.updated_at DESC, r.rowid DESC LIMIT 1)
+		FROM (SELECT DISTINCT target_ref FROM rollouts) t)
+		ORDER BY updated_at DESC`)
+}
+
+const rolloutColumns = `SELECT id, target_ref, phase, strategy, manifest, risk_score, initiator_kind, initiator_name, step_index, step_total, step_weight, db_rollback_cmd, db_rollback_timeout, db_migrate_cmd, db_backward_compatible, db_migrate_timeout, db_migrate_when, delivery_traffic, delivery_flag, analysis, smoke_test, stepper_snap, rollback_blocked, note, created_at, updated_at,
+		COALESCE((SELECT checkpoint FROM reviewed_database_progress WHERE rollout_id = rollouts.id), ''),
+		COALESCE((SELECT checkpoint FROM reviewed_prune_progress WHERE rollout_id = rollouts.id), '')`
+
+func (s *Store) queryRollouts(ctx context.Context, q string, args ...any) ([]rollout.Rollout, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list rollouts: %w", err)
@@ -500,30 +515,54 @@ func (s *Store) WatchObservations(ctx context.Context) (map[string]rollout.Watch
 	return out, rows.Err()
 }
 
-// PhaseEnteredAt walks the history in sequence order: recorded times are
-// text, which does not sort reliably once fractional seconds vary.
-func (s *Store) PhaseEnteredAt(ctx context.Context) (map[string]rollout.PhaseSince, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT rollout_id, phase, at FROM history ORDER BY seq`)
+// PhaseEnteredAt returns, for each given rollout, its latest phase and when
+// it entered the current run of that phase. It walks each target's history
+// newest first through the (target_ref, seq) index and stops where the run
+// began, so the cost follows the run, not the size of the history (#353).
+// Sequence orders the rows; their time text does not sort reliably.
+func (s *Store) PhaseEnteredAt(ctx context.Context, rollouts []rollout.Rollout) (map[string]rollout.PhaseSince, error) {
+	out := make(map[string]rollout.PhaseSince, len(rollouts))
+	for _, r := range rollouts {
+		since, ok, err := s.phaseEnteredAt(ctx, r.TargetRef, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out[r.ID] = since
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) phaseEnteredAt(ctx context.Context, targetRef, rolloutID string) (rollout.PhaseSince, bool, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT rollout_id, phase, at FROM history WHERE target_ref = ? ORDER BY seq DESC`, targetRef)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: phase history: %w", err)
+		return rollout.PhaseSince{}, false, fmt.Errorf("sqlite: phase history: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := make(map[string]rollout.PhaseSince)
+	var (
+		run   rollout.PhaseSince
+		found bool
+	)
 	for rows.Next() {
 		var id, phase, at string
 		if err := rows.Scan(&id, &phase, &at); err != nil {
-			return nil, fmt.Errorf("sqlite: scan phase history: %w", err)
+			return rollout.PhaseSince{}, false, fmt.Errorf("sqlite: scan phase history: %w", err)
 		}
-		if cur, ok := out[id]; ok && cur.Phase == rollout.Phase(phase) {
-			continue // still the same run of this phase
+		if id != rolloutID {
+			continue // another rollout of the same target
+		}
+		if found && run.Phase != rollout.Phase(phase) {
+			break // the run began at the row after this one
 		}
 		since, err := time.Parse(timeFormat, at)
 		if err != nil {
-			return nil, fmt.Errorf("sqlite: phase history %s: %w", id, err)
+			return rollout.PhaseSince{}, false, fmt.Errorf("sqlite: phase history %s: %w", id, err)
 		}
-		out[id] = rollout.PhaseSince{Phase: rollout.Phase(phase), Since: since}
+		run, found = rollout.PhaseSince{Phase: rollout.Phase(phase), Since: since}, true
 	}
-	return out, rows.Err()
+	return run, found, rows.Err()
 }
 
 // History returns the audit/history records for a target, newest first.

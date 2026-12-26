@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -415,15 +416,70 @@ func TestPhaseEnteredAt(t *testing.T) {
 	save("b", rollout.PhasePromoted, t0.Add(2*time.Minute+500*time.Millisecond)) // promoted again
 	save("b", rollout.PhasePromoted, t0.Add(3*time.Minute))
 
-	got, err := db.PhaseEnteredAt(ctx)
+	// c and d share a target, and c's rows interleave with d's: only the
+	// rollout asked about counts.
+	share := func(id string, phase rollout.Phase, at time.Time) {
+		t.Helper()
+		r := rollout.Rollout{ID: id, TargetRef: "shop/prod/shared", Phase: phase, CreatedAt: t0, UpdatedAt: at}
+		if err := db.SaveRollout(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	share("d", rollout.PhasePromoted, t0)
+	share("c", rollout.PhaseDeploying, t0.Add(time.Minute))
+	share("d", rollout.PhasePromoted, t0.Add(2*time.Minute)) // d saved again meanwhile
+	share("c", rollout.PhasePromoted, t0.Add(3*time.Minute))
+	share("d", rollout.PhasePromoted, t0.Add(4*time.Minute))
+
+	latest, err := db.LatestRollouts(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	got, err := db.PhaseEnteredAt(ctx, latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := got["d"]; d.Phase != rollout.PhasePromoted || !d.Since.Equal(t0) {
+		t.Errorf("d = %+v, want promoted since %s despite c's rows between", d, t0)
+	}
+	if _, asked := got["c"]; asked {
+		t.Errorf("c is not its target's latest rollout and was not asked about: %+v", got)
 	}
 	if a := got["a"]; a.Phase != rollout.PhasePromoted || !a.Since.Equal(t0.Add(time.Minute)) {
 		t.Errorf("a = %+v, want promoted since %s", a, t0.Add(time.Minute))
 	}
 	if b := got["b"]; b.Phase != rollout.PhasePromoted || !b.Since.Equal(t0.Add(2*time.Minute+500*time.Millisecond)) {
 		t.Errorf("b = %+v, want promoted since its latest entry %s", b, t0.Add(2*time.Minute+500*time.Millisecond))
+	}
+}
+
+// #353: the drift report reads one rollout per target, the latest by
+// update, newest first, without reading every rollout ever made.
+func TestLatestRollouts(t *testing.T) {
+	db := openTemp(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	for i, r := range []rollout.Rollout{
+		{ID: "a1", TargetRef: "shop/prod/a", Phase: rollout.PhasePromoted, UpdatedAt: t0},
+		{ID: "a2", TargetRef: "shop/prod/a", Phase: rollout.PhaseDeploying, UpdatedAt: t0.Add(2 * time.Minute)},
+		{ID: "b1", TargetRef: "shop/prod/b", Phase: rollout.PhasePromoted, UpdatedAt: t0.Add(3 * time.Minute)},
+		{ID: "b0", TargetRef: "shop/prod/b", Phase: rollout.PhaseRolledBack, UpdatedAt: t0.Add(time.Minute)},
+	} {
+		r.CreatedAt = t0.Add(time.Duration(i) * time.Second)
+		if err := db.SaveRollout(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := db.LatestRollouts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, r := range got {
+		ids = append(ids, r.ID)
+	}
+	if fmt.Sprint(ids) != "[b1 a2]" {
+		t.Fatalf("LatestRollouts = %v, want [b1 a2]: one per target, newest first", ids)
 	}
 }
 

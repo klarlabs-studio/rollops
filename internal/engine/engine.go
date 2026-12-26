@@ -614,7 +614,7 @@ func observation(check rollout.WatchObservation, checked bool, settledAt, now ti
 // drifted: it is awaiting its first observation, and after UnobservedAfter
 // it is reported as unobserved.
 func (e *Engine) DriftReport(ctx context.Context) ([]DriftItem, error) {
-	rs, err := e.store.ListRollouts(ctx, 0)
+	rs, err := e.store.LatestRollouts(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -622,7 +622,7 @@ func (e *Engine) DriftReport(ctx context.Context) ([]DriftItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	entered, err := e.store.PhaseEnteredAt(ctx)
+	entered, err := e.store.PhaseEnteredAt(ctx, rs)
 	if err != nil {
 		return nil, err
 	}

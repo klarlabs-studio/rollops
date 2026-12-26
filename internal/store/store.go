@@ -53,7 +53,11 @@ type Store interface {
 	// PhaseEnteredAt returns, per rollout ID, its latest phase and when it
 	// entered that phase: the first history record of the latest unbroken run
 	// of that phase. Later saves in the same phase do not move it.
-	PhaseEnteredAt(ctx context.Context) (map[string]rollout.PhaseSince, error)
+	PhaseEnteredAt(ctx context.Context, rollouts []rollout.Rollout) (map[string]rollout.PhaseSince, error)
+
+	// LatestRollouts returns the most recently updated rollout of every
+	// target, newest first.
+	LatestRollouts(ctx context.Context) ([]rollout.Rollout, error)
 
 	// History returns the audit/history records for a target, newest first.
 	History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error)
