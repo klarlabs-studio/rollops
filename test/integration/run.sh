@@ -98,8 +98,10 @@ for i in $(seq 1 30); do
   sleep 1
   [ "$i" = 30 ] && { echo "vault did not come up"; compose logs vault; exit 1; }
 done
-# The header goes in on stdin, so the token is not among curl's arguments.
-printf 'X-Vault-Token: %s\n' "$ROLLOPS_IT_VAULT_TOKEN" | curl -s -H @- -X POST \
+# The header goes in on stdin, so the token is not among curl's arguments. A
+# here-string, not a pipe: under pipefail a pipe fails with SIGPIPE (141)
+# whenever curl exits before reading it, which is a matter of timing (#412).
+curl -s -H @- -X POST <<<"X-Vault-Token: $ROLLOPS_IT_VAULT_TOKEN" \
   -d '{"data":{"password":"s3cr3t-live"}}' \
   "http://127.0.0.1:8200/v1/secret/data/myapp" >/dev/null
 

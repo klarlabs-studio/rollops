@@ -11,7 +11,9 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -238,11 +240,15 @@ func TestTheDevVaultTokenIsRandomPerRun(t *testing.T) {
 			t.Errorf("run.sh must contain %q", want)
 		}
 	}
-	// The header goes to curl on stdin (-H @-), so the token is not in its
-	// arguments either, where any local user can read it.
+	// The header goes to curl on stdin (-H @- with a here-string), so the
+	// token is not in its arguments either, where any local user can read it.
 	for _, line := range strings.Split(s, "\n") {
-		if strings.Contains(line, "X-Vault-Token") && !strings.Contains(line, "printf") {
-			t.Errorf("run.sh passes the Vault token as an argument: %q", strings.TrimSpace(line))
+		code := strings.TrimSpace(line)
+		if strings.HasPrefix(code, "#") || !strings.Contains(code, "X-Vault-Token") {
+			continue
+		}
+		if !strings.Contains(code, "-H @-") || !strings.Contains(code, `<<<"X-Vault-Token: $ROLLOPS_IT_VAULT_TOKEN"`) {
+			t.Errorf("run.sh must hand curl the Vault token on stdin (-H @- <<<\"X-Vault-Token: …\"): %q", code)
 		}
 	}
 
@@ -257,6 +263,73 @@ func TestTheDevVaultTokenIsRandomPerRun(t *testing.T) {
 		}
 		if strings.Contains(string(src), `getenv("VAULT_TOKEN", "`) && !strings.Contains(string(src), `getenv("VAULT_TOKEN", "")`) {
 			t.Errorf("%s falls back to a fixed Vault token", f)
+		}
+	}
+}
+
+// run.sh runs under `set -euo pipefail`. A pipe into a reader that may exit
+// before it has read everything (curl failing early, or a stand-in that never
+// reads) kills the writer with SIGPIPE, and pipefail turns that into exit 141:
+// the step fails by timing alone (#412). The Vault write must not depend on
+// curl reading its input. This runs the command exactly as run.sh has it,
+// with a token far larger than a pipe buffer and a curl that reads nothing.
+func TestTheVaultWriteSurvivesACurlThatStopsReading(t *testing.T) {
+	script, err := os.ReadFile("run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var command []string
+	for _, line := range strings.Split(string(script), "\n") {
+		if len(command) == 0 && !strings.Contains(line, "X-Vault-Token") {
+			continue
+		}
+		command = append(command, line)
+		if !strings.HasSuffix(strings.TrimSpace(line), `\`) {
+			break
+		}
+	}
+	if len(command) == 0 {
+		t.Fatal("run.sh no longer writes the Vault test secret with an X-Vault-Token header: this test's fixture changed")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	harness := "set -euo pipefail\n" +
+		`ROLLOPS_IT_VAULT_TOKEN="$(head -c 1048576 /dev/zero | tr '\0' 'a')"` + "\n" +
+		strings.Join(command, "\n") + "\n"
+	cmd := exec.Command("bash", "-c", harness)
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the Vault write fails when curl stops reading: %v (%s)\ncommand:\n%s", err, out, strings.Join(command, "\n"))
+	}
+}
+
+// Every pipe in run.sh must end in a reader that reads its whole input; a
+// new pipe needs a deliberate look, so the list is closed.
+func TestRunShPipesEndInReadersThatReadEverything(t *testing.T) {
+	script, err := os.ReadFile("run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]bool{
+		`od -An -tx1 -N16 /dev/urandom | tr -d ' \n'`: true, // tr reads to the end
+	}
+	pipe := regexp.MustCompile(`[^|]\|[^|]`)
+	for n, line := range strings.Split(string(script), "\n") {
+		code := strings.TrimSpace(line)
+		if strings.HasPrefix(code, "#") || !pipe.MatchString(" "+code+" ") {
+			continue
+		}
+		known := false
+		for p := range allowed {
+			if strings.Contains(code, p) {
+				known = true
+			}
+		}
+		if !known {
+			t.Errorf("run.sh:%d has a pipe whose reader may stop early under pipefail: %s", n+1, code)
 		}
 	}
 }
