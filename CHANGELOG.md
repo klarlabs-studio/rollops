@@ -27,6 +27,13 @@ Upgrade notes:
   canary limit. Going back to v1.4.0 is safe: it ignores the column, and a
   target with a set limit then uses no limit at all.
 
+Changed:
+
+- RollOps no longer depends on `go.klarlabs.de/mnemos`, `go.klarlabs.de/axi`
+  or `github.com/felixgeelhaar/decisionkit`. They were pinned by blank
+  imports in `internal/stack` and used nowhere. RollOps requires no sibling
+  tool, and a test checks `go.mod` for that. Nothing changes at runtime.
+
 Fixed:
 
 - A canary ran its declared checks only at its last step, so a version that
