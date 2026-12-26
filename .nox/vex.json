@@ -1,0 +1,86 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/klarlabs-studio/rollops/.nox/vex.json",
+  "author": "klarlabs-studio/rollops maintainers",
+  "timestamp": "2026-12-26T00:00:00Z",
+  "version": 1,
+  "tooling": "written by hand; read by nox through .nox.yaml policy.vex_path",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "ALPINE-CVE-2026-38753",
+        "name": "CVE-2026-38753"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/rollopsd?repository_url=ghcr.io/klarlabs-studio/rollopsd",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/busybox@1.38.0-r13?distro=alpine-3.25"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Checked 2026-12-26. Alpine 3.25 fixes this in busybox 1.38.0-r10 (secdb.alpinelinux.org/v3.25); the repository publishes 1.38.0-r13 for x86_64 and aarch64. Both base layers (alpine:3.25@deacde40..., golang:1.27.5-alpine@8a75a689...) still ship 1.38.0-r9, which is what nox reads: it does not model `apk upgrade` or an apk floor (Nox-HQ/nox#1477). Both Dockerfile stages run `apk upgrade` and floor 'busybox>=1.38.0-r13', so no stage of the build ends on an affected busybox; the released v1.3.0 image carries 1.38.0-r13. cmd/rollopsd/vex_test.go fails if either floor is dropped or falls below the version named here. nox applies this statement by vulnerability ID to every scanned image, not only rollopsd's (Nox-HQ/nox#1478)."
+    },
+    {
+      "vulnerability": {
+        "@id": "ALPINE-CVE-2025-60876",
+        "name": "CVE-2025-60876"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/rollopsd?repository_url=ghcr.io/klarlabs-studio/rollopsd",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/busybox@1.38.0-r13?distro=alpine-3.25"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Checked 2026-12-26. Alpine 3.25 fixes this in busybox 1.38.0-r11 (secdb.alpinelinux.org/v3.25); the repository publishes 1.38.0-r13 for x86_64 and aarch64. Both base layers (alpine:3.25@deacde40..., golang:1.27.5-alpine@8a75a689...) still ship 1.38.0-r9, which is what nox reads: it does not model `apk upgrade` or an apk floor (Nox-HQ/nox#1477). Both Dockerfile stages run `apk upgrade` and floor 'busybox>=1.38.0-r13', so no stage of the build ends on an affected busybox; the released v1.3.0 image carries 1.38.0-r13. cmd/rollopsd/vex_test.go fails if either floor is dropped or falls below the version named here. nox applies this statement by vulnerability ID to every scanned image, not only rollopsd's (Nox-HQ/nox#1478)."
+    },
+    {
+      "vulnerability": {
+        "@id": "ALPINE-CVE-2026-124747",
+        "name": "CVE-2026-124747"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/rollopsd?repository_url=ghcr.io/klarlabs-studio/rollopsd",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/busybox@1.38.0-r13?distro=alpine-3.25"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Checked 2026-12-26. Alpine 3.25 fixes this in busybox 1.38.0-r12 (secdb.alpinelinux.org/v3.25); the repository publishes 1.38.0-r13 for x86_64 and aarch64. Both base layers (alpine:3.25@deacde40..., golang:1.27.5-alpine@8a75a689...) still ship 1.38.0-r9, which is what nox reads: it does not model `apk upgrade` or an apk floor (Nox-HQ/nox#1477). Both Dockerfile stages run `apk upgrade` and floor 'busybox>=1.38.0-r13', so no stage of the build ends on an affected busybox; the released v1.3.0 image carries 1.38.0-r13. cmd/rollopsd/vex_test.go fails if either floor is dropped or falls below the version named here. nox applies this statement by vulnerability ID to every scanned image, not only rollopsd's (Nox-HQ/nox#1478)."
+    },
+    {
+      "vulnerability": {
+        "@id": "ALPINE-CVE-2026-38755",
+        "name": "CVE-2026-38755"
+      },
+      "timestamp": "2026-12-26T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/rollopsd?repository_url=ghcr.io/klarlabs-studio/rollopsd",
+          "subcomponents": [
+            {
+              "@id": "pkg:apk/alpine/busybox@1.38.0-r13?distro=alpine-3.25"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Checked 2026-12-26. Alpine 3.25 fixes this in busybox 1.38.0-r13 (secdb.alpinelinux.org/v3.25); the repository publishes 1.38.0-r13 for x86_64 and aarch64. Both base layers (alpine:3.25@deacde40..., golang:1.27.5-alpine@8a75a689...) still ship 1.38.0-r9, which is what nox reads: it does not model `apk upgrade` or an apk floor (Nox-HQ/nox#1477). Both Dockerfile stages run `apk upgrade` and floor 'busybox>=1.38.0-r13', so no stage of the build ends on an affected busybox; the released v1.3.0 image carries 1.38.0-r13. cmd/rollopsd/vex_test.go fails if either floor is dropped or falls below the version named here. nox applies this statement by vulnerability ID to every scanned image, not only rollopsd's (Nox-HQ/nox#1478)."
+    }
+  ]
+}

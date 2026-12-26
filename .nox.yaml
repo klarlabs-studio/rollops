@@ -12,8 +12,9 @@
 scan:
   exclude:
     # The baseline itself is a list of SHA-256 finding fingerprints, which
-    # match high-entropy secret rules.
+    # match high-entropy secret rules. vex.json is nox's other judgement file.
     - ".nox/baseline.json"
+    - ".nox/vex.json"
 
     # Agent OS notes: prose session logs and threads. They quote already-revoked
     # credentials by design (e.g. the leaked PAT recorded as revoked), which
@@ -43,3 +44,11 @@ scan:
     # go.sum and package-lock.json — so excluding it drops dependency
     # enumeration to zero. Some repos in the fleet exclude it; that silently
     # loses dep coverage.
+
+# Statements on advisories the image ships fixed although the base layer nox
+# reads does not (nox does not model `apk upgrade` or an apk floor). Each is
+# dated, names the fixed package, and cmd/rollopsd/vex_test.go fails when the
+# Dockerfile's floor no longer backs it. Reasoned waivers of other findings
+# stay in .nox/baseline.json.
+policy:
+  vex_path: .nox/vex.json

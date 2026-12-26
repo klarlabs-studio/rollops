@@ -954,15 +954,6 @@
       "reason": "Wrong finding, filed as https://github.com/Nox-HQ/nox/issues/1467. repositories.go:903 (planRepo.Get) runs planColumns + \" WHERE id = ?\". Every part of the SQL text is a constant: planColumns is a Go const string literal declared in the same file, the suffix is a string literal, and every value is passed as a bound ? parameter. Nothing from a request, the store or the environment reaches the SQL text. One entry per occurrence: nox gives all queries built from the same constant one fingerprint. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Re-verify if planColumns stops being a const or the query text gains a non-literal part.",
       "owner": "felixgeelhaar",
       "created_at": "2026-12-25T00:00:00Z"
-    },
-    {
-      "fingerprint": "a65a5571743026483ff6181ee77a063d44ea2ccb38e9235d7ae2b415027ba1b3",
-      "rule_id": "VULN-001",
-      "file_path": "Dockerfile",
-      "severity": "high",
-      "reason": "ALPINE-CVE-2026-124747 in busybox 1.38.0-r9 (Alpine fix 1.38.0-r12). Nox reads the pinned Alpine 3.25 base layer before the Dockerfile RUN upgrades its packages. The runtime stage requires 'busybox>=1.38.0-r13' before downloading kubectl or copying the daemon, and TestDockerfileFloorsMatchRuntimeBase keeps that floor on the base's Alpine branch. Fingerprint from the CI nox-results artifact of PR #403 (nox 1.72.0). Remove when the base digest contains the fixed package.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-25T00:00:00Z"
     }
   ]
 }
