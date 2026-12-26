@@ -42,7 +42,11 @@ commands:
   # on the code.
   lint: "golangci-lint run --allow-parallel-runners --timeout=15m ./..."
   test: "go test -race ./..."
+  # CI's nox gate, the same release, commands and baseline (#410): a change
+  # that passes here passes "Security (nox)" too, instead of costing a second
+  # push. Off linux/amd64 it needs docker.
+  nox: "bash scripts/nox-gate.sh"
 steps:
   pre_commit: [lint]
-  pre_push: [test, lint, vulns]
+  pre_push: [test, lint, vulns, nox]
 parallel: true
