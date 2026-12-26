@@ -60,7 +60,11 @@ spec:
           # to a person; v1.3.0 carries kubectl 1.37 (API servers 1.36 to 1.38);
           # v1.4.0 reports drift from the watch's own check and exports the
           # rollops_target_unobserved gauge (look at it before re-applying
-          # rollopsd-monitoring.yaml; see the v1.4.0 upgrade notes).
+          # rollopsd-monitoring.yaml; see the v1.4.0 upgrade notes); v1.5.0
+          # checks a canary at every step and ends an inconclusive canary pause
+          # after its time limit (see the v1.5.0 upgrade notes), and is the first
+          # signed release: verify a digest with docs/release-checklist.md before
+          # pinning it.
           # A DesiredRelease with "workload" needs v1.2.0 or later, and v1.2.1 or later
           # in a catalogBatch watch; a watch with admissionKeyFile needs v1.2.2, and a
           # declaration with imagePolicy.merge needs v1.2.3. The digest is the
@@ -71,7 +75,7 @@ spec:
           # Rollback: re-apply v1.0.0@sha256:88fb1a73ea366f70a635f14eaa1cc8577584dd4040fb21e9fff2d03ce3582373
           # without the four ADR-0010 env entries, after removing any
           # catalog.declare grant (see the ADR).
-          image: ghcr.io/klarlabs-studio/rollopsd:v1.4.0@sha256:de8a394ac939b6ddff8964b91c8ace553d920fa7c091eed9d5d889f871b9283b
+          image: ghcr.io/klarlabs-studio/rollopsd:v1.5.0@sha256:aff4b09b8d5d40e0b8a0308f90cd6ce28717f8dc7721c94aa2b271f557ce43cc
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
