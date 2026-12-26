@@ -634,3 +634,64 @@ func incIDs() func() string {
 	n := 0
 	return func() string { n++; return fmt.Sprintf("ro-%d", n) }
 }
+
+// #353: a settled target that nothing has observed yet has no fingerprint,
+// and DriftReport called that drift: a one-shot deploy that passed its
+// verification showed in the attention queue as drifted. Not observed is not
+// drift. It is not "in sync" either: a target that stays unobserved past
+// UnobservedAfter is reported as unobserved, so it cannot sit quietly.
+func TestDriftReport_UnobservedIsNeitherDriftNorInSync(t *testing.T) {
+	fake := &fakeTarget{health: targetv1.HealthStatus{State: targetv1.HealthHealthy}}
+	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+	e, _ := newEngine(t, fake, WithClock(func() time.Time { return now }))
+	ctx := context.Background()
+	r, err := e.Apply(ctx, ApplyRequest{Config: loadConfig(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Promote(ctx, r.ID, rollout.Identity{}, false); err != nil {
+		t.Fatal(err)
+	}
+	report := func() DriftItem {
+		t.Helper()
+		items, err := e.DriftReport(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 {
+			t.Fatalf("DriftReport = %+v, want one target", items)
+		}
+		return items[0]
+	}
+
+	item := report()
+	if !item.Phase.Settled() {
+		t.Fatalf("phase %s: the fixture must settle for this test", item.Phase)
+	}
+	if item.Drifted || item.Observation != ObservationAwaited {
+		t.Fatalf("just settled, never observed: drifted=%t observation=%q, want not drifted and %q", item.Drifted, item.Observation, ObservationAwaited)
+	}
+
+	now = now.Add(UnobservedAfter + time.Second)
+	item = report()
+	if item.Drifted || item.Observation != ObservationMissing {
+		t.Fatalf("still unobserved after %s: drifted=%t observation=%q, want not drifted and %q", UnobservedAfter, item.Drifted, item.Observation, ObservationMissing)
+	}
+
+	c := loadConfig(t)
+	fake.fp = rollout.Fingerprint{Value: item.Desired}
+	if _, err := e.Observe(ctx, c.Spec.Target); err != nil {
+		t.Fatal(err)
+	}
+	if item = report(); item.Drifted || item.Observation != ObservationInSync {
+		t.Fatalf("observed and matching: drifted=%t observation=%q, want %q", item.Drifted, item.Observation, ObservationInSync)
+	}
+
+	fake.fp = rollout.Fingerprint{Value: "changed-out-of-band"}
+	if _, err := e.Observe(ctx, c.Spec.Target); err != nil {
+		t.Fatal(err)
+	}
+	if item = report(); !item.Drifted || item.Observation != ObservationDrifted {
+		t.Fatalf("observed and different: drifted=%t observation=%q, want drifted and %q", item.Drifted, item.Observation, ObservationDrifted)
+	}
+}

@@ -15,6 +15,12 @@ Upgrade notes:
   and removes only that project, after a pass, a failure, a failed setup, or
   Ctrl-C/SIGTERM, which also stops the running tests. A failed teardown fails
   the run and says how to remove what is left.
+- **A target nothing has observed is no longer reported as drifted** (#353).
+  After a one-shot deploy, the dashboard listed a verified, promoted target
+  as drift until something observed it. Drift is now only an observed
+  fingerprint that differs from the desired one. A settled target without an
+  observation is `awaiting_observation` for 15 minutes and `unobserved`
+  after that, never in sync.
 - **A failure that lasts is said again hourly** (#397). An identical failure
   stays quiet after its escalation (#182), but every hour the log names the
   target, the error and how long it has failed, for reconciles and for image

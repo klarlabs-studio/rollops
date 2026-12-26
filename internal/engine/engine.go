@@ -510,6 +510,28 @@ func (e *Engine) planWithArtifact(ctx context.Context, c *config.Config, staged 
 	return p, nil
 }
 
+// Observation says what is known about a settled target's live state.
+type Observation string
+
+const (
+	// ObservationInSync: the last observed fingerprint is the desired one.
+	ObservationInSync Observation = "in_sync"
+	// ObservationDrifted: the last observed fingerprint differs from the
+	// desired one.
+	ObservationDrifted Observation = "drifted"
+	// ObservationAwaited: settled, not observed yet, within UnobservedAfter.
+	ObservationAwaited Observation = "awaiting_observation"
+	// ObservationMissing: settled and still not observed after
+	// UnobservedAfter. Nothing confirms its live state, so it needs attention
+	// as much as drift does: no watch covers it, or observing it fails.
+	ObservationMissing Observation = "unobserved"
+)
+
+// UnobservedAfter is how long a settled target may go without its first
+// observation before it is reported as unobserved. A watched target is
+// observed on every poll, so this covers many polls.
+const UnobservedAfter = 15 * time.Minute
+
 // DriftItem reports the drift status of one target.
 type DriftItem struct {
 	RolloutID string `json:"-"` // rollout that supplied the desired fingerprint
@@ -517,7 +539,28 @@ type DriftItem struct {
 	Phase     rollout.Phase
 	Desired   string // desired checksum
 	Observed  string // last observed fingerprint
-	Drifted   bool
+	// Drifted is true only for an observed fingerprint that differs from the
+	// desired one; a target never observed is not drifted (#353).
+	Drifted bool
+	// Observation is empty while the rollout is in flight or rejected: it
+	// makes no claim about live state.
+	Observation Observation
+	// SettledAt is when the rollout last changed phase.
+	SettledAt time.Time
+}
+
+// observation classifies a settled rollout against what has been observed.
+func observation(observed, desired string, settledFor time.Duration) Observation {
+	switch {
+	case observed == "" && settledFor > UnobservedAfter:
+		return ObservationMissing
+	case observed == "":
+		return ObservationAwaited
+	case observed != desired:
+		return ObservationDrifted
+	default:
+		return ObservationInSync
+	}
 }
 
 // DriftReport compares the last observed fingerprint of each target against its
@@ -525,7 +568,9 @@ type DriftItem struct {
 // settled phases whose desired state is authoritative: promoted, and
 // rolled-back (rollback persists the restored manifest as Desired, so the
 // rolled-back-to state is the baseline). In-flight or rejected rollouts make
-// no claim about live state.
+// no claim about live state. A settled target with no observation yet is not
+// drifted: it is awaiting its first observation, and after UnobservedAfter
+// it is reported as unobserved.
 func (e *Engine) DriftReport(ctx context.Context) ([]DriftItem, error) {
 	rs, err := e.store.ListRollouts(ctx, 0)
 	if err != nil {
@@ -542,15 +587,19 @@ func (e *Engine) DriftReport(ctx context.Context) ([]DriftItem, error) {
 			continue
 		}
 		seen[r.TargetRef] = true
-		observed := fps[r.TargetRef]
-		out = append(out, DriftItem{
+		item := DriftItem{
 			RolloutID: r.ID,
 			TargetRef: r.TargetRef,
 			Phase:     r.Phase,
 			Desired:   r.Desired.Checksum,
-			Observed:  observed,
-			Drifted:   r.Phase.Settled() && observed != r.Desired.Checksum,
-		})
+			Observed:  fps[r.TargetRef],
+			SettledAt: r.UpdatedAt,
+		}
+		if r.Phase.Settled() {
+			item.Observation = observation(item.Observed, item.Desired, e.now().Sub(r.UpdatedAt))
+			item.Drifted = item.Observation == ObservationDrifted
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
