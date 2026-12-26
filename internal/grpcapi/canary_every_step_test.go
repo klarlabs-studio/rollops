@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/environment"
@@ -155,5 +156,64 @@ func TestCanaryReachesFullWeightOnlyAfterEveryStepPassed(t *testing.T) {
 	}
 	if r := status(); r.Phase != rollout.PhaseVerifying || samples.Load() != 3 {
 		t.Fatalf("phase %s after %d samples, want verifying after one sample per step", r.Phase, samples.Load())
+	}
+}
+
+func failures(t *testing.T, db *sqlite.Store, id identity.DeploymentID) []event.Event {
+	t.Helper()
+	all, err := db.Events().ForAggregate(t.Context(), event.AggregateDeployment, string(id), port.Page{})
+	mustDeploy(t, err)
+	var out []event.Event
+	for _, e := range all {
+		if e.Type == event.DeploymentFailed {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// #413: the checks of one step run one after another under the target
+// lease, which lasts two minutes and was not renewed, so several checks at
+// their bounds could outlast it. The lease is renewed before each check; if
+// another owner took the target meanwhile, the tick stops before acting:
+// it neither records a verdict nor runs the next check.
+func TestCanaryStopsWhenTheLeaseIsLostBetweenChecks(t *testing.T) {
+	var armed atomic.Bool
+	var stolen atomic.Bool
+	_, status, tick, samples, deploymentID, _, db := startCanaryWithMetrics(t, false, func(int32) string { return "0.1" },
+		func(env *environment.Environment, db *sqlite.Store, now *time.Time) {
+			probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if armed.Load() && !stolen.Load() {
+					// The probe takes long enough for the lease to run out,
+					// and another daemon replica takes the target.
+					*now = now.Add(3 * time.Minute)
+					ok, err := db.AcquireLease(r.Context(), "target:checkout/dev/app", "replica-2", 2*time.Minute, *now)
+					if err != nil || !ok {
+						t.Errorf("fixture: the other replica could not take the expired lease: %v %v", ok, err)
+					}
+					stolen.Store(true)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(probe.Close)
+			t.Setenv(config.HTTPProbeEnv, `{"readiness":"`+probe.URL+`"}`)
+			env.Targets[0].HTTPProbe = &verification.HTTPProbe{Endpoint: "readiness", ExpectStatus: http.StatusNoContent, Timeout: time.Second}
+		})
+	before := status()
+	samplesBefore := samples.Load()
+	armed.Store(true)
+	tick() // the 10% step's bake ends: probe, then (after renewing) metrics
+	if !stolen.Load() {
+		t.Fatal("fixture: the probe did not run")
+	}
+	after := status()
+	if after.StepWeight != before.StepWeight || after.Phase != before.Phase {
+		t.Fatalf("the tick acted without the lease: %s at %d%% -> %s at %d%%", before.Phase, before.StepWeight, after.Phase, after.StepWeight)
+	}
+	if samples.Load() != samplesBefore {
+		t.Fatal("the metric check ran after the lease was lost")
+	}
+	if n := len(failures(t, db, deploymentID)); n != 0 {
+		t.Fatalf("%d failure events recorded without the lease", n)
 	}
 }

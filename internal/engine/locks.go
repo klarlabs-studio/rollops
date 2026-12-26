@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -125,6 +126,25 @@ func (e *Engine) acquireTargetLease(ctx context.Context, targetRef string) (func
 			localRelease()
 		})
 	}, true, nil
+}
+
+// renewTargetLease extends the target lease this engine holds, before work
+// that may take a check's full time bound. Every single check stays under the
+// lease's TTL; several in a row did not (#413). A lease that was lost meanwhile
+// is reported as ErrTargetBusy, so the caller stops before it acts.
+func (e *Engine) renewTargetLease(ctx context.Context, targetRef string) error {
+	leases, ok := e.store.(store.LeaseStore)
+	if !ok {
+		return nil
+	}
+	held, err := leases.AcquireLease(ctx, "target:"+targetRef, e.owner, e.leaseTTL, e.now())
+	if err != nil {
+		return err
+	}
+	if !held {
+		return fmt.Errorf("%w: the target lease expired during the canary checks", ErrTargetBusy)
+	}
+	return nil
 }
 
 // WithTargetLease serializes a review with admission of the plan it covers.

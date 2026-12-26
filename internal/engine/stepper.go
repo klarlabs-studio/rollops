@@ -525,6 +525,9 @@ func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s 
 		if check.run == nil {
 			continue
 		}
+		if err := e.renewTargetLease(ctx, r.TargetRef); err != nil {
+			return check.name, "", err
+		}
 		result := executeCheck(ctx, req, check)
 		if result.Verdict != verifyv1.VerdictPass {
 			return check.name, result.Verdict, ctx.Err()
@@ -535,6 +538,9 @@ func (e *Engine) observeCanaryChecks(ctx context.Context, r *rollout.Rollout, s 
 		return GateAnalysis, verifyv1.VerdictError, nil
 	}
 	if metrics.run != nil {
+		if err := e.renewTargetLease(ctx, r.TargetRef); err != nil {
+			return GateAnalysis, "", err
+		}
 		result := executeCheck(ctx, req, metrics)
 		return GateAnalysis, result.Verdict, ctx.Err()
 	}
