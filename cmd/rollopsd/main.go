@@ -111,6 +111,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	engOpts = append(engOpts, engine.WithObservationWindow(observationWindow(reconcileInterval(os.Getenv))))
 	eng := engine.New(db, target.Builtin(), engOpts...)
 
 	// A single bootstrap admin token from the environment; production swaps this
@@ -302,10 +303,7 @@ func run(args []string) error {
 			return err
 		}
 		watcher = w
-		interval := 60 * time.Second
-		if d, err := time.ParseDuration(os.Getenv("ROLLOPS_RECONCILE_INTERVAL")); err == nil && d > 0 {
-			interval = d
-		}
+		interval := reconcileInterval(os.Getenv)
 		fmt.Fprintf(os.Stderr, "rollopsd: watch poll interval %s\n", interval)
 		go watcher.Run(ctx, interval)
 	}
@@ -787,4 +785,21 @@ func envOr(key, def string) string {
 // the route is 404 when secret is unset so it is never an open tick.
 func attachGitHubWebhook(mux *http.ServeMux, secret string, tick git.TickFunc) {
 	mux.Handle("/v1/hooks/github", git.WebhookHandler(secret, tick))
+}
+
+// reconcileInterval is the watch poll interval: ROLLOPS_RECONCILE_INTERVAL,
+// 60s when unset or invalid.
+func reconcileInterval(getenv func(string) string) time.Duration {
+	if d, err := time.ParseDuration(getenv("ROLLOPS_RECONCILE_INTERVAL")); err == nil && d > 0 {
+		return d
+	}
+	return 60 * time.Second
+}
+
+// observationWindow is how long a settled target may go without a watch
+// check before the drift report calls it unobserved: the engine's default,
+// or three polls when polls are further apart, so targets do not read
+// unobserved between two polls (#353).
+func observationWindow(interval time.Duration) time.Duration {
+	return max(engine.UnobservedAfter, 3*interval)
 }

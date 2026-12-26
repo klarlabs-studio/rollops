@@ -17,6 +17,11 @@ export const DriftSchema = z.object({
   desired: z.string(),
   observed: z.string(),
   drifted: z.boolean(),
+  // in_sync | drifted | awaiting_observation | unobserved; empty in flight (#353).
+  observation: z.string().nullish().transform((v) => v ?? ''),
+  settledAt: z.string().nullish().transform((v) => v ?? ''),
+  // When the counted watch check started; empty when none counts.
+  observedAt: z.string().nullish().transform((v) => v ?? ''),
 });
 
 export const RolloutSchema = z.object({
@@ -138,6 +143,7 @@ export const TargetSchema = z.object({
   history: list(HistorySchema),
   awaiting: z.boolean().nullish().transform((v) => v ?? false),
   drifted: z.boolean().nullish().transform((v) => v ?? false),
+  observation: z.string().nullish().transform((v) => v ?? ''),
   canSync: z.boolean().nullish().transform((v) => v ?? false),
 });
 

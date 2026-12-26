@@ -41,11 +41,23 @@ type Store interface {
 	// Returns ErrNotFound if the target has never been observed.
 	ObservedState(ctx context.Context, targetRef string) (rollout.Fingerprint, error)
 
-	// ObservedFingerprints returns the last observed fingerprint value for
-	// every target in one query, keyed by target ref. Targets never observed
-	// are absent from the map. It backs whole-fleet drift reporting without a
-	// per-target round trip.
-	ObservedFingerprints(ctx context.Context) (map[string]string, error)
+	// SaveWatchObservation records the result of a watch's drift check for a
+	// target, unless a check that started later is already recorded. It
+	// reports whether it was stored.
+	SaveWatchObservation(ctx context.Context, o rollout.WatchObservation) (bool, error)
+
+	// WatchObservations returns the latest recorded watch check of every
+	// target, keyed by target ref. It backs whole-fleet drift reporting.
+	WatchObservations(ctx context.Context) (map[string]rollout.WatchObservation, error)
+
+	// PhaseEnteredAt returns, per rollout ID, its latest phase and when it
+	// entered that phase: the first history record of the latest unbroken run
+	// of that phase. Later saves in the same phase do not move it.
+	PhaseEnteredAt(ctx context.Context, rollouts []rollout.Rollout) (map[string]rollout.PhaseSince, error)
+
+	// LatestRollouts returns the most recently updated rollout of every
+	// target, newest first.
+	LatestRollouts(ctx context.Context) ([]rollout.Rollout, error)
 
 	// History returns the audit/history records for a target, newest first.
 	History(ctx context.Context, targetRef string) ([]rollout.RolloutRecord, error)

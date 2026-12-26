@@ -533,15 +533,6 @@
       "created_at": "2026-12-26T00:00:00Z"
     },
     {
-      "fingerprint": "83ce668e0a4abd24b484654e8b9678d323576b62770fe07ef446403384303852",
-      "rule_id": "SEC-183",
-      "file_path": "test/integration/run.sh",
-      "severity": "high",
-      "reason": "The token is the Vault dev server's root token, `roottoken`, set by VAULT_DEV_ROOT_TOKEN_ID in docker-compose.test.yml; nox reports line 55, a health check without a header, while the header is on line 59 (Nox-HQ/nox#1475). That Vault is a throwaway dev-mode container that make integration starts, with in-memory storage holding only the test secret run.sh writes, and the secrets-provider tests authenticate with that known token on purpose. Its port is published on 127.0.0.1 only (TestTheHarnessPublishesPortsOnLoopbackOnly) and the stack is removed after the run. Re-verify if this Vault ever holds anything but test data or is reachable from another host. Fingerprint from the nox-results artifact of CI run 51901990244 (PR #407), not a local scan.",
-      "owner": "felixgeelhaar",
-      "created_at": "2026-12-26T00:00:00Z"
-    },
-    {
       "fingerprint": "9b4a26d7a55ac4012be292ec0d53907a44d1215ff43e503ac35eef7ea6a1e7d4",
       "rule_id": "SEC-184",
       "file_path": "test/integration/run.sh",

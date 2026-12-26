@@ -37,7 +37,9 @@ services:
     cap_add:
       - IPC_LOCK
     environment:
-      - VAULT_DEV_ROOT_TOKEN_ID=roottoken
+      # run.sh draws the root token at random per run. No default: unset,
+      # compose warns and passes an empty token, and Vault picks a random one.
+      - VAULT_DEV_ROOT_TOKEN_ID=${ROLLOPS_IT_VAULT_TOKEN}
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
     ports:
       - "127.0.0.1:8200:8200"

@@ -140,6 +140,28 @@ type TargetState struct {
 	ObservedAt time.Time
 }
 
+// WatchObservation is the result of one drift check by a watch: what the
+// drift report, the dashboard, the API and the alerts show for the target.
+// Expected and Observed are provider-safe digests, never raw fingerprints.
+type WatchObservation struct {
+	TargetRef string
+	Drifted   bool
+	// PayloadCompared is true when the live payload was compared as well as
+	// the fingerprint (not a marker-only check).
+	PayloadCompared bool
+	Expected        string
+	Observed        string
+	// StartedAt is when the check began. A check that began before a rollout
+	// settled says nothing about that rollout.
+	StartedAt time.Time
+}
+
+// PhaseSince is a rollout's current phase and when it entered it.
+type PhaseSince struct {
+	Phase Phase
+	Since time.Time
+}
+
 // RolloutRecord is an audit/history entry — believed-vs-actual over time.
 type RolloutRecord struct {
 	Sequence  int64 `json:"-"`

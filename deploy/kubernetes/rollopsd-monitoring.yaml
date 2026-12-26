@@ -71,6 +71,19 @@ spec:
             description: >-
               New images for {{ $labels.declaration }} are not picked up. A registry that refuses access
               usually means its credential expired. `kubectl -n rollops-system logs deploy/rollopsd | grep 'image automation'` gives the cause.
+        # A settled target that nothing has observed is neither drifted nor
+        # in sync (#353): no watch covers it, or observing it fails. The
+        # metric already waits 15 minutes after the rollout settles.
+        - alert: RollopsTargetUnobserved
+          expr: max by (target) (rollops_target_unobserved) == 1
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: nothing has observed {{ $labels.target }} since it was deployed
+            description: >-
+              rollopsd cannot say whether {{ $labels.target }} runs what it deployed: the target has
+              not been observed since its rollout settled. Check that a watch covers it, and the
+              rollopsd log for observe errors on it.
         - alert: RollopsRolloutStuck
           expr: max(rollops_rollout_inflight_oldest_seconds) > 1800
           for: 5m

@@ -39,9 +39,21 @@ interface Rec {
   meta: { kind: string; name: string; ns?: string; status: string };
 }
 
+// What is known about a target's live state. A target nothing has observed
+// is neither drifted nor in sync (#353): Awaiting until its first
+// observation is due, Unobserved after that.
+type SyncLabel = 'Synced' | 'OutOfSync' | 'Awaiting' | 'Unobserved';
+
+function syncLabel(drifted: boolean, observation: string): SyncLabel {
+  if (drifted) return 'OutOfSync';
+  if (observation === 'unobserved') return 'Unobserved';
+  if (observation === 'awaiting_observation') return 'Awaiting';
+  return 'Synced';
+}
+
 interface AttentionItem {
   key: string;
-  kind: 'approval' | 'drift' | 'active';
+  kind: 'approval' | 'drift' | 'unobserved' | 'active';
   target: string;
   phase: string;
   rolloutID?: string;
@@ -51,12 +63,13 @@ interface AttentionItem {
 interface ApplicationRow {
   target: string;
   phase: string;
-  sync: 'Synced' | 'OutOfSync';
+  sync: SyncLabel;
   health: 'Healthy' | 'Progressing' | 'Degraded' | 'Unknown';
   risk: 'Low' | 'Medium' | 'High';
   riskScore: number; // blast-radius score from the risk gate (0 when ungated)
   desired: string;
   observed: string;
+  observedAt: string;
   rolloutID: string;
   strategy: string;
   by: string;
@@ -597,7 +610,7 @@ const App = defineComponent({
       const q = this.needle;
       if (!q) return this.dash.drift;
       return this.dash.drift.filter((d) =>
-        [d.target, d.phase, d.desired, d.observed, d.drifted ? 'drift' : 'synced']
+        [d.target, d.phase, d.desired, d.observed, syncLabel(d.drifted, d.observation).toLowerCase()]
           .join(' ')
           .toLowerCase()
           .includes(q),
@@ -640,18 +653,19 @@ const App = defineComponent({
             ? this.riskOf(score)
             : d?.drifted || isDegraded(phase)
               ? 'High'
-              : active || isAwaiting
+              : active || isAwaiting || d?.observation === 'unobserved'
                 ? 'Medium'
                 : 'Low';
         return {
           target,
           phase,
-          sync: d?.drifted ? 'OutOfSync' : 'Synced',
+          sync: syncLabel(!!d?.drifted, d?.observation || ''),
           health,
           risk,
           riskScore: score,
           desired: d?.desired || '',
           observed: d?.observed || '',
+          observedAt: d?.observedAt || '',
           rolloutID: r?.id || '',
           strategy: r?.strategy || '',
           by: r?.by || '',
@@ -742,6 +756,15 @@ const App = defineComponent({
         items.push({ key, kind: 'drift', target: d.target, phase: d.phase });
         seen.add(key);
       }
+      // Nothing confirms these targets' live state: no watch covers them, or
+      // observing them fails. They must not read as in sync.
+      for (const d of this.dash.drift) {
+        if (d.observation !== 'unobserved') continue;
+        const key = 'unobserved:' + d.target;
+        if (seen.has(key)) continue;
+        items.push({ key, kind: 'unobserved', target: d.target, phase: d.phase });
+        seen.add(key);
+      }
       for (const r of this.dash.rollouts) {
         if (!isActive(r.phase)) continue;
         const key = 'active:' + r.id;
@@ -771,7 +794,10 @@ const App = defineComponent({
     synced(): boolean {
       // Authoritative drift signal from the backend (desired vs observed
       // checksum), not the diff text.
-      return !!this.detail && !this.detail.drifted;
+      return this.detailSync === 'Synced';
+    },
+    detailSync(): SyncLabel {
+      return syncLabel(!!this.detail?.drifted, this.detail?.observation || '');
     },
     // A rollout mid-flight anywhere relevant → drive the progress bar.
     inflight(): boolean {

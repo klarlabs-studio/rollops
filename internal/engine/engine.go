@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/app/port"
+
 	"go.klarlabs.de/rollops/internal/analysis"
 	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
@@ -60,9 +62,11 @@ type Engine struct {
 	policy           step.Policy
 	smoke            SmokeRunner
 	now              func() time.Time
-	newID            func() string
-	owner            string
-	leaseTTL         time.Duration
+	// observationWindow bounds how long a settled target may go unchecked.
+	observationWindow time.Duration
+	newID             func() string
+	owner             string
+	leaseTTL          time.Duration
 
 	// Optional trust/delivery collaborators. When set, Apply enforces them in
 	// order; nil means that stage is skipped (keeps the bare engine simple for
@@ -262,6 +266,7 @@ func applyOf(rolloutID string, m rollout.Manifest) targetv1.ApplyRequest {
 func New(st store.Store, reg *itarget.Registry, opts ...Option) *Engine {
 	e := &Engine{
 		healthRetryDelay:     10 * time.Second,
+		observationWindow:    UnobservedAfter,
 		store:                st,
 		reg:                  reg,
 		locks:                newKeyedLocks(),
@@ -510,6 +515,39 @@ func (e *Engine) planWithArtifact(ctx context.Context, c *config.Config, staged 
 	return p, nil
 }
 
+// Observation says what is known about a settled target's live state.
+type Observation string
+
+const (
+	// ObservationInSync: the last observed fingerprint is the desired one.
+	ObservationInSync Observation = "in_sync"
+	// ObservationDrifted: the last observed fingerprint differs from the
+	// desired one.
+	ObservationDrifted Observation = "drifted"
+	// ObservationAwaited: settled, not observed yet, within UnobservedAfter.
+	ObservationAwaited Observation = "awaiting_observation"
+	// ObservationMissing: settled and still not observed after
+	// UnobservedAfter. Nothing confirms its live state, so it needs attention
+	// as much as drift does: no watch covers it, or observing it fails.
+	ObservationMissing Observation = "unobserved"
+)
+
+// UnobservedAfter is the default observation window: how long a settled
+// target may go without a watch check before it is reported as unobserved,
+// and how old an in-sync check may be. A watch checks on every poll (60s by
+// default), so this covers many polls. WithObservationWindow changes it.
+const UnobservedAfter = 15 * time.Minute
+
+// WithObservationWindow sets the observation window. The daemon widens it
+// for long poll intervals, so targets do not read unobserved between polls.
+func WithObservationWindow(d time.Duration) Option {
+	return func(e *Engine) {
+		if d > 0 {
+			e.observationWindow = d
+		}
+	}
+}
+
 // DriftItem reports the drift status of one target.
 type DriftItem struct {
 	RolloutID string `json:"-"` // rollout that supplied the desired fingerprint
@@ -517,24 +555,78 @@ type DriftItem struct {
 	Phase     rollout.Phase
 	Desired   string // desired checksum
 	Observed  string // last observed fingerprint
-	Drifted   bool
+	// Drifted is true only for an observed fingerprint that differs from the
+	// desired one; a target never observed is not drifted (#353).
+	Drifted bool
+	// Observation is empty while the rollout is in flight or rejected: it
+	// makes no claim about live state.
+	Observation Observation
+	// SettledAt is when the rollout entered its current phase.
+	SettledAt time.Time
+	// ObservedAt is when the watch check reported here started; zero when no
+	// check since the rollout settled counts.
+	ObservedAt time.Time
+	// PayloadCompared is true when that check compared the live payload too.
+	PayloadCompared bool
+	// DesiredDigest and ObservedDigest are the provider-safe digests
+	// ("sha256:<hex>") the counted check compared, as the catalog's drift
+	// events record them. Without a counted check DesiredDigest is the
+	// digest of the rollout's desired checksum and ObservedDigest is empty.
+	DesiredDigest  string
+	ObservedDigest string
+}
+
+// sha256Ref renders an engine fingerprint digest in the API's digest form.
+func sha256Ref(hexDigest string) string {
+	if hexDigest == "" {
+		return ""
+	}
+	return "sha256:" + hexDigest
+}
+
+// observation classifies a settled rollout by the latest watch check. A check
+// that started before the rollout settled says nothing about it; an in-sync
+// check older than the window no longer confirms anything.
+func observation(check rollout.WatchObservation, checked bool, settledAt, now time.Time, window time.Duration) Observation {
+	if !checked || check.StartedAt.Before(settledAt) {
+		if now.Sub(settledAt) > window {
+			return ObservationMissing
+		}
+		return ObservationAwaited
+	}
+	switch {
+	case check.Drifted:
+		return ObservationDrifted
+	case now.Sub(check.StartedAt) > window:
+		return ObservationMissing
+	default:
+		return ObservationInSync
+	}
 }
 
 // DriftReport compares the last observed fingerprint of each target against its
-// most recent rollout's desired checksum. Drift is asserted for the two
+// most recent rollout's desired checksum, as the latest watch check recorded
+// it (WatchObservations). Drift is asserted for the two
 // settled phases whose desired state is authoritative: promoted, and
 // rolled-back (rollback persists the restored manifest as Desired, so the
 // rolled-back-to state is the baseline). In-flight or rejected rollouts make
-// no claim about live state.
+// no claim about live state. A settled target with no observation yet is not
+// drifted: it is awaiting its first observation, and after UnobservedAfter
+// it is reported as unobserved.
 func (e *Engine) DriftReport(ctx context.Context) ([]DriftItem, error) {
-	rs, err := e.store.ListRollouts(ctx, 0)
+	rs, err := e.store.LatestRollouts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	fps, err := e.store.ObservedFingerprints(ctx)
+	checks, err := e.store.WatchObservations(ctx)
 	if err != nil {
 		return nil, err
 	}
+	entered, err := e.store.PhaseEnteredAt(ctx, rs)
+	if err != nil {
+		return nil, err
+	}
+	now := e.now()
 	seen := make(map[string]bool)
 	var out []DriftItem
 	for _, r := range rs { // newest first
@@ -542,17 +634,57 @@ func (e *Engine) DriftReport(ctx context.Context) ([]DriftItem, error) {
 			continue
 		}
 		seen[r.TargetRef] = true
-		observed := fps[r.TargetRef]
-		out = append(out, DriftItem{
+		retired, err := e.retired(ctx, r.TargetRef)
+		if err != nil {
+			return nil, err
+		}
+		if retired {
+			continue // removed on purpose: nothing left to observe
+		}
+		item := DriftItem{
 			RolloutID: r.ID,
 			TargetRef: r.TargetRef,
 			Phase:     r.Phase,
 			Desired:   r.Desired.Checksum,
-			Observed:  observed,
-			Drifted:   r.Phase.Settled() && observed != r.Desired.Checksum,
-		})
+			SettledAt: r.UpdatedAt,
+		}
+		if r.Desired.Checksum != "" {
+			item.DesiredDigest = sha256Ref(observedDigest(r.Desired.Checksum))
+		}
+		if since, ok := entered[r.ID]; ok && since.Phase == r.Phase {
+			item.SettledAt = since.Since
+		}
+		check, checked := checks[r.TargetRef]
+		if checked && !check.StartedAt.Before(item.SettledAt) {
+			item.Observed, item.ObservedAt, item.PayloadCompared = check.Observed, check.StartedAt, check.PayloadCompared
+			item.DesiredDigest, item.ObservedDigest = sha256Ref(check.Expected), sha256Ref(check.Observed)
+		}
+		if r.Phase.Settled() {
+			item.Observation = observation(check, checked, item.SettledAt, now, e.observationWindow)
+			item.Drifted = item.Observation == ObservationDrifted
+		}
+		out = append(out, item)
 	}
 	return out, nil
+}
+
+// retired reports whether a completed workload retirement fences the target.
+func (e *Engine) retired(ctx context.Context, targetRef string) (bool, error) {
+	st, ok := e.store.(interface {
+		Retirements() port.RetirementRepository
+	})
+	if !ok {
+		return false, nil
+	}
+	active, err := st.Retirements().Active(ctx, targetRef)
+	switch {
+	case errors.Is(err, port.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	default:
+		return !active.CompletedAt.IsZero(), nil
+	}
 }
 
 // PlanAction is the high-level effect an apply would have.

@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -348,25 +349,137 @@ func TestObservedState_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestObservedFingerprints_BulkRead(t *testing.T) {
+// #353: the watch records the result of its check, not only a fingerprint,
+// so the report says what the catalog's drift events say. A check that
+// started earlier than the recorded one never replaces it: a slow poll must
+// not overwrite a newer result.
+func TestWatchObservations_KeepTheLatestStartedCheck(t *testing.T) {
 	db := openTemp(t)
 	ctx := context.Background()
-	now := time.Now().UTC()
-	for ref, val := range map[string]string{"a/prod/x": "fpa", "b/prod/y": "fpb"} {
-		if err := db.SaveObservedState(ctx, rollout.TargetState{TargetRef: ref, Observed: rollout.Fingerprint{Value: val}, ObservedAt: now}); err != nil {
+	t0 := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	save := func(o rollout.WatchObservation) bool {
+		t.Helper()
+		saved, err := db.SaveWatchObservation(ctx, o)
+		if err != nil {
 			t.Fatal(err)
 		}
+		return saved
 	}
-	got, err := db.ObservedFingerprints(ctx)
+	first := rollout.WatchObservation{TargetRef: "shop/prod/api", Drifted: true, PayloadCompared: true, Expected: "sha256:e", Observed: "sha256:o", StartedAt: t0.Add(500 * time.Millisecond)}
+	if !save(first) {
+		t.Fatal("first check not stored")
+	}
+	if save(rollout.WatchObservation{TargetRef: "shop/prod/api", Expected: "sha256:e", Observed: "sha256:e", StartedAt: t0}) {
+		t.Error("a check that started earlier replaced a later one")
+	}
+	newer := rollout.WatchObservation{TargetRef: "shop/prod/api", Expected: "sha256:e", Observed: "sha256:e", StartedAt: t0.Add(time.Second)}
+	if !save(newer) {
+		t.Error("a check that started later was not stored")
+	}
+	save(rollout.WatchObservation{TargetRef: "blog/prod/site", Drifted: true, Expected: "sha256:x", Observed: "sha256:y", StartedAt: t0})
+	got, err := db.WatchObservations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got["a/prod/x"] != "fpa" || got["b/prod/y"] != "fpb" {
-		t.Errorf("bulk fingerprints = %v", got)
+	if len(got) != 2 {
+		t.Fatalf("WatchObservations = %+v, want two targets", got)
 	}
-	// A never-observed target is simply absent.
-	if _, ok := got["c/prod/z"]; ok {
-		t.Error("unobserved target must not appear")
+	api := got["shop/prod/api"]
+	if api.Drifted || api.PayloadCompared || api.Observed != "sha256:e" || !api.StartedAt.Equal(newer.StartedAt) {
+		t.Errorf("shop/prod/api = %+v, want the newer check", api)
+	}
+	if blog := got["blog/prod/site"]; !blog.Drifted || blog.Observed != "sha256:y" {
+		t.Errorf("blog/prod/site = %+v", blog)
+	}
+}
+
+// #353: a rollout settles when it enters its current phase. Later saves of the
+// same phase (checkpoints, notes) must not move that time, a phase entered
+// again counts from its latest entry, and times are ordered by history
+// sequence, not by their text.
+func TestPhaseEnteredAt(t *testing.T) {
+	db := openTemp(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	save := func(id string, phase rollout.Phase, at time.Time) {
+		t.Helper()
+		r := rollout.Rollout{ID: id, TargetRef: "shop/prod/" + id, Phase: phase, CreatedAt: t0, UpdatedAt: at}
+		if err := db.SaveRollout(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("a", rollout.PhaseDeploying, t0)
+	save("a", rollout.PhasePromoted, t0.Add(time.Minute))
+	save("a", rollout.PhasePromoted, t0.Add(time.Hour)) // a later save, same phase
+	save("b", rollout.PhasePromoted, t0)
+	save("b", rollout.PhaseRolledBack, t0.Add(time.Minute))
+	save("b", rollout.PhasePromoted, t0.Add(2*time.Minute+500*time.Millisecond)) // promoted again
+	save("b", rollout.PhasePromoted, t0.Add(3*time.Minute))
+
+	// c and d share a target, and c's rows interleave with d's: only the
+	// rollout asked about counts.
+	share := func(id string, phase rollout.Phase, at time.Time) {
+		t.Helper()
+		r := rollout.Rollout{ID: id, TargetRef: "shop/prod/shared", Phase: phase, CreatedAt: t0, UpdatedAt: at}
+		if err := db.SaveRollout(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	share("d", rollout.PhasePromoted, t0)
+	share("c", rollout.PhaseDeploying, t0.Add(time.Minute))
+	share("d", rollout.PhasePromoted, t0.Add(2*time.Minute)) // d saved again meanwhile
+	share("c", rollout.PhasePromoted, t0.Add(3*time.Minute))
+	share("d", rollout.PhasePromoted, t0.Add(4*time.Minute))
+
+	latest, err := db.LatestRollouts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.PhaseEnteredAt(ctx, latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := got["d"]; d.Phase != rollout.PhasePromoted || !d.Since.Equal(t0) {
+		t.Errorf("d = %+v, want promoted since %s despite c's rows between", d, t0)
+	}
+	if _, asked := got["c"]; asked {
+		t.Errorf("c is not its target's latest rollout and was not asked about: %+v", got)
+	}
+	if a := got["a"]; a.Phase != rollout.PhasePromoted || !a.Since.Equal(t0.Add(time.Minute)) {
+		t.Errorf("a = %+v, want promoted since %s", a, t0.Add(time.Minute))
+	}
+	if b := got["b"]; b.Phase != rollout.PhasePromoted || !b.Since.Equal(t0.Add(2*time.Minute+500*time.Millisecond)) {
+		t.Errorf("b = %+v, want promoted since its latest entry %s", b, t0.Add(2*time.Minute+500*time.Millisecond))
+	}
+}
+
+// #353: the drift report reads one rollout per target, the latest by
+// update, newest first, without reading every rollout ever made.
+func TestLatestRollouts(t *testing.T) {
+	db := openTemp(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	for i, r := range []rollout.Rollout{
+		{ID: "a1", TargetRef: "shop/prod/a", Phase: rollout.PhasePromoted, UpdatedAt: t0},
+		{ID: "a2", TargetRef: "shop/prod/a", Phase: rollout.PhaseDeploying, UpdatedAt: t0.Add(2 * time.Minute)},
+		{ID: "b1", TargetRef: "shop/prod/b", Phase: rollout.PhasePromoted, UpdatedAt: t0.Add(3 * time.Minute)},
+		{ID: "b0", TargetRef: "shop/prod/b", Phase: rollout.PhaseRolledBack, UpdatedAt: t0.Add(time.Minute)},
+	} {
+		r.CreatedAt = t0.Add(time.Duration(i) * time.Second)
+		if err := db.SaveRollout(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := db.LatestRollouts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, r := range got {
+		ids = append(ids, r.ID)
+	}
+	if fmt.Sprint(ids) != "[b1 a2]" {
+		t.Fatalf("LatestRollouts = %v, want [b1 a2]: one per target, newest first", ids)
 	}
 }
 

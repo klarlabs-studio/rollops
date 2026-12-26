@@ -14,12 +14,22 @@ type ReleaseDrift struct {
 	Expected string
 	Observed string
 	Drifted  bool
+	// RecordErr is set when the result could not be recorded for the drift
+	// report. The comparison itself stands; the caller logs it (#353).
+	RecordErr error
 }
 
 // ObserveReleaseDrift compares live state against the declared release without
 // saving a plan, updating the observation cache or mutating the target. Marker-only checks
 // skip payload comparison even when the target supports it.
+//
+// It records its result, with the time the check started, as the target's
+// watch observation: the one source the drift report, the dashboard, the API
+// and the alerts read, so they say what the catalog's drift events say (#353).
+// Only provider-safe digests are recorded. A failed record never fails the
+// check; it is returned in RecordErr.
 func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, staged *StagedArtifact, markerOnly bool) (ReleaseDrift, error) {
+	started := e.now()
 	desired, err := e.releaseManifest(cfg, rootFromContext(ctx), staged)
 	if err != nil {
 		return ReleaseDrift{}, err
@@ -41,14 +51,22 @@ func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, st
 		Observed: observedDigest(live.Fingerprint),
 		Drifted:  live.Fingerprint != desired.Checksum,
 	}
+	payloadCompared := false
 	if !result.Drifted && !markerOnly {
 		result.Drifted, err = compareReleasePayload(ctx, tgt, desired)
 		if err != nil {
 			return ReleaseDrift{}, err
 		}
+		payloadCompared = true
 	}
 	if err := ctx.Err(); err != nil {
 		return ReleaseDrift{}, err
+	}
+	if _, err := e.store.SaveWatchObservation(ctx, rollout.WatchObservation{
+		TargetRef: cfg.Spec.Target.Ref, Drifted: result.Drifted, PayloadCompared: payloadCompared,
+		Expected: result.Expected, Observed: result.Observed, StartedAt: started,
+	}); err != nil {
+		result.RecordErr = fmt.Errorf("record drift check: %w", err)
 	}
 	return result, nil
 }

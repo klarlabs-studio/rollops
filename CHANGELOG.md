@@ -4,10 +4,52 @@
 
 Upgrade notes:
 
-- **Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml`** for the two new
-  alerts below. Without it the metrics are exposed but nothing alerts on them.
+- **Upgrade in this order, so nobody is paged by surprise.**
+  1. Move the image to this release and wait for the watch to poll at least
+     once (60 seconds by default).
+  2. Before the alerts exist, look at `rollops_target_unobserved` (or
+     `rollops target-drift`, column `observation`). Every target it lists
+     has a settled rollout that no watch checks: a one-shot deploy, or a
+     target whose watch was removed. For each one, either **watch it**
+     (declare its release in a watched repository) or **retire it** (plan
+     and execute a workload retirement; a completed retirement leaves the
+     report and the alert). There is no way to silence a target that keeps
+     running without a watch: nothing confirms its live state, and that is
+     worth an alert.
+  3. Then re-apply `deploy/kubernetes/rollopsd-monitoring.yaml` for the new
+     alerts below. Without it the metrics are exposed but nothing alerts on
+     them.
+
   No flag, environment variable or configuration field is added.
 
+- **`make integration` takes its containers down however it ends** (#378).
+  Before, every run that reached the tests left its five servers running,
+  ports and well-known credentials included, and a failed teardown was
+  hidden. Each run now has a compose project of its own (`rollops-it-<pid>`)
+  and removes only that project, after a pass, a failure, a failed setup, or
+  Ctrl-C/SIGTERM, which also stops the running tests. A failed teardown fails
+  the run and says how to remove what is left. The dev Vault's root token is drawn
+  at random for each run instead of a fixed one written into the harness.
+- **v1 targets are no longer shown as drifted after a release when nothing
+  is wrong** (#353). Until now the drift report, the dashboard and the API
+  compared a fingerprint taken before the deploy, so a v1 target could read
+  drifted after its release while the watch found it in sync. They now show
+  the result of the watch's own check, the one that records the drift
+  events, including a payload difference behind a matching fingerprint. A
+  check from before the rollout settled is not counted, and a settled target
+  without a recent check is `awaiting_observation`, then `unobserved`, never
+  in sync. Targets taken down by a completed workload retirement are left
+  out. The daemon stores the checks in a new table; going back to v1.3.0
+  leaves it unread and in place.
+- **The drift report no longer slows down as history grows** (#353). It runs
+  on every watch poll and every dashboard load, and read every rollout and
+  the whole history table each time. It now reads the latest rollout of each
+  target and only that target's current phase: with 100,000 history rows,
+  306 ms and 108 MB per report became 18 ms and 196 KB.
+- **An unobserved target raises an alert** (#353).
+  `rollops_target_unobserved{target}` is 1 for each target that is still
+  unobserved, and `RollopsTargetUnobserved` names it after another 15
+  minutes. Watch the target or retire it; see the upgrade order above.
 - **A failure that lasts is said again hourly** (#397). An identical failure
   stays quiet after its escalation (#182), but every hour the log names the
   target, the error and how long it has failed, for reconciles and for image

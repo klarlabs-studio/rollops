@@ -107,6 +107,11 @@ func TestTheHarnessScriptOffersOnlyTheTestKey(t *testing.T) {
 	if !strings.Contains(string(script), "-o IdentitiesOnly=yes") {
 		t.Error("run.sh: the sshd wait must pass -o IdentitiesOnly=yes")
 	}
+	// IdentitiesOnly still lets ssh ask the agent for the named key; with no
+	// agent at all, only the key file can be offered (#352).
+	if !strings.Contains(string(script), "-o IdentityAgent=none") {
+		t.Error("run.sh: the sshd wait must pass -o IdentityAgent=none")
+	}
 	if strings.Contains(string(script), "kubectl") {
 		t.Error("run.sh: must not call kubectl; the Go tests reach the named context only")
 	}
@@ -184,5 +189,74 @@ func TestTheHarnessPublishesPortsOnLoopbackOnly(t *testing.T) {
 	}
 	if published == 0 {
 		t.Fatal("no published ports found: the compose file's shape changed under this test")
+	}
+}
+
+// The dev Vault's root token is drawn at random for each run, never written
+// down: not in the compose file, not in run.sh, not as a fallback in a test.
+// A token in a header is what the secret scan rightly flags, and a fixed one
+// would open any dev Vault left running (#409).
+func TestTheDevVaultTokenIsRandomPerRun(t *testing.T) {
+	raw, err := os.ReadFile("docker-compose.test.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compose struct {
+		Services map[string]struct {
+			Environment []string `yaml:"environment"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(raw, &compose); err != nil {
+		t.Fatal(err)
+	}
+	// No default: an empty one is still read as a credential with a literal
+	// fallback, and ":?" would make compose refuse the teardown command
+	// run.sh prints when the variable is unset. Unset, compose substitutes
+	// an empty token and Vault dev mode picks a random one.
+	want := "VAULT_DEV_ROOT_TOKEN_ID=${ROLLOPS_IT_VAULT_TOKEN}"
+	found := false
+	for _, env := range compose.Services["vault"].Environment {
+		if strings.HasPrefix(env, "VAULT_DEV_ROOT_TOKEN_ID=") {
+			found = env == want
+		}
+	}
+	if !found {
+		t.Errorf("the vault service must take its root token from run.sh: write %q", want)
+	}
+
+	script, err := os.ReadFile("run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(script)
+	for _, want := range []string{
+		`ROLLOPS_IT_VAULT_TOKEN="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"`,
+		"export ROLLOPS_IT_VAULT_TOKEN",
+		`VAULT_TOKEN="$ROLLOPS_IT_VAULT_TOKEN"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("run.sh must contain %q", want)
+		}
+	}
+	// The header goes to curl on stdin (-H @-), so the token is not in its
+	// arguments either, where any local user can read it.
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, "X-Vault-Token") && !strings.Contains(line, "printf") {
+			t.Errorf("run.sh passes the Vault token as an argument: %q", strings.TrimSpace(line))
+		}
+	}
+
+	tests, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range tests {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), `getenv("VAULT_TOKEN", "`) && !strings.Contains(string(src), `getenv("VAULT_TOKEN", "")`) {
+			t.Errorf("%s falls back to a fixed Vault token", f)
+		}
 	}
 }

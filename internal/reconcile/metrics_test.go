@@ -2,9 +2,11 @@ package reconcile
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 )
 
@@ -18,6 +20,7 @@ type fakeSink struct {
 	failing      map[string]bool
 	imageFailing map[string]bool
 	resets       int
+	unobserved   []string
 }
 
 func newFakeSink() *fakeSink {
@@ -34,6 +37,9 @@ func (f *fakeSink) SetTargetFailing(target string, failing bool) {
 }
 func (f *fakeSink) SetImageAutomationFailing(declaration string, failing bool) {
 	f.imageFailing[declaration] = failing
+}
+func (f *fakeSink) SetUnobservedTargets(targets []string) {
+	f.unobserved = append([]string(nil), targets...)
 }
 func (f *fakeSink) ResetFailing() {
 	f.resets++
@@ -119,5 +125,22 @@ func TestOldestInFlight(t *testing.T) {
 	}
 	if oldestInFlight(now, nil) != 0 {
 		t.Fatal("no rollouts in flight must report 0")
+	}
+}
+
+// #353: a target that stays unobserved must be visible to monitoring, not
+// only on the dashboard, so an alert can name it (the idea of #397).
+func TestUnobservedTargetsAreTheSettledOnesNothingObserved(t *testing.T) {
+	got := unobservedTargets([]engine.DriftItem{
+		{TargetRef: "shop/prod/web", Observation: engine.ObservationMissing},
+		{TargetRef: "shop/prod/api", Observation: engine.ObservationMissing},
+		{TargetRef: "shop/dev/api", Observation: engine.ObservationAwaited},
+		{TargetRef: "blog/prod/site", Observation: engine.ObservationDrifted, Drifted: true},
+		{TargetRef: "blog/dev/site", Observation: engine.ObservationInSync},
+		{TargetRef: "docs/prod/site"},
+	})
+	want := []string{"shop/prod/api", "shop/prod/web"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unobservedTargets = %v, want %v", got, want)
 	}
 }

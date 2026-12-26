@@ -87,7 +87,11 @@ func writeResult(out *strings.Builder, msg proto.Message) {
 		if id == "" {
 			id = v.GetRolloutId()
 		}
-		fmt.Fprintf(out, "%s\t%s\t%s\tdrifted=%t\n", v.GetTargetRef(), v.GetPhase(), id, v.GetDrifted())
+		checked := "-"
+		if v.GetObservedAt() != nil {
+			checked = v.GetObservedAt().AsTime().UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(out, "%s\t%s\t%s\tdrifted=%t\tobservation=%s\tchecked=%s\n", v.GetTargetRef(), v.GetPhase(), id, v.GetDrifted(), orDash(v.GetObservation()), checked)
 	case *pb.ListTargetDriftResponse:
 		writePage(out, v.GetTargets(), v.GetNextPageToken())
 	case *pb.TargetHistoryRecord:
@@ -146,4 +150,12 @@ func writePlan(out *strings.Builder, p *pb.Plan) {
 
 func enumLabel(name, prefix string) string {
 	return strings.ToLower(strings.TrimPrefix(name, prefix))
+}
+
+// orDash shows an empty field as "-" in text output.
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }

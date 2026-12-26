@@ -6,10 +6,10 @@ import (
 	"slices"
 
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
-	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/security"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // ListTargetDrift reads the fleet's recorded fingerprint comparisons.
@@ -31,8 +31,11 @@ func (s *Service) ListTargetDrift(ctx context.Context, req *pb.ListTargetDriftRe
 
 func targetDriftView(item engine.DriftItem) *pb.TargetDrift {
 	row := &pb.TargetDrift{
-		TargetRef: item.TargetRef, Phase: string(item.Phase), Drifted: item.Drifted,
-		DesiredFingerprintDigest: driftFingerprintDigest(item.Desired), ObservedFingerprintDigest: driftFingerprintDigest(item.Observed),
+		TargetRef: item.TargetRef, Phase: string(item.Phase), Drifted: item.Drifted, Observation: string(item.Observation),
+		DesiredFingerprintDigest: item.DesiredDigest, ObservedFingerprintDigest: item.ObservedDigest,
+	}
+	if !item.ObservedAt.IsZero() {
+		row.ObservedAt = timestamppb.New(item.ObservedAt)
 	}
 	if id, err := identity.DeploymentIDForPlan(identity.PlanID(item.RolloutID)); err == nil {
 		row.DeploymentId = string(id)
@@ -40,11 +43,4 @@ func targetDriftView(item engine.DriftItem) *pb.TargetDrift {
 		row.RolloutId = item.RolloutID
 	}
 	return row
-}
-
-func driftFingerprintDigest(value string) string {
-	if value == "" {
-		return ""
-	}
-	return digest.Of([]byte(value)).String()
 }

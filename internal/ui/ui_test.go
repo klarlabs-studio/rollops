@@ -444,3 +444,46 @@ func TestConsoleKeepsOriginalRolloutsReadOnly(t *testing.T) {
 		t.Fatalf("saved rollout details = %d: %s", rr.Code, rr.Body)
 	}
 }
+
+// #353: the dashboard said "drifted" for a promoted target nothing had
+// observed yet. It now carries what is known: an unobserved target is not
+// drifted, and one that stays unobserved is reported as such, for the
+// attention queue, never as in sync.
+func TestAPI_DashboardAndTargetCarryTheObservation(t *testing.T) {
+	settled := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	be := &fakeBackend{
+		rollouts: []rollout.Rollout{
+			{ID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Initiator: rollout.Identity{Kind: "ci", Name: "rec"}, UpdatedAt: settled},
+			{ID: "ro-2", TargetRef: "a/prod/web", Phase: rollout.PhasePromoted, Initiator: rollout.Identity{Kind: "ci", Name: "rec"}, UpdatedAt: settled},
+		},
+		drift: []engine.DriftItem{
+			{RolloutID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Desired: "abc", Observation: engine.ObservationMissing, SettledAt: settled},
+			{RolloutID: "ro-2", TargetRef: "a/prod/web", Phase: rollout.PhasePromoted, Desired: "abc", Observed: "xyz", Drifted: true, Observation: engine.ObservationDrifted, SettledAt: settled, ObservedAt: settled.Add(time.Minute)},
+		},
+	}
+	h := srv(be, WithPolicy(testPolicy()))
+	rr := doAsCtx(h, "GET", "/ui/api/dashboard", "", WithIdentity(t.Context(), viewer))
+	var d dashboardJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &d); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	got := map[string]driftJSON{}
+	for _, item := range d.Drift {
+		got[item.Target] = item
+	}
+	if api := got["a/prod/api"]; api.Drifted || api.Observation != "unobserved" || api.SettledAt != "2026-06-10T12:00:00Z" {
+		t.Errorf("unobserved target = %+v, want drifted=false observation=unobserved settledAt=2026-06-10T12:00:00Z", api)
+	}
+	if web := got["a/prod/web"]; !web.Drifted || web.Observation != "drifted" || web.ObservedAt != "2026-06-10T12:01:00Z" {
+		t.Errorf("drifted target = %+v, want drifted=true observation=drifted", web)
+	}
+
+	rr = doAsCtx(h, "GET", "/ui/api/target?ref=a/prod/api", "", WithIdentity(t.Context(), viewer))
+	var target targetJSON
+	if err := json.Unmarshal(rr.Body.Bytes(), &target); err != nil {
+		t.Fatalf("decode target: %v (%s)", err, rr.Body.String())
+	}
+	if target.Drifted || target.Observation != "unobserved" {
+		t.Errorf("target detail drifted=%t observation=%q, want false and unobserved", target.Drifted, target.Observation)
+	}
+}

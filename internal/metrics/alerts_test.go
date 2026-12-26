@@ -56,6 +56,7 @@ func TestShippedAlertsUseExposedMetrics(t *testing.T) {
 	m := New()
 	m.SetTargetFailing("t", false)
 	m.SetImageAutomationFailing("d", false)
+	m.SetUnobservedTargets([]string{"t"})
 	m.CountReconcile("insync")
 	m.IncOutcome("promoted")
 	exposed := scrape(t, m)
@@ -76,6 +77,7 @@ func TestShippedAlertsNameTheFailingTarget(t *testing.T) {
 	for alert, want := range map[string]struct{ metric, label string }{
 		"RollopsTargetFailing":          {"rollops_target_failing", "{{ $labels.target }}"},
 		"RollopsImageAutomationFailing": {"rollops_image_automation_failing", "{{ $labels.declaration }}"},
+		"RollopsTargetUnobserved":       {"rollops_target_unobserved", "{{ $labels.target }}"},
 	} {
 		r, ok := rules[alert]
 		if !ok {

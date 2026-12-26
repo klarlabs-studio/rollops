@@ -65,6 +65,8 @@ type Watcher struct {
 	failures *failStreak
 	// imageReports keeps image automation from logging the same result every poll.
 	imageReports *imageReports
+	// recordFailures tracks drift checks whose result could not be recorded.
+	recordFailures *failStreak
 }
 
 const stuckAfterCycles = 10
@@ -105,7 +107,8 @@ func WithImageAutomation(ia *ImageAuto) WatcherOption {
 // whose clone fails is kept and retried on every tick.
 func NewWatcher(ctx context.Context, auditLog *audit.Logger, baseDir string, specs []RepoSpec, opts ...WatcherOption) (*Watcher, error) {
 	w := &Watcher{audit: auditLog, baseDir: baseDir, locks: newRepoLocks(), owner: "watcher", leaseTTL: 2 * time.Minute,
-		now: time.Now, failures: newFailStreak(stuckAfterCycles), imageReports: newImageReports()}
+		now: time.Now, failures: newFailStreak(stuckAfterCycles), imageReports: newImageReports(),
+		recordFailures: newFailStreak(stuckAfterCycles)}
 	for _, opt := range opts {
 		opt(w)
 	}

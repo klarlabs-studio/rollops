@@ -150,7 +150,7 @@ export const template = `
             <div class="app-meta"><span v-if="a.strategy">{{ a.strategy }}</span><span v-if="a.rolloutID" class="mono">{{ a.rolloutID }}</span></div>
           </td>
           <td><span :class="healthClass(a.health)"><span class="dot" :class="hue(a.health)"></span>{{ a.health }}</span></td>
-          <td><span class="badge" :class="a.sync==='Synced'?'sync':'drift'">{{ a.sync }}</span></td>
+          <td><span class="badge" :class="a.sync==='Synced'?'sync':a.sync==='Awaiting'?'':'drift'" :title="(a.sync==='Unobserved'?'No recent check: no watch covers it, or checking it fails. ':a.sync==='Awaiting'?'Settled; its first check is still due. ':'')+(a.observedAt?'Last checked '+ago(a.observedAt)+'.':'Not checked since it settled.')">{{ a.sync }}</span><span v-if="a.sync==='OutOfSync' && a.observedAt" class="sub"> checked {{ ago(a.observedAt) }}</span></td>
           <td>
             <span :class="cls(a.phase)">{{ a.phase }}</span>
             <span v-if="a.active && a.stepTotal" class="step-mini mono" :title="a.strategy+' step '+a.stepIndex+'/'+a.stepTotal+' at '+a.stepWeight+'%'">{{ a.stepIndex }}/{{ a.stepTotal }} · {{ a.stepWeight }}%</span>
@@ -205,7 +205,7 @@ export const template = `
         <a class="crumb" @click="back">← Applications</a>
         <div class="stat"><div class="sl">{{ detail.rollout.id.startsWith('dep_') ? 'Deployment' : 'Rollout' }}</div><div class="sv mono" :title="detail.rollout.id">{{ detail.rollout.id }}</div></div>
         <div class="stat"><div class="sl">Phase</div><div class="sv"><span :class="cls(detail.rollout.phase)">{{ detail.rollout.phase }}</span></div></div>
-        <div class="stat"><div class="sl">Sync</div><div class="sv"><span class="badge" :class="synced?'sync':'drift'">{{ synced?'Synced':'OutOfSync' }}</span></div></div>
+        <div class="stat"><div class="sl">Sync</div><div class="sv"><span class="badge" :class="synced?'sync':detailSync==='Awaiting'?'':'drift'">{{ detailSync }}</span></div></div>
         <div class="stat"><div class="sl">Strategy</div><div class="sv">{{ detail.rollout.strategy }} <span class="gitsrc" title="Strategy is desired state — defined in the rollout config in Git. To change it, edit the config and Sync. (GitOps: Git is the source of truth.)">⌥ from Git</span></div></div>
         <div class="stat"><div class="sl">Desired</div><div class="sv mono">{{ short(detail.rollout.desired) }}</div></div>
         <div class="stat" v-if="detail.rollout.risk>0"><div class="sl">Risk</div><div class="sv"><span :class="riskClass(riskOf(detail.rollout.risk))" :title="'blast-radius score'">{{ riskOf(detail.rollout.risk) }} {{ detail.rollout.risk.toFixed(2) }}</span></div></div>

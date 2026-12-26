@@ -76,3 +76,18 @@ func TestMetrics_ResetFailingDropsEverySeries(t *testing.T) {
 		}
 	}
 }
+
+// #353: only the targets unobserved now carry a series; one that has since
+// been observed drops out, so an alert on it ends.
+func TestMetrics_UnobservedTargetsReplaceTheLastSet(t *testing.T) {
+	m := New()
+	m.SetUnobservedTargets([]string{"shop/prod/api", "shop/prod/web"})
+	m.SetUnobservedTargets([]string{"shop/prod/web"})
+	out := scrape(t, m)
+	if !strings.Contains(out, `rollops_target_unobserved{target="shop/prod/web"} 1`) {
+		t.Errorf("scrape missing the unobserved target\n---\n%s", out)
+	}
+	if strings.Contains(out, `target="shop/prod/api"`) {
+		t.Errorf("a target observed since still has a series\n---\n%s", out)
+	}
+}
