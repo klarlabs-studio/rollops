@@ -38,7 +38,9 @@ GitOps controller, a hosted CI SaaS, a YAML DSL framework, or an AI wrapper.
 - **Lean is a feature.** Every addition justifies its weight. Single binary +
   SQLite is the common case.
 - **Warden locally.** Same gate as CI: `warden run pre-commit` (lint) and
-  `warden run pre-push` (race tests + lint). Do not `--no-verify`.
+  `warden run pre-push` (race tests, lint, govulncheck, and CI's nox gate via
+  `scripts/nox-gate.sh`, which needs docker off linux/amd64). Do not
+  `--no-verify`.
 - Memory is **mnemos**, not files in the repo. The old `memory/` directory was
   removed in the revamp; do not recreate it.
 - Roady is the planning tracker, but **its current plan is stale** — 161/161
