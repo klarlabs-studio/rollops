@@ -205,3 +205,29 @@ func TestDialNegotiatesPinnedHostKey(t *testing.T) {
 		t.Fatalf("server handshake: %v", err)
 	}
 }
+
+// #352: an ssh agent with several keys offers them before the one a target
+// names, and sshd stops at MaxAuthTries. The target authenticates with the
+// key file it is given and nothing else, whatever agent the process can see.
+func TestAuthUsesOnlyTheGivenKeyFile(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", filepath.Join(t.TempDir(), "agent.sock"))
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "id_test")
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	methods, err := authMethods(spec{"privateKeyPath": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(methods) != 1 {
+		t.Fatalf("authMethods returned %d methods, want exactly the key file's", len(methods))
+	}
+}

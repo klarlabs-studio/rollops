@@ -107,6 +107,11 @@ func TestTheHarnessScriptOffersOnlyTheTestKey(t *testing.T) {
 	if !strings.Contains(string(script), "-o IdentitiesOnly=yes") {
 		t.Error("run.sh: the sshd wait must pass -o IdentitiesOnly=yes")
 	}
+	// IdentitiesOnly still lets ssh ask the agent for the named key; with no
+	// agent at all, only the key file can be offered (#352).
+	if !strings.Contains(string(script), "-o IdentityAgent=none") {
+		t.Error("run.sh: the sshd wait must pass -o IdentityAgent=none")
+	}
 	if strings.Contains(string(script), "kubectl") {
 		t.Error("run.sh: must not call kubectl; the Go tests reach the named context only")
 	}
