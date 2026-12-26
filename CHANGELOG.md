@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+Upgrade notes:
+
+- **A canary with declared checks now runs them at every step.** Prometheus
+  analysis, HTTP and TCP probes and smoke commands run at the end of each
+  step's bake, not only the last. A canary of three steps queries its
+  provider and runs its probes three times instead of once; size rate limits
+  and command side effects for that. Declarations that were valid in v1.4.0
+  stay valid: nothing is refused.
+- **An inconclusive canary pause now ends after 10 minutes.** If the checks
+  stay unreadable and nobody resumes, the deployment fails with cause
+  `canary-unclear`, and a reviewed automatic rollback restores the previous
+  release. There is no switch to turn this off. A pause you set yourself with
+  `pause` never expires. Pauses that exist before the upgrade carry no
+  deadline and are not ended by it.
+
+Fixed:
+
+- A canary ran its declared checks only at its last step, so a version that
+  answered with errors took every earlier step's weight before it failed
+  (#399). Only a pass now raises the weight.
+- A canary paused on inconclusive checks held its weight and the target
+  indefinitely (#400). The pause note names the time it will fail; a late
+  `resume`, also without a daemon, fails it instead of continuing.
+- A canary's checks could outlast the two-minute target lease, so another
+  replica could take the target while the first was still deciding (#413).
+  The lease is renewed before each check, and a tick that lost it stops
+  without acting.
+
 ## v1.4.0 - Drift shows what the watch checked, and failures stay visible
 
 Upgrade notes:
