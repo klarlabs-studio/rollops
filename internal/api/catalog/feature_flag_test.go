@@ -301,7 +301,7 @@ func TestReviewedCanaryFlagRecoversUnacknowledgedStepBeforeStartingBake(t *testi
 	// Wait for initial execution to release the lease, then simulate a
 	// restart with no active worker and a much later clock.
 	ctx := t.Context()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(hangLimit)
 	for f.target.calls.Load() == 0 || f.eng.WithTargetLease(ctx, reviewedFlagTarget, func() error { return nil }) != nil {
 		if time.Now().After(deadline) {
 			t.Fatal("initial canary execution did not release its lease")
