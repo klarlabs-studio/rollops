@@ -14,6 +14,33 @@ import (
 // declared release is refused rather than registered unverified (ADR-0010).
 var ErrAdmissionNotConfigured = errors.New("admission is not configured (set ROLLOPS_COSIGN_KEY and ROLLOPS_PROVENANCE_BUILDERS)")
 
+// ErrRegistryRefused reports that the registry refused to let cosign read the
+// artifact, so nothing was verified. The declaration is refused all the same.
+var ErrRegistryRefused = errors.New("the registry refused access")
+
+// signatureFailure explains why cosign did not verify an artifact. A registry
+// that refused access is not a bad signature: reported as one, an expired
+// credential read like a tampered image (#397).
+func signatureFailure(detail string) error {
+	line := orUnknown(lastLine(detail))
+	if registryRefused(detail) {
+		return fmt.Errorf("%w, so the signature could not be checked; its credential may have expired or lack pull access: %s", ErrRegistryRefused, line)
+	}
+	return fmt.Errorf("signature does not verify: %s", line)
+}
+
+// registryRefused reports whether cosign's output carries a registry's refusal:
+// the DENIED or UNAUTHORIZED error code of the distribution spec, or a bare
+// 401 or 403 where the response had no body.
+func registryRefused(detail string) bool {
+	for _, marker := range []string{"DENIED:", "UNAUTHORIZED:", "status code 401", "status code 403"} {
+		if strings.Contains(detail, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // DeclarationAdmission decides whether an artifact declared in Git may enter
 // the catalog. It is the check that replaces a person running admin commands:
 // the bytes must be signed, built by a trusted builder, and built from exactly
@@ -44,7 +71,7 @@ func (a DeclarationAdmission) Admit(ctx context.Context, locator string, source 
 		return "", ErrAdmissionNotConfigured
 	}
 	if ok, detail, err := a.Signature.Verify(ctx, locator); err != nil || !ok {
-		return "", fmt.Errorf("signature does not verify: %s", orUnknown(lastLine(detail)))
+		return "", signatureFailure(detail)
 	}
 	statements, err := a.Provenance.statements(ctx, locator)
 	if err != nil {
@@ -80,7 +107,7 @@ func (a DeclarationAdmission) AdmitBuilt(ctx context.Context, locator, repositor
 		return "", "", ErrAdmissionNotConfigured
 	}
 	if ok, detail, err := a.Signature.Verify(ctx, locator); err != nil || !ok {
-		return "", "", fmt.Errorf("signature does not verify: %s", orUnknown(lastLine(detail)))
+		return "", "", signatureFailure(detail)
 	}
 	statements, err := a.Provenance.statements(ctx, locator)
 	if err != nil {

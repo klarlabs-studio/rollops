@@ -14,6 +14,10 @@
 - **Alerts name the failing target** (#397). `RollopsTargetFailing` and
   `RollopsImageAutomationFailing` fire per target or declaration after 15
   minutes. Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml` to get them.
+- **A registry that refuses access is reported as that** (#397), not as
+  "signature does not verify": nothing was verified. The declared release is
+  still refused, now with "the registry refused access" and the hint that its
+  credential may have expired or lack pull access.
 
 ## v1.3.0 - Current kubectl, and rollopsd gets time to start
 
