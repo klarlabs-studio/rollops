@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v1.5.0 - A canary checks every step and does not hold forever; the release signs itself
+
+Released 2026-12-26.
+
 Upgrade notes:
 
 - **A canary with declared checks now runs them at every step.** Prometheus
@@ -26,6 +30,10 @@ Upgrade notes:
 - **One additive store migration.** Target bindings gain a column for the
   canary limit. Going back to v1.4.0 is safe: it ignores the column, and a
   target with a set limit then uses no limit at all.
+- **A correction to the v1.4.0 upgrade notes.** They offered retirement for
+  every unobserved target. Retirement works only for Deployment, StatefulSet
+  and DaemonSet targets. Any other target can leave the unobserved report by
+  being watched: declare its release by `releaseId` in a watched repository.
 
 Added:
 
