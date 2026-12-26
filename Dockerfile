@@ -26,11 +26,12 @@
 # With the tag present the updater can only move the digest WITHIN that tag, so
 # the distro cannot change underneath. Naming it also gives a reviewer something
 # to check; a bare digest swap is unreadable by design.
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 # The APK repository has security fixes ahead of the published base layers.
 RUN apk upgrade --no-cache \
- && apk add --no-cache git 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
+ && apk add --no-cache git 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
+      'busybox>=1.38.0-r13'
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
@@ -43,7 +44,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # Tag + digest, same reasoning as the builder above. alpine:3.25 resolves to
 # exactly this digest today, so naming it changes nothing about what is built —
 # it only stops a future bump from moving the base somewhere else.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Supplied by BuildKit for the platform being built. Declared here because ARG scope is
 # per-stage: without this line TARGETARCH is empty in this stage and the kubectl download
 # below would silently build a URL with a missing path segment.

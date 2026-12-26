@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // kubeContextEnv names the one kube context the live tests may touch.
@@ -152,4 +154,35 @@ func startsKubectl(call *ast.CallExpr) bool {
 		}
 	}
 	return false
+}
+
+// The harness's servers carry well-known credentials on purpose (an FTP login,
+// Vault's dev root token). Published on every interface, which is Docker's
+// default, they were reachable from the network for as long as a run kept
+// them up. Every published port binds to loopback.
+func TestTheHarnessPublishesPortsOnLoopbackOnly(t *testing.T) {
+	raw, err := os.ReadFile("docker-compose.test.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compose struct {
+		Services map[string]struct {
+			Ports []string `yaml:"ports"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(raw, &compose); err != nil {
+		t.Fatal(err)
+	}
+	published := 0
+	for name, svc := range compose.Services {
+		for _, port := range svc.Ports {
+			published++
+			if !strings.HasPrefix(port, "127.0.0.1:") {
+				t.Errorf("service %s publishes %q on every interface; write 127.0.0.1:%s", name, port, port)
+			}
+		}
+	}
+	if published == 0 {
+		t.Fatal("no published ports found: the compose file's shape changed under this test")
+	}
 }

@@ -2,52 +2,19 @@
 #
 # Context: the shared klarlabs Go CI (klarlabs-studio/.github go-ci.yml) gates
 # on net-new critical/high ONLY once a baseline exists — with no baseline the
-# job is report-only. rollops had neither this file nor a baseline, so its
-# security gate has been decorative: 269 critical/high reported, none blocking.
+# job is report-only.
 #
-# Nearly all of those are entropy/secret rules firing on things that are not
-# secrets. Excluded below by source, with the reason, so the residue is small
-# enough to baseline and the gate can actually enforce.
+# What ships is scanned: code, docs, READMEs, the changelog, example and
+# deployment manifests, the plugin registry, test data and the integration
+# harness. A finding there is fixed, or judged one by one in
+# .nox/baseline.json with its reason. Only nox's own files and generated
+# output stay excluded, each with its reason below.
 scan:
   exclude:
-    # 30 `sha256` plugin pins — these ARE the supply-chain control (verified at
-    # install, enforced at launch), not credentials. 240 of the 269 findings.
-    - "registry/plugins.json"
-
-    # Prose, CLI examples and curl snippets read as secrets by entropy rules
-    # (SEC-384/505/506/543/678). Root-level files need their own entries:
-    # "**/*.md" does NOT match a file at the repo root.
-    - "README.md"
-    - "CHANGELOG.md"
-    - "docs/*.md"
-    - "**/README.md"
-
-    # Deployment TEMPLATES, not deployed manifests: placeholder values and
-    # comments describing auth options (IAC-351 fires on a comment reading
-    # "tokenFile / token : a (broad) PAT"). The real manifests
-    # (deploy/kubernetes/rollopsd-infra.yaml, rollopsd-deployment.yaml) stay scanned.
-    - "deploy/kubernetes/*.example.yaml"
-
-    # Integration test harness: docker-compose fixtures with deliberately
-    # well-known credentials (deploy/deploypass, vault roottoken) used to
-    # stand up throwaway containers.
-    - "test/integration/"
-
-    # Go test fixtures for the kubernetes target, never applied: a lone
-    # production-shaped Deployment the inline-manifest tests parse, which must
-    # stay one document (no PDB or NetworkPolicy beside it) and carries a
-    # literal *_CREDENTIAL_HOST to test the exempt suffixes. Other testdata and
-    # deploy/kubernetes manifests stay scanned.
-    - "internal/target/kubernetes/testdata/"
-
     # The baseline itself is a list of SHA-256 finding fingerprints, which
-    # match high-entropy secret rules.
+    # match high-entropy secret rules. vex.json is nox's other judgement file.
     - ".nox/baseline.json"
-
-    # Agent OS notes: prose session logs and threads. They quote already-revoked
-    # credentials by design (e.g. the leaked PAT recorded as revoked), which
-    # SEC-435 reads as live secrets.
-    - "memory/"
+    - ".nox/vex.json"
 
     # This file: it documents the false-positive patterns it excludes, so the
     # rules match the explanations (IAC-351 fires on the comment describing
@@ -58,16 +25,13 @@ scan:
     - "nox-out/"
     - "nox-results/"
 
-    # esbuild bundle, 219 KB of minified JavaScript on three lines. Minified
-    # identifiers are indistinguishable from high-entropy secrets, so SEC-161,
-    # SEC-162 and SEC-163 each fire repeatedly on the same line: 236 findings,
-    # every one of them on line 1, and every one a false positive.
-    #
-    # Excluded rather than baselined on purpose. The file is build output that
-    # changes wholesale on every rebuild, so fingerprints taken from it would
-    # drift on the next `esbuild` run and the baseline would need rewriting each
-    # time. Reviewing the SOURCE this is built from is the thing that carries
-    # security value; scanning the bundle is not.
+    # Generated: the esbuild bundle of internal/ui/web/src, minified on three
+    # lines. It changes wholesale on every build, so baseline fingerprints
+    # taken from it would drift on the next one, and minified identifiers read
+    # as high-entropy secrets. Its source is scanned instead, and CI's
+    # ui-bundle job rebuilds it from that source on every pull request and
+    # fails when the committed file differs. That job is the condition for
+    # this exclude.
     - "internal/ui/assets/app.js"
 
     # NOTE: go.sum is deliberately NOT excluded. nox reads it as the module
@@ -75,3 +39,11 @@ scan:
     # go.sum and package-lock.json — so excluding it drops dependency
     # enumeration to zero. Some repos in the fleet exclude it; that silently
     # loses dep coverage.
+
+# Statements on advisories the image ships fixed although the base layer nox
+# reads does not (nox does not model `apk upgrade` or an apk floor). Each is
+# dated, names the fixed package, and cmd/rollopsd/vex_test.go fails when the
+# Dockerfile's floor no longer backs it. Reasoned waivers of other findings
+# stay in .nox/baseline.json.
+policy:
+  vex_path: .nox/vex.json

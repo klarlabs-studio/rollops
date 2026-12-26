@@ -26,6 +26,11 @@ Upgrade notes:
   "signature does not verify": nothing was verified. The declared release is
   still refused, now with "the registry refused access" and the hint that its
   credential may have expired or lack pull access.
+- **The root `rollops.yaml` is gone** (#404). It was a v0 RolloutConfig that
+  no v1 daemon reads, pinned to v0.34.15, and it read as the way rollopsd keeps
+  itself current. rollopsd is pinned in
+  `deploy/kubernetes/rollopsd-deployment.yaml`, one reviewed change per
+  release, and Dependabot no longer proposes bumps for a file nobody reads.
 
 ## v1.3.0 - Current kubectl, and rollopsd gets time to start
 
