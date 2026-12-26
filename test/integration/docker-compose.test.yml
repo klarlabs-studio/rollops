@@ -18,7 +18,7 @@ services:
     volumes:
       - ./keys:/keys:ro
     ports:
-      - "2222:2222"
+      - "127.0.0.1:2222:2222"
 
   ftp:
     # Publishes only `latest`: pinned by digest (latest of 2026-11-14).
@@ -29,8 +29,8 @@ services:
       - MIN_PORT=21000
       - MAX_PORT=21010
     ports:
-      - "21:21"
-      - "21000-21010:21000-21010"
+      - "127.0.0.1:21:21"
+      - "127.0.0.1:21000-21010:21000-21010"
 
   vault:
     image: hashicorp/vault:2.2.3@sha256:df86384e9c87a4b5fdabfd7440a2f00ca5689cbc78742278d53900dec781bf0f
@@ -40,12 +40,12 @@ services:
       - VAULT_DEV_ROOT_TOKEN_ID=roottoken
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
     ports:
-      - "8200:8200"
+      - "127.0.0.1:8200:8200"
 
   registry:
     image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
     ports:
-      - "5050:5000"
+      - "127.0.0.1:5050:5000"
 
   prometheus:
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
@@ -55,4 +55,4 @@ services:
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
