@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"testing"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -25,5 +26,17 @@ func TestTargetDriftViewCarriesTheObservation(t *testing.T) {
 		if row.GetObservation() != tc.want || row.GetDrifted() != tc.drifted {
 			t.Errorf("%+v: observation=%q drifted=%t, want %q and %t", tc.item, row.GetObservation(), row.GetDrifted(), tc.want, tc.drifted)
 		}
+	}
+}
+
+// A check's age belongs to what it says: the view carries when it started.
+func TestTargetDriftViewCarriesWhenTheCheckStarted(t *testing.T) {
+	at := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	row := targetDriftView(engine.DriftItem{Phase: rollout.PhasePromoted, Observation: engine.ObservationInSync, ObservedAt: at})
+	if !row.GetObservedAt().AsTime().Equal(at) {
+		t.Errorf("observed_at = %v, want %s", row.GetObservedAt(), at)
+	}
+	if row = targetDriftView(engine.DriftItem{Phase: rollout.PhasePromoted, Observation: engine.ObservationMissing}); row.GetObservedAt() != nil {
+		t.Errorf("observed_at = %v for a target with no counted check, want unset", row.GetObservedAt())
 	}
 }

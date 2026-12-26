@@ -458,7 +458,7 @@ func TestAPI_DashboardAndTargetCarryTheObservation(t *testing.T) {
 		},
 		drift: []engine.DriftItem{
 			{RolloutID: "ro-1", TargetRef: "a/prod/api", Phase: rollout.PhasePromoted, Desired: "abc", Observation: engine.ObservationMissing, SettledAt: settled},
-			{RolloutID: "ro-2", TargetRef: "a/prod/web", Phase: rollout.PhasePromoted, Desired: "abc", Observed: "xyz", Drifted: true, Observation: engine.ObservationDrifted, SettledAt: settled},
+			{RolloutID: "ro-2", TargetRef: "a/prod/web", Phase: rollout.PhasePromoted, Desired: "abc", Observed: "xyz", Drifted: true, Observation: engine.ObservationDrifted, SettledAt: settled, ObservedAt: settled.Add(time.Minute)},
 		},
 	}
 	h := srv(be, WithPolicy(testPolicy()))
@@ -474,7 +474,7 @@ func TestAPI_DashboardAndTargetCarryTheObservation(t *testing.T) {
 	if api := got["a/prod/api"]; api.Drifted || api.Observation != "unobserved" || api.SettledAt != "2026-06-10T12:00:00Z" {
 		t.Errorf("unobserved target = %+v, want drifted=false observation=unobserved settledAt=2026-06-10T12:00:00Z", api)
 	}
-	if web := got["a/prod/web"]; !web.Drifted || web.Observation != "drifted" {
+	if web := got["a/prod/web"]; !web.Drifted || web.Observation != "drifted" || web.ObservedAt != "2026-06-10T12:01:00Z" {
 		t.Errorf("drifted target = %+v, want drifted=true observation=drifted", web)
 	}
 

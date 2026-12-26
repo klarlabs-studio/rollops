@@ -9,6 +9,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/security"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // ListTargetDrift reads the fleet's recorded fingerprint comparisons.
@@ -32,6 +33,9 @@ func targetDriftView(item engine.DriftItem) *pb.TargetDrift {
 	row := &pb.TargetDrift{
 		TargetRef: item.TargetRef, Phase: string(item.Phase), Drifted: item.Drifted, Observation: string(item.Observation),
 		DesiredFingerprintDigest: item.DesiredDigest, ObservedFingerprintDigest: item.ObservedDigest,
+	}
+	if !item.ObservedAt.IsZero() {
+		row.ObservedAt = timestamppb.New(item.ObservedAt)
 	}
 	if id, err := identity.DeploymentIDForPlan(identity.PlanID(item.RolloutID)); err == nil {
 		row.DeploymentId = string(id)

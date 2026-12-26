@@ -197,6 +197,8 @@ type driftJSON struct {
 	// for a settled target, and empty while its rollout is in flight (#353).
 	Observation string `json:"observation"`
 	SettledAt   string `json:"settledAt"`
+	// ObservedAt is when the counted watch check started; empty when none.
+	ObservedAt string `json:"observedAt"`
 }
 
 func driftView(d engine.DriftItem) driftJSON {
@@ -204,6 +206,9 @@ func driftView(d engine.DriftItem) driftJSON {
 		Drifted: d.Drifted, Observation: string(d.Observation)}
 	if !d.SettledAt.IsZero() {
 		out.SettledAt = d.SettledAt.UTC().Format(time.RFC3339)
+	}
+	if !d.ObservedAt.IsZero() {
+		out.ObservedAt = d.ObservedAt.UTC().Format(time.RFC3339)
 	}
 	return out
 }

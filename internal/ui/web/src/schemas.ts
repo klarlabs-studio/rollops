@@ -20,6 +20,8 @@ export const DriftSchema = z.object({
   // in_sync | drifted | awaiting_observation | unobserved; empty in flight (#353).
   observation: z.string().nullish().transform((v) => v ?? ''),
   settledAt: z.string().nullish().transform((v) => v ?? ''),
+  // When the counted watch check started; empty when none counts.
+  observedAt: z.string().nullish().transform((v) => v ?? ''),
 });
 
 export const RolloutSchema = z.object({

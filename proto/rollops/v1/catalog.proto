@@ -1166,6 +1166,10 @@ message TargetDrift {
   // no watch covers it, or observing it fails). Empty while the rollout is in
   // flight or rejected, which makes no claim about live state.
   string observation = 8;
+  // When the watch check this report counts started. Unset when no check
+  // since the rollout settled counts; an in-sync check older than the
+  // observation window is reported as "unobserved".
+  google.protobuf.Timestamp observed_at = 9;
 }
 
 // ListRecentTargetActivityRequest selects a page of fleet-wide saved rollout state.

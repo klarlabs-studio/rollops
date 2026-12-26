@@ -150,7 +150,7 @@ export const template = `
             <div class="app-meta"><span v-if="a.strategy">{{ a.strategy }}</span><span v-if="a.rolloutID" class="mono">{{ a.rolloutID }}</span></div>
           </td>
           <td><span :class="healthClass(a.health)"><span class="dot" :class="hue(a.health)"></span>{{ a.health }}</span></td>
-          <td><span class="badge" :class="a.sync==='Synced'?'sync':a.sync==='Awaiting'?'':'drift'" :title="a.sync==='Unobserved'?'Not observed since it settled: no watch covers it, or observing it fails':a.sync==='Awaiting'?'Settled; its first observation is still due':''">{{ a.sync }}</span></td>
+          <td><span class="badge" :class="a.sync==='Synced'?'sync':a.sync==='Awaiting'?'':'drift'" :title="(a.sync==='Unobserved'?'No recent check: no watch covers it, or checking it fails. ':a.sync==='Awaiting'?'Settled; its first check is still due. ':'')+(a.observedAt?'Last checked '+ago(a.observedAt)+'.':'Not checked since it settled.')">{{ a.sync }}</span></td>
           <td>
             <span :class="cls(a.phase)">{{ a.phase }}</span>
             <span v-if="a.active && a.stepTotal" class="step-mini mono" :title="a.strategy+' step '+a.stepIndex+'/'+a.stepTotal+' at '+a.stepWeight+'%'">{{ a.stepIndex }}/{{ a.stepTotal }} · {{ a.stepWeight }}%</span>

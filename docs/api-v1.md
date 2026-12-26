@@ -157,7 +157,8 @@ Each settled target carries an `observation`:
 | `unobserved` | No check since the rollout settled within the observation window, or the latest in-sync check is older than the window. No watch covers the target, or checking it fails. Nothing confirms its live state, and the dashboard lists it under Attention. |
 
 A check that started before the rollout entered its current phase says
-nothing about it and is not counted. The observation window is 15 minutes, or three poll intervals when
+nothing about it and is not counted. `observed_at` is when the counted check
+started. The observation window is 15 minutes, or three poll intervals when
 `ROLLOPS_RECONCILE_INTERVAL` is longer than five minutes.
 
 `observation` is empty while a rollout is in flight or was rejected; such a

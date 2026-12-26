@@ -69,6 +69,7 @@ interface ApplicationRow {
   riskScore: number; // blast-radius score from the risk gate (0 when ungated)
   desired: string;
   observed: string;
+  observedAt: string;
   rolloutID: string;
   strategy: string;
   by: string;
@@ -664,6 +665,7 @@ const App = defineComponent({
           riskScore: score,
           desired: d?.desired || '',
           observed: d?.observed || '',
+          observedAt: d?.observedAt || '',
           rolloutID: r?.id || '',
           strategy: r?.strategy || '',
           by: r?.by || '',
