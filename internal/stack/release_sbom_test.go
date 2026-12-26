@@ -79,7 +79,8 @@ func TestEveryArchiveGetsAnSBOM(t *testing.T) {
 	}
 	var cfg struct {
 		SBOMs []struct {
-			Artifacts string `yaml:"artifacts"`
+			Artifacts string   `yaml:"artifacts"`
+			Args      []string `yaml:"args"`
 		} `yaml:"sboms"`
 	}
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
@@ -87,6 +88,12 @@ func TestEveryArchiveGetsAnSBOM(t *testing.T) {
 	}
 	if len(cfg.SBOMs) != 1 || cfg.SBOMs[0].Artifacts != "archive" {
 		t.Fatalf("goreleaser sboms = %+v, want one entry for the archives", cfg.SBOMs)
+	}
+	// goreleaser's default is SPDX; a release uses one format, the
+	// CycloneDX the image attestations carry.
+	args := strings.Join(cfg.SBOMs[0].Args, " ")
+	if !strings.Contains(args, "cyclonedx-json=$document") {
+		t.Fatalf("goreleaser sbom args = %q, want CycloneDX JSON written to $document", args)
 	}
 }
 
