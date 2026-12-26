@@ -22,6 +22,7 @@ type Metrics struct {
 	oldestInFlight   prometheus.Gauge
 	targetFailing    *prometheus.GaugeVec
 	imageFailing     *prometheus.GaugeVec
+	unobserved       *prometheus.GaugeVec
 }
 
 // New builds the metric set on a fresh registry.
@@ -60,9 +61,14 @@ func New() *Metrics {
 			Name: "rollops_image_automation_failing",
 			Help: "1 while a declaration's last image automation poll failed, 0 once one succeeds.",
 		}, []string{"declaration"}),
+		// Only the targets unobserved now have a series (replaced each tick).
+		unobserved: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "rollops_target_unobserved",
+			Help: "1 for a settled target that nothing has observed since it settled, past the expected window.",
+		}, []string{"target"}),
 	}
 	reg.MustRegister(m.reconcileLatency, m.driftTotal, m.rolloutOutcomes, m.reconcileTotal, m.oldestInFlight,
-		m.targetFailing, m.imageFailing)
+		m.targetFailing, m.imageFailing, m.unobserved)
 	return m
 }
 
@@ -96,6 +102,14 @@ func (m *Metrics) SetImageAutomationFailing(declaration string, failing bool) {
 func (m *Metrics) ResetFailing() {
 	m.targetFailing.Reset()
 	m.imageFailing.Reset()
+}
+
+// SetUnobservedTargets replaces the set of unobserved targets.
+func (m *Metrics) SetUnobservedTargets(targets []string) {
+	m.unobserved.Reset()
+	for _, target := range targets {
+		m.unobserved.WithLabelValues(target).Set(1)
+	}
 }
 
 func boolGauge(b bool) float64 {

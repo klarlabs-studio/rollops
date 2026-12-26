@@ -3,8 +3,10 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 )
 
@@ -25,6 +27,9 @@ type MetricsSink interface {
 	// ResetFailing drops every failing series: a replica that lost the
 	// reconcile lease no longer knows what fails.
 	ResetFailing()
+	// SetUnobservedTargets replaces the set of settled targets that nothing
+	// has observed past engine.UnobservedAfter (#353).
+	SetUnobservedTargets(targets []string)
 }
 
 // WithMetrics records every tick to sink. Before this option nothing ever
@@ -96,8 +101,9 @@ func oldestInFlight(now time.Time, rollouts []rollout.Rollout) float64 {
 	return oldest.Seconds()
 }
 
-// recordInFlight updates the in-flight gauge from the store. A store error
-// leaves the gauge unchanged; /readyz reports an unreadable store.
+// recordInFlight updates the in-flight gauge and the unobserved targets from
+// the store. A store error leaves them unchanged; /readyz reports an
+// unreadable store.
 func (w *Watcher) recordInFlight(ctx context.Context) {
 	if w.metrics == nil || w.catalog == nil {
 		return
@@ -107,4 +113,21 @@ func (w *Watcher) recordInFlight(ctx context.Context) {
 		return
 	}
 	w.metrics.SetOldestInFlight(oldestInFlight(w.now(), rs))
+	if drift, err := w.catalog.deploy.Engine.DriftReport(ctx); err == nil {
+		w.metrics.SetUnobservedTargets(unobservedTargets(drift))
+	}
+}
+
+// unobservedTargets returns, sorted, the settled targets nothing has
+// observed past engine.UnobservedAfter. Their live state is unconfirmed:
+// no watch covers them, or observing them fails (#353).
+func unobservedTargets(items []engine.DriftItem) []string {
+	var out []string
+	for _, item := range items {
+		if item.Observation == engine.ObservationMissing {
+			out = append(out, item.TargetRef)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

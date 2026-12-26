@@ -21,6 +21,11 @@ Upgrade notes:
   fingerprint that differs from the desired one. A settled target without an
   observation is `awaiting_observation` for 15 minutes and `unobserved`
   after that, never in sync.
+- **An unobserved target raises an alert** (#353).
+  `rollops_target_unobserved{target}` is 1 for each target that is still
+  unobserved, and `RollopsTargetUnobserved` names it after another 15
+  minutes. Re-apply `deploy/kubernetes/rollopsd-monitoring.yaml` to get the
+  alert.
 - **A failure that lasts is said again hourly** (#397). An identical failure
   stays quiet after its escalation (#182), but every hour the log names the
   target, the error and how long it has failed, for reconciles and for image
