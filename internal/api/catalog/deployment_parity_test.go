@@ -468,7 +468,7 @@ func TestDeploymentParity(t *testing.T) {
 	driftNext, err := rpc.ListTargetDrift(admin, driftRequest)
 	must(t, err)
 	if len(driftNext.GetTargets()) != 1 || driftNext.GetTargets()[0].GetRolloutId() != priorRollback.ID ||
-		!driftNext.GetTargets()[0].GetDrifted() {
+		!driftNext.GetTargets()[0].GetDrifted() || driftNext.GetTargets()[0].GetObservation() != "drifted" {
 		t.Fatalf("drift after page token = %v", driftNext)
 	}
 

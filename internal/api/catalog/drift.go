@@ -31,7 +31,7 @@ func (s *Service) ListTargetDrift(ctx context.Context, req *pb.ListTargetDriftRe
 
 func targetDriftView(item engine.DriftItem) *pb.TargetDrift {
 	row := &pb.TargetDrift{
-		TargetRef: item.TargetRef, Phase: string(item.Phase), Drifted: item.Drifted,
+		TargetRef: item.TargetRef, Phase: string(item.Phase), Drifted: item.Drifted, Observation: string(item.Observation),
 		DesiredFingerprintDigest: driftFingerprintDigest(item.Desired), ObservedFingerprintDigest: driftFingerprintDigest(item.Observed),
 	}
 	if id, err := identity.DeploymentIDForPlan(identity.PlanID(item.RolloutID)); err == nil {

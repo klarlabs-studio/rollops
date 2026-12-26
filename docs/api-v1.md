@@ -143,6 +143,18 @@ or rolled-back rollouts assert drift. Fingerprint digests allow comparison
 without exposing raw provider observations. The query reads stored state and
 makes no live target calls.
 
+Each settled target carries an `observation`:
+
+| `observation` | Meaning |
+| --- | --- |
+| `in_sync` | The last observed fingerprint is the desired one. |
+| `drifted` | The last observed fingerprint differs from the desired one. `drifted` is true only here. |
+| `awaiting_observation` | Settled, and its first observation is still due. |
+| `unobserved` | Settled, and still not observed 15 minutes later. No watch covers the target, or observing it fails. Nothing confirms its live state, and the dashboard lists it under Attention. |
+
+`observation` is empty while a rollout is in flight or was rejected; such a
+rollout makes no claim about live state.
+
 ## Engage or lift an emergency freeze
 
 Use `rollops freeze [reason...]` and `rollops unfreeze` to set the global
