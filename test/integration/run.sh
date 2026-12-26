@@ -22,6 +22,11 @@ compose_file="$here/docker-compose.test.yml"
 project="rollops-it-$$"
 compose() { docker compose -p "$project" -f "$compose_file" "$@"; }
 
+# The dev Vault's root token is drawn at random for this run and never written
+# down; compose hands it to the vault service, and it dies with the stack.
+ROLLOPS_IT_VAULT_TOKEN="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
+export ROLLOPS_IT_VAULT_TOKEN
+
 # Teardown runs however the run ends: tests pass or fail, setup fails, or the
 # run is interrupted (INT) or terminated (TERM). It stops a running go test
 # first, then takes the project down with its volumes. A failed teardown
@@ -93,7 +98,8 @@ for i in $(seq 1 30); do
   sleep 1
   [ "$i" = 30 ] && { echo "vault did not come up"; compose logs vault; exit 1; }
 done
-curl -s -H "X-Vault-Token: roottoken" -X POST \
+# The header goes in on stdin, so the token is not among curl's arguments.
+printf 'X-Vault-Token: %s\n' "$ROLLOPS_IT_VAULT_TOKEN" | curl -s -H @- -X POST \
   -d '{"data":{"password":"s3cr3t-live"}}' \
   "http://127.0.0.1:8200/v1/secret/data/myapp" >/dev/null
 
@@ -134,7 +140,7 @@ fi
 cd "$repo"
 SSH_HOST=127.0.0.1 SSH_PORT=2222 SSH_USER=deploy SSH_KEY="$key" SSH_DEPLOY_PATH=/config/deploy/app \
 FTP_HOST=127.0.0.1 FTP_PORT=21 FTP_USER=deploy FTP_PASSWORD=deploypass FTP_DEPLOY_PATH=index.html \
-VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=roottoken \
+VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="$ROLLOPS_IT_VAULT_TOKEN" \
 PROM_ADDR=http://127.0.0.1:9090 \
 COSIGN_PUB="$cosign_pub" COSIGN_SIGNED_IMAGE="$signed_image" COSIGN_UNSIGNED_IMAGE="$unsigned_image" \
   go test -tags integration -count=1 -v ./test/integration/... &

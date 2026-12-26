@@ -18,7 +18,11 @@ func TestVaultProvider_Live(t *testing.T) {
 	if addr == "" {
 		t.Skip("VAULT_ADDR not set; run via test/integration/run.sh")
 	}
-	v := secrets.VaultProvider{Addr: addr, Token: getenv("VAULT_TOKEN", "roottoken")}
+	token := getenv("VAULT_TOKEN", "")
+	if token == "" {
+		t.Fatal("VAULT_TOKEN not set; run.sh draws the dev Vault's token for each run")
+	}
+	v := secrets.VaultProvider{Addr: addr, Token: token}
 
 	s, err := v.Resolve(context.Background(), "secret/myapp#password")
 	if err != nil {

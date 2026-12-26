@@ -28,7 +28,8 @@ Upgrade notes:
   hidden. Each run now has a compose project of its own (`rollops-it-<pid>`)
   and removes only that project, after a pass, a failure, a failed setup, or
   Ctrl-C/SIGTERM, which also stops the running tests. A failed teardown fails
-  the run and says how to remove what is left.
+  the run and says how to remove what is left. The dev Vault's root token is drawn
+  at random for each run instead of a fixed one written into the harness.
 - **v1 targets are no longer shown as drifted after a release when nothing
   is wrong** (#353). Until now the drift report, the dashboard and the API
   compared a fingerprint taken before the deploy, so a v1 target could read
