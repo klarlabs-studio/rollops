@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,20 @@ const (
 	hookLeaseKey = "target:" + hookTarget
 )
 
+// faultyLeases is the engines' store: renewing a lease fails while
+// failLease says so, as a busy database would.
+type faultyLeases struct {
+	*sqlite.Store
+	failLease func() bool
+}
+
+func (s faultyLeases) AcquireLease(ctx context.Context, key, owner string, ttl time.Duration, now time.Time) (bool, error) {
+	if s.failLease != nil && s.failLease() {
+		return false, errors.New("sqlite: lease begin: database is locked")
+	}
+	return s.Store.AcquireLease(ctx, key, owner, ttl, now)
+}
+
 type hookDeployment struct {
 	db     *sqlite.Store
 	target *recordingDeploymentTarget
@@ -39,6 +54,9 @@ type hookDeployment struct {
 	actor  rollout.Identity
 	// hook is what the registered command does when the engine runs it.
 	hook func(ctx context.Context) error
+	// leaseFaults counts down: while positive, each lease renewal fails
+	// once. Negative fails every renewal.
+	leaseFaults atomic.Int64
 }
 
 // newHookDeployment promotes a baseline release, then plans the next one,
@@ -60,7 +78,14 @@ func newHookDeployment(t *testing.T, leaseTTL, hookTimeout time.Duration) *hookD
 		return h.hook(ctx)
 	})
 	h.engine = func(owner string) *engine.Engine {
-		return engine.New(db, reg, engine.WithLeaseOwner(owner), engine.WithLeaseTTL(leaseTTL), engine.WithDatabaseRollbackRunner(runner))
+		leases := faultyLeases{Store: db, failLease: func() bool {
+			n := h.leaseFaults.Load()
+			if n > 0 {
+				return h.leaseFaults.CompareAndSwap(n, n-1)
+			}
+			return n < 0
+		}}
+		return engine.New(leases, reg, engine.WithLeaseOwner(owner), engine.WithLeaseTTL(leaseTTL), engine.WithDatabaseRollbackRunner(runner))
 	}
 
 	ctx := t.Context()
@@ -177,6 +202,15 @@ func TestADeploymentInterruptedDuringItsHookFailsWithoutAWrite(t *testing.T) {
 	if r.Phase != rollout.PhaseDeploying || len(r.ReviewedDatabase) == 0 {
 		t.Fatalf("the interrupted deployment was not left mid-hook: phase=%s", r.Phase)
 	}
+	// Nothing of the stopped call may keep the target: after a lease
+	// period, another engine takes it.
+	time.Sleep(3 * time.Second / 2)
+	taken, err := h.db.AcquireLease(t.Context(), hookLeaseKey, "engine-c", time.Second, time.Now().UTC())
+	mustDeploy(t, err)
+	if !taken {
+		t.Fatal("the stopped call still renews the target lease: nobody else can ever take the target")
+	}
+	mustDeploy(t, h.db.ReleaseLease(t.Context(), hookLeaseKey, "engine-c"))
 	restarted := h.engine("engine-b")
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -216,6 +250,43 @@ func TestThePreDeployHookKeepsTheTargetLease(t *testing.T) {
 			t.Fatalf("the target was written %d times, want the baseline and this deployment", len(h.target.applied))
 		}
 	})
+	t.Run("kept through a renewal that fails once", func(t *testing.T) {
+		h := newHookDeployment(t, ttl, 0)
+		var taken bool
+		h.hook = func(ctx context.Context) error {
+			h.leaseFaults.Store(1)
+			time.Sleep(ttl + ttl/2)
+			var err error
+			taken, err = h.db.AcquireLease(ctx, hookLeaseKey, "engine-b", ttl, time.Now().UTC())
+			return err
+		}
+
+		_, err := h.svc.ApplyStoredPlan(t.Context(), h.plan.ID, h.actor, allowAnyTarget)
+		if taken {
+			t.Fatal("another engine took the target after one failed renewal")
+		}
+		mustDeploy(t, err)
+		if h.leaseFaults.Load() != 0 {
+			t.Fatal("the failing renewal was never attempted")
+		}
+		if len(h.target.applied) != 2 {
+			t.Fatalf("one failed renewal stopped the deployment: the target was written %d times, want 2", len(h.target.applied))
+		}
+	})
+	t.Run("lost when no renewal succeeds for a lease period", func(t *testing.T) {
+		h := newHookDeployment(t, ttl, 0)
+		h.hook = func(context.Context) error {
+			h.leaseFaults.Store(-1)
+			time.Sleep(ttl + ttl/2)
+			return nil
+		}
+
+		_, err := h.svc.ApplyStoredPlan(t.Context(), h.plan.ID, h.actor, allowAnyTarget)
+		if !errors.Is(err, engine.ErrTargetBusy) {
+			t.Fatalf("apply without a renewal for a lease period = %v, want ErrTargetBusy", err)
+		}
+		h.requireNoNewWrite(t)
+	})
 	t.Run("lost during the hook", func(t *testing.T) {
 		h := newHookDeployment(t, ttl, 0)
 		h.hook = func(ctx context.Context) error {
@@ -235,4 +306,34 @@ func TestThePreDeployHookKeepsTheTargetLease(t *testing.T) {
 		}
 		h.requireNoNewWrite(t)
 	})
+}
+
+// The caller's context ends while the hook runs. The deployment stops before
+// any write and at once, without waiting out lease retries. It stays
+// deploying, as before #422: the cancelled call cannot record anything, so
+// recovery fails it.
+func TestCancellingTheCallerDuringTheHookStopsBeforeAnyWrite(t *testing.T) {
+	const ttl = time.Second
+	h := newHookDeployment(t, ttl, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	h.hook = func(hookCtx context.Context) error {
+		cancel()
+		<-hookCtx.Done()
+		return hookCtx.Err()
+	}
+
+	started := time.Now()
+	_, err := h.svc.ApplyStoredPlan(ctx, h.plan.ID, h.actor, allowAnyTarget)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("apply after the caller cancelled = %v, want context.Canceled", err)
+	}
+	if took := time.Since(started); took >= ttl/2 {
+		t.Fatalf("apply took %s after the caller cancelled, want it to stop at once", took)
+	}
+	h.requireNoNewWrite(t)
+	h.requirePhase(t, rollout.PhaseDeploying)
+
+	mustDeploy(t, h.engine("engine-b").RecoverStoredDeployments(t.Context()))
+	h.requireNoNewWrite(t)
+	h.requirePhase(t, rollout.PhaseFailed)
 }
