@@ -58,7 +58,9 @@ Fixed:
   the target's current rollout by drift, the fleet view, the prior manifest
   and rolling back the latest rollout. Times are now stored as fixed-width
   UTC. A migration rewrites the text of existing rows once; the times
-  themselves stay the same.
+  themselves stay the same. Rollouts that an older version changes after this
+  one migrated the store keep the old text, so for them alone the
+  misorder within one second remains possible, as in v1.6.0.
 
 ## v1.6.0 - A database hook runs once and keeps its target; every release carries SBOMs
 
