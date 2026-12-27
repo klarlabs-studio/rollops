@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Changed:
+
+- **The release notes are the tag's CHANGELOG section** (#432). The release
+  run publishes the section, with its upgrade notes, instead of a generated
+  commit list, and stops before publishing anything if the CHANGELOG has no
+  section for the tag.
+
 ## v1.6.0 - A database hook runs once and keeps its target; every release carries SBOMs
 
 Released 2026-12-27.

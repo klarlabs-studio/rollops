@@ -62,7 +62,10 @@ ROLLOPS_DAEMON=127.0.0.1:8090 ROLLOPS_TOKEN=devtoken bin/rollops doctor
 - For the first stable v1 tag, verify the transport, GitOps, target, and
   upgrade rehearsals in [ADR-0008](adr/0008-first-v1-cutover.md).
 - Confirm `README.md` quickstart matches the shipped binaries and env names.
-- Confirm `CHANGELOG.md` describes the release.
+- Confirm `CHANGELOG.md` describes the release, under a `## vX.Y.Z - <title>`
+  heading for the tag: the release run publishes that section as the release
+  notes and stops before publishing anything if it is missing.
+  `scripts/release-notes.sh vX.Y.Z` prints what will be published.
 - Confirm `dist/checksums.txt` verifies with `cd dist && shasum -a 256 -c checksums.txt`.
 - Confirm `docs/first-run.md`, `docs/deploy-systemd.md`,
   `docs/security-rbac.md`, `docs/oidc-auth.md`,
