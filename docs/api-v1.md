@@ -807,6 +807,10 @@ run is open, as before. A run interrupted under v1.5.0 gets its id when
 recovery first sees it; until then the refusal names none, and a confirmation
 that names a run is refused.
 
+An older rollopsd does not know `database_hook_run_id`. It ignores the field
+and confirms whichever run is open, as a confirmation without a run id does.
+Upgrade the daemon before you rely on the run id.
+
 Only a person or CI may confirm; an agent's confirmation is refused whatever
 its role, and MCP does not offer it. The person and the reason are recorded
 with the interrupted hook's run and in the audit, and the confirmation is part

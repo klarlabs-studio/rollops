@@ -188,12 +188,17 @@ type HookRunChangedError struct {
 }
 
 func (e *HookRunChangedError) Error() string {
-	open := e.Open
-	if open == "" {
-		open = "a run without an id"
-	}
 	return fmt.Sprintf("the confirmation names run %s of the reviewed database hook (%s), but the open run is %s; look at it before confirming",
-		e.Named, e.Stage, open)
+		e.Named, e.Stage, runLabel(e.Open))
+}
+
+// runLabel names a hook run for people: "run <id>", or "a run without an id"
+// for one interrupted before runs had ids (v1.5.0) and not yet pinned.
+func runLabel(id string) string {
+	if id == "" {
+		return "a run without an id"
+	}
+	return "run " + id
 }
 
 func (e *HookRunChangedError) Unwrap() error { return ErrTargetBusy }
@@ -345,7 +350,7 @@ func (e *Engine) runReviewedDatabase(ctx context.Context, r *rollout.Rollout, st
 		}
 		confirmed = &hookRun{ConfirmedBy: by, ConfirmedReason: reason}
 		e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase),
-			Actor: rollout.Identity{Name: by}, Detail: "operator confirmed that run " + window.runID + " of the reviewed database hook (" + stage + ") ended: " + reason})
+			Actor: rollout.Identity{Name: by}, Detail: "operator confirmed that " + runLabel(window.runID) + " of the reviewed database hook (" + stage + ") ended: " + reason})
 	}
 	previous := runID(*run)
 	*status = databaseStarted
@@ -483,7 +488,7 @@ func (e *Engine) confirmHookEnded(ctx context.Context, r *rollout.Rollout, datab
 		return err
 	}
 	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase),
-		Actor: rollout.Identity{Name: by}, Detail: "confirmed that run " + ended.RunID + " of the reviewed database hook (" + window.stage + ") of this deployment ended: " + reason})
+		Actor: rollout.Identity{Name: by}, Detail: "confirmed that " + runLabel(previous) + " of the reviewed database hook (" + window.stage + ") of this deployment ended: " + reason})
 	return nil
 }
 
