@@ -15,16 +15,23 @@ Added:
 Changed:
 
 - **A reviewed database hook that may still be running is not started again**
-  (#423). If a hook started and nobody saw it end, because the process
-  stopped or lost the target, Rollops waits for the hook's timeout plus one
-  lease period before running it again, and refuses a new deployment on that
-  target until then, with `DATABASE_HOOK_RUNNING` saying until when. An
-  operator who knows the run has ended confirms it with the promote or
+  (#423). A hook that did not end by itself (stopped at its timeout or by a
+  cancelled caller, or whose Rollops process stopped or lost the target) may
+  still be at work in the database. Rollops waits for the hook's timeout plus
+  one lease period before running it again, and refuses a new deployment on
+  that target until then, with `DATABASE_HOOK_RUNNING` saying until when. A
+  person or CI who knows the run has ended confirms it with the promote or
   rollback request (`confirm_database_hook_ended` with a `reason`,
-  `--database-hook-ended=true` in the CLI, `database_hook_ended` in MCP). A
-  hook that failed or timed out may run again at once. A post-promote hook
+  `--database-hook-ended=true` in the CLI); an agent cannot. A hook that
+  ended by itself with an error may run again at once. A post-promote hook
   without a confirmed outcome blocks new deployments on its target until the
   deployment is promoted or rolled back.
+- **A stopped hook or smoke command takes its children with it** (#423).
+  Database hooks and smoke commands run in their own process group: when one
+  is stopped at its timeout or by a cancelled caller, every process it
+  started is killed too, and whatever it left running is killed once it
+  ends. Before, only the command itself was killed, and a `psql` or
+  `pg_dump` started by a hook script could keep running.
 
 Fixed:
 

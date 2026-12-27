@@ -777,16 +777,21 @@ Every hook keeps the target lease while it runs: Rollops renews it when the
 hook starts, every half lease period, and once more when it returns. If the
 lease is lost anyway, Rollops records only the hook's own result and changes
 nothing else; the next promote, rollback recovery or deployment carries on
-from there. A hook that started and whose end nobody saw (the process stopped,
-or lost the target) may still be running somewhere. Rollops does not start it
-again, and refuses a new deployment on the target, until its timeout plus one
-lease period has passed: the error `DATABASE_HOOK_RUNNING` says until when. A
-hook that failed or timed out may run again at once. If you know the earlier
-run has ended, say so with the promote or rollback request:
+from there. A hook that ended by itself with an error may run again at once.
+A hook that did not end by itself may still be at work in the database: one
+stopped at its timeout or because its caller went away (Rollops then kills the
+command and every process it started, but the database may still finish the
+statement it was sent), or one whose Rollops process stopped or lost the
+target. Rollops does not start such a hook again, and refuses a new
+deployment on the target, until its timeout plus one lease period has passed:
+the error `DATABASE_HOOK_RUNNING` says until when. If you know the earlier run
+has ended, say so with the promote or rollback request:
 `confirm_database_hook_ended: true` with a `reason`
-(`rollops deployment promote <id> --reason "…" --database-hook-ended=true`,
-or `database_hook_ended` in MCP). The operator and the reason are recorded
-with the hook's run. A deployment whose post-promote hook has no confirmed
+(`rollops deployment promote <id> --reason "…" --database-hook-ended=true`).
+Only a person or CI may confirm this; an agent's confirmation is refused
+whatever its role, and MCP does not offer it. The operator and the reason are
+recorded with the hook's run, and the confirmation is part of what an
+idempotency key stands for. A deployment whose post-promote hook has no confirmed
 outcome also blocks new deployments on its target until it is promoted or
 rolled back.
 
