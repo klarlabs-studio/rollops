@@ -8,9 +8,17 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"go.klarlabs.de/rollops/internal/api"
+	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
+	"go.klarlabs.de/rollops/internal/security"
 )
 
 // Post-promote and reverse hooks run after the target has changed (#423).
@@ -312,5 +320,38 @@ func TestAPostPromoteHookWithAnUnresolvedOutcomeBlocksTheTarget(t *testing.T) {
 	}
 	if !errors.Is(err, engine.ErrTargetBusy) {
 		t.Fatalf("a deployment over an unresolved contract migration = %v, want ErrTargetBusy", err)
+	}
+}
+
+// The operator's confirmation reaches the engine through the catalogue API,
+// and only with a reason.
+func TestTheCatalogueCarriesTheOperatorsHookConfirmation(t *testing.T) {
+	h := newHookDeploymentWith(t, hookLeaseTTL, postPromoteHooks(0), false).applied(t)
+	h.hooks = map[string]func(context.Context) error{contractHook: diesOnFirstRun(h, contractHook)}
+	h.promoteThatDies(t)
+	rbac := security.LocalRBACPolicy()
+	rbac.Bind(h.actor.Kind+":"+h.actor.Name, security.RoleAdmin)
+	service := catalogapi.New(t.Context(), h.engine("engine-b"), h.db, rbac)
+	t.Cleanup(service.Wait)
+	addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-operator": h.actor}))
+	catalog := dialCatalog(t, addr, "t-operator").Catalog()
+	ctx := t.Context()
+	id, err := identity.DeploymentIDForPlan(h.plan.ID)
+	mustDeploy(t, err)
+
+	_, err = catalog.PromoteDeployment(ctx, &pb.PromoteDeploymentRequest{DeploymentId: string(id), ConfirmDatabaseHookEnded: true})
+	if status.Code(err) != codes.InvalidArgument || h.callsOf(contractHook) != 1 {
+		t.Fatalf("confirmation without a reason = %v (runs %d), want InvalidArgument and no run", err, h.callsOf(contractHook))
+	}
+	_, err = catalog.PromoteDeployment(ctx, &pb.PromoteDeploymentRequest{DeploymentId: string(id)})
+	if status.Code(err) != codes.Aborted || !strings.Contains(status.Convert(err).Message(), "may still be running") ||
+		!strings.Contains(status.Convert(err).Message(), "repeated after") {
+		t.Fatalf("promote while the hook may still run = %v, want Aborted naming until when", err)
+	}
+	d, err := catalog.PromoteDeployment(ctx, &pb.PromoteDeploymentRequest{DeploymentId: string(id),
+		Reason: "the migration job was deleted by hand", ConfirmDatabaseHookEnded: true})
+	mustDeploy(t, err)
+	if d.GetStatus() != pb.DeploymentStatus_DEPLOYMENT_STATUS_SUCCEEDED || h.callsOf(contractHook) != 2 {
+		t.Fatalf("status=%s runs=%d, want succeeded after a confirmed second run", d.GetStatus(), h.callsOf(contractHook))
 	}
 }
