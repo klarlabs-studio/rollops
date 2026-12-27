@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/domain/identity"
@@ -142,9 +143,54 @@ func (e *Engine) renewTargetLease(ctx context.Context, targetRef string) error {
 		return err
 	}
 	if !held {
-		return fmt.Errorf("%w: the target lease expired during the canary checks", ErrTargetBusy)
+		return fmt.Errorf("%w: the target lease expired during work that outlasted it", ErrTargetBusy)
 	}
 	return nil
+}
+
+// holdTargetLease runs fn, renewing the target lease when it starts, every
+// half TTL while it runs, and once more when it returns. fn may take longer
+// than the lease lasts: a reviewed database hook may run 30 minutes against
+// a 2-minute lease (#422). leaseErr reports a lease this engine no longer
+// holds; the caller must then stop before it acts on the target and must not
+// record an outcome, because another holder now owns that decision. fn is not
+// cancelled when the lease is lost: stopping a backup half-way helps nobody,
+// and the caller stops right after it.
+func (e *Engine) holdTargetLease(ctx context.Context, targetRef string, fn func() error) (runErr, leaseErr error) {
+	if err := e.renewTargetLease(ctx, targetRef); err != nil {
+		return nil, err
+	}
+	stop := make(chan struct{})
+	lost := make(chan error, 1)
+	var renewing sync.WaitGroup
+	if interval := e.leaseTTL / 2; interval > 0 {
+		renewing.Add(1)
+		go func() {
+			defer renewing.Done()
+			tick := time.NewTicker(interval)
+			defer tick.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-tick.C:
+					if err := e.renewTargetLease(ctx, targetRef); err != nil {
+						lost <- err
+						return
+					}
+				}
+			}
+		}()
+	}
+	runErr = fn()
+	close(stop)
+	renewing.Wait()
+	select {
+	case err := <-lost:
+		return runErr, err
+	default:
+	}
+	return runErr, e.renewTargetLease(ctx, targetRef)
 }
 
 // WithTargetLease serializes a review with admission of the plan it covers.
