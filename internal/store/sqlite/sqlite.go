@@ -238,8 +238,10 @@ func (s *Store) SaveRollout(ctx context.Context, r rollout.Rollout) error {
 			return fmt.Errorf("sqlite: save rollout: %w", err)
 		}
 		if len(r.ReviewedDatabase) != 0 {
+			// Only created here: once it exists, a hook checkpoint changes only
+			// through SaveDatabaseCheckpoint, bound to its run (#423).
 			_, err := tx.ExecContext(ctx, `INSERT INTO reviewed_database_progress (rollout_id, checkpoint)
-				VALUES (?, ?) ON CONFLICT(rollout_id) DO UPDATE SET checkpoint=excluded.checkpoint`, r.ID, string(r.ReviewedDatabase))
+				VALUES (?, ?) ON CONFLICT(rollout_id) DO NOTHING`, r.ID, string(r.ReviewedDatabase))
 			if err != nil {
 				return fmt.Errorf("sqlite: save database checkpoint: %w", err)
 			}
@@ -646,6 +648,51 @@ func (s *Store) LoadFreeze(ctx context.Context) (store.FreezeState, error) {
 
 // AcquireLease takes or renews a runtime lease. A lease can be acquired when it
 // is absent, expired, or already owned by the caller.
+// SaveDatabaseCheckpoint writes a hook checkpoint for its own run, in one
+// statement: the update applies only while the stored run id of the stage
+// is expectedRunID, so a superseded run's late result changes nothing.
+func (s *Store) SaveDatabaseCheckpoint(ctx context.Context, rolloutID string, checkpoint []byte, stage, expectedRunID string) (bool, error) {
+	path := map[string]string{"forward": "$.ForwardRun.runId", "reverse": "$.ReverseRun.runId"}[stage]
+	if path == "" {
+		return false, fmt.Errorf("sqlite: database checkpoint: unknown stage %q", stage)
+	}
+	var expected any
+	if expectedRunID != "" {
+		expected = expectedRunID
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO reviewed_database_progress (rollout_id, checkpoint) VALUES (?, ?)
+		ON CONFLICT(rollout_id) DO UPDATE SET checkpoint = excluded.checkpoint
+		WHERE json_extract(reviewed_database_progress.checkpoint, ?) IS ?`,
+		rolloutID, string(checkpoint), path, expected)
+	if err != nil {
+		return false, fmt.Errorf("sqlite: save database checkpoint: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("sqlite: database checkpoint rows affected: %w", err)
+	}
+	return n > 0, nil
+}
+
+// RenewLease extends owner's lease only while it is still held: unexpired
+// and never taken by another owner since.
+func (s *Store) RenewLease(ctx context.Context, key, owner string, ttl time.Duration, now time.Time) (bool, error) {
+	if ttl <= 0 {
+		return false, fmt.Errorf("sqlite: renew lease: ttl must be positive")
+	}
+	now = now.UTC()
+	res, err := s.db.ExecContext(ctx, `UPDATE leases SET expires_at = ? WHERE key = ? AND owner = ? AND expires_at > ?`,
+		now.Add(ttl).Format(timeFormat), key, owner, now.Format(timeFormat))
+	if err != nil {
+		return false, fmt.Errorf("sqlite: renew lease: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("sqlite: renew lease rows affected: %w", err)
+	}
+	return n > 0, nil
+}
+
 func (s *Store) AcquireLease(ctx context.Context, key, owner string, ttl time.Duration, now time.Time) (bool, error) {
 	if ttl <= 0 {
 		return false, fmt.Errorf("sqlite: acquire lease: ttl must be positive")

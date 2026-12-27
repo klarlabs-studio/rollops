@@ -25,6 +25,11 @@ type Store interface {
 	// transition so an interrupted rollout resumes or rolls back deterministically.
 	SaveRollout(ctx context.Context, r rollout.Rollout) error
 
+	// SaveDatabaseCheckpoint replaces a rollout's reviewed database hook
+	// checkpoint, and nothing else, only if the run recorded for stage
+	// ("forward" or "reverse") is still expectedRunID ("" for none). It
+	// reports whether it wrote; false means another run superseded it.
+	SaveDatabaseCheckpoint(ctx context.Context, rolloutID string, checkpoint []byte, stage, expectedRunID string) (bool, error)
 	// LoadRollout retrieves a rollout by id.
 	LoadRollout(ctx context.Context, id string) (rollout.Rollout, error)
 
@@ -86,5 +91,9 @@ type FreezeState struct {
 // coordinate multiple rollopsd instances.
 type LeaseStore interface {
 	AcquireLease(ctx context.Context, key, owner string, ttl time.Duration, now time.Time) (bool, error)
+	// RenewLease extends a lease owner still holds without a break: it fails
+	// for a lease that expired, or that another owner took, even if that
+	// owner has released it since.
+	RenewLease(ctx context.Context, key, owner string, ttl time.Duration, now time.Time) (bool, error)
 	ReleaseLease(ctx context.Context, key, owner string) error
 }

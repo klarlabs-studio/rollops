@@ -49,6 +49,13 @@ func (s faultyLeases) AcquireLease(ctx context.Context, key, owner string, ttl t
 	return s.Store.AcquireLease(ctx, key, owner, ttl, now)
 }
 
+func (s faultyLeases) RenewLease(ctx context.Context, key, owner string, ttl time.Duration, now time.Time) (bool, error) {
+	if s.failLease != nil && s.failLease() {
+		return false, errors.New("sqlite: lease begin: database is locked")
+	}
+	return s.Store.RenewLease(ctx, key, owner, ttl, now)
+}
+
 type hookDeployment struct {
 	db     *sqlite.Store
 	target *recordingDeploymentTarget
