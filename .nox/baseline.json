@@ -101,13 +101,13 @@
       "created_at": "2026-08-12T00:00:00Z"
     },
     {
-      "fingerprint": "9d590b9b2c18c7219e248982e206843d23cb57c4d8c2a0229161c96a282dd7b4",
+      "fingerprint": "2772fbd46dca93691bc643824113e8ddbe772d2789d4f337ab96a2aa7a54b901",
       "rule_id": "IAC-121",
       "file_path": "Dockerfile",
       "severity": "medium",
-      "reason": "A HEALTHCHECK here would be decoration. The only supported deployment for this image is Kubernetes (deploy/kubernetes/rollopsd.yaml), and the kubelet ignores a Dockerfile HEALTHCHECK outright — health is expressed there as liveness and readiness probes against /readyz over HTTPS on 8443, both of which exist. Implementing one would also mean reintroducing an HTTP client into the runtime layer, which currently apk del's curl on purpose, to produce a signal nothing consumes. The repo ships no docker-compose or documented docker run path for the daemon (the only compose file is the integration-test harness). Re-verify if a single-container docker run or compose deployment ever becomes supported — a HEALTHCHECK is the right answer the moment something is actually reading it.",
+      "reason": "A HEALTHCHECK here would be decoration. The only supported deployment for this image is Kubernetes (deploy/kubernetes/rollopsd-deployment.yaml), and the kubelet ignores a Dockerfile HEALTHCHECK outright — health is expressed there as a readiness probe on /readyz and a liveness probe on /livez, both over HTTPS on 8443. Implementing one would also mean reintroducing an HTTP client into the runtime layer, which currently apk del's curl on purpose, to produce a signal nothing consumes. The repo ships no docker-compose or documented docker run path for the daemon (the only compose file is the integration-test harness; the systemd unit runs the binary, not the image). Re-verify if a single-container docker run or compose deployment ever becomes supported — a HEALTHCHECK is the right answer the moment something is actually reading it. Re-verified 2026-12-27, when the build stage's FROM line changed this finding's fingerprint (it replaces 9d590b9b…).",
       "owner": "felixgeelhaar",
-      "created_at": "2026-08-12T00:00:00Z"
+      "created_at": "2026-12-27T00:00:00Z"
     },
     {
       "fingerprint": "4d4088c57c946897310692575848e1cb67cae1d64c3eb24b1bea56b9e2127538",
