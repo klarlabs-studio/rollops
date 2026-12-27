@@ -11,6 +11,7 @@ import (
 
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/engine"
 )
 
 func (ops *TypedOperations) plan(ctx context.Context, command string, a commandArgs) (proto.Message, error) {
@@ -114,7 +115,7 @@ func (ops *TypedOperations) deploy(ctx context.Context, a commandArgs) (proto.Me
 	if err := a.check(len(a.position), usage, "--plan-id", "--plan-hash", "--detail", "--idempotency-key", "--database-hook-ended"); err != nil {
 		return nil, err
 	}
-	hookEnded, err := databaseHookEnded(a, a.flags["--detail"], "--detail")
+	hookEnded, hookRun, err := databaseHookEnded(a, a.flags["--detail"], "--detail")
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +133,7 @@ func (ops *TypedOperations) deploy(ctx context.Context, a commandArgs) (proto.Me
 		}
 	}
 	d, err := invoke(ctx, ops, &pb.ApplyPlanRequest{PlanId: id, PlanHash: hash, Detail: a.flags["--detail"], IdempotencyKey: a.key(),
-		ConfirmDatabaseHookEnded: hookEnded},
+		ConfirmDatabaseHookEnded: hookEnded, DatabaseHookRunId: hookRun},
 		pb.RollOpsServer.ApplyPlan, pb.RollOpsClient.ApplyPlan)
 	if err != nil {
 		return nil, err
@@ -202,7 +203,7 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 		return nil, invalid("a typed deployment ID is required (for a saved rollout ID use rollops target-history --rollout-id)")
 	}
 	reason, key := a.flags["--reason"], a.key()
-	hookEnded, err := databaseHookEnded(a, reason, "--reason")
+	hookEnded, hookRun, err := databaseHookEnded(a, reason, "--reason")
 	if err != nil {
 		return nil, err
 	}
@@ -216,10 +217,10 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 		}
 		return res, err
 	case "promote":
-		return invoke(ctx, ops, &pb.PromoteDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key, ConfirmDatabaseHookEnded: hookEnded},
+		return invoke(ctx, ops, &pb.PromoteDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key, ConfirmDatabaseHookEnded: hookEnded, DatabaseHookRunId: hookRun},
 			pb.RollOpsServer.PromoteDeployment, pb.RollOpsClient.PromoteDeployment)
 	case "rollback":
-		return invoke(ctx, ops, &pb.RollbackDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key, ConfirmDatabaseHookEnded: hookEnded},
+		return invoke(ctx, ops, &pb.RollbackDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key, ConfirmDatabaseHookEnded: hookEnded, DatabaseHookRunId: hookRun},
 			pb.RollOpsServer.RollbackDeployment, pb.RollOpsClient.RollbackDeployment)
 	case "pause":
 		return invoke(ctx, ops, &pb.PauseDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
@@ -336,19 +337,21 @@ func (ops *TypedOperations) latestDeployment(ctx context.Context, environment st
 }
 
 // databaseHookEnded reads --database-hook-ended: a person confirms that a
-// reviewed database hook nobody saw return has ended (#423, #428). It needs
-// a reason, given with reasonFlag.
-func databaseHookEnded(a commandArgs, reason, reasonFlag string) (bool, error) {
+// reviewed database hook nobody saw return has ended (#423, #428). The value
+// is true, false, or the run id that DATABASE_HOOK_RUNNING named, which
+// confirms exactly that run (#430). It needs a reason, given with reasonFlag.
+func databaseHookEnded(a commandArgs, reason, reasonFlag string) (confirmed bool, runID string, err error) {
 	value, set := a.flags["--database-hook-ended"]
 	if !set {
-		return false, nil
+		return false, "", nil
 	}
-	confirmed, err := strconv.ParseBool(value)
-	if err != nil {
-		return false, invalid("--database-hook-ended must be true or false")
+	if engine.ValidHookRunID(value) {
+		confirmed, runID = true, value
+	} else if confirmed, err = strconv.ParseBool(value); err != nil {
+		return false, "", invalid("--database-hook-ended must be true, false, or the run id the refusal named")
 	}
 	if confirmed && strings.TrimSpace(reason) == "" {
-		return false, invalid("--database-hook-ended needs " + reasonFlag + ": say how you know the hook has ended")
+		return false, "", invalid("--database-hook-ended needs " + reasonFlag + ": say how you know the hook has ended")
 	}
-	return confirmed, nil
+	return confirmed, runID, nil
 }

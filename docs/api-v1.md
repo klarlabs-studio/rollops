@@ -796,6 +796,17 @@ has ended, say so with `confirm_database_hook_ended: true`:
   and can no longer be promoted or rolled back. A scheduled apply cannot
   confirm.
 
+`DATABASE_HOOK_RUNNING` names the open run (`run ro-…`) once it has an id. To
+confirm exactly that run, send its id as `database_hook_run_id` with the
+confirmation (in the CLI, `--database-hook-ended=<run id>` instead of `true`).
+If the open run is another one by then, the request is refused with
+`DATABASE_HOOK_RUN_CHANGED`, which names the open run, and nothing is
+recorded: look at that run before confirming it. A run id without a
+confirmation is invalid. A confirmation without a run id applies to whichever
+run is open, as before. A run interrupted under v1.5.0 gets its id when
+recovery first sees it; until then the refusal names none, and a confirmation
+that names a run is refused.
+
 Only a person or CI may confirm; an agent's confirmation is refused whatever
 its role, and MCP does not offer it. The person and the reason are recorded
 with the interrupted hook's run and in the audit, and the confirmation is part

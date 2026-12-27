@@ -910,6 +910,12 @@ message ApplyPlanRequest {
   // and reason are recorded with the interrupted hook's run. This
   // deployment still runs its own hooks.
   bool confirm_database_hook_ended = 5;
+  // database_hook_run_id names the run of the hook that the confirmation is
+  // about: the run DATABASE_HOOK_RUNNING named (#430). If the open run is
+  // another, the request is refused with DATABASE_HOOK_RUN_CHANGED, so the
+  // person looks again. It is valid only with confirm_database_hook_ended.
+  // Without it, the confirmation applies to whichever run is open.
+  string database_hook_run_id = 6;
 }
 
 message GetDeploymentRequest {
@@ -986,6 +992,12 @@ message PromoteDeploymentRequest {
   // it may run again before its timeout window has passed. It requires
   // reason, and the operator and reason are recorded with the hook's run.
   bool confirm_database_hook_ended = 4;
+  // database_hook_run_id names the run of the hook that the confirmation is
+  // about: the run DATABASE_HOOK_RUNNING named (#430). If the open run is
+  // another, the request is refused with DATABASE_HOOK_RUN_CHANGED, so the
+  // person looks again. It is valid only with confirm_database_hook_ended.
+  // Without it, the confirmation applies to whichever run is open.
+  string database_hook_run_id = 5;
 }
 
 message RollbackDeploymentRequest {
@@ -1003,6 +1015,12 @@ message RollbackDeploymentRequest {
   // it may run again before its timeout window has passed. It requires
   // reason, and the operator and reason are recorded with the hook's run.
   bool confirm_database_hook_ended = 4;
+  // database_hook_run_id names the run of the hook that the confirmation is
+  // about: the run DATABASE_HOOK_RUNNING named (#430). If the open run is
+  // another, the request is refused with DATABASE_HOOK_RUN_CHANGED, so the
+  // person looks again. It is valid only with confirm_database_hook_ended.
+  // Without it, the confirmation applies to whichever run is open.
+  string database_hook_run_id = 5;
 }
 
 // Verifier names the check that gave an answer. kind is a string because

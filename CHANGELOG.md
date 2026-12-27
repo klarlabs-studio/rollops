@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Added:
+
+- **A hook confirmation can name the run it confirms** (#430).
+  `DATABASE_HOOK_RUNNING` names the open run. Promote, rollback and apply
+  take `database_hook_run_id` with `confirm_database_hook_ended` (CLI:
+  `--database-hook-ended=<run id>`). If the open run is another one, the
+  request is refused with the new code `DATABASE_HOOK_RUN_CHANGED` and
+  nothing is recorded. Without a run id, a confirmation works as before. The
+  run id is part of what an idempotency key stands for, and the audit names
+  the run.
+
 Changed:
 
 - **The release notes are the tag's CHANGELOG section** (#432). The release
