@@ -785,15 +785,30 @@ statement it was sent), or one whose Rollops process stopped or lost the
 target. Rollops does not start such a hook again, and refuses a new
 deployment on the target, until its timeout plus one lease period has passed:
 the error `DATABASE_HOOK_RUNNING` says until when. If you know the earlier run
-has ended, say so with the promote or rollback request:
-`confirm_database_hook_ended: true` with a `reason`
-(`rollops deployment promote <id> --reason "…" --database-hook-ended=true`).
-Only a person or CI may confirm this; an agent's confirmation is refused
-whatever its role, and MCP does not offer it. The operator and the reason are
-recorded with the hook's run, and the confirmation is part of what an
-idempotency key stands for. A deployment whose post-promote hook has no confirmed
-outcome also blocks new deployments on its target until it is promoted or
-rolled back.
+has ended, say so with `confirm_database_hook_ended: true`:
+
+- on the promote or rollback request of the deployment whose hook it is, with
+  a `reason`
+  (`rollops deployment promote <id> --reason "…" --database-hook-ended=true`);
+- on the apply request of the next deployment, with `detail` as the reason
+  (`rollops deploy --plan-id … --plan-hash … --detail "…" --database-hook-ended=true`).
+  This is the way when the deployment whose hook was interrupted has failed
+  and can no longer be promoted or rolled back. A scheduled apply cannot
+  confirm.
+
+Only a person or CI may confirm; an agent's confirmation is refused whatever
+its role, and MCP does not offer it. The person and the reason are recorded
+with the interrupted hook's run and in the audit, and the confirmation is part
+of what an idempotency key stands for. A confirmation says only that the
+earlier run has ended, not what it did: the deployment that follows still runs
+its own hooks, each under its own `ROLLOPS_DATABASE_OPERATION_ID`, so a
+command must recognise a change that the interrupted run may already have
+made. A hook that started under v1.5.0 recorded no start time; its window
+counts from the deployment's last change before recovery, with the longest
+timeout a hook may have, and the error says that no start time was recorded.
+A deployment whose post-promote hook has no confirmed outcome also blocks new
+deployments on its target until it is promoted or rolled back; a confirmation
+at apply does not lift that.
 
 The operator's command must persist `ROLLOPS_DATABASE_OPERATION_ID` with the
 database change and return success when the same operation has already completed.

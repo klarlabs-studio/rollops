@@ -42,6 +42,16 @@ Fixed:
   the deployment's phase nor a newer run's record. A lease that expired, or
   that another Rollops took in the meantime, can no longer be renewed, and
   lease expiry is now compared correctly within the same second.
+- **A person can confirm at the next deployment that an interrupted hook
+  ended** (#428). When the process stopped during a pre-deploy hook, the
+  deployment failed, and promote or rollback, the only requests that could
+  confirm the hook's end, refused it: the next deployment waited out the
+  whole window. The apply request now takes `confirm_database_hook_ended`
+  with `detail` as its reason (`rollops deploy … --detail "…"
+  --database-hook-ended=true`), from a person or CI only. The new deployment
+  still runs its own hooks. A hook interrupted under v1.5.0, which recorded
+  no start time, now counts its window from the deployment's last change
+  before recovery, not from the recovery, and the error says so.
 
 ## v1.5.0 - A canary checks every step and does not hold forever; the release signs itself
 
