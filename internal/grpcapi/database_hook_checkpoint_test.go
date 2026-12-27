@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 )
 
@@ -56,7 +58,9 @@ func TestALateHookSaveDoesNotRevertWhatRecoveryRecorded(t *testing.T) {
 	}
 
 	close(proceed)
-	<-first
+	if err := <-first; !errors.Is(err, engine.ErrTargetBusy) {
+		t.Fatalf("engine A after losing the target = %v, want ErrTargetBusy", err)
+	}
 	after := h.state(t)
 	if after.phase != recovered.phase || !bytes.Equal(after.desired, recovered.desired) {
 		t.Fatalf("the late hook save rewrote what recovery recorded: phase %s -> %s, desired changed=%v",
@@ -103,7 +107,9 @@ func TestALateHookResultDoesNotOverwriteANewerRun(t *testing.T) {
 	whileB := h.state(t)
 
 	close(proceedA)
-	<-first
+	if err := <-first; !errors.Is(err, engine.ErrTargetBusy) {
+		t.Fatalf("the superseded run = %v, want ErrTargetBusy", err)
+	}
 	if after := h.state(t); !bytes.Equal(after.checkpoint, whileB.checkpoint) || after.phase != whileB.phase ||
 		!bytes.Equal(after.desired, whileB.desired) {
 		t.Fatalf("the stalled run's late result overwrote the newer run:\nwhile B ran: %s %s\nafter A:     %s %s",
