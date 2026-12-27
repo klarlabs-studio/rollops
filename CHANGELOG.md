@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## v1.6.0 - A database hook runs once and keeps its target; every release carries SBOMs
+
+Released 2026-12-27.
+
+Upgrade notes:
+
+- **A deployment can now be refused with `DATABASE_HOOK_RUNNING`.** If a
+  reviewed database hook was interrupted, or stopped at its timeout, Rollops
+  refuses new deployments on its target, and does not run the hook again,
+  until the hook's timeout plus one lease period has passed. The error says
+  until when. For a hook interrupted under v1.5.0, which recorded no start
+  time, that is 30 minutes plus one lease period from the deployment's last
+  change before the upgrade, and the error says that no start time was
+  recorded. A person or CI who knows the hook has ended can confirm it, with
+  a reason: on the apply of the next deployment (`rollops deploy …
+  --detail "…" --database-hook-ended=true`), which is the way when the
+  interrupted deployment has failed, or on the promote or rollback of the
+  deployment whose hook it is (`--reason "…" --database-hook-ended=true`).
+  An agent cannot confirm. The next deployment still runs its own hooks, so
+  a hook command must recognise a change that the interrupted run may
+  already have made. Clients that treated every refusal of a busy target as
+  `CONFLICT` see this new code for this case.
+- **Smoke commands and database hooks no longer leave processes behind.**
+  When one ends, or is stopped, every process it started is killed. A
+  smoke command that started a background process and expected it to keep
+  running needs to start that process another way.
+- **No store migration.** Going back to v1.5.0 is possible: it ignores the
+  new run records and runs an interrupted hook again at once, as it did
+  before.
+
 Added:
 
 - **Every release carries SBOMs** (#414). Each archive has a CycloneDX SBOM
