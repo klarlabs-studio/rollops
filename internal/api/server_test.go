@@ -25,7 +25,9 @@ func newServerWithAuth(t *testing.T, auth Authenticator, configure func(*securit
 		configure(policy)
 	}
 	eng := engine.New(db, target.NewRegistry())
-	return Handler(catalogapi.New(t.Context(), eng, db, policy), auth)
+	service := catalogapi.New(t.Context(), eng, db, policy)
+	t.Cleanup(service.Wait) // before db.Close: the service's workers read the store
+	return Handler(service, auth)
 }
 
 func do(h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {

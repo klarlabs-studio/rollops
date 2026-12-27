@@ -31,7 +31,6 @@ func TestReviewedScheduleQueuesWithoutWritingTarget(t *testing.T) {
 	env, rel, _ := seedDeployment(t, db, principal)
 	policy := security.DefaultRBACPolicy()
 	api := newCatalogService(t, ctx, eng, db, policy)
-	t.Cleanup(api.Wait)
 	handler := api.HTTP(http.NotFoundHandler(), func(*http.Request) (rollout.Identity, bool) { return actor, true })
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -204,7 +203,6 @@ func TestReviewedScheduleRestartsAndRechecksAuthorization(t *testing.T) {
 	freeze := security.NewFreeze()
 	db, target, eng := deploymentEngineAt(t, path, engine.WithGuardrails(&security.Guardrails{Freeze: freeze}))
 	api = newCatalogService(t, ctx, eng, db, policy)
-	t.Cleanup(api.Wait)
 	policy.DefineRole(security.Role{Name: role, Grants: grants[:2]})
 	timer := time.NewTimer(time.Until(at) + 10*time.Millisecond)
 	defer timer.Stop()
