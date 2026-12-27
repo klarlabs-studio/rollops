@@ -52,6 +52,11 @@ Changed:
 
 Fixed:
 
+- **Concurrent writes wait instead of failing with "database is locked"**
+  (#440). A store transaction that read before it wrote could fail at once
+  when another connection, in rollopsd or the in-process CLI beside it,
+  wrote in between. Write transactions now take the write lock when they
+  begin and wait for the other writer, up to the busy timeout.
 - **The rollout lists are newest first, also within one second** (#438).
   Rollout times were sorted as trimmed text, so when two rollouts of one
   target changed within the same second, the older one could be taken as
