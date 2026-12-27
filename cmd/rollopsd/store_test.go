@@ -71,6 +71,8 @@ func TestRunRequiresOriginalScheduleDrain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollops.db")
 	t.Setenv("ROLLOPS_DB", path)
 	t.Setenv("ROLLOPS_ADDR", "127.0.0.1:0") // the listener binds first (#446); the store must still refuse
+	t.Setenv("ROLLOPS_GRPC_ADDR", "")
+	t.Setenv("ROLLOPS_MCP_ADDR", "")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +105,8 @@ func TestRunRequiresOriginalRolloutDrain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollops.db")
 	t.Setenv("ROLLOPS_DB", path)
 	t.Setenv("ROLLOPS_ADDR", "127.0.0.1:0") // the listener binds first (#446); the store must still refuse
+	t.Setenv("ROLLOPS_GRPC_ADDR", "")
+	t.Setenv("ROLLOPS_MCP_ADDR", "")
 	t.Setenv("ROLLOPS_WATCH", "")
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
