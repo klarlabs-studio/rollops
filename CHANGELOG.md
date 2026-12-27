@@ -50,6 +50,18 @@ Changed:
   their signature passed. It exits non-zero when any check fails. The release
   checklist runs it before a pin.
 
+Fixed:
+
+- **The rollout lists are newest first, also within one second** (#438).
+  Rollout times were sorted as trimmed text, so when two rollouts of one
+  target changed within the same second, the older one could be taken as
+  the target's current rollout by drift, the fleet view, the prior manifest
+  and rolling back the latest rollout. Times are now stored as fixed-width
+  UTC. A migration rewrites the text of existing rows once; the times
+  themselves stay the same. Rollouts that an older version changes after this
+  one migrated the store keep the old text, so for them alone the
+  misorder within one second remains possible, as in v1.6.0.
+
 ## v1.6.0 - A database hook runs once and keeps its target; every release carries SBOMs
 
 Released 2026-12-27.
