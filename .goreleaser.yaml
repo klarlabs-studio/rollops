@@ -64,6 +64,14 @@ archives:
       - src: examples/v1/*.json
         dst: examples/v1
 
+# An SBOM per archive (#414), written by the syft the release workflow
+# pins. checksums.txt names them, so its one signature covers them as well;
+# the release job checks that every archive has one. CycloneDX, not
+# goreleaser's default SPDX: the image attestations use it too.
+sboms:
+  - artifacts: archive
+    args: ["$artifact", "--output", "cyclonedx-json=$document"]
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256

@@ -30,6 +30,7 @@ type releaseWorkflow struct {
 	On          map[string]any        `yaml:"on"`
 	Permissions *map[string]string    `yaml:"permissions"`
 	Concurrency map[string]any        `yaml:"concurrency"`
+	Env         map[string]string     `yaml:"env"`
 	Jobs        map[string]releaseJob `yaml:"jobs"`
 }
 

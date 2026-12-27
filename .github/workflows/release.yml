@@ -16,6 +16,14 @@ concurrency:
 # release (#381). Tested in internal/stack/release_workflow_test.go.
 permissions: {}
 
+# syft writes the SBOMs (#414), in two jobs that can sign, so it is pinned
+# once: the exact release and the sha256 of its linux/amd64 archive, taken
+# from anchore's syft_<version>_checksums.txt after `cosign verify-blob` of
+# that file against anchore's release workflow identity.
+env:
+  SYFT_VERSION: "1.58.0"
+  SYFT_SHA256: "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8"
+
 jobs:
   # The embedded UI bundle is committed; fail the release if it is stale so we
   # never ship a binary whose console doesn't match source. Its own job,
@@ -64,6 +72,18 @@ jobs:
         with:
           cosign-release: v3.1.7
 
+      # goreleaser's `sboms:` runs it for every archive.
+      - name: Install syft (pinned, sha256-checked)
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp/syft.tar.gz" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  $tmp/syft.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/syft.tar.gz" -C "$tmp" syft
+          sudo install -m 0755 "$tmp/syft" /usr/local/bin/syft
+          syft version
+
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           # Exact: this job can sign, so it runs only the goreleaser the
@@ -85,6 +105,28 @@ jobs:
             --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             verify/checksums.txt
+
+      # The manifest just verified must name an SBOM for every archive it
+      # names, so the one signature covers the SBOMs too.
+      - name: Every archive has an SBOM the signed checksums cover
+        run: |
+          set -euo pipefail
+          # No grep -q at the end of a pipe: under pipefail its early exit
+          # can kill the writer and fail the step by timing alone (#412).
+          names="$(awk '{print $2}' verify/checksums.txt)"
+          archives="$(awk '/\.tar\.gz$/' <<< "${names}")"
+          if [ -z "${archives}" ]; then
+            echo "checksums.txt names no archive" >&2
+            exit 1
+          fi
+          missing=0
+          for a in ${archives}; do
+            if ! grep -qxF "${a}.sbom.json" <<< "${names}"; then
+              echo "no SBOM for ${a} in checksums.txt" >&2
+              missing=1
+            fi
+          done
+          exit "${missing}"
 
   # Build and push the rollopsd image under its version tag, so the deploy
   # manifest's pin resolves. It does not move the floating tag: that waits
@@ -224,6 +266,72 @@ jobs:
             echo "no verified provenance names commit ${GITHUB_SHA}, digest ${DIGEST} and builder ${GITHUB_WORKFLOW_REF}" >&2
             exit 1
           fi
+
+      # SBOMs (#414): one per platform image, attested on that image's own
+      # digest, where scanners look for it and where it is exact. The index
+      # digest stays signed as above and carries no SBOM.
+      - name: Find the platform images
+        id: platforms
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect --raw "ghcr.io/klarlabs-studio/rollopsd@${DIGEST}" > index.json
+          for arch in amd64 arm64; do
+            d="$(jq -r --arg arch "${arch}" \
+              '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] | if length == 1 then .[0] else empty end' index.json)"
+            if [ -z "${d}" ]; then
+              echo "index ${DIGEST} has no single linux/${arch} image" >&2
+              exit 1
+            fi
+            echo "${arch}=${d}" >> "${GITHUB_OUTPUT}"
+          done
+
+      - name: Install syft (pinned, sha256-checked)
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp/syft.tar.gz" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  $tmp/syft.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/syft.tar.gz" -C "$tmp" syft
+          sudo install -m 0755 "$tmp/syft" /usr/local/bin/syft
+          syft version
+
+      - name: Attest an SBOM for each platform image
+        env:
+          AMD64_DIGEST: ${{ steps.platforms.outputs.amd64 }}
+          ARM64_DIGEST: ${{ steps.platforms.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          for d in "${AMD64_DIGEST}" "${ARM64_DIGEST}"; do
+            img="ghcr.io/klarlabs-studio/rollopsd@${d}"
+            sbom="sbom-${d#sha256:}.cdx.json"
+            syft scan "registry:${img}" -o "cyclonedx-json=${sbom}"
+            cosign attest --yes --type cyclonedx --predicate "${sbom}" "${img}"
+          done
+
+      - name: Verify the SBOM attestations
+        env:
+          AMD64_DIGEST: ${{ steps.platforms.outputs.amd64 }}
+          ARM64_DIGEST: ${{ steps.platforms.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          for d in "${AMD64_DIGEST}" "${ARM64_DIGEST}"; do
+            img="ghcr.io/klarlabs-studio/rollopsd@${d}"
+            cosign verify-attestation --type cyclonedx \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "${img}" > "sbom-attestations.jsonl"
+            matches="$(jq -s --arg digest "${d#sha256:}" \
+              '[.[] | .payload | @base64d | fromjson
+                | select(.predicateType == "https://cyclonedx.org/bom")
+                | select(any(.subject[]; .digest.sha256 == $digest))] | length' sbom-attestations.jsonl)"
+            if [ "${matches}" -lt 1 ]; then
+              echo "no verified SBOM attestation names ${img}" >&2
+              exit 1
+            fi
+          done
 
   # The floating tag moves only now, by digest, after the signature and the
   # provenance verified; never for a pre-release, and never back: a patch on
