@@ -52,3 +52,4 @@ listed here rather than above because §41 does not name them.
 | Traffic router port, fail-closed analysis, plugin conformance, vendor-neutral supply chain | Phase D, Phase F, R6, R9 | ADR-0011 (items 1.4 and 2 accepted; the rest proposed) |
 | Git-declared workload for image releases; named-container image replacement | Phase G (GitOps) | ADR-0012 (proposed) |
 | A watch's own admission key for its declared releases | Phase G (GitOps) | ADR-0013 (proposed) |
+| Reviewed database hooks named by a declared release | Phase G (GitOps) | ADR-0014 (proposed) |
