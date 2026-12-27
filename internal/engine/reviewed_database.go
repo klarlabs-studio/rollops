@@ -286,9 +286,13 @@ func (e *Engine) runReviewedDatabase(ctx context.Context, r *rollout.Rollout, st
 	hookCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := e.dbRollback.Run(hookCtx, args); err != nil {
-		(*run).Returned = true
-		// The hook stopped: record that for this run even if the caller has
-		// gone, so it may run again at once. A superseded run records nothing.
+		// Only a hook that ended by itself has returned and may run again at
+		// once. One stopped by its timeout or a cancelled caller did not: the
+		// database may still finish its statement, so the window or an
+		// operator's confirmation decides (#423).
+		(*run).Returned = !errors.Is(err, errCommandStopped) && hookCtx.Err() == nil
+		// Record the outcome for this run even if the caller has gone. A
+		// superseded run records nothing.
 		if saveErr := e.writeCheckpoint(context.WithoutCancel(ctx), r, *state, stage, mine); saveErr != nil {
 			return e.hookSuperseded(r, stage, mine, "ended without confirming", saveErr)
 		}
