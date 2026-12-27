@@ -151,18 +151,33 @@ func (e *Engine) renewTargetLease(ctx context.Context, targetRef string) error {
 // holdTargetLease runs fn, renewing the target lease when it starts, every
 // half TTL while it runs, and once more when it returns. fn may take longer
 // than the lease lasts: a reviewed database hook may run 30 minutes against
-// a 2-minute lease (#422). leaseErr reports a lease this engine no longer
-// holds; the caller must then stop before it acts on the target and must not
-// record an outcome, because another holder now owns that decision. fn is not
-// cancelled when the lease is lost: stopping a backup half-way helps nobody,
-// and the caller stops right after it.
+// a 2-minute lease (#422).
+//
+// leaseErr reports a lease this engine can no longer vouch for: another
+// owner holds it, the caller's context ended, or no renewal has succeeded for
+// a full TTL. The caller must then stop before it acts on the target and must
+// not record an outcome, because another holder may own that decision now.
+// fn is not cancelled when the lease is lost: stopping a backup half-way helps
+// nobody, and the caller stops right after it.
+//
+// The renewing goroutine stops however fn ends, a panic or runtime.Goexit
+// included; otherwise it would keep the target forever.
 func (e *Engine) holdTargetLease(ctx context.Context, targetRef string, fn func() error) (runErr, leaseErr error) {
-	if err := e.renewTargetLease(ctx, targetRef); err != nil {
+	held, err := e.renewTargetLeaseWithin(ctx, targetRef, e.now(), nil)
+	if err != nil {
 		return nil, err
 	}
-	stop := make(chan struct{})
-	lost := make(chan error, 1)
-	var renewing sync.WaitGroup
+	var (
+		renewing sync.WaitGroup
+		stopOnce sync.Once
+		stop     = make(chan struct{})
+		lost     error // written by the goroutine, read after renewing.Wait
+	)
+	halt := func() {
+		stopOnce.Do(func() { close(stop) })
+		renewing.Wait()
+	}
+	defer halt()
 	if interval := e.leaseTTL / 2; interval > 0 {
 		renewing.Add(1)
 		go func() {
@@ -174,23 +189,49 @@ func (e *Engine) holdTargetLease(ctx context.Context, targetRef string, fn func(
 				case <-stop:
 					return
 				case <-tick.C:
-					if err := e.renewTargetLease(ctx, targetRef); err != nil {
-						lost <- err
-						return
-					}
+				}
+				if held, lost = e.renewTargetLeaseWithin(ctx, targetRef, held, stop); lost != nil {
+					return
 				}
 			}
 		}()
 	}
 	runErr = fn()
-	close(stop)
-	renewing.Wait()
-	select {
-	case err := <-lost:
-		return runErr, err
-	default:
+	halt()
+	if lost != nil {
+		return runErr, lost
 	}
-	return runErr, e.renewTargetLease(ctx, targetRef)
+	_, leaseErr = e.renewTargetLeaseWithin(ctx, targetRef, held, nil)
+	return runErr, leaseErr
+}
+
+// renewTargetLeaseWithin renews the target lease, retrying an error that may
+// pass, such as a busy database, for as long as the last successful renewal
+// (held) is less than a TTL ago. Another owner holding the lease
+// (ErrTargetBusy) or the caller's context ending (its error) is final at once. A closed stop ends the retries
+// without a verdict: the caller renews again itself.
+func (e *Engine) renewTargetLeaseWithin(ctx context.Context, targetRef string, held time.Time, stop <-chan struct{}) (time.Time, error) {
+	retry := max(e.leaseTTL/8, time.Millisecond)
+	for {
+		err := e.renewTargetLease(ctx, targetRef)
+		switch {
+		case err == nil:
+			return e.now(), nil
+		case errors.Is(err, ErrTargetBusy):
+			return held, err
+		case ctx.Err() != nil:
+			return held, ctx.Err()
+		case e.now().Sub(held) >= e.leaseTTL:
+			return held, fmt.Errorf("%w: the target lease could not be renewed for a full lease period: %w", ErrTargetBusy, err)
+		}
+		select {
+		case <-ctx.Done():
+			return held, ctx.Err()
+		case <-stop:
+			return held, nil
+		case <-time.After(retry):
+		}
+	}
 }
 
 // WithTargetLease serializes a review with admission of the plan it covers.
