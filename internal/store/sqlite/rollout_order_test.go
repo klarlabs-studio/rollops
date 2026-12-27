@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,5 +104,66 @@ func TestTheMigrationMakesExistingRolloutTimesSortable(t *testing.T) {
 	if all[0].ID != "newer" || !all[0].UpdatedAt.Equal(newer) || !all[1].UpdatedAt.Equal(older) || !all[1].CreatedAt.Equal(older) {
 		t.Fatalf("after the migration the list is %v at %v, %v; want newer first with its instants unchanged",
 			ids(all), all[0].UpdatedAt, all[1].UpdatedAt)
+	}
+}
+
+// A row whose time does not parse must not keep the store from opening
+// after an upgrade: the migration leaves it as it is, rewrites the others,
+// and says how many it left, once.
+func TestTheMigrationLeavesARowItCannotParseAndSaysSo(t *testing.T) {
+	var said strings.Builder
+	previous := migrationLog
+	migrationLog = &said
+	t.Cleanup(func() { migrationLog = previous })
+
+	path := filepath.Join(t.TempDir(), "rollops.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	when := time.Date(2026, 12, 27, 12, 0, 1, 500_000_000, time.UTC)
+	for _, id := range []string{"readable", "damaged"} {
+		if err := s.SaveRollout(ctx, rollout.Rollout{ID: id, TargetRef: "shop/prod/" + id, Phase: rollout.PhasePromoted, CreatedAt: when, UpdatedAt: when}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := when.Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `UPDATE rollouts SET created_at = ?, updated_at = ?`, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE rollouts SET updated_at = 'yesterday' WHERE id = 'damaged'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 36`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = Open(path)
+	if err != nil {
+		t.Fatalf("a row with an unreadable time kept the store from opening: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	texts := map[string]string{}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, updated_at FROM rollouts`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id, text string
+		if err := rows.Scan(&id, &text); err != nil {
+			t.Fatal(err)
+		}
+		texts[id] = text
+	}
+	_ = rows.Close()
+	if texts["damaged"] != "yesterday" || texts["readable"] != sortableTime(when) {
+		t.Fatalf("rows after the migration = %v; want the damaged one as it was and the other rewritten", texts)
+	}
+	if got := said.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "1 rollout row") {
+		t.Fatalf("the migration said %q, want one line counting one row", got)
 	}
 }
