@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## v1.7.0 - A target can leave RollOps' management; concurrent writes wait their turn
+
+Released 2026-12-27.
+
+Upgrade notes:
+
+- **The store is migrated once (schema 36), so take a backup first.**
+  rollopsd rewrites the text of every rollout's times in a fixed-width form
+  when it first opens the store; the times themselves stay the same (#438).
+  On a test store with 5,000 rollouts this added about 0.1 s to startup.
+  rollopsd makes no backup by itself: run `rollopsd backup <destination>`
+  with the running version before the upgrade. A row whose time cannot be
+  parsed is left as it is and counted in one line on stderr.
+- **Going back to v1.6.0 is possible.** It opens and reads the migrated
+  store, lists rollouts in the right order, and its backups work. Rollouts
+  it changes keep its older text form, so for them alone the order within
+  one second can be wrong again, as in v1.6.0. Restoring the backup taken
+  before the upgrade is the other way back.
+- **A write may now wait up to 5 seconds instead of failing.** When two
+  writers meet, the second waits for the first, up to the busy timeout,
+  instead of failing at once with `database is locked` (#440). A client that
+  retried on that error sees it only when the wait runs out.
+- **A store with a relinquished target, read by v1.6.0, shows it as
+  retired.** v1.6.0 refuses deployments there and leaves it out of drift,
+  and answers the relinquishment RPCs with `Unimplemented` (#417).
+
 Added:
 
 - **A hook confirmation can name the run it confirms** (#430).
