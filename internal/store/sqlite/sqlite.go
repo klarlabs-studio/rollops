@@ -63,6 +63,12 @@ var migration0012 string
 
 const timeFormat = time.RFC3339Nano
 
+// leaseTimeFormat keeps every fraction digit, so lease expiries, which are
+// compared as text, sort in time order within a second as well (#423).
+// RFC3339Nano trims trailing zeros, and "12:00:01Z" sorts after
+// "12:00:01.5Z".
+const leaseTimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
+
 // ErrCorruptStore identifies structural corruption in the SQLite database.
 var ErrCorruptStore = errors.New("sqlite: corrupt store")
 
@@ -682,7 +688,7 @@ func (s *Store) RenewLease(ctx context.Context, key, owner string, ttl time.Dura
 	}
 	now = now.UTC()
 	res, err := s.db.ExecContext(ctx, `UPDATE leases SET expires_at = ? WHERE key = ? AND owner = ? AND expires_at > ?`,
-		now.Add(ttl).Format(timeFormat), key, owner, now.Format(timeFormat))
+		now.Add(ttl).Format(leaseTimeFormat), key, owner, now.Format(leaseTimeFormat))
 	if err != nil {
 		return false, fmt.Errorf("sqlite: renew lease: %w", err)
 	}
@@ -704,8 +710,8 @@ func (s *Store) AcquireLease(ctx context.Context, key, owner string, ttl time.Du
 	defer func() { _ = tx.Rollback() }()
 
 	now = now.UTC() // expiry is compared as text: one zone, or two clocks disagree
-	nowText := now.Format(timeFormat)
-	expires := now.Add(ttl).Format(timeFormat)
+	nowText := now.Format(leaseTimeFormat)
+	expires := now.Add(ttl).Format(leaseTimeFormat)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM leases WHERE key = ? AND expires_at <= ?`, key, nowText); err != nil {
 		return false, fmt.Errorf("sqlite: expire lease: %w", err)
 	}

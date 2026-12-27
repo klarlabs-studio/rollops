@@ -121,3 +121,22 @@ func TestDatabaseCheckpoint_WritesOnlyForItsOwnRun(t *testing.T) {
 		t.Fatalf("SaveRollout rolled the checkpoint back to %s", got.ReviewedDatabase)
 	}
 }
+
+// Lease expiry is compared as text. RFC 3339 with trimmed fractions sorts
+// "12:00:01Z" after "12:00:01.5Z", so within a second a lease would read as
+// unexpired after its end: renewable by its old owner, untakable by another.
+func TestLease_ExpiryOrdersWithinTheSecond(t *testing.T) {
+	db := openCheckpointStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	if ok, err := db.AcquireLease(ctx, "target:api", "a", time.Second, now); err != nil || !ok {
+		t.Fatalf("acquire ok=%v err=%v", ok, err)
+	}
+	later := now.Add(1500 * time.Millisecond)
+	if ok, _ := db.RenewLease(ctx, "target:api", "a", time.Second, later); ok {
+		t.Fatal("a lease was renewed half a second after it expired")
+	}
+	if ok, err := db.AcquireLease(ctx, "target:api", "b", time.Second, later); err != nil || !ok {
+		t.Fatalf("another owner could not take a lease half a second after it expired: ok=%v err=%v", ok, err)
+	}
+}
