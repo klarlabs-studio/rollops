@@ -86,18 +86,19 @@ jobs:
 
       # The release notes are the tag's CHANGELOG section, with its upgrade
       # notes (#432). A tag without one stops here, before anything is
-      # published.
+      # published. The file goes outside the checkout: goreleaser refuses to
+      # release a tree with an untracked file in it.
       - name: Release notes from the CHANGELOG
         run: |
           set -euo pipefail
-          scripts/release-notes.sh "${GITHUB_REF_NAME}" > release-notes.md
+          scripts/release-notes.sh "${GITHUB_REF_NAME}" > "${RUNNER_TEMP}/release-notes.md"
 
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           # Exact: this job can sign, so it runs only the goreleaser the
           # release config was checked with (goreleaser check).
           version: "v2.20.6"
-          args: release --clean --release-notes release-notes.md
+          args: release --clean --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
