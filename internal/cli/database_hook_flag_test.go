@@ -59,3 +59,28 @@ func TestDeployTakesTheDatabaseHookEndedFlag(t *testing.T) {
 		}
 	}
 }
+
+// The flag also takes the run id the refusal named (#430): a confirmation
+// for exactly that run. Anything else that is not true or false is refused.
+func TestTheDatabaseHookEndedFlagTakesARunID(t *testing.T) {
+	for _, tc := range []struct {
+		value, wantRun string
+		confirmed, ok  bool
+	}{
+		{value: "true", confirmed: true, ok: true},
+		{value: "false", ok: true},
+		{value: "ro-20261227T150405.123456789", wantRun: "ro-20261227T150405.123456789", confirmed: true, ok: true},
+		{value: "maybe"},
+		{value: "ro-latest"},
+		{value: "ro-20261227T150405.123456789 extra"},
+	} {
+		a, err := parseCommandArgs([]string{"--database-hook-ended=" + tc.value, "--reason=job deleted"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		confirmed, run, err := databaseHookEnded(a, "job deleted", "--reason")
+		if (err == nil) != tc.ok || confirmed != tc.confirmed || run != tc.wantRun {
+			t.Errorf("%q = (%v, %q, %v), want (%v, %q, ok=%v)", tc.value, confirmed, run, err, tc.confirmed, tc.wantRun, tc.ok)
+		}
+	}
+}

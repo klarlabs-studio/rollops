@@ -19,15 +19,18 @@ import (
 type Action string
 
 const (
-	ActionPlan     Action = "plan"
-	ActionApply    Action = "apply"
-	ActionApprove  Action = "approve"
-	ActionReject   Action = "reject"
-	ActionPromote  Action = "promote"
-	ActionRetire   Action = "retire"
-	ActionRollback Action = "rollback"
-	ActionDrift    Action = "drift"
-	ActionSchedule Action = "schedule"
+	ActionPlan    Action = "plan"
+	ActionApply   Action = "apply"
+	ActionApprove Action = "approve"
+	ActionReject  Action = "reject"
+	ActionPromote Action = "promote"
+	ActionRetire  Action = "retire"
+	// ActionRelinquish ends management of a target and leaves it running
+	// (#417). Policy sees it apart from retire, which deletes.
+	ActionRelinquish Action = "relinquish"
+	ActionRollback   Action = "rollback"
+	ActionDrift      Action = "drift"
+	ActionSchedule   Action = "schedule"
 	// ActionOrphan records a target that stopped being declared. Not a
 	// deletion: rollops does not remove what it can no longer describe (#154).
 	ActionOrphan Action = "orphan"

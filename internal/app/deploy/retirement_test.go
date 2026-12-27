@@ -285,6 +285,19 @@ spec:
 	}
 	admission, admitted, stored = nextAdmission, nextIntent, next
 
+	// A started retirement may already have deleted part of the workload. A
+	// relinquishment ("leave it running as it is") must not take it over and
+	// record the fence complete over a half-deleted target: the person
+	// finishes or renews the retirement first (#417).
+	takeOver := cmd
+	takeOver.Supersedes = stored.ID
+	if _, err := svc.PlanRelinquishment(ctx, takeOver, authorize); !errors.Is(err, engine.ErrTargetRetired) {
+		t.Fatalf("a relinquishment superseding a pending retirement returned %v", err)
+	}
+	if _, err := svc.PlanRelinquishment(ctx, cmd, authorize); !errors.Is(err, engine.ErrTargetRetired) {
+		t.Fatalf("a relinquishment beside a pending retirement returned %v", err)
+	}
+
 	t.Setenv("ROLLOPS_TEST_RETIREMENT_PENDING", "true")
 	if _, err := svc.ExecuteRetirement(ctx, admission, authorize); !errors.Is(err, engine.ErrTargetUnavailable) {
 		t.Fatalf("retirement with a pending resource returned %v", err)

@@ -28,7 +28,7 @@ func (r retirementRepo) Admit(ctx context.Context, intent deployment.RetirementI
 		LEFT JOIN retirement_intents predecessor ON predecessor.plan_id = ? AND predecessor.target_ref = active.target_ref
 		  AND predecessor.previous_plan_id = previous.id AND predecessor.completed_at = ''
 		WHERE p.id = ? AND p.hash = ?
-		  AND json_extract(p.operations, '$[0].kind') = ?
+		  AND json_extract(p.operations, '$[0].kind') IN (?, ?)
 		  AND (? = '' OR predecessor.plan_id IS NOT NULL)
 		  AND (predecessor.plan_id IS NOT NULL OR NOT EXISTS (
 		    SELECT 1 FROM retirement_intents i WHERE i.target_ref = active.target_ref
@@ -36,7 +36,7 @@ func (r retirementRepo) Admit(ctx context.Context, intent deployment.RetirementI
 		      AND NOT EXISTS (SELECT 1 FROM retirement_reactivations restore WHERE restore.retirement_plan_id = i.plan_id)
 		  ))
 		ON CONFLICT DO NOTHING`, encodeTime(intent.AdmittedAt), intent.PreviousPlanID, intent.TargetRef, rollout.PhasePromoted,
-		intent.Supersedes, intent.PlanID, intent.Hash.String(), plan.OperationRetire, intent.Supersedes)
+		intent.Supersedes, intent.PlanID, intent.Hash.String(), plan.OperationRetire, plan.OperationRelinquish, intent.Supersedes)
 	if err != nil {
 		return false, wrap("admit workload retirement", err)
 	}

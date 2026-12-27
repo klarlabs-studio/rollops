@@ -5304,8 +5304,14 @@ type ApplyPlanRequest struct {
 	// and reason are recorded with the interrupted hook's run. This
 	// deployment still runs its own hooks.
 	ConfirmDatabaseHookEnded bool `protobuf:"varint,5,opt,name=confirm_database_hook_ended,json=confirmDatabaseHookEnded,proto3" json:"confirm_database_hook_ended,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// database_hook_run_id names the run of the hook that the confirmation is
+	// about: the run DATABASE_HOOK_RUNNING named (#430). If the open run is
+	// another, the request is refused with DATABASE_HOOK_RUN_CHANGED, so the
+	// person looks again. It is valid only with confirm_database_hook_ended.
+	// Without it, the confirmation applies to whichever run is open.
+	DatabaseHookRunId string `protobuf:"bytes,6,opt,name=database_hook_run_id,json=databaseHookRunId,proto3" json:"database_hook_run_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ApplyPlanRequest) Reset() {
@@ -5371,6 +5377,13 @@ func (x *ApplyPlanRequest) GetConfirmDatabaseHookEnded() bool {
 		return x.ConfirmDatabaseHookEnded
 	}
 	return false
+}
+
+func (x *ApplyPlanRequest) GetDatabaseHookRunId() string {
+	if x != nil {
+		return x.DatabaseHookRunId
+	}
+	return ""
 }
 
 type GetDeploymentRequest struct {
@@ -5882,8 +5895,14 @@ type PromoteDeploymentRequest struct {
 	// it may run again before its timeout window has passed. It requires
 	// reason, and the operator and reason are recorded with the hook's run.
 	ConfirmDatabaseHookEnded bool `protobuf:"varint,4,opt,name=confirm_database_hook_ended,json=confirmDatabaseHookEnded,proto3" json:"confirm_database_hook_ended,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// database_hook_run_id names the run of the hook that the confirmation is
+	// about: the run DATABASE_HOOK_RUNNING named (#430). If the open run is
+	// another, the request is refused with DATABASE_HOOK_RUN_CHANGED, so the
+	// person looks again. It is valid only with confirm_database_hook_ended.
+	// Without it, the confirmation applies to whichever run is open.
+	DatabaseHookRunId string `protobuf:"bytes,5,opt,name=database_hook_run_id,json=databaseHookRunId,proto3" json:"database_hook_run_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *PromoteDeploymentRequest) Reset() {
@@ -5944,6 +5963,13 @@ func (x *PromoteDeploymentRequest) GetConfirmDatabaseHookEnded() bool {
 	return false
 }
 
+func (x *PromoteDeploymentRequest) GetDatabaseHookRunId() string {
+	if x != nil {
+		return x.DatabaseHookRunId
+	}
+	return ""
+}
+
 type RollbackDeploymentRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	DeploymentId string                 `protobuf:"bytes,1,opt,name=deployment_id,json=deploymentId,proto3" json:"deployment_id,omitempty"`
@@ -5957,8 +5983,14 @@ type RollbackDeploymentRequest struct {
 	// it may run again before its timeout window has passed. It requires
 	// reason, and the operator and reason are recorded with the hook's run.
 	ConfirmDatabaseHookEnded bool `protobuf:"varint,4,opt,name=confirm_database_hook_ended,json=confirmDatabaseHookEnded,proto3" json:"confirm_database_hook_ended,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// database_hook_run_id names the run of the hook that the confirmation is
+	// about: the run DATABASE_HOOK_RUNNING named (#430). If the open run is
+	// another, the request is refused with DATABASE_HOOK_RUN_CHANGED, so the
+	// person looks again. It is valid only with confirm_database_hook_ended.
+	// Without it, the confirmation applies to whichever run is open.
+	DatabaseHookRunId string `protobuf:"bytes,5,opt,name=database_hook_run_id,json=databaseHookRunId,proto3" json:"database_hook_run_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RollbackDeploymentRequest) Reset() {
@@ -6017,6 +6049,13 @@ func (x *RollbackDeploymentRequest) GetConfirmDatabaseHookEnded() bool {
 		return x.ConfirmDatabaseHookEnded
 	}
 	return false
+}
+
+func (x *RollbackDeploymentRequest) GetDatabaseHookRunId() string {
+	if x != nil {
+		return x.DatabaseHookRunId
+	}
+	return ""
 }
 
 // Verifier names the check that gave an answer. kind is a string because
@@ -8159,13 +8198,14 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"CanaryHold\x12\x18\n" +
 	"\aunclear\x18\x01 \x01(\bR\aunclear\x125\n" +
 	"\bfails_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\afailsAt\x12\x18\n" +
-	"\asummary\x18\x03 \x01(\tR\asummary\"\xc8\x01\n" +
+	"\asummary\x18\x03 \x01(\tR\asummary\"\xf9\x01\n" +
 	"\x10ApplyPlanRequest\x12\x17\n" +
 	"\aplan_id\x18\x01 \x01(\tR\x06planId\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12'\n" +
 	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12\x1b\n" +
 	"\tplan_hash\x18\x04 \x01(\tR\bplanHash\x12=\n" +
-	"\x1bconfirm_database_hook_ended\x18\x05 \x01(\bR\x18confirmDatabaseHookEnded\"&\n" +
+	"\x1bconfirm_database_hook_ended\x18\x05 \x01(\bR\x18confirmDatabaseHookEnded\x12/\n" +
+	"\x14database_hook_run_id\x18\x06 \x01(\tR\x11databaseHookRunId\"&\n" +
 	"\x14GetDeploymentRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"l\n" +
 	"\x16ListDeploymentsRequest\x12%\n" +
@@ -8201,17 +8241,19 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\x17ResumeDeploymentRequest\x12#\n" +
 	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12'\n" +
-	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\"\xbf\x01\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\"\xf0\x01\n" +
 	"\x18PromoteDeploymentRequest\x12#\n" +
 	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12'\n" +
 	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12=\n" +
-	"\x1bconfirm_database_hook_ended\x18\x04 \x01(\bR\x18confirmDatabaseHookEnded\"\xc0\x01\n" +
+	"\x1bconfirm_database_hook_ended\x18\x04 \x01(\bR\x18confirmDatabaseHookEnded\x12/\n" +
+	"\x14database_hook_run_id\x18\x05 \x01(\tR\x11databaseHookRunId\"\xf1\x01\n" +
 	"\x19RollbackDeploymentRequest\x12#\n" +
 	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12'\n" +
 	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12=\n" +
-	"\x1bconfirm_database_hook_ended\x18\x04 \x01(\bR\x18confirmDatabaseHookEnded\"L\n" +
+	"\x1bconfirm_database_hook_ended\x18\x04 \x01(\bR\x18confirmDatabaseHookEnded\x12/\n" +
+	"\x14database_hook_run_id\x18\x05 \x01(\tR\x11databaseHookRunId\"L\n" +
 	"\bVerifier\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -94,6 +95,9 @@ type hookWindow struct {
 	// earliest it can have started.
 	start, until  time.Time
 	startRecorded bool
+	// runID is the open run's id; empty for a run interrupted before runs
+	// had ids, until recovery pins one.
+	runID string
 }
 
 const (
@@ -115,6 +119,9 @@ func (p reviewedDatabaseProgress) mayStillRun(reverse bool, lastChange time.Time
 		return hookWindow{}, false
 	}
 	w := hookWindow{stage: stageName(reverse), start: lastChange}
+	if run != nil {
+		w.runID = run.RunID
+	}
 	timeout := maxHookTimeout
 	switch {
 	case run != nil && run.StartUnrecorded:
@@ -148,6 +155,9 @@ type HookStillRunningError struct {
 	StartedAt     time.Time
 	StartRecorded bool
 	Until         time.Time
+	// RunID is the run a confirmation may name (#430); empty when the run
+	// has none yet.
+	RunID string
 }
 
 func (e *HookStillRunningError) Error() string {
@@ -155,14 +165,48 @@ func (e *HookStillRunningError) Error() string {
 	if !e.StartRecorded {
 		start = "recorded no start time; the deployment last changed at " + e.StartedAt.UTC().Format(time.RFC3339) + ", and the hook"
 	}
-	return fmt.Sprintf("the reviewed database hook (%s) %s may still be running; it is repeated after %s, or earlier when a person confirms it ended",
-		e.Stage, start, e.Until.UTC().Format(time.RFC3339))
+	run := ""
+	if e.RunID != "" {
+		run = ", run " + e.RunID
+	}
+	return fmt.Sprintf("the reviewed database hook (%s%s) %s may still be running; it is repeated after %s, or earlier when a person confirms it ended",
+		e.Stage, run, start, e.Until.UTC().Format(time.RFC3339))
 }
+
+// hookRunIDShape is the shape of the run ids the engine gives a hook run.
+var hookRunIDShape = regexp.MustCompile(`^ro-[0-9]{8}T[0-9]{6}\.[0-9]{9}$`)
+
+// ValidHookRunID reports whether id has the shape of a hook run id, so that
+// callers can refuse anything else at the boundary.
+func ValidHookRunID(id string) bool { return hookRunIDShape.MatchString(id) }
+
+// HookRunChangedError refuses a confirmation that names another run than the
+// open one (#430): the person confirmed a run they saw, which is not the one
+// that may still be running now. They look again.
+type HookRunChangedError struct {
+	Stage, Named, Open string
+}
+
+func (e *HookRunChangedError) Error() string {
+	return fmt.Sprintf("the confirmation names run %s of the reviewed database hook (%s), but the open run is %s; look at it before confirming",
+		e.Named, e.Stage, runLabel(e.Open))
+}
+
+// runLabel names a hook run for people: "run <id>", or "a run without an id"
+// for one interrupted before runs had ids (v1.5.0) and not yet pinned.
+func runLabel(id string) string {
+	if id == "" {
+		return "a run without an id"
+	}
+	return "run " + id
+}
+
+func (e *HookRunChangedError) Unwrap() error { return ErrTargetBusy }
 
 func (e *HookStillRunningError) Unwrap() error { return ErrTargetBusy }
 
 func errHookMayStillRun(w hookWindow) error {
-	return &HookStillRunningError{Stage: w.stage, StartedAt: w.start, StartRecorded: w.startRecorded, Until: w.until}
+	return &HookStillRunningError{Stage: w.stage, StartedAt: w.start, StartRecorded: w.startRecorded, Until: w.until, RunID: w.runID}
 }
 
 type hookEndedKey struct{}
@@ -176,27 +220,33 @@ func WithDatabaseHookEndedConfirmed(ctx context.Context, reason string) context.
 	return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{reason: reason})
 }
 
-type hookConfirmation struct{ by, reason string }
+// WithDatabaseHookRunEndedConfirmed is WithDatabaseHookEndedConfirmed for one
+// named run (#430): if the open run is another, the confirmation is refused.
+func WithDatabaseHookRunEndedConfirmed(ctx context.Context, reason, runID string) context.Context {
+	return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{reason: reason, runID: runID})
+}
+
+type hookConfirmation struct{ by, reason, runID string }
 
 // withHookConfirmer names the person of a confirmed command.
 func withHookConfirmer(ctx context.Context, actor rollout.Identity) context.Context {
 	if c, ok := ctx.Value(hookEndedKey{}).(*hookConfirmation); ok && c.by == "" {
-		return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{by: actor.Kind + ":" + actor.Name, reason: c.reason})
+		return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{by: actor.Kind + ":" + actor.Name, reason: c.reason, runID: c.runID})
 	}
 	return ctx
 }
 
-// hookConfirmer returns who confirmed a hook's end and why. A confirmation
-// without a reason is refused.
-func hookConfirmer(ctx context.Context) (by, reason string, ok bool, err error) {
+// hookConfirmer returns who confirmed a hook's end, why, and the run they
+// named, if any. A confirmation without a reason is refused.
+func hookConfirmer(ctx context.Context) (by, reason, runID string, ok bool, err error) {
 	c, found := ctx.Value(hookEndedKey{}).(*hookConfirmation)
 	if !found || c.by == "" {
-		return "", "", false, nil
+		return "", "", "", false, nil
 	}
 	if strings.TrimSpace(c.reason) == "" {
-		return "", "", false, errors.Join(ErrDeploymentState, errors.New("confirming that a database hook ended needs a reason"))
+		return "", "", "", false, errors.Join(ErrDeploymentState, errors.New("confirming that a database hook ended needs a reason"))
 	}
-	return c.by, c.reason, true, nil
+	return c.by, c.reason, c.runID, true, nil
 }
 
 func loadReviewedDatabase(r rollout.Rollout) (*reviewedDatabaseProgress, error) {
@@ -288,16 +338,19 @@ func (e *Engine) runReviewedDatabase(ctx context.Context, r *rollout.Rollout, st
 	}
 	var confirmed *hookRun
 	if window, running := state.mayStillRun(reverse, r.UpdatedAt, e.leaseTTL); running && e.now().Before(window.until) {
-		by, reason, ok, err := hookConfirmer(ctx)
+		by, reason, named, ok, err := hookConfirmer(ctx)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return errHookMayStillRun(window)
 		}
+		if named != "" && named != window.runID {
+			return &HookRunChangedError{Stage: stage, Named: named, Open: window.runID}
+		}
 		confirmed = &hookRun{ConfirmedBy: by, ConfirmedReason: reason}
 		e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase),
-			Actor: rollout.Identity{Name: by}, Detail: "operator confirmed the reviewed database hook (" + stage + ") ended: " + reason})
+			Actor: rollout.Identity{Name: by}, Detail: "operator confirmed that " + runLabel(window.runID) + " of the reviewed database hook (" + stage + ") ended: " + reason})
 	}
 	previous := runID(*run)
 	*status = databaseStarted
@@ -407,12 +460,15 @@ func (e *Engine) checkHookSettled(ctx context.Context, ref string) error {
 // confirmed its end (#428). Without a confirmation the hook may still run,
 // and the deployment over it is refused. The caller holds the target lease.
 func (e *Engine) confirmHookEnded(ctx context.Context, r *rollout.Rollout, database *reviewedDatabaseProgress, reverse bool, window hookWindow) error {
-	by, reason, ok, err := hookConfirmer(ctx)
+	by, reason, named, ok, err := hookConfirmer(ctx)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return errHookMayStillRun(window)
+	}
+	if named != "" && named != window.runID {
+		return &HookRunChangedError{Stage: window.stage, Named: named, Open: window.runID}
 	}
 	run := &database.ForwardRun
 	if reverse {
@@ -432,7 +488,7 @@ func (e *Engine) confirmHookEnded(ctx context.Context, r *rollout.Rollout, datab
 		return err
 	}
 	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase),
-		Actor: rollout.Identity{Name: by}, Detail: "confirmed that the reviewed database hook (" + window.stage + ") of this deployment ended: " + reason})
+		Actor: rollout.Identity{Name: by}, Detail: "confirmed that " + runLabel(previous) + " of the reviewed database hook (" + window.stage + ") of this deployment ended: " + reason})
 	return nil
 }
 

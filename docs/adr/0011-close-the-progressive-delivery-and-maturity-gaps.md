@@ -9,7 +9,8 @@
   applies to all of that target's canary checks. Also accepted on
   2026-12-26: an unclear hold is measured again before its limit (item 2,
   "Measure the hold again"), target-health holds included. Items 1.1 to 1.3 (router
-  port, Traefik adapter, router choice), 3 and 4 remain proposed.
+  port, Traefik adapter, router choice) were **not chosen** by the owner on
+  2026-12-27 (see section 1); items 3 and 4 remain proposed.
 - **Date:** 2026-12-08
 - **Spec:** `docs/architecture/rollops-next.md` §9.5, Phase D, Phase F, §42.4, R6, R9 · ADR-0006, ADR-0010
 - **Invariants touched:** INV-001, INV-003, INV-010, INV-011, INV-014, INV-015
@@ -69,6 +70,16 @@ and disk and load checks before each build and push.
 ## Decision
 
 ### 1. Real progressive delivery: one router port, two adapters
+
+> **Items 1.1 to 1.3 not chosen (owner, 2026-12-27, #401).** Weighted
+> traffic through Traefik goes through Traefik's own Gateway API provider and
+> a `GatewayClass`, with the reviewed Gateway API router RollOps already has.
+> That needs no router port and no Traefik adapter in RollOps, so there is no
+> second router to build and maintain. The path below was the alternative;
+> it stays here as the record of what was weighed. Item 1.4 (analyse at every
+> step) is accepted and built. Enabling the provider in a cluster is
+> operations work outside RollOps: documented, and tried in a throwaway
+> cluster.
 
 1. **Generalize the port.** Rename the Gateway-specific port into
    `trafficrouting.ReviewedRouter`. Exposure becomes a list of
