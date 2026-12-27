@@ -8,6 +8,12 @@ Changed:
   run publishes the section, with its upgrade notes, instead of a generated
   commit list, and stops before publishing anything if the CHANGELOG has no
   section for the tag.
+- **The release image builds faster.** Its build stage now runs on the build
+  platform and cross-compiles `rollopsd` for each target platform, instead of
+  compiling the linux/arm64 binary under emulation. The binary is built with
+  the same flags, the same version stamp and CGO off, as before; the runtime
+  stage, its checksum-verified tools, the signature, the provenance and the
+  SBOMs are unchanged.
 
 ## v1.6.0 - A database hook runs once and keeps its target; every release carries SBOMs
 

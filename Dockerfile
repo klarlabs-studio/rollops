@@ -26,7 +26,12 @@
 # With the tag present the updater can only move the digest WITHIN that tag, so
 # the distro cannot change underneath. Naming it also gives a reviewer something
 # to check; a bare digest swap is unreadable by design.
-FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
+#
+# The build stage runs on the build platform and cross-compiles for each target
+# platform. Without --platform it ran once per target, so the linux/arm64 compile
+# ran under QEMU emulation and took most of the release run. Go cross-compiles
+# natively with CGO off; the flags and the version stamp are the same either way.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 # The APK repository has security fixes ahead of the published base layers.
 RUN apk upgrade --no-cache \
@@ -36,7 +41,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build \
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -ldflags "-s -w -X go.klarlabs.de/rollops/internal/version.Version=${VERSION}" \
     -o /out/rollopsd ./cmd/rollopsd
 
