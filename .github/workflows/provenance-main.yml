@@ -62,15 +62,30 @@ jobs:
           # Keep in sync with the golangci-version override in .github/workflows/ci.yml.
           go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
+      # The install script is fetched at a pinned commit and checked against
+      # its sha256 before it runs, and the release it installs is pinned, so
+      # no "latest" lookup is needed. GitHub sometimes answers 5xx for a
+      # moment: the download and the install (whose own downloads do not
+      # retry) are retried after a short pause instead of failing the job.
+      # Bump the commit, the sha256 and the version together.
       - name: Install warden
         run: |
-          curl -fsSL https://raw.githubusercontent.com/klarlabs-studio/warden/main/.github/actions/install-warden.sh -o /tmp/install-warden.sh
-          bash /tmp/install-warden.sh
+          script="$RUNNER_TEMP/install-warden.sh"
+          curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors -o "$script" \
+            "https://raw.githubusercontent.com/klarlabs-studio/warden/${WARDEN_SCRIPT_COMMIT}/.github/actions/install-warden.sh"
+          echo "${WARDEN_SCRIPT_SHA256}  $script" | sha256sum -c -
+          for attempt in 1 2 3; do
+            if bash "$script"; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "warden install failed (attempt $attempt of 3); retrying in 10s" >&2
+              sleep 10
+            fi
+          done
+          exit 1
         env:
-          WARDEN_VERSION: latest
-          # Resolving "latest" unauthenticated shares a 60/hr limit across every
-          # runner on the same egress IP.
-          GITHUB_TOKEN: ${{ github.token }}
+          WARDEN_SCRIPT_COMMIT: 64c072da22e2d0af852b5e2857cd1ec9b0c612ab # v0.56.1
+          WARDEN_SCRIPT_SHA256: b5f0c8fb131fbd6809f0f78e93bb877aaa6ed3fdcf3fddf9be83965aeb069ba9
+          WARDEN_VERSION: 0.56.1
 
       - name: Fetch existing notes
         run: git fetch origin 'refs/notes/warden:refs/notes/warden' || true
