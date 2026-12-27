@@ -35,6 +35,14 @@ func (e *Engine) RetirementPolicy(ctx context.Context, req ApplyRequest) (policy
 	return e.runtimeDeploymentPolicy(ctx, req, audit.ActionRetire)
 }
 
+// RelinquishmentPolicy is RetirementPolicy for ending management without
+// deleting anything. Guardrails and governance see the action
+// "relinquish", so a policy can allow it where it forbids "retire".
+func (e *Engine) RelinquishmentPolicy(ctx context.Context, req ApplyRequest) (policy.Decision, error) {
+	req.NeedsApproval = true
+	return e.runtimeDeploymentPolicy(ctx, req, audit.ActionRelinquish)
+}
+
 func (e *Engine) runtimeDeploymentPolicy(ctx context.Context, req ApplyRequest, action audit.Action) (policy.Decision, error) {
 	floor := false
 	if e.guardrails != nil {

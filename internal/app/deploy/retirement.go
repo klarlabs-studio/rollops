@@ -37,6 +37,16 @@ type retirementRepositories interface {
 // deployment. It uses the same approval and audit model as deployment plans.
 func (s DeploymentService) PlanRetirement(ctx context.Context, cmd RetirementCommand,
 	authorize func(config.Target) error) (plan.DeploymentPlan, error) {
+	return s.planEnding(ctx, cmd, authorize, s.reviewRetirementOperation)
+}
+
+// endingReview builds the one operation of a plan that ends management of
+// the active deployment's target.
+type endingReview func(ctx context.Context, id identity.DeploymentID, previousID identity.PlanID,
+	env environment.Environment, cfg *config.Config) (plan.PlannedOperation, error)
+
+func (s DeploymentService) planEnding(ctx context.Context, cmd RetirementCommand,
+	authorize func(config.Target) error, review endingReview) (plan.DeploymentPlan, error) {
 	if err := cmd.Actor.Validate(); err != nil {
 		return plan.DeploymentPlan{}, err
 	}
@@ -80,7 +90,7 @@ func (s DeploymentService) PlanRetirement(ctx context.Context, cmd RetirementCom
 
 	var result plan.DeploymentPlan
 	err = s.Engine.WithRetirementLease(ctx, target.Ref, func(ctx context.Context) error {
-		operation, err := s.reviewRetirementOperation(ctx, cmd.DeploymentID, previousID, env, cfg)
+		operation, err := review(ctx, cmd.DeploymentID, previousID, env, cfg)
 		if err != nil {
 			return err
 		}
@@ -185,7 +195,7 @@ func (s DeploymentService) runRetirement(ctx context.Context, cmd RetirementAdmi
 		return deployment.RetirementIntent{}, ErrUnsupportedPlan
 	}
 	op := p.Operations[0]
-	supersedes, err := retirementPredecessor(op)
+	supersedes, err := retirementPredecessor(op, retirementChanges)
 	if err != nil || op.Diff.Changes[0].Path != retirementDeploymentPath {
 		return deployment.RetirementIntent{}, ErrUnsupportedPlan
 	}
@@ -272,12 +282,19 @@ func bindRetirementPredecessor(op *plan.PlannedOperation, id identity.PlanID) {
 	}
 }
 
-func retirementPredecessor(op plan.PlannedOperation) (identity.PlanID, error) {
+// retirementChanges and relinquishmentChanges are the reviewed changes of each
+// ending's operation; a superseding plan adds one more naming its predecessor.
+const (
+	retirementChanges     = 3
+	relinquishmentChanges = 2
+)
+
+func retirementPredecessor(op plan.PlannedOperation, reviewed int) (identity.PlanID, error) {
 	switch len(op.Diff.Changes) {
-	case 3:
+	case reviewed:
 		return "", nil
-	case 4:
-		change := op.Diff.Changes[3]
+	case reviewed + 1:
+		change := op.Diff.Changes[reviewed]
 		if change.Path == retirementSupersedesPath && change.To == "" && !change.Sensitive {
 			return identity.ParsePlanID(change.From)
 		}
@@ -301,7 +318,7 @@ func (s DeploymentService) saveRetirementIntent(ctx context.Context, intents por
 		if err := s.checkPlanPolicy(ctx, p, decision); err != nil {
 			return err
 		}
-		return s.appendRetirementEvent(ctx, p.ID, actor, event.DeploymentOperationStarted)
+		return s.appendEndingEvent(ctx, p.ID, actor, event.DeploymentOperationStarted, plan.OperationRetire)
 	})
 }
 
@@ -378,7 +395,7 @@ func (s DeploymentService) completeRetirement(ctx context.Context, intents port.
 		if !completed {
 			return plan.ErrPlanStale
 		}
-		return s.appendRetirementEvent(ctx, p.ID, actor, event.DeploymentOperationCompleted)
+		return s.appendEndingEvent(ctx, p.ID, actor, event.DeploymentOperationCompleted, plan.OperationRetire)
 	})
 	if err != nil {
 		return err
@@ -387,7 +404,8 @@ func (s DeploymentService) completeRetirement(ctx context.Context, intents port.
 	return nil
 }
 
-func (s DeploymentService) appendRetirementEvent(ctx context.Context, id identity.PlanID, actor identity.Principal, kind event.Type) error {
+func (s DeploymentService) appendEndingEvent(ctx context.Context, id identity.PlanID, actor identity.Principal,
+	kind event.Type, operation plan.OperationKind) error {
 	log := s.repos.Events()
 	previous, err := log.LatestForAggregate(ctx, event.AggregatePlan, string(id))
 	if err != nil {
@@ -395,7 +413,7 @@ func (s DeploymentService) appendRetirementEvent(ctx context.Context, id identit
 	}
 	entry, err := event.New(s.ids, s.clock, actor, event.Event{
 		Type: kind, AggregateType: event.AggregatePlan, AggregateID: string(id),
-		Metadata:      map[string]string{"operation": string(plan.OperationRetire)},
+		Metadata:      map[string]string{"operation": string(operation)},
 		CorrelationID: previous.CorrelationID, CausationID: previous.ID,
 	})
 	if err != nil {

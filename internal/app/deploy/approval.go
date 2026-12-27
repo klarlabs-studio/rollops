@@ -117,7 +117,7 @@ func (s DeploymentService) recordPlanAnswer(ctx context.Context, p plan.Deployme
 		}
 		return policy.Approval{}, err
 	}
-	if len(p.Operations) == 1 && p.Operations[0].Kind == plan.OperationRetire {
+	if len(p.Operations) == 1 && p.Operations[0].Kind.EndsManagement() {
 		db, ok := s.repos.(retirementRepositories)
 		if !ok {
 			return policy.Approval{}, ErrUnsupportedPlan

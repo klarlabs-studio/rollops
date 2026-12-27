@@ -70,11 +70,21 @@ const (
 	OperationApply    OperationKind = "apply"
 	OperationRollback OperationKind = "rollback"
 	OperationRetire   OperationKind = "retire"
+	// OperationRelinquish ends management of a target without touching it
+	// (ADR-0009 amendment, #417): the target is fenced like a retired one,
+	// and what runs there stays.
+	OperationRelinquish OperationKind = "relinquish"
 )
+
+// EndsManagement reports whether the operation ends RollOps' responsibility
+// for its target: by deleting the workload, or by leaving it as it is.
+func (k OperationKind) EndsManagement() bool {
+	return k == OperationRetire || k == OperationRelinquish
+}
 
 func (k OperationKind) valid() bool {
 	switch k {
-	case OperationApply, OperationRollback, OperationRetire:
+	case OperationApply, OperationRollback, OperationRetire, OperationRelinquish:
 		return true
 	}
 	return false
@@ -237,15 +247,15 @@ func (p DeploymentPlan) Validate() error {
 		return fmt.Errorf("plan: %w", err)
 	}
 	for _, op := range p.Operations {
-		if op.Kind == OperationRetire {
+		if op.Kind.EndsManagement() {
 			if len(p.Operations) != 1 || op.Reversible || p.Strategy != deployment.StrategyDirect ||
 				!p.ScheduledFor.IsZero() || !p.Rollback.isZero() {
-				return errors.New("plan: retirement requires one immediate, irreversible operation")
+				return fmt.Errorf("plan: %s requires one immediate, irreversible operation", op.Kind)
 			}
 			if !slices.ContainsFunc(p.Policy.Requirements, func(r policy.Requirement) bool {
 				return r.Type == policy.RequireApproval
 			}) {
-				return errors.New("plan: retirement requires approval")
+				return fmt.Errorf("plan: %s requires approval", op.Kind)
 			}
 		}
 	}
@@ -258,8 +268,8 @@ func (p DeploymentPlan) Validate() error {
 			return fmt.Errorf("plan: rollback: %w", err)
 		}
 		for _, op := range p.Rollback.Operations {
-			if op.Kind == OperationRetire {
-				return errors.New("plan: retirement cannot be used as a rollback operation")
+			if op.Kind.EndsManagement() {
+				return fmt.Errorf("plan: %s cannot be used as a rollback operation", op.Kind)
 			}
 		}
 	}

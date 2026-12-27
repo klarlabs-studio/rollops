@@ -32,6 +32,13 @@ func (e *Engine) WithRetirementLease(ctx context.Context, ref string, fn func(co
 	return e.WithTargetLease(ctx, ref, func() error { return fn(ctx) })
 }
 
+// CheckTargetSettled refuses while a reviewed database hook may still run on
+// the target, as a deployment would (#423). Ending management must not leave
+// such a hook without an owner. The caller holds the target lease.
+func (e *Engine) CheckTargetSettled(ctx context.Context, ref string) error {
+	return e.checkHookSettled(ctx, ref)
+}
+
 // ApplyReleaseRetirement uses the original binding and rendered snapshot. Its
 // caller has already authorized the exact plan, persisted intent and acquired
 // the retirement lease.
