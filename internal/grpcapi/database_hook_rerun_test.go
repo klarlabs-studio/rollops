@@ -355,3 +355,76 @@ func TestTheCatalogueCarriesTheOperatorsHookConfirmation(t *testing.T) {
 		t.Fatalf("status=%s runs=%d, want succeeded after a confirmed second run", d.GetStatus(), h.callsOf(contractHook))
 	}
 }
+
+// A hook stopped by its timeout did not end by itself: the database may still
+// finish its statement. It runs again only after its window, or on an
+// operator's confirmation; a hook that failed by itself may run again at once.
+func TestATimedOutHookIsNotRepeatedBeforeItsWindow(t *testing.T) {
+	h := newHookDeploymentWith(t, hookLeaseTTL, postPromoteHooks(100*time.Millisecond), false).applied(t)
+	h.hooks = map[string]func(context.Context) error{contractHook: func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	if _, err := h.promoteAs(t.Context(), "engine-a", ""); err == nil {
+		t.Fatal("a timed-out contract migration promoted")
+	}
+	_, err := h.promoteAs(t.Context(), "engine-a", "")
+	requireStillRunning(t, err)
+	if n := h.callsOf(contractHook); n != 1 {
+		t.Fatalf("a timed-out hook ran again inside its window: %d runs", n)
+	}
+}
+
+// Only a person or CI can know that a hook has ended; an agent cannot, even
+// with the right to promote.
+func TestAnAgentCannotConfirmThatAHookEnded(t *testing.T) {
+	h := newHookDeploymentWith(t, hookLeaseTTL, postPromoteHooks(0), false).applied(t)
+	h.hooks = map[string]func(context.Context) error{contractHook: diesOnFirstRun(h, contractHook)}
+	h.promoteThatDies(t)
+	agent := rollout.Identity{Kind: "agent", Name: "release-agent"}
+	rbac := security.LocalRBACPolicy()
+	rbac.Bind("agent:release-agent", security.RoleAdmin)
+	service := catalogapi.New(t.Context(), h.engine("engine-b"), h.db, rbac)
+	t.Cleanup(service.Wait)
+	addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-agent": agent}))
+	catalog := dialCatalog(t, addr, "t-agent").Catalog()
+	id, err := identity.DeploymentIDForPlan(h.plan.ID)
+	mustDeploy(t, err)
+
+	_, err = catalog.PromoteDeployment(t.Context(), &pb.PromoteDeploymentRequest{DeploymentId: string(id),
+		Reason: "I think it is done", ConfirmDatabaseHookEnded: true})
+	if status.Code(err) != codes.PermissionDenied || h.callsOf(contractHook) != 1 {
+		t.Fatalf("an agent's confirmation = %v (runs %d), want PermissionDenied and no run", err, h.callsOf(contractHook))
+	}
+	_, err = catalog.RollbackDeployment(t.Context(), &pb.RollbackDeploymentRequest{DeploymentId: string(id),
+		Reason: "I think it is done", ConfirmDatabaseHookEnded: true})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("an agent's confirmation on rollback = %v, want PermissionDenied", err)
+	}
+}
+
+// The confirmation is part of what an idempotency key stands for: the same key
+// with another value is a different request, not a replay of the first.
+func TestTheHookConfirmationIsPartOfTheIdempotencyKey(t *testing.T) {
+	h := newHookDeploymentWith(t, hookLeaseTTL, postPromoteHooks(0), false).applied(t)
+	h.hooks = map[string]func(context.Context) error{contractHook: diesOnFirstRun(h, contractHook)}
+	h.promoteThatDies(t)
+	rbac := security.LocalRBACPolicy()
+	rbac.Bind(h.actor.Kind+":"+h.actor.Name, security.RoleAdmin)
+	service := catalogapi.New(t.Context(), h.engine("engine-b"), h.db, rbac)
+	t.Cleanup(service.Wait)
+	addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-operator": h.actor}))
+	catalog := dialCatalog(t, addr, "t-operator").Catalog()
+	id, err := identity.DeploymentIDForPlan(h.plan.ID)
+	mustDeploy(t, err)
+	const reason, key = "the migration job was deleted by hand", "promote-once"
+
+	_, err = catalog.PromoteDeployment(t.Context(), &pb.PromoteDeploymentRequest{DeploymentId: string(id),
+		Reason: reason, IdempotencyKey: key, ConfirmDatabaseHookEnded: true})
+	mustDeploy(t, err)
+	_, err = catalog.PromoteDeployment(t.Context(), &pb.PromoteDeploymentRequest{DeploymentId: string(id),
+		Reason: reason, IdempotencyKey: key})
+	if status.Code(err) != codes.Aborted {
+		t.Fatalf("the same key without the confirmation = %v, want a conflict, not the first answer", err)
+	}
+}
