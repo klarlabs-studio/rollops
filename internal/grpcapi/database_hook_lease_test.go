@@ -59,7 +59,7 @@ func (s faultyLeases) RenewLease(ctx context.Context, key, owner string, ttl tim
 type hookDeployment struct {
 	db     *sqlite.Store
 	target *recordingDeploymentTarget
-	engine func(owner string) *engine.Engine
+	engine func(owner string, opts ...engine.Option) *engine.Engine
 	plan   plan.DeploymentPlan
 	svc    deploy.DeploymentService
 	actor  rollout.Identity
@@ -112,7 +112,7 @@ func newHookDeploymentWith(t *testing.T, leaseTTL time.Duration, hooks release.D
 		}
 		return h.hook(ctx)
 	})
-	h.engine = func(owner string) *engine.Engine {
+	h.engine = func(owner string, opts ...engine.Option) *engine.Engine {
 		leases := faultyLeases{Store: db, failLease: func() bool {
 			n := h.leaseFaults.Load()
 			if n > 0 {
@@ -120,7 +120,8 @@ func newHookDeploymentWith(t *testing.T, leaseTTL time.Duration, hooks release.D
 			}
 			return n < 0
 		}}
-		return engine.New(leases, reg, engine.WithLeaseOwner(owner), engine.WithLeaseTTL(leaseTTL), engine.WithDatabaseRollbackRunner(runner))
+		return engine.New(leases, reg, append([]engine.Option{engine.WithLeaseOwner(owner), engine.WithLeaseTTL(leaseTTL),
+			engine.WithDatabaseRollbackRunner(runner)}, opts...)...)
 	}
 
 	ctx := t.Context()
