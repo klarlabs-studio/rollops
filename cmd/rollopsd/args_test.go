@@ -18,7 +18,7 @@ func untouched(t *testing.T) (store, workdir string) {
 	dir := t.TempDir()
 	store, workdir = filepath.Join(dir, "rollops.db"), filepath.Join(dir, "repos")
 	repo := filepath.Join(dir, "source")
-	for _, args := range [][]string{{"init", "-q", "-b", "main", repo}, {"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "seed"}} {
+	for _, args := range [][]string{{"init", "-q", "-b", "main", repo}, {"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "seed"}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
