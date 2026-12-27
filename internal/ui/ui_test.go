@@ -113,6 +113,10 @@ func TestSPA_ServesIndexAndAssets(t *testing.T) {
 	if rr := do(h, "GET", "/ui/app.js", ""); rr.Code != 200 || !strings.Contains(rr.Body.String(), "Execute approved retirement") {
 		t.Errorf("app.js bundle lacks retirement controls (%d)", rr.Code)
 	}
+	if rr := do(h, "GET", "/ui/app.js", ""); rr.Code != 200 || !strings.Contains(rr.Body.String(), "Execute approved relinquishment") ||
+		!strings.Contains(rr.Body.String(), "nothing on the target was changed") {
+		t.Errorf("app.js bundle lacks relinquishment controls (%d)", rr.Code)
+	}
 	if rr := do(h, "GET", "/ui/app.js", ""); rr.Code != 200 || !strings.Contains(rr.Body.String(), "Timeline") {
 		t.Errorf("app.js bundle lacks rollout timeline (%d)", rr.Code)
 	}
@@ -396,6 +400,10 @@ func TestRetirementUsesCatalog(t *testing.T) {
 		{"body cannot replace reactivation environment", "POST", "/ui/api/environments/invalid/reactivation-plan", `{"environmentId":"other","reactivatesRetirementPlanId":"pln_00000000-0000-7000-8000-000000000000"}`, privileged, http.StatusBadRequest},
 		{"reactivate passes plan ID to catalog", "POST", "/ui/api/plans/pln_00000000-0000-7000-8000-000000000000/reactivate", `{"planHash":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, viewer, http.StatusNotFound},
 		{"receipt passes ID to catalog", "GET", "/ui/api/plans/invalid/retirement", "", viewer, http.StatusBadRequest},
+		{"anonymous relinquishment", "POST", "/ui/api/deployments/invalid/relinquishment-plan", "{}", rollout.Identity{}, http.StatusUnauthorized},
+		{"relinquishment plan passes ID to catalog", "POST", "/ui/api/deployments/invalid/relinquishment-plan", "{}", privileged, http.StatusBadRequest},
+		{"body cannot replace relinquished deployment", "POST", "/ui/api/deployments/invalid/relinquishment-plan", `{"deploymentId":"other"}`, privileged, http.StatusBadRequest},
+		{"relinquishment passes hash to catalog", "POST", "/ui/api/plans/pln_00000000-0000-7000-8000-000000000000/relinquishment", `{"planHash":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, viewer, http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := WithIdentity(t.Context(), tc.actor)
