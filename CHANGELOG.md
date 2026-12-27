@@ -12,6 +12,30 @@ Added:
   release run verifies both before it moves `:latest`. The commands to check
   them yourself are in `docs/release-checklist.md`.
 
+Changed:
+
+- **A reviewed database hook that may still be running is not started again**
+  (#423). If a hook started and nobody saw it end, because the process
+  stopped or lost the target, Rollops waits for the hook's timeout plus one
+  lease period before running it again, and refuses a new deployment on that
+  target until then, with `DATABASE_HOOK_RUNNING` saying until when. An
+  operator who knows the run has ended confirms it with the promote or
+  rollback request (`confirm_database_hook_ended` with a `reason`,
+  `--database-hook-ended=true` in the CLI, `database_hook_ended` in MCP). A
+  hook that failed or timed out may run again at once. A post-promote hook
+  without a confirmed outcome blocks new deployments on its target until the
+  deployment is promoted or rolled back.
+
+Fixed:
+
+- **Reviewed database hooks keep the target while they run** (#422, #423).
+  Pre-deploy, post-promote and reverse hooks may run up to 30 minutes; the
+  target lease is now renewed while they run. If it is lost anyway, Rollops
+  records only the hook's own result, bound to that run, and changes neither
+  the deployment's phase nor a newer run's record. A lease that expired, or
+  that another Rollops took in the meantime, can no longer be renewed, and
+  lease expiry is now compared correctly within the same second.
+
 ## v1.5.0 - A canary checks every step and does not hold forever; the release signs itself
 
 Released 2026-12-26.

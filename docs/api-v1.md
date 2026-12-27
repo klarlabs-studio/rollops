@@ -773,6 +773,23 @@ hook starts, retry promotion or initiate a reviewed rollback. An interrupted
 pre-deploy hook blocks
 target execution and leaves the deployment eligible for its reviewed rollback.
 
+Every hook keeps the target lease while it runs: Rollops renews it when the
+hook starts, every half lease period, and once more when it returns. If the
+lease is lost anyway, Rollops records only the hook's own result and changes
+nothing else; the next promote, rollback recovery or deployment carries on
+from there. A hook that started and whose end nobody saw (the process stopped,
+or lost the target) may still be running somewhere. Rollops does not start it
+again, and refuses a new deployment on the target, until its timeout plus one
+lease period has passed: the error `DATABASE_HOOK_RUNNING` says until when. A
+hook that failed or timed out may run again at once. If you know the earlier
+run has ended, say so with the promote or rollback request:
+`confirm_database_hook_ended: true` with a `reason`
+(`rollops deployment promote <id> --reason "…" --database-hook-ended=true`,
+or `database_hook_ended` in MCP). The operator and the reason are recorded
+with the hook's run. A deployment whose post-promote hook has no confirmed
+outcome also blocks new deployments on its target until it is promoted or
+rolled back.
+
 The operator's command must persist `ROLLOPS_DATABASE_OPERATION_ID` with the
 database change and return success when the same operation has already completed.
 A reverse hook receives `ROLLOPS_DATABASE_FORWARD_OPERATION_ID` when the release
