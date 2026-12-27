@@ -106,7 +106,12 @@ func checkStartupIntegrity(ctx context.Context, db *sql.DB) error {
 func open(ctx context.Context, path string, check func(context.Context, *sql.DB) error) (*Store, error) {
 	// Busy timeout + WAL keep the single-writer daemon and one-shot CLI from
 	// tripping over each other on the same file.
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(on)", path)
+	// _txlock=immediate: a write transaction takes the write lock when it
+	// begins, where busy_timeout applies. Begun deferred, one that read
+	// first failed at once with SQLITE_BUSY when another connection wrote
+	// in between, from this process or another (rollopsd and the CLI).
+	// Read-only transactions stay deferred.
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(on)&_txlock=immediate", path)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open: %w", err)
