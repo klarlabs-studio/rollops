@@ -18,3 +18,6 @@ jobs:
       - uses: klarlabs-studio/warden/.github/actions/warden-verify@73636d8b76f10c9499fee546adf5b1745f660896 # v0.53.0
         with:
           commit: ${{ github.event.pull_request.head.sha }}
+          # The same release provenance-main.yml installs; pinned so that no
+          # latest-release lookup can fail the check. Bump both together.
+          warden-version: v0.56.1
