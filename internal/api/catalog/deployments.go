@@ -20,6 +20,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/policy"
+	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 	"go.klarlabs.de/rollops/internal/store"
@@ -574,17 +575,32 @@ func (s *Service) ResumeDeployment(ctx context.Context, req *pb.ResumeDeployment
 }
 
 func (s *Service) PromoteDeployment(ctx context.Context, req *pb.PromoteDeploymentRequest) (*pb.Deployment, error) {
+	if req.GetConfirmDatabaseHookEnded() && strings.TrimSpace(req.GetReason()) == "" {
+		return nil, errInvalid
+	}
 	return s.action(ctx, "PromoteDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermPromote,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
-			return s.engine.PromoteAdmitted(ctx, p.ID, actor, req.GetReason())
+			return s.engine.PromoteAdmitted(hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded()), p.ID, actor, req.GetReason())
 		})
 }
 
 func (s *Service) RollbackDeployment(ctx context.Context, req *pb.RollbackDeploymentRequest) (*pb.Deployment, error) {
+	if req.GetConfirmDatabaseHookEnded() && strings.TrimSpace(req.GetReason()) == "" {
+		return nil, errInvalid
+	}
 	return s.action(ctx, "RollbackDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermRollback,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
-			return s.deploy.RollbackDeployment(ctx, p.ID, actor, req.GetReason())
+			return s.deploy.RollbackDeployment(hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded()), p.ID, actor, req.GetReason())
 		})
+}
+
+// hookEndedConfirmation carries the operator's confirmation that a reviewed
+// database hook nobody saw return has ended (#423).
+func hookEndedConfirmation(ctx context.Context, confirmed bool) context.Context {
+	if !confirmed {
+		return ctx
+	}
+	return engine.WithDatabaseHookEndedConfirmed(ctx)
 }
 
 func (s *Service) VerifyDeployment(ctx context.Context, req *pb.VerifyDeploymentRequest) (*pb.VerifyDeploymentResponse, error) {

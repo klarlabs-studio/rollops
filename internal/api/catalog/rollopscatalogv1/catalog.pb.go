@@ -5863,8 +5863,13 @@ type PromoteDeploymentRequest struct {
 	// nothing to explain.
 	Reason         string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	IdempotencyKey string `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// confirm_database_hook_ended says the operator knows that a reviewed
+	// database hook of this deployment, which nobody saw return, has ended, so
+	// it may run again before its timeout window has passed. It requires
+	// reason, and the operator and reason are recorded with the hook's run.
+	ConfirmDatabaseHookEnded bool `protobuf:"varint,4,opt,name=confirm_database_hook_ended,json=confirmDatabaseHookEnded,proto3" json:"confirm_database_hook_ended,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *PromoteDeploymentRequest) Reset() {
@@ -5918,6 +5923,13 @@ func (x *PromoteDeploymentRequest) GetIdempotencyKey() string {
 	return ""
 }
 
+func (x *PromoteDeploymentRequest) GetConfirmDatabaseHookEnded() bool {
+	if x != nil {
+		return x.ConfirmDatabaseHookEnded
+	}
+	return false
+}
+
 type RollbackDeploymentRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	DeploymentId string                 `protobuf:"bytes,1,opt,name=deployment_id,json=deploymentId,proto3" json:"deployment_id,omitempty"`
@@ -5926,8 +5938,13 @@ type RollbackDeploymentRequest struct {
 	// fires with nobody present to write prose.
 	Reason         string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	IdempotencyKey string `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// confirm_database_hook_ended says the operator knows that a reviewed
+	// database hook of this deployment, which nobody saw return, has ended, so
+	// it may run again before its timeout window has passed. It requires
+	// reason, and the operator and reason are recorded with the hook's run.
+	ConfirmDatabaseHookEnded bool `protobuf:"varint,4,opt,name=confirm_database_hook_ended,json=confirmDatabaseHookEnded,proto3" json:"confirm_database_hook_ended,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *RollbackDeploymentRequest) Reset() {
@@ -5979,6 +5996,13 @@ func (x *RollbackDeploymentRequest) GetIdempotencyKey() string {
 		return x.IdempotencyKey
 	}
 	return ""
+}
+
+func (x *RollbackDeploymentRequest) GetConfirmDatabaseHookEnded() bool {
+	if x != nil {
+		return x.ConfirmDatabaseHookEnded
+	}
+	return false
 }
 
 // Verifier names the check that gave an answer. kind is a string because
@@ -8162,15 +8186,17 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"\x17ResumeDeploymentRequest\x12#\n" +
 	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12'\n" +
-	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\"\x80\x01\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\"\xbf\x01\n" +
 	"\x18PromoteDeploymentRequest\x12#\n" +
 	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12'\n" +
-	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\"\x81\x01\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12=\n" +
+	"\x1bconfirm_database_hook_ended\x18\x04 \x01(\bR\x18confirmDatabaseHookEnded\"\xc0\x01\n" +
 	"\x19RollbackDeploymentRequest\x12#\n" +
 	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12'\n" +
-	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\"L\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12=\n" +
+	"\x1bconfirm_database_hook_ended\x18\x04 \x01(\bR\x18confirmDatabaseHookEnded\"L\n" +
 	"\bVerifier\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +

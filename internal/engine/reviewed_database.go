@@ -114,9 +114,24 @@ func stageName(reverse bool) string {
 	return "forward"
 }
 
+// HookStillRunningError refuses to start a reviewed database hook, or a
+// deployment over it, while an earlier run of the hook may still be running
+// (#423). It is an ErrTargetBusy that says until when.
+type HookStillRunningError struct {
+	Stage     string
+	StartedAt time.Time
+	Until     time.Time
+}
+
+func (e *HookStillRunningError) Error() string {
+	return fmt.Sprintf("the reviewed database hook (%s) started at %s may still be running; it is repeated after %s, or earlier when an operator confirms it ended",
+		e.Stage, e.StartedAt.UTC().Format(time.RFC3339), e.Until.UTC().Format(time.RFC3339))
+}
+
+func (e *HookStillRunningError) Unwrap() error { return ErrTargetBusy }
+
 func errHookMayStillRun(stage string, startedAt, until time.Time) error {
-	return fmt.Errorf("%w: the reviewed database hook (%s) started at %s may still be running; it is repeated after %s, or earlier when an operator confirms it ended",
-		ErrTargetBusy, stage, startedAt.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339))
+	return &HookStillRunningError{Stage: stage, StartedAt: startedAt, Until: until}
 }
 
 type hookEndedKey struct{}

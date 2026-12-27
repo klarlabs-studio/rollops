@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -176,6 +177,9 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 	if command == "promote" || command == "rollback" || command == "cancel" || command == "pause" || command == "resume" {
 		flags = append(flags, "--reason")
 	}
+	if command == "promote" || command == "rollback" {
+		flags = append(flags, "--database-hook-ended")
+	}
 	if err := a.check(1, command+" <deployment-id>", flags...); err != nil {
 		return nil, err
 	}
@@ -193,6 +197,10 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 		return nil, invalid("a typed deployment ID is required (for a saved rollout ID use rollops target-history --rollout-id)")
 	}
 	reason, key := a.flags["--reason"], a.key()
+	hookEnded, err := databaseHookEnded(a, reason)
+	if err != nil {
+		return nil, err
+	}
 	switch command {
 	case "status":
 		return ops.getDeployment(ctx, id)
@@ -203,10 +211,10 @@ func (ops *TypedOperations) deployment(ctx context.Context, command string, a co
 		}
 		return res, err
 	case "promote":
-		return invoke(ctx, ops, &pb.PromoteDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
+		return invoke(ctx, ops, &pb.PromoteDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key, ConfirmDatabaseHookEnded: hookEnded},
 			pb.RollOpsServer.PromoteDeployment, pb.RollOpsClient.PromoteDeployment)
 	case "rollback":
-		return invoke(ctx, ops, &pb.RollbackDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
+		return invoke(ctx, ops, &pb.RollbackDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key, ConfirmDatabaseHookEnded: hookEnded},
 			pb.RollOpsServer.RollbackDeployment, pb.RollOpsClient.RollbackDeployment)
 	case "pause":
 		return invoke(ctx, ops, &pb.PauseDeploymentRequest{DeploymentId: id, Reason: reason, IdempotencyKey: key},
@@ -320,4 +328,21 @@ func (ops *TypedOperations) latestDeployment(ctx context.Context, environment st
 		return nil, &commandError{Code: "NOT_FOUND", Message: "the environment has no visible deployments"}
 	}
 	return latest, nil
+}
+
+// databaseHookEnded reads --database-hook-ended: the operator confirms that a
+// reviewed database hook nobody saw return has ended (#423). It needs a reason.
+func databaseHookEnded(a commandArgs, reason string) (bool, error) {
+	value, set := a.flags["--database-hook-ended"]
+	if !set {
+		return false, nil
+	}
+	confirmed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, invalid("--database-hook-ended must be true or false")
+	}
+	if confirmed && strings.TrimSpace(reason) == "" {
+		return false, invalid("--database-hook-ended needs --reason: say how you know the hook has ended")
+	}
+	return confirmed, nil
 }
