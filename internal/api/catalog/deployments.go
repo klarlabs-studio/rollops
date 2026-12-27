@@ -173,14 +173,24 @@ func (s *Service) ApplyPlan(ctx context.Context, req *pb.ApplyPlanRequest) (*pb.
 			return nil, err
 		}
 	}
+	// The detail is the reason of a confirmation that a hook ended (#428).
+	detail, err := hookEndedReason(ctx, req.GetDetail(), req.GetConfirmDatabaseHookEnded(), security.PermApply)
+	if err != nil {
+		return nil, err
+	}
 	if !p.ScheduledFor.IsZero() {
+		if req.GetConfirmDatabaseHookEnded() {
+			// Only a person present at the apply can know that a hook ended.
+			return nil, errInvalid
+		}
 		return s.applyScheduledPlan(ctx, p, req)
 	}
+	ctx = hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded(), req.GetDetail())
 	source, err := s.deploymentSource(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return replay(ctx, s, "ApplyPlan", req.GetIdempotencyKey(), fingerprint(string(id), hash.String(), req.GetDetail()), false,
+	return replay(ctx, s, "ApplyPlan", req.GetIdempotencyKey(), fingerprint(string(id), hash.String(), detail), false,
 		func(ctx context.Context) (keyedResult[*pb.Deployment], error) {
 			r, err := s.startApply(ctx, p)
 			return keyedResult[*pb.Deployment]{string(id), deploymentView(p, r, source)}, err
@@ -581,7 +591,7 @@ func (s *Service) PromoteDeployment(ctx context.Context, req *pb.PromoteDeployme
 	}
 	return s.action(ctx, "PromoteDeployment", req.GetDeploymentId(), reason, req.GetIdempotencyKey(), security.PermPromote,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
-			return s.engine.PromoteAdmitted(hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded()), p.ID, actor, req.GetReason())
+			return s.engine.PromoteAdmitted(hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded(), req.GetReason()), p.ID, actor, req.GetReason())
 		})
 }
 
@@ -592,7 +602,7 @@ func (s *Service) RollbackDeployment(ctx context.Context, req *pb.RollbackDeploy
 	}
 	return s.action(ctx, "RollbackDeployment", req.GetDeploymentId(), reason, req.GetIdempotencyKey(), security.PermRollback,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
-			return s.deploy.RollbackDeployment(hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded()), p.ID, actor, req.GetReason())
+			return s.deploy.RollbackDeployment(hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded(), req.GetReason()), p.ID, actor, req.GetReason())
 		})
 }
 
@@ -615,13 +625,13 @@ func hookEndedReason(ctx context.Context, reason string, confirmed bool, perm se
 	return reason + "\x00confirm_database_hook_ended", nil
 }
 
-// hookEndedConfirmation carries the operator's confirmation that a reviewed
-// database hook nobody saw return has ended (#423).
-func hookEndedConfirmation(ctx context.Context, confirmed bool) context.Context {
+// hookEndedConfirmation carries a person's confirmation, and its reason,
+// that a reviewed database hook nobody saw return has ended (#423, #428).
+func hookEndedConfirmation(ctx context.Context, confirmed bool, reason string) context.Context {
 	if !confirmed {
 		return ctx
 	}
-	return engine.WithDatabaseHookEndedConfirmed(ctx)
+	return engine.WithDatabaseHookEndedConfirmed(ctx, reason)
 }
 
 func (s *Service) VerifyDeployment(ctx context.Context, req *pb.VerifyDeploymentRequest) (*pb.VerifyDeploymentResponse, error) {

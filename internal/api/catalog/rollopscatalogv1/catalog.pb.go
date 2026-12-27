@@ -5297,8 +5297,15 @@ type ApplyPlanRequest struct {
 	Detail         string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
 	IdempotencyKey string `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	PlanHash       string `protobuf:"bytes,4,opt,name=plan_hash,json=planHash,proto3" json:"plan_hash,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// confirm_database_hook_ended says a person knows that a reviewed database
+	// hook of the target's latest deployment, which nobody saw return, has
+	// ended, so this deployment need not wait for the hook's timeout window.
+	// It requires detail as the reason; an agent may not confirm. The person
+	// and reason are recorded with the interrupted hook's run. This
+	// deployment still runs its own hooks.
+	ConfirmDatabaseHookEnded bool `protobuf:"varint,5,opt,name=confirm_database_hook_ended,json=confirmDatabaseHookEnded,proto3" json:"confirm_database_hook_ended,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *ApplyPlanRequest) Reset() {
@@ -5357,6 +5364,13 @@ func (x *ApplyPlanRequest) GetPlanHash() string {
 		return x.PlanHash
 	}
 	return ""
+}
+
+func (x *ApplyPlanRequest) GetConfirmDatabaseHookEnded() bool {
+	if x != nil {
+		return x.ConfirmDatabaseHookEnded
+	}
+	return false
 }
 
 type GetDeploymentRequest struct {
@@ -8145,12 +8159,13 @@ const file_rollops_v1_catalog_proto_rawDesc = "" +
 	"CanaryHold\x12\x18\n" +
 	"\aunclear\x18\x01 \x01(\bR\aunclear\x125\n" +
 	"\bfails_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\afailsAt\x12\x18\n" +
-	"\asummary\x18\x03 \x01(\tR\asummary\"\x89\x01\n" +
+	"\asummary\x18\x03 \x01(\tR\asummary\"\xc8\x01\n" +
 	"\x10ApplyPlanRequest\x12\x17\n" +
 	"\aplan_id\x18\x01 \x01(\tR\x06planId\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12'\n" +
 	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12\x1b\n" +
-	"\tplan_hash\x18\x04 \x01(\tR\bplanHash\"&\n" +
+	"\tplan_hash\x18\x04 \x01(\tR\bplanHash\x12=\n" +
+	"\x1bconfirm_database_hook_ended\x18\x05 \x01(\bR\x18confirmDatabaseHookEnded\"&\n" +
 	"\x14GetDeploymentRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"l\n" +
 	"\x16ListDeploymentsRequest\x12%\n" +
