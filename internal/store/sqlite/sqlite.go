@@ -652,8 +652,6 @@ func (s *Store) LoadFreeze(ctx context.Context) (store.FreezeState, error) {
 	return f, nil
 }
 
-// AcquireLease takes or renews a runtime lease. A lease can be acquired when it
-// is absent, expired, or already owned by the caller.
 // SaveDatabaseCheckpoint writes a hook checkpoint for its own run, in one
 // statement: the update applies only while the stored run id of the stage
 // is expectedRunID, so a superseded run's late result changes nothing.
@@ -699,6 +697,8 @@ func (s *Store) RenewLease(ctx context.Context, key, owner string, ttl time.Dura
 	return n > 0, nil
 }
 
+// AcquireLease takes or renews a runtime lease. A lease can be acquired when it
+// is absent, expired, or already owned by the caller.
 func (s *Store) AcquireLease(ctx context.Context, key, owner string, ttl time.Duration, now time.Time) (bool, error) {
 	if ttl <= 0 {
 		return false, fmt.Errorf("sqlite: acquire lease: ttl must be positive")
