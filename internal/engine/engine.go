@@ -1267,8 +1267,16 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 		ctx = req.OnAdmitted(r)
 	}
 	if database != nil && database.Review.Hooks.When == releasedomain.DatabasePreDeploy {
-		if err := e.runReviewedDatabase(ctx, &r, database, false); err != nil {
-			return e.failProgressive(ctx, lc, &r, cfg, m, err, req.Initiator)
+		hookErr, leaseErr := e.holdTargetLease(ctx, ref, func() error {
+			return e.runReviewedDatabase(ctx, &r, database, false)
+		})
+		if leaseErr != nil {
+			// Another holder owns the target now; its recovery decides what
+			// happens to this deployment. Nothing has been written.
+			return &r, leaseErr
+		}
+		if hookErr != nil {
+			return e.failProgressive(ctx, lc, &r, cfg, m, hookErr, req.Initiator)
 		}
 	}
 

@@ -572,3 +572,41 @@ func TestReviewedPruneSurvivesRolloutReload(t *testing.T) {
 		t.Fatalf("missing list checkpoint: %v, %v", history, err)
 	}
 }
+
+// A lease is an instant, whatever zone the caller's clock reports it in.
+// Expiry is compared as text, so two zones for one instant must not read as
+// two different times (#422).
+func TestLease_ExpiryDoesNotDependOnTheCallersTimeZone(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "lease.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	east := time.FixedZone("UTC+1", 60*60)
+
+	ok, err := db.AcquireLease(ctx, "target:api", "a", time.Minute, now)
+	if err != nil || !ok {
+		t.Fatalf("first acquire ok=%v err=%v", ok, err)
+	}
+	ok, err = db.AcquireLease(ctx, "target:api", "b", time.Minute, now.Add(time.Second).In(east))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("a second owner took an unexpired lease because its clock reports another zone")
+	}
+
+	ok, err = db.AcquireLease(ctx, "target:other", "a", time.Minute, now.In(east))
+	if err != nil || !ok {
+		t.Fatalf("acquire with a zoned clock ok=%v err=%v", ok, err)
+	}
+	ok, err = db.AcquireLease(ctx, "target:other", "b", time.Minute, now.Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("a lease taken with a zoned clock expired early for a UTC caller")
+	}
+}

@@ -656,6 +656,7 @@ func (s *Store) AcquireLease(ctx context.Context, key, owner string, ttl time.Du
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now = now.UTC() // expiry is compared as text: one zone, or two clocks disagree
 	nowText := now.Format(timeFormat)
 	expires := now.Add(ttl).Format(timeFormat)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM leases WHERE key = ? AND expires_at <= ?`, key, nowText); err != nil {
