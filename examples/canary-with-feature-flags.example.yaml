@@ -25,9 +25,42 @@ spec:
             metadata:
               labels: {app: checkout}
             spec:
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
+                seccompProfile: { type: RuntimeDefault }
+              # Spread the replicas across nodes, so one node going away
+              # does not take the canary and the stable pods together.
+              affinity:
+                podAntiAffinity:
+                  preferredDuringSchedulingIgnoredDuringExecution:
+                    - weight: 100
+                      podAffinityTerm:
+                        topologyKey: kubernetes.io/hostname
+                        labelSelector:
+                          matchLabels: {app: checkout}
               containers:
                 - name: app
                   image: registry.example.com/checkout:2.0.0
+                  ports: [{containerPort: 8080}]
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities:
+                      drop: ["ALL"]
+                  # A canary is only as good as the readiness it waits for:
+                  # without a probe, "started" counts as "serving".
+                  readinessProbe:
+                    httpGet: {path: /healthz, port: 8080}
+                    periodSeconds: 5
+                  livenessProbe:
+                    httpGet: {path: /healthz, port: 8080}
+                    initialDelaySeconds: 10
+                    periodSeconds: 10
+                  resources:
+                    requests: {cpu: 100m, memory: 128Mi}
+                    limits: {cpu: 500m, memory: 256Mi}
   strategy:
     type: canary
     steps:
