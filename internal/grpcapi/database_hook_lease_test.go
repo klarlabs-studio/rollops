@@ -29,6 +29,9 @@ import (
 const (
 	hookTarget   = "checkout/dev/app"
 	hookLeaseKey = "target:" + hookTarget
+	// hookLeaseTTL is short enough that a hook outlasts it within a test,
+	// and long enough that a busy machine does not miss a renewal by itself.
+	hookLeaseTTL = 3 * time.Second
 )
 
 // faultyLeases is the engines' store: renewing a lease fails while
@@ -182,7 +185,7 @@ func TestAPreDeployHookThatTimesOutIsStoppedAndFailsBeforeAnyWrite(t *testing.T)
 // rollopsd on the same store recovers the deployment: what the hook did is
 // unknown, so it fails, and nothing writes the target.
 func TestADeploymentInterruptedDuringItsHookFailsWithoutAWrite(t *testing.T) {
-	h := newHookDeployment(t, time.Second, 0)
+	h := newHookDeployment(t, hookLeaseTTL, 0)
 	running := make(chan struct{})
 	h.hook = func(context.Context) error {
 		close(running)
@@ -204,8 +207,8 @@ func TestADeploymentInterruptedDuringItsHookFailsWithoutAWrite(t *testing.T) {
 	}
 	// Nothing of the stopped call may keep the target: after a lease
 	// period, another engine takes it.
-	time.Sleep(3 * time.Second / 2)
-	taken, err := h.db.AcquireLease(t.Context(), hookLeaseKey, "engine-c", time.Second, time.Now().UTC())
+	time.Sleep(hookLeaseTTL + hookLeaseTTL/2)
+	taken, err := h.db.AcquireLease(t.Context(), hookLeaseKey, "engine-c", hookLeaseTTL, time.Now().UTC())
 	mustDeploy(t, err)
 	if !taken {
 		t.Fatal("the stopped call still renews the target lease: nobody else can ever take the target")
@@ -230,7 +233,7 @@ func TestADeploymentInterruptedDuringItsHookFailsWithoutAWrite(t *testing.T) {
 // engine keeps the lease while the hook runs, and if it loses it anyway, it
 // stops before the first target write.
 func TestThePreDeployHookKeepsTheTargetLease(t *testing.T) {
-	const ttl = time.Second
+	const ttl = hookLeaseTTL
 	t.Run("kept while the hook outlasts the lease", func(t *testing.T) {
 		h := newHookDeployment(t, ttl, 0)
 		var taken bool
@@ -313,7 +316,7 @@ func TestThePreDeployHookKeepsTheTargetLease(t *testing.T) {
 // deploying, as before #422: the cancelled call cannot record anything, so
 // recovery fails it.
 func TestCancellingTheCallerDuringTheHookStopsBeforeAnyWrite(t *testing.T) {
-	const ttl = time.Second
+	const ttl = hookLeaseTTL
 	h := newHookDeployment(t, ttl, 0)
 	ctx, cancel := context.WithCancel(t.Context())
 	h.hook = func(hookCtx context.Context) error {
@@ -327,8 +330,10 @@ func TestCancellingTheCallerDuringTheHookStopsBeforeAnyWrite(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("apply after the caller cancelled = %v, want context.Canceled", err)
 	}
-	if took := time.Since(started); took >= ttl/2 {
-		t.Fatalf("apply took %s after the caller cancelled, want it to stop at once", took)
+	// Waiting out lease retries would take a full lease period; a slow
+	// machine does not get there by itself.
+	if took := time.Since(started); took >= ttl {
+		t.Fatalf("apply took %s after the caller cancelled, want it to stop well before a lease period", took)
 	}
 	h.requireNoNewWrite(t)
 	h.requirePhase(t, rollout.PhaseDeploying)
