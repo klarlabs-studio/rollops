@@ -36,7 +36,7 @@ func TestReviewedRollingDeploymentResumesInconclusiveApply(t *testing.T) {
 	deploymentID, err := identity.DeploymentIDForPlan(proposal.ID)
 	mustDeploy(t, err)
 	target.healthUnknown = false
-	api := catalog.New(ctx, eng, db, security.DefaultRBACPolicy())
+	api := newCatalogService(t, ctx, eng, db, security.DefaultRBACPolicy())
 	_, err = api.ResumeDeployment(catalog.WithCaller(ctx, actor), &pb.ResumeDeploymentRequest{
 		DeploymentId: string(deploymentID), Reason: "target health observation available",
 	})

@@ -72,7 +72,7 @@ func TestReviewedAutomaticRollingRollback(t *testing.T) {
 				}}})
 				policy.Bind("system:rolling-rollback", "rolling-undo")
 			}
-			api := catalog.New(ctx, eng, db, policy)
+			api := newCatalogService(t, ctx, eng, db, policy)
 			if tc.immediate {
 				_, err := api.ApplyPlan(catalog.WithCaller(ctx, actor), &pb.ApplyPlanRequest{PlanId: string(proposal.ID), PlanHash: proposal.Hash.String()})
 				mustDeploy(t, err)

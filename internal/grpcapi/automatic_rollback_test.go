@@ -145,7 +145,7 @@ func TestReviewedAutomaticCanaryRollback(t *testing.T) {
 			svc := deploy.New(eng, db)
 			auth := func(config.Target) error { return nil }
 			policy := security.DefaultRBACPolicy()
-			api := catalog.New(ctx, eng, db, policy)
+			api := newCatalogService(t, ctx, eng, db, policy)
 			handler := api.HTTP(http.NotFoundHandler(), func(*http.Request) (rollout.Identity, bool) { return actor, true })
 			planBody := `{"environmentId":"` + string(env.ID) + `","releaseId":"` + string(next.ID) +
 				`","strategy":"STRATEGY_CANARY","automaticRollback":true}`
