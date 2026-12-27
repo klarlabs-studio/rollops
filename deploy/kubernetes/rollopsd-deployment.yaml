@@ -64,7 +64,9 @@ spec:
           # checks a canary at every step and ends an inconclusive canary pause
           # after its time limit (see the v1.5.0 upgrade notes), and is the first
           # signed release: verify a digest with docs/release-checklist.md before
-          # pinning it.
+          # pinning it; v1.6.0 runs a reviewed database hook at most once at a
+          # time under the target lease, kills what a hook or smoke command left
+          # running, and carries signed SBOMs (see the v1.6.0 upgrade notes).
           # A DesiredRelease with "workload" needs v1.2.0 or later, and v1.2.1 or later
           # in a catalogBatch watch; a watch with admissionKeyFile needs v1.2.2, and a
           # declaration with imagePolicy.merge needs v1.2.3. The digest is the
@@ -75,7 +77,7 @@ spec:
           # Rollback: re-apply v1.0.0@sha256:88fb1a73ea366f70a635f14eaa1cc8577584dd4040fb21e9fff2d03ce3582373
           # without the four ADR-0010 env entries, after removing any
           # catalog.declare grant (see the ADR).
-          image: ghcr.io/klarlabs-studio/rollopsd:v1.5.0@sha256:aff4b09b8d5d40e0b8a0308f90cd6ce28717f8dc7721c94aa2b271f557ce43cc
+          image: ghcr.io/klarlabs-studio/rollopsd:v1.6.0@sha256:732875e04c5890b776dc31beb114587b7ab1c58e284865e5bfd2c9063d412f48
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
