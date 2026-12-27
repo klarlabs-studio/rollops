@@ -149,7 +149,7 @@ func (e *Engine) PromoteAdmitted(ctx context.Context, id identity.PlanID, actor 
 // under the target lease before verification and promotion.
 func (e *Engine) PromoteAdmittedChecked(ctx context.Context, id identity.PlanID, actor rollout.Identity, reason string,
 	check func(rollout.Rollout) error) (rollout.Rollout, error) {
-	ctx = withCommandReason(ctx, reason)
+	ctx = withHookConfirmer(withCommandReason(ctx, reason), actor)
 	return e.ControlCurrentStoredDeployment(ctx, id, func(r rollout.Rollout) (rollout.Rollout, error) {
 		if r.Phase == rollout.PhasePromoted {
 			return r, nil
@@ -175,7 +175,7 @@ func (e *Engine) RollbackAdmitted(ctx context.Context, id identity.PlanID, deplo
 			if err := e.checkRolloutGovernance(ctx, audit.ActionRollback, r, actor); err != nil {
 				return r, err
 			}
-			return e.restoreReviewed(withCommandReason(ctx, reason), r, deployedChecksum, prior.Desired, actor, true)
+			return e.restoreReviewed(withHookConfirmer(withCommandReason(ctx, reason), actor), r, deployedChecksum, prior.Desired, actor, true)
 		})
 }
 

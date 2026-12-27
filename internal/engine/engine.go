@@ -1054,6 +1054,9 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	} else if found {
 		return nil, ErrTargetBusy
 	}
+	if err := e.checkHookSettled(ctx, ref); err != nil {
+		return nil, err
+	}
 	if req.RequireSettledTarget {
 		history, err := e.targetHistory(ctx, ref)
 		if err != nil {
@@ -1274,6 +1277,11 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 			// Another holder owns the target now; its recovery decides what
 			// happens to this deployment. Nothing has been written.
 			return &r, leaseErr
+		}
+		if errors.Is(hookErr, ErrTargetBusy) {
+			// The hook may still run elsewhere, or a newer run superseded
+			// this one: not this call's failure to record (#423).
+			return &r, hookErr
 		}
 		if hookErr != nil {
 			return e.failProgressive(ctx, lc, &r, cfg, m, hookErr, req.Initiator)
@@ -1752,8 +1760,16 @@ func (e *Engine) promoteWithNote(ctx context.Context, rolloutID, note string, ac
 		return r, err
 	}
 	if postPromote {
-		if err := e.runReviewedDatabase(ctx, &r, database, false); err != nil {
-			return r, err
+		// The new release is live; keep the target while the hook runs and
+		// record nothing beyond its checkpoint once it is lost (#423).
+		hookErr, leaseErr := e.holdTargetLease(ctx, r.TargetRef, func() error {
+			return e.runReviewedDatabase(ctx, &r, database, false)
+		})
+		if leaseErr != nil {
+			return r, leaseErr
+		}
+		if hookErr != nil {
+			return r, hookErr
 		}
 	}
 	r.Phase = lc.Phase()
