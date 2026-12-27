@@ -107,11 +107,17 @@ func TestTheReleaseRunPublishesTheChangelogSection(t *testing.T) {
 	if notes < 0 || release < 0 || notes > release {
 		t.Fatalf("the notes step (%d) must run %s for the tag before goreleaser (%d)", notes, releaseNotesScript, release)
 	}
-	if !strings.Contains(steps[notes].Run, "set -euo pipefail") || !strings.Contains(steps[notes].Run, "> release-notes.md") {
-		t.Fatalf("the notes step must fail on a missing section and write release-notes.md:\n%s", steps[notes].Run)
+	// Outside the checkout: goreleaser refuses a tree with an untracked file,
+	// and notes written into it would stop the release run.
+	const notesFile = "${{ runner.temp }}/release-notes.md"
+	if !strings.Contains(steps[notes].Run, "set -euo pipefail") || !strings.Contains(steps[notes].Run, `> "${RUNNER_TEMP}/release-notes.md"`) {
+		t.Fatalf("the notes step must fail on a missing section and write the notes to $RUNNER_TEMP:\n%s", steps[notes].Run)
 	}
 	args, _ := steps[release].With["args"].(string)
-	if !strings.Contains(args, "--release-notes release-notes.md") {
-		t.Fatalf("goreleaser args %q do not publish release-notes.md", args)
+	if !strings.Contains(args, "--release-notes "+notesFile) {
+		t.Fatalf("goreleaser args %q do not publish %s", args, notesFile)
+	}
+	if strings.Contains(args, "--release-notes release-notes.md") {
+		t.Fatalf("goreleaser args %q read the notes from the checkout", args)
 	}
 }
