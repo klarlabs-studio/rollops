@@ -43,8 +43,16 @@ func TestTwoReadThenWriteTransactionsBothCommit(t *testing.T) {
 			})
 		}()
 	}
-	<-read
-	<-read
+	// Release both writers once both have read, or after a while: a worker
+	// that failed before its read never signals, and the test must still
+	// reach its assertions instead of hanging.
+	deadline := time.After(3 * time.Second)
+	for range 2 {
+		select {
+		case <-read:
+		case <-deadline:
+		}
+	}
 	close(proceed)
 	wg.Wait()
 	for i, err := range errs {
