@@ -283,7 +283,8 @@ func bindRetirementPredecessor(op *plan.PlannedOperation, id identity.PlanID) {
 }
 
 // retirementChanges and relinquishmentChanges are the reviewed changes of each
-// ending's operation; a superseding plan adds one more naming its predecessor.
+// ending's operation. A superseding retirement adds one more, naming its
+// predecessor; a relinquishment never supersedes anything.
 const (
 	retirementChanges     = 3
 	relinquishmentChanges = 2

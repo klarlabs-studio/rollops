@@ -178,3 +178,10 @@ same review returns the original approval ID. To deny a plan, use
 Rollops consults the governor again when a reviewed schedule starts. Promotion and rollback send `promote` and `rollback`
 actions through the same hook, including automatic transitions. Governors can
 use the action to apply a separate recovery policy.
+
+Ending RollOps' management of a target sends one of two actions:
+- `retire`: a reviewed retirement, which deletes the workload;
+- `relinquish`: RollOps stops managing the target and leaves what runs there as it is (#417).
+
+They are separate actions. **A governor that forbids `retire` does not forbid
+`relinquish`.** To forbid both, deny both.
