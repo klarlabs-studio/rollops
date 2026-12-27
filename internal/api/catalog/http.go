@@ -131,6 +131,15 @@ func (s *Service) HTTP(fallback http.Handler, identify func(*http.Request) (roll
 	routes.add("POST", "/v1/deployment-plans/{command}", "retire", endpoint(http.StatusOK, s.ExecuteRetirement, func(r *http.Request, p *pb.ExecuteRetirementRequest) error {
 		return bind(&p.PlanId, r.PathValue("id"))
 	}))
+	routes.add("POST", "/v1/deployments/{command}", "plan-relinquishment", endpoint(http.StatusCreated, s.CreateRelinquishmentPlan, func(r *http.Request, p *pb.CreateRelinquishmentPlanRequest) error {
+		if err := bind(&p.DeploymentId, r.PathValue("id")); err != nil {
+			return err
+		}
+		return requestKey(r, &p.IdempotencyKey)
+	}))
+	routes.add("POST", "/v1/deployment-plans/{command}", "relinquish", endpoint(http.StatusOK, s.ExecuteRelinquishment, func(r *http.Request, p *pb.ExecuteRelinquishmentRequest) error {
+		return bind(&p.PlanId, r.PathValue("id"))
+	}))
 	routes.add("GET", "/v1/deployment-plans/{id}/retirement", "", endpoint(http.StatusOK, s.GetRetirement, func(r *http.Request, p *pb.GetRetirementRequest) error {
 		p.PlanId = r.PathValue("id")
 		return nil

@@ -126,6 +126,44 @@ func (s *Server) apiExecuteRetirement(w http.ResponseWriter, r *http.Request) {
 	writeCatalogResult(w, receipt, err)
 }
 
+// apiRelinquishmentPlan plans ending management of a target without
+// deleting anything (#417). The receipt is read like a retirement's.
+func (s *Server) apiRelinquishmentPlan(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := s.catalogCaller(w, r)
+	if !ok {
+		return
+	}
+	var request pb.CreateRelinquishmentPlanRequest
+	if !readPlanCommand(w, r, &request) {
+		return
+	}
+	if request.GetDeploymentId() != "" {
+		writeErr(w, http.StatusBadRequest, "use the deployment ID in the path")
+		return
+	}
+	request.DeploymentId = r.PathValue("id")
+	p, err := s.catalog.CreateRelinquishmentPlan(ctx, &request)
+	writeCatalogResult(w, p, err)
+}
+
+func (s *Server) apiExecuteRelinquishment(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := s.catalogCaller(w, r)
+	if !ok {
+		return
+	}
+	var request pb.ExecuteRelinquishmentRequest
+	if !readPlanCommand(w, r, &request) {
+		return
+	}
+	if request.GetPlanId() != "" {
+		writeErr(w, http.StatusBadRequest, "use the plan ID in the path")
+		return
+	}
+	request.PlanId = r.PathValue("id")
+	receipt, err := s.catalog.ExecuteRelinquishment(ctx, &request)
+	writeCatalogResult(w, receipt, err)
+}
+
 func (s *Server) apiGetRetirement(w http.ResponseWriter, r *http.Request) {
 	ctx, ok := s.catalogCaller(w, r)
 	if !ok {

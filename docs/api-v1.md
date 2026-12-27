@@ -113,6 +113,63 @@ deployment planning call. Planning requires `rollouts.plan` and
 choose **Plan reactivation**. Once reviewed, use **Deploy and reactivate** on
 the new plan. Deployments planned before retirement remain stale.
 
+### Relinquish a target without deleting it
+
+Relinquishing ends RollOps' management of a target and leaves what runs there
+as it is (ADR-0009 amendment, #417). Use it when another owner takes the
+object over, or to keep an object that retirement cannot cover. RollOps then
+stops deploying to the target and reporting it as drifted or unobserved. Its
+history and timeline stay readable.
+
+| Step | HTTP | gRPC | Permission |
+| --- | --- | --- | --- |
+| Review | `POST /v1/deployments/{id}:plan-relinquishment` | `CreateRelinquishmentPlan` | `rollouts.retire` |
+| Execute | `POST /v1/deployment-plans/{id}:relinquish` | `ExecuteRelinquishment` | `rollouts.retire` |
+| Read the receipt | `GET /v1/deployment-plans/{id}/retirement` | `GetRetirement` | `rollouts.status` |
+
+- **One operation, `relinquish`.** The plan has one operation of that kind,
+  and the hash the approver confirms covers it. Like a retirement, it needs
+  a different person's approval. An agent may plan a relinquishment, but
+  cannot approve one.
+- **Nothing on the target changes.** Planning asks the target nothing, and
+  executing writes nothing to it. Execution waits for a settled target: it
+  is refused while a deployment, pause or rollback is in flight, or while a
+  reviewed database hook may still run there.
+- **Done at once.** Execution records the fence as completed in one
+  transaction, so a relinquishment is never pending. A second call returns
+  the same receipt. The receipt's `ending` is `relinquish`; a retirement's is
+  `retire`.
+- **Never over a started retirement.** A relinquishment is refused while
+  any retirement fence exists on the target. A retirement that has started
+  may already have deleted part of the workload; finish or renew it instead.
+- **Separate from retirement for policy.** Governance receives the action
+  `relinquish`, apart from `retire`. A policy that forbids `retire` does not
+  forbid `relinquish`; to forbid both, deny both. `ExecuteRetirement`
+  refuses a relinquishment plan, and `ExecuteRelinquishment` refuses a
+  retirement plan.
+- **The refusal says which fence holds.** A deployment to a fenced target is
+  refused with `CONFLICT`. Its message names the fencing plan and says
+  whether the target was retired, relinquished, or has a retirement pending.
+
+The CLI uses `rollops relinquish plan <deployment-id>`, `rollops review`,
+`rollops relinquish apply <plan-id> --plan-hash <hash>`, and
+`rollops relinquish status <plan-id>`. A completed relinquishment prints as
+`relinquished`. MCP provides `rollops.plan_relinquishment` and
+`rollops.execute_relinquishment`. In the dashboard, open the promoted
+deployment and choose **Plan relinquishment**.
+
+To take a relinquished target back, use the reviewed reactivation above with
+the relinquishment's plan ID. The new owner may have changed the object: the
+reactivation plan's `manifest.checksum` change starts from the live object's
+fingerprint, so the approver sees what RollOps would take over and
+overwrite.
+
+An older rollopsd answers the relinquishment RPCs with `Unimplemented`, so it
+can never retire in their place. One that reads a store written by this
+version sees a relinquished target as a completed retirement: it refuses
+deployments there and leaves it out of drift. It also refuses to execute a
+relinquishment plan, and its dashboard labels the target "retired".
+
 ## Read fleet status
 
 Use `rollops fleet <group>` to see the latest visible rollout per observed target

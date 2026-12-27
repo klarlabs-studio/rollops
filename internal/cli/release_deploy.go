@@ -107,6 +107,44 @@ func (ops *TypedOperations) retirement(ctx context.Context, a commandArgs) (prot
 	}
 }
 
+// relinquishment ends management of a target and leaves it as it is (#417).
+// It is a command of its own, never a flag on retire, so an older server
+// can only refuse it, never retire instead. Its receipt is read like a
+// retirement's.
+func (ops *TypedOperations) relinquishment(ctx context.Context, a commandArgs) (proto.Message, error) {
+	const usage = "usage: rollops relinquish plan|apply|status <id>"
+	if len(a.position) != 2 {
+		return nil, invalid(usage)
+	}
+	action, id := a.position[0], a.position[1]
+	switch action {
+	case "plan":
+		if err := a.check(2, "relinquish plan <deployment-id>", "--idempotency-key"); err != nil {
+			return nil, err
+		}
+		return invoke(ctx, ops, &pb.CreateRelinquishmentPlanRequest{DeploymentId: id, IdempotencyKey: a.key()},
+			pb.RollOpsServer.CreateRelinquishmentPlan, pb.RollOpsClient.CreateRelinquishmentPlan)
+	case "apply":
+		const apply = "relinquish apply <plan-id> --plan-hash <hash>"
+		if err := a.check(2, apply, "--plan-hash"); err != nil {
+			return nil, err
+		}
+		hash := a.flags["--plan-hash"]
+		if hash == "" {
+			return nil, invalid("usage: rollops " + apply)
+		}
+		return invoke(ctx, ops, &pb.ExecuteRelinquishmentRequest{PlanId: id, PlanHash: hash},
+			pb.RollOpsServer.ExecuteRelinquishment, pb.RollOpsClient.ExecuteRelinquishment)
+	case "status":
+		if err := a.check(2, "relinquish status <plan-id>"); err != nil {
+			return nil, err
+		}
+		return invoke(ctx, ops, &pb.GetRetirementRequest{PlanId: id}, pb.RollOpsServer.GetRetirement, pb.RollOpsClient.GetRetirement)
+	default:
+		return nil, invalid(usage)
+	}
+}
+
 func (ops *TypedOperations) deploy(ctx context.Context, a commandArgs) (proto.Message, error) {
 	usage := "deploy [environment-id] --plan-id <id> --plan-hash <hash>"
 	if len(a.position) > 1 {

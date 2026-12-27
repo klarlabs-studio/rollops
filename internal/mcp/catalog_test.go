@@ -96,7 +96,7 @@ func TestTypedTools(t *testing.T) {
 	}
 	for _, name := range []string{
 		"list_projects", "list_environments", "inspect_environment", "list_artifacts", "list_releases", "create_release", "plan_deployment", "explain_plan",
-		"apply_plan", "review_plan", "plan_retirement", "execute_retirement", "get_retirement", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift", "list_recent_target_activity",
+		"apply_plan", "review_plan", "plan_retirement", "execute_retirement", "get_retirement", "plan_relinquishment", "execute_relinquishment", "get_deployment", "list_deployments", "verify_deployment", "promote_deployment", "rollback_deployment", "cancel_deployment", "pause_deployment", "resume_deployment", "get_timeline", "set_freeze", "list_target_history", "get_fleet_status", "list_target_drift", "list_recent_target_activity",
 	} {
 		tool, ok := srv.GetTool("rollops." + name)
 		if !ok || tool.OutputSchema() == nil {
@@ -358,6 +358,8 @@ func TestTypedTools(t *testing.T) {
 	}
 	deploymentArgs := map[string]any{"deployment_id": admitted["id"]}
 	testCall("deployer", "plan_retirement", deploymentArgs, http.StatusOK, "FORBIDDEN")
+	testCall("deployer", "plan_relinquishment", deploymentArgs, http.StatusOK, "FORBIDDEN")
+	testCall("deployer", "execute_relinquishment", map[string]any{"plan_id": planID, "plan_hash": hash}, http.StatusOK, "FORBIDDEN")
 	for deadline := time.Now().Add(3 * time.Second); ; {
 		current := testCall("reader", "get_deployment", deploymentArgs, http.StatusOK, "")
 		if current["status"] == "DEPLOYMENT_STATUS_VERIFYING" && eng.WithTargetLease(t.Context(), ref, func() error { return nil }) == nil {

@@ -12,14 +12,22 @@ Added:
   nothing is recorded. Without a run id, a confirmation works as before. The
   run id is part of what an idempotency key stands for, and the audit names
   the run.
-- **Relinquishing a target, part 1** (#417, ADR-0009 amendment). A person
-  can end RollOps' management of a target without deleting what runs there:
-  a reviewed, approved plan of kind `relinquish` fences the target like a
-  completed retirement and writes nothing to it. This release has the
-  domain, store and service; the API, CLI, MCP and dashboard follow in part
-  2, so it cannot be used yet. Governance sees the action `relinquish`; a
-  policy that forbids `retire` does not forbid it. A relinquishment never
-  takes over a retirement that has started.
+- **Relinquish a target without deleting it** (#417, ADR-0009 amendment). A
+  person ends RollOps' management of a target and leaves what runs there as
+  it is: `rollops relinquish plan <deployment-id>`, a different person's
+  approval, then `rollops relinquish apply <plan-id> --plan-hash <hash>`. The
+  API has `CreateRelinquishmentPlan` and `ExecuteRelinquishment` (HTTP
+  `:plan-relinquishment` and `:relinquish`); MCP has `plan_relinquishment` and
+  `execute_relinquishment`; the dashboard offers **Plan relinquishment** on a
+  promoted deployment. It needs `rollouts.retire` and writes nothing to the
+  target. The target is fenced at once: deployments are refused, and drift
+  and the unobserved gauge leave it out. Governance sees the action
+  `relinquish`; a policy that forbids `retire` does not forbid it. A
+  relinquishment never takes over a retirement that has started. A reviewed
+  reactivation takes the target back, starting from its live state. The
+  retirement receipt now carries `ending` (`retire` or `relinquish`), and a
+  fenced target's refusal says which fence holds it. An older rollopsd
+  answers the new RPCs with `Unimplemented`.
 
 Changed:
 

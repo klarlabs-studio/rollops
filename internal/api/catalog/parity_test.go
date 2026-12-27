@@ -112,6 +112,22 @@ func TestVersionsAndReplay(t *testing.T) {
 			t.Fatalf("invalid retirement receipt over gRPC: %v", err)
 		}
 	})
+	t.Run("relinquishing has verbs of its own", func(t *testing.T) {
+		for _, path := range []string{
+			"/v1/deployments/malformed:plan-relinquishment",
+			"/v1/deployment-plans/malformed:relinquish",
+		} {
+			if w := request("POST", path, "admin", "", "{}"); w.Code != http.StatusBadRequest {
+				t.Fatalf("POST %s = %d %s", path, w.Code, w.Body)
+			}
+		}
+		if _, err := client.CreateRelinquishmentPlan(ctx, &pb.CreateRelinquishmentPlanRequest{}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("invalid relinquishment review over gRPC: %v", err)
+		}
+		if _, err := client.ExecuteRelinquishment(ctx, &pb.ExecuteRelinquishmentRequest{}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("invalid relinquishment execution over gRPC: %v", err)
+		}
+	})
 	t.Run("emergency freeze", func(t *testing.T) {
 		if err := conn.Invoke(ctx, "/rollops.v1.RolloutService/Freeze", new(pb.SetFreezeRequest), new(pb.FreezeState)); status.Code(err) != codes.Unimplemented {
 			t.Fatalf("superseded freeze RPC is still callable: %v", err)

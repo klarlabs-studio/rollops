@@ -37,7 +37,7 @@ export const template = `
       <button type="submit" :disabled="busy || planLoading">{{ planLoading ? 'Loading…' : 'Load plan' }}</button>
     </form>
     <p v-if="planError" role="alert">{{ planError }}</p>
-    <section v-if="plan" :key="plan.id" class="review-plan" :aria-label="plan.operations[0]?.kind === 'retire' ? 'Workload retirement plan' : 'Deployment plan'">
+    <section v-if="plan" :key="plan.id" class="review-plan" :aria-label="plan.operations[0]?.kind === 'retire' ? 'Workload retirement plan' : plan.operations[0]?.kind === 'relinquish' ? 'Relinquishment plan' : 'Deployment plan'">
       <dl>
         <dt>Plan hash</dt><dd class="mono">{{ plan.hash }}</dd>
         <dt>Release</dt><dd class="mono">{{ plan.releaseId }}</dd>
@@ -92,6 +92,19 @@ export const template = `
           </button>
           <button v-if="retirement" type="button" :disabled="busy || planLoading"
             @click="planRetirement(retirement.deploymentId, retirement.planId)">Plan replacement for review</button>
+        </div>
+        <form v-if="retirement?.completedAt" class="filter review-actions" @submit.prevent="planReactivation">
+          <label for="reactivation-release">Release ID</label>
+          <input id="reactivation-release" v-model="reactivationRelease" :placeholder="plan.releaseId" :disabled="busy || planLoading">
+          <button type="submit" :disabled="busy || planLoading">Plan reactivation</button>
+        </form>
+      </template>
+      <template v-if="plan.operations[0]?.kind === 'relinquish'">
+        <p v-if="retirement?.completedAt" role="status">Relinquished {{ absTime(retirement.completedAt) }}: RollOps no longer manages this target, and nothing on the target was changed.</p>
+        <p v-else role="note">Executing this plan stops RollOps managing the target and leaves it running as it is.</p>
+        <p v-if="retirementError" role="alert">{{ retirementError }}</p>
+        <div v-if="plan.policy.allowed && !retirement?.completedAt" class="actions">
+          <button type="button" :disabled="busy || planLoading" @click="executeRelinquishment">Execute approved relinquishment</button>
         </div>
         <form v-if="retirement?.completedAt" class="filter review-actions" @submit.prevent="planReactivation">
           <label for="reactivation-release">Release ID</label>
@@ -216,6 +229,7 @@ export const template = `
           <template v-if="detail.rollout.id.startsWith('dep_')">
           <button v-if="/^(verifying|promoted)$/.test(detail.rollout.phase)" :disabled="busy" @click="verify(detail.rollout.id)">Verify deployment</button>
           <button v-if="detail.rollout.phase==='promoted'" :disabled="busy || planLoading" @click="planRetirement(detail.rollout.id)">Plan retirement</button>
+          <button v-if="detail.rollout.phase==='promoted'" :disabled="busy || planLoading" @click="planRelinquishment(detail.rollout.id)">Plan relinquishment</button>
           <button v-if="detail.rollout.phase==='verifying'" class="ok" :disabled="busy" @click="promote(detail.rollout.id)">✓ Promote</button>
           <button v-if="detail.rollout.phase==='deploying'" :disabled="busy" @click="pause(detail.rollout.id)">Pause canary</button>
           <button v-if="detail.rollout.phase==='paused'" :disabled="busy" @click="resume(detail.rollout.id)">Resume deployment</button>

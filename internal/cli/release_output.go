@@ -44,7 +44,10 @@ func writeResult(out *strings.Builder, msg proto.Message) {
 		writePage(out, v.GetReleases(), v.GetNextPageToken())
 	case *pb.Retirement:
 		state := "pending"
-		if v.GetCompletedAt() != nil {
+		switch {
+		case v.GetCompletedAt() != nil && v.GetEnding() == "relinquish":
+			state = "relinquished"
+		case v.GetCompletedAt() != nil:
 			state = "completed"
 		}
 		fmt.Fprintln(out, v.GetPlanId(), v.GetTargetRef(), v.GetDeploymentId(), state)
