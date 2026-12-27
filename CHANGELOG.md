@@ -12,6 +12,14 @@ Added:
   nothing is recorded. Without a run id, a confirmation works as before. The
   run id is part of what an idempotency key stands for, and the audit names
   the run.
+- **Relinquishing a target, part 1** (#417, ADR-0009 amendment). A person
+  can end RollOps' management of a target without deleting what runs there:
+  a reviewed, approved plan of kind `relinquish` fences the target like a
+  completed retirement and writes nothing to it. This release has the
+  domain, store and service; the API, CLI, MCP and dashboard follow in part
+  2, so it cannot be used yet. Governance sees the action `relinquish`; a
+  policy that forbids `retire` does not forbid it. A relinquishment never
+  takes over a retirement that has started.
 
 Changed:
 
