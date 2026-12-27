@@ -2,6 +2,8 @@ package grpcapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"runtime"
 	"slices"
@@ -242,5 +244,31 @@ func TestRelinquishingWaitsForADatabaseHookThatMayStillRun(t *testing.T) {
 	}
 	if _, err := h.db.Retirements().Active(t.Context(), hookTarget); !errors.Is(err, port.ErrNotFound) {
 		t.Fatalf("a fence was recorded while the hook may still run: %v", err)
+	}
+}
+
+// Taking a relinquished target back: its new owner may have changed it. The
+// reactivation plan's diff starts from the live object, so the approver sees
+// what RollOps would take over, and it needs its own approval.
+func TestTakingARelinquishedTargetBackStartsFromItsLiveState(t *testing.T) {
+	f := promotedTarget(t)
+	p := f.plan(t, f.author)
+	mustDeploy(t, f.approve(t, p, f.reviewer))
+	_, err := f.execute(t, p, f.author)
+	mustDeploy(t, err)
+
+	f.target.fingerprint = "changed by its new owner"
+	cmd := f.cmd
+	cmd.ReactivatesRetirement = p.ID
+	back, err := f.svc.PlanDeployment(t.Context(), cmd, nil)
+	mustDeploy(t, err)
+	live := sha256.Sum256([]byte(f.target.fingerprint))
+	changes := back.Operations[0].Diff.Changes
+	if changes[0].Path != "manifest.checksum" || changes[0].From != hex.EncodeToString(live[:]) {
+		t.Fatalf("reactivation diff starts at %+v, want the live object's fingerprint", changes[0])
+	}
+	if back.ReactivatesRetirement() != p.ID || back.Policy.Satisfied() {
+		t.Fatalf("reactivation = %s, satisfied=%v; want it bound to %s and needing its own approval",
+			back.ReactivatesRetirement(), back.Policy.Satisfied(), p.ID)
 	}
 }
