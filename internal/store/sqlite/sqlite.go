@@ -63,11 +63,16 @@ var migration0012 string
 
 const timeFormat = time.RFC3339Nano
 
-// leaseTimeFormat keeps every fraction digit, so lease expiries, which are
-// compared as text, sort in time order within a second as well (#423).
-// RFC3339Nano trims trailing zeros, and "12:00:01Z" sorts after
-// "12:00:01.5Z".
-const leaseTimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
+// sortableTimeFormat keeps every fraction digit, so times that are compared
+// or sorted as text, such as lease expiries (#423) and rollout times (#438),
+// keep time order within a second as well. RFC3339Nano trims trailing
+// zeros, and "12:00:01Z" sorts after "12:00:01.5Z". Write it in UTC only.
+const sortableTimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
+
+// sortableTime renders t for a column that is compared or sorted as text.
+func sortableTime(t time.Time) string {
+	return t.UTC().Format(sortableTimeFormat)
+}
 
 // ErrCorruptStore identifies structural corruption in the SQLite database.
 var ErrCorruptStore = errors.New("sqlite: corrupt store")
@@ -239,7 +244,7 @@ func (s *Store) SaveRollout(ctx context.Context, r rollout.Rollout) error {
 			dbCmd, r.DBRollbackTimeout, migCmd, r.DBBackwardCompatible, r.DBMigrateTimeout, r.DBMigrateWhen,
 			string(r.DeliveryTraffic), string(r.DeliveryFlag), string(r.Analysis), string(r.SmokeTest),
 			string(r.StepperSnap), r.RollbackBlocked,
-			r.Note, r.CreatedAt.Format(timeFormat), r.UpdatedAt.Format(timeFormat))
+			r.Note, sortableTime(r.CreatedAt), sortableTime(r.UpdatedAt))
 		if err != nil {
 			return fmt.Errorf("sqlite: save rollout: %w", err)
 		}
@@ -358,7 +363,7 @@ func (s *Store) LoadRollout(ctx context.Context, id string) (rollout.Rollout, er
 
 // ListRollouts returns the most recent rollouts, newest first.
 func (s *Store) ListRollouts(ctx context.Context, limit int) ([]rollout.Rollout, error) {
-	q := rolloutColumns + ` FROM rollouts ORDER BY updated_at DESC`
+	q := rolloutColumns + ` FROM rollouts ORDER BY updated_at DESC, rowid DESC`
 	args := []any{}
 	if limit > 0 {
 		q += ` LIMIT ?`
@@ -374,7 +379,7 @@ func (s *Store) LatestRollouts(ctx context.Context) ([]rollout.Rollout, error) {
 	return s.queryRollouts(ctx, rolloutColumns+` FROM rollouts WHERE rowid IN (
 		SELECT (SELECT r.rowid FROM rollouts r WHERE r.target_ref = t.target_ref ORDER BY r.updated_at DESC, r.rowid DESC LIMIT 1)
 		FROM (SELECT DISTINCT target_ref FROM rollouts) t)
-		ORDER BY updated_at DESC`)
+		ORDER BY updated_at DESC, rowid DESC`)
 }
 
 const rolloutColumns = `SELECT id, target_ref, phase, strategy, manifest, risk_score, initiator_kind, initiator_name, step_index, step_total, step_weight, db_rollback_cmd, db_rollback_timeout, db_migrate_cmd, db_backward_compatible, db_migrate_timeout, db_migrate_when, delivery_traffic, delivery_flag, analysis, smoke_test, stepper_snap, rollback_blocked, note, created_at, updated_at,
@@ -686,7 +691,7 @@ func (s *Store) RenewLease(ctx context.Context, key, owner string, ttl time.Dura
 	}
 	now = now.UTC()
 	res, err := s.db.ExecContext(ctx, `UPDATE leases SET expires_at = ? WHERE key = ? AND owner = ? AND expires_at > ?`,
-		now.Add(ttl).Format(leaseTimeFormat), key, owner, now.Format(leaseTimeFormat))
+		now.Add(ttl).Format(sortableTimeFormat), key, owner, now.Format(sortableTimeFormat))
 	if err != nil {
 		return false, fmt.Errorf("sqlite: renew lease: %w", err)
 	}
@@ -710,8 +715,8 @@ func (s *Store) AcquireLease(ctx context.Context, key, owner string, ttl time.Du
 	defer func() { _ = tx.Rollback() }()
 
 	now = now.UTC() // expiry is compared as text: one zone, or two clocks disagree
-	nowText := now.Format(leaseTimeFormat)
-	expires := now.Add(ttl).Format(leaseTimeFormat)
+	nowText := now.Format(sortableTimeFormat)
+	expires := now.Add(ttl).Format(sortableTimeFormat)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM leases WHERE key = ? AND expires_at <= ?`, key, nowText); err != nil {
 		return false, fmt.Errorf("sqlite: expire lease: %w", err)
 	}

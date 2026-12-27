@@ -18,6 +18,9 @@ type migration struct {
 	version int
 	name    string
 	sql     string
+	// apply runs instead of sql for a change SQL cannot express, in the
+	// migration's transaction.
+	apply func(context.Context, *sql.Tx) error
 }
 
 //go:embed migrations/0013_domain_model.sql
@@ -115,6 +118,7 @@ var domainMigrations = []migration{
 	{version: 33, name: "metric_plugin_checks", sql: migration0033},
 	{version: 34, name: "watch_observations", sql: migration0034},
 	{version: 35, name: "canary_inconclusive_timeout", sql: migration0035},
+	{version: 36, name: "rollout_times_sortable", apply: sortableRolloutTimes},
 }
 
 // applyVersioned brings db up to the last migration in ms. Each migration runs
@@ -243,7 +247,12 @@ func applyOne(ctx context.Context, db *sql.DB, m migration) error {
 		}
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
+	if m.apply != nil {
+		err = m.apply(ctx, tx)
+	} else {
+		_, err = tx.ExecContext(ctx, m.sql)
+	}
+	if err != nil {
 		return fmt.Errorf("sqlite: migrate %d %q: %w", m.version, m.name, err)
 	}
 	if err := tx.Commit(); err != nil {
