@@ -2,9 +2,13 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"time"
 
+	"go.klarlabs.de/rollops/internal/procgroup"
 	"go.klarlabs.de/rollops/internal/security"
 )
 
@@ -33,11 +37,12 @@ func (e execSmoke) Run(ctx context.Context, command []string) (int, error) {
 	// The command comes from repo config, which is untrusted: confine its
 	// environment so it cannot read the daemon's secrets out of its own env.
 	cmd.Env = e.confinement.CommandEnv(os.Environ())
-	err := cmd.Run()
+	err := runGroup(ctx, cmd)
 	if err == nil {
 		return 0, nil
 	}
-	if ee, ok := err.(*exec.ExitError); ok {
+	var ee *exec.ExitError
+	if !errors.Is(err, errCommandStopped) && errors.As(err, &ee) {
 		return ee.ExitCode(), nil
 	}
 	return -1, err
@@ -62,5 +67,38 @@ func (e execDBRollback) Run(ctx context.Context, command []string) error {
 		forward, _ := ctx.Value(databaseForwardOperationKey{}).(string)
 		cmd.Env = append(cmd.Env, databaseOperationEnv+"="+key, databaseForwardOperationEnv+"="+forward)
 	}
-	return cmd.Run()
+	return runGroup(ctx, cmd)
+}
+
+// errCommandStopped reports a command that Rollops stopped, by its timeout or
+// because its caller went away, rather than one that ended by itself. Whatever
+// it was doing may not have finished: a database may still complete the
+// statement it was sent (#423).
+var errCommandStopped = errors.New("the command was stopped before it ended by itself")
+
+// commandWaitDelay bounds the wait for a stopped command's output pipes.
+const commandWaitDelay = 5 * time.Second
+
+// runGroup runs cmd in its own process group. Stopping it, by ctx, kills the
+// whole group, so a child a hook script started (psql, pg_dump) does not keep
+// working after Rollops has given up on the run; exec.CommandContext alone
+// kills only the direct child (see internal/procgroup). Once the command
+// has ended, anything it left running in its group is killed too.
+func runGroup(ctx context.Context, cmd *exec.Cmd) error {
+	procgroup.Isolate(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			procgroup.Kill(cmd.Process.Pid)
+		}
+		return os.ErrProcessDone
+	}
+	cmd.WaitDelay = commandWaitDelay
+	err := cmd.Run()
+	if cmd.Process != nil {
+		procgroup.KillGroup(cmd.Process.Pid)
+	}
+	if err != nil && ctx.Err() != nil {
+		return fmt.Errorf("%w: %w", errCommandStopped, context.Cause(ctx))
+	}
+	return err
 }

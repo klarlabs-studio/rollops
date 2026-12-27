@@ -972,6 +972,12 @@ message PromoteDeploymentRequest {
   string reason = 2;
 
   string idempotency_key = 3;
+
+  // confirm_database_hook_ended says the operator knows that a reviewed
+  // database hook of this deployment, which nobody saw return, has ended, so
+  // it may run again before its timeout window has passed. It requires
+  // reason, and the operator and reason are recorded with the hook's run.
+  bool confirm_database_hook_ended = 4;
 }
 
 message RollbackDeploymentRequest {
@@ -983,6 +989,12 @@ message RollbackDeploymentRequest {
   string reason = 2;
 
   string idempotency_key = 3;
+
+  // confirm_database_hook_ended says the operator knows that a reviewed
+  // database hook of this deployment, which nobody saw return, has ended, so
+  // it may run again before its timeout window has passed. It requires
+  // reason, and the operator and reason are recorded with the hook's run.
+  bool confirm_database_hook_ended = 4;
 }
 
 // Verifier names the check that gave an answer. kind is a string because

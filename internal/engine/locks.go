@@ -138,7 +138,9 @@ func (e *Engine) renewTargetLease(ctx context.Context, targetRef string) error {
 	if !ok {
 		return nil
 	}
-	held, err := leases.AcquireLease(ctx, "target:"+targetRef, e.owner, e.leaseTTL, e.now())
+	// Renewal, not acquisition: a lease that expired, or that another
+	// engine took and released meanwhile, is lost (#423).
+	held, err := leases.RenewLease(ctx, "target:"+targetRef, e.owner, e.leaseTTL, e.now())
 	if err != nil {
 		return err
 	}

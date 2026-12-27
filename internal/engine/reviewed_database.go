@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
+	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/release"
@@ -54,6 +57,109 @@ type reviewedDatabaseProgress struct {
 	Review  DatabaseReview
 	Forward databaseStatus
 	Reverse databaseStatus
+	// ForwardRun and ReverseRun describe the latest run of each hook (#423).
+	// A checkpoint written before they existed has neither.
+	ForwardRun *hookRun `json:",omitempty"`
+	ReverseRun *hookRun `json:",omitempty"`
+}
+
+// hookRun records one run of a reviewed hook, so that a hook which may still
+// be running in another process is not started a second time (#423).
+type hookRun struct {
+	// RunID binds every checkpoint write to this run: a late write of a run
+	// that another has superseded changes nothing.
+	RunID     string    `json:"runId"`
+	StartedAt time.Time `json:"startedAt,omitzero"`
+	// Returned is set when the runner came back without confirming: the hook
+	// is known to have stopped, so it may run again at once.
+	Returned bool `json:"returned,omitempty"`
+	// ConfirmedBy and ConfirmedReason name the operator who confirmed that a
+	// run nobody saw return had ended, and why.
+	ConfirmedBy     string `json:"confirmedBy,omitempty"`
+	ConfirmedReason string `json:"confirmedReason,omitempty"`
+}
+
+const (
+	defaultHookTimeout = 5 * time.Minute
+	maxHookTimeout     = 30 * time.Minute
+)
+
+// mayStillRun reports whether the hook of this stage may still be running
+// somewhere, and until when: its own timeout stops it at the latest, and one
+// lease period covers its last save. A run nobody saw return counts from its
+// start; a checkpoint without a start time counts from the rollout's last
+// change with the longest timeout a hook may have.
+func (p reviewedDatabaseProgress) mayStillRun(reverse bool, lastChange time.Time, leaseTTL time.Duration) (startedAt, until time.Time, running bool) {
+	status, run, command := p.Forward, p.ForwardRun, p.Review.Hooks.Forward
+	if reverse {
+		status, run, command = p.Reverse, p.ReverseRun, p.Review.Hooks.Reverse
+	}
+	if status != databaseStarted || run != nil && run.Returned {
+		return time.Time{}, time.Time{}, false
+	}
+	startedAt, timeout := lastChange, maxHookTimeout
+	if run != nil && !run.StartedAt.IsZero() {
+		startedAt, timeout = run.StartedAt, command.Timeout
+		if timeout == 0 {
+			timeout = defaultHookTimeout
+		}
+	}
+	return startedAt, startedAt.Add(timeout + leaseTTL), true
+}
+
+func stageName(reverse bool) string {
+	if reverse {
+		return "reverse"
+	}
+	return "forward"
+}
+
+// HookStillRunningError refuses to start a reviewed database hook, or a
+// deployment over it, while an earlier run of the hook may still be running
+// (#423). It is an ErrTargetBusy that says until when.
+type HookStillRunningError struct {
+	Stage     string
+	StartedAt time.Time
+	Until     time.Time
+}
+
+func (e *HookStillRunningError) Error() string {
+	return fmt.Sprintf("the reviewed database hook (%s) started at %s may still be running; it is repeated after %s, or earlier when an operator confirms it ended",
+		e.Stage, e.StartedAt.UTC().Format(time.RFC3339), e.Until.UTC().Format(time.RFC3339))
+}
+
+func (e *HookStillRunningError) Unwrap() error { return ErrTargetBusy }
+
+func errHookMayStillRun(stage string, startedAt, until time.Time) error {
+	return &HookStillRunningError{Stage: stage, StartedAt: startedAt, Until: until}
+}
+
+type hookEndedKey struct{}
+
+// WithDatabaseHookEndedConfirmed marks a promote or rollback in which the
+// operator confirms that a reviewed database hook nobody saw return has
+// ended, so it may run again before its timeout window has passed. The
+// command's reason is required and recorded with the operator's name.
+func WithDatabaseHookEndedConfirmed(ctx context.Context) context.Context {
+	return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{})
+}
+
+type hookConfirmation struct{ by string }
+
+// withHookConfirmer names the operator of a confirmed command.
+func withHookConfirmer(ctx context.Context, actor rollout.Identity) context.Context {
+	if c, ok := ctx.Value(hookEndedKey{}).(*hookConfirmation); ok && c.by == "" {
+		return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{by: actor.Kind + ":" + actor.Name})
+	}
+	return ctx
+}
+
+func hookConfirmer(ctx context.Context) (string, bool) {
+	c, ok := ctx.Value(hookEndedKey{}).(*hookConfirmation)
+	if !ok || c.by == "" {
+		return "", false
+	}
+	return c.by, true
 }
 
 func loadReviewedDatabase(r rollout.Rollout) (*reviewedDatabaseProgress, error) {
@@ -77,18 +183,34 @@ func validDatabaseCheckpoint(command release.DatabaseCommand, expected string, s
 	return err == nil && d.Algorithm() == digest.SHA256 && (status == "" || status == databaseStarted || status == databaseCompleted)
 }
 
-func (e *Engine) saveReviewedDatabase(ctx context.Context, r *rollout.Rollout, state reviewedDatabaseProgress) error {
+// errHookSuperseded reports a hook run whose checkpoint another run has
+// replaced. Callers treat it like a lost lease: no transition, no target
+// write, no phase change.
+var errHookSuperseded = fmt.Errorf("%w: another run of the reviewed database hook has superseded this one", ErrTargetBusy)
+
+// writeCheckpoint stores the hook checkpoint, and nothing else of the
+// rollout, only while the run recorded for stage is still expectedRunID.
+func (e *Engine) writeCheckpoint(ctx context.Context, r *rollout.Rollout, state reviewedDatabaseProgress, stage, expectedRunID string) error {
 	encoded, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
-	next := *r
-	next.ReviewedDatabase, next.UpdatedAt = encoded, e.now()
-	if err := e.store.SaveRollout(ctx, next); err != nil {
+	written, err := e.store.SaveDatabaseCheckpoint(ctx, r.ID, encoded, stage, expectedRunID)
+	if err != nil {
 		return err
 	}
-	*r = next
+	if !written {
+		return errHookSuperseded
+	}
+	r.ReviewedDatabase = encoded
 	return nil
+}
+
+func runID(run *hookRun) string {
+	if run == nil {
+		return ""
+	}
+	return run.RunID
 }
 
 type databaseOperationKey struct{}
@@ -123,11 +245,33 @@ func (e *Engine) runReviewedDatabase(ctx context.Context, r *rollout.Rollout, st
 	if err != nil {
 		return err
 	}
-	if *status == "" {
-		*status = databaseStarted
-		if err := e.saveReviewedDatabase(ctx, r, *state); err != nil {
-			return err
+	run := &state.ForwardRun
+	if reverse {
+		run = &state.ReverseRun
+	}
+	var confirmed *hookRun
+	if startedAt, until, running := state.mayStillRun(reverse, r.UpdatedAt, e.leaseTTL); running && e.now().Before(until) {
+		by, ok := hookConfirmer(ctx)
+		if !ok {
+			return errHookMayStillRun(stage, startedAt, until)
 		}
+		reason, _ := ctx.Value(commandReasonKey{}).(string)
+		if strings.TrimSpace(reason) == "" {
+			return errors.Join(ErrDeploymentState, errors.New("confirming that a database hook ended needs a reason"))
+		}
+		confirmed = &hookRun{ConfirmedBy: by, ConfirmedReason: reason}
+		e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase),
+			Actor: rollout.Identity{Name: by}, Detail: "operator confirmed the reviewed database hook (" + stage + ") ended: " + reason})
+	}
+	previous := runID(*run)
+	*status = databaseStarted
+	*run = &hookRun{RunID: e.newID(), StartedAt: e.now()}
+	if confirmed != nil {
+		(*run).ConfirmedBy, (*run).ConfirmedReason = confirmed.ConfirmedBy, confirmed.ConfirmedReason
+	}
+	mine := (*run).RunID
+	if err := e.writeCheckpoint(ctx, r, *state, stage, previous); err != nil {
+		return err
 	}
 	ctx = context.WithValue(ctx, databaseOperationKey{}, databaseKey(r.ID, stage))
 	forwardKey := ""
@@ -137,15 +281,40 @@ func (e *Engine) runReviewedDatabase(ctx context.Context, r *rollout.Rollout, st
 	ctx = context.WithValue(ctx, databaseForwardOperationKey{}, forwardKey)
 	timeout := command.Timeout
 	if timeout == 0 {
-		timeout = 5 * time.Minute
+		timeout = defaultHookTimeout
 	}
-	run, cancel := context.WithTimeout(ctx, timeout)
+	hookCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := e.dbRollback.Run(run, args); err != nil {
+	if err := e.dbRollback.Run(hookCtx, args); err != nil {
+		// Only a hook that ended by itself has returned and may run again at
+		// once. One stopped by its timeout or a cancelled caller did not: the
+		// database may still finish its statement, so the window or an
+		// operator's confirmation decides (#423).
+		(*run).Returned = !errors.Is(err, errCommandStopped) && hookCtx.Err() == nil
+		// Record the outcome for this run even if the caller has gone. A
+		// superseded run records nothing.
+		if saveErr := e.writeCheckpoint(context.WithoutCancel(ctx), r, *state, stage, mine); saveErr != nil {
+			return e.hookSuperseded(r, stage, mine, "ended without confirming", saveErr)
+		}
 		return errors.Join(ErrTargetUnavailable, errors.New("reviewed database command did not confirm completion"))
 	}
 	*status = databaseCompleted
-	return e.saveReviewedDatabase(ctx, r, *state)
+	if err := e.writeCheckpoint(context.WithoutCancel(ctx), r, *state, stage, mine); err != nil {
+		return e.hookSuperseded(r, stage, mine, "completed", err)
+	}
+	return nil
+}
+
+// hookSuperseded records, for a run another has superseded, what it did:
+// a late completion is a fact about the database, kept in the audit even
+// though the newer run's own result decides the deployment.
+func (e *Engine) hookSuperseded(r *rollout.Rollout, stage, run, outcome string, err error) error {
+	if !errors.Is(err, errHookSuperseded) {
+		return err
+	}
+	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase),
+		Detail: "the reviewed database hook (" + stage + ") run " + run + " " + outcome + " after a newer run superseded it"})
+	return err
 }
 
 func (p *reviewedDatabaseProgress) promotionStarted() bool {
@@ -168,4 +337,30 @@ func (p reviewedDatabaseProgress) checkRollback(target string) (needsReverse boo
 		return true, err
 	}
 	return true, nil
+}
+
+// checkHookSettled refuses a new deployment while the target's latest
+// rollout has a reviewed hook that may still be running, or a post-promote
+// hook whose outcome nobody has confirmed (#423). The checkpoint is stored,
+// so this holds after a crash too, which no lease can cover.
+func (e *Engine) checkHookSettled(ctx context.Context, ref string) error {
+	history, err := e.targetHistory(ctx, ref)
+	if err != nil || len(history) == 0 {
+		return err
+	}
+	latest := history[0]
+	database, err := loadReviewedDatabase(latest)
+	if err != nil || database == nil {
+		return err
+	}
+	for _, reverse := range []bool{false, true} {
+		if startedAt, until, running := database.mayStillRun(reverse, latest.UpdatedAt, e.leaseTTL); running && e.now().Before(until) {
+			return errHookMayStillRun(stageName(reverse), startedAt, until)
+		}
+	}
+	if latest.Phase == rollout.PhaseVerifying && database.Review.Hooks.When == release.DatabasePostPromote && database.Forward == databaseStarted {
+		return fmt.Errorf("%w: deployment %s has a post-promote database hook without a confirmed outcome; promote or roll it back first",
+			ErrTargetBusy, latest.ID)
+	}
+	return nil
 }

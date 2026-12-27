@@ -39,3 +39,11 @@ func Kill(pid int) {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 }
+
+// KillGroup SIGKILLs what is left of the group led by pid, and nothing else.
+// Use it after the leader has exited and been reaped: its pid may then belong
+// to another process, so unlike Kill it never falls back to the single pid.
+// A group with no members left is not an error.
+func KillGroup(pid int) {
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+}

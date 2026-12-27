@@ -29,6 +29,11 @@ func TestReviewedDatabaseResolvesBeforeExecutionAndRetainsOperationKey(t *testin
 	runner := &recordingDatabaseRunner{err: errors.New("private-subprocess-output")}
 	e, db := newEngine(t, &fakeTarget{}, WithDatabaseRollbackRunner(runner))
 	r := rollout.Rollout{ID: "record", TargetRef: "prod/core/api", Phase: rollout.PhaseDeploying}
+	// A hook runs for a rollout the engine has stored (#423: it writes only
+	// its own checkpoint).
+	if err := db.SaveRollout(ctx, r); err != nil {
+		t.Fatal(err)
+	}
 	hooks := release.DatabaseHooks{Forward: release.DatabaseCommand{Command: "expand"}, When: release.DatabasePreDeploy}
 	review, err := ReviewDatabase(r.TargetRef, hooks)
 	if err != nil {

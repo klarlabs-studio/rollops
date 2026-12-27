@@ -112,7 +112,7 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 		}
 	}
 	if reverseFirst {
-		if err := e.runReviewedDatabase(ctx, &r, database, true); err != nil {
+		if err := e.runReverseHoldingTarget(ctx, &r, database); err != nil {
 			return r, err
 		}
 	}
@@ -133,7 +133,7 @@ func (e *Engine) restoreReviewed(ctx context.Context, r rollout.Rollout, deploye
 				return r, err
 			}
 		}
-		if err := e.runReviewedDatabase(ctx, &r, database, true); err != nil {
+		if err := e.runReverseHoldingTarget(ctx, &r, database); err != nil {
 			return r, err
 		}
 		needsApply = false
@@ -207,4 +207,17 @@ func (e *Engine) latestDeploymentEvent(ctx context.Context, id identity.PlanID) 
 		return event.Event{}, ErrDeploymentState
 	}
 	return db.Events().LatestForAggregate(ctx, event.AggregateDeployment, string(deploymentID))
+}
+
+// runReverseHoldingTarget runs the reverse hook while keeping the target
+// lease (#423). A lost lease ends the rollback here without a transition: the
+// rollout stays rolling back, and recovery resumes it from the checkpoint.
+func (e *Engine) runReverseHoldingTarget(ctx context.Context, r *rollout.Rollout, database *reviewedDatabaseProgress) error {
+	hookErr, leaseErr := e.holdTargetLease(ctx, r.TargetRef, func() error {
+		return e.runReviewedDatabase(ctx, r, database, true)
+	})
+	if leaseErr != nil {
+		return leaseErr
+	}
+	return hookErr
 }

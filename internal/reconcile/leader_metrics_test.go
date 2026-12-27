@@ -14,6 +14,9 @@ func (l *flipLease) AcquireLease(context.Context, string, string, time.Duration,
 	return l.held, nil
 }
 func (l *flipLease) ReleaseLease(context.Context, string, string) error { return nil }
+func (l *flipLease) RenewLease(context.Context, string, string, time.Duration, time.Time) (bool, error) {
+	return l.held, nil
+}
 
 // With more than one replica, a leader whose target failed and that then lost
 // the lease kept rollops_target_failing=1 for ever: not-leader comes as one
