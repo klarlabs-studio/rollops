@@ -1,6 +1,7 @@
 package grpcapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"go.klarlabs.de/rollops/internal/api"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
+	"go.klarlabs.de/rollops/internal/audit"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/rollout"
@@ -108,5 +110,22 @@ func TestTheCatalogueCarriesTheConfirmedRun(t *testing.T) {
 		IdempotencyKey: key, ConfirmDatabaseHookEnded: true})
 	if status.Code(err) != codes.Aborted {
 		t.Fatalf("the same key without the run id = %v, want a conflict, not the first answer", err)
+	}
+}
+
+// A run from before run ids (v1.5.0) has none until recovery pins one. The
+// audit then says so, instead of naming an empty run.
+func TestTheAuditSaysWhenTheConfirmedRunHasNoID(t *testing.T) {
+	h := newHookDeploymentWith(t, hookLeaseTTL, postPromoteHooks(0), false).applied(t)
+	h.hooks = map[string]func(context.Context) error{contractHook: diesOnFirstRun(h, contractHook)}
+	h.promoteThatDies(t)
+	asBefore(t, h)
+	var log bytes.Buffer
+	const reason = "the migration job was deleted by hand"
+	_, err := h.engine("engine-b", engine.WithAudit(audit.New(&log))).PromoteAdmitted(
+		engine.WithDatabaseHookEndedConfirmed(t.Context(), reason), h.plan.ID, h.actor, reason)
+	mustDeploy(t, err)
+	if !strings.Contains(log.String(), "a run without an id") || strings.Contains(log.String(), "run  of") {
+		t.Fatalf("the audit does not say the confirmed run had no id: %s", log.String())
 	}
 }
