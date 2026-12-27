@@ -575,23 +575,44 @@ func (s *Service) ResumeDeployment(ctx context.Context, req *pb.ResumeDeployment
 }
 
 func (s *Service) PromoteDeployment(ctx context.Context, req *pb.PromoteDeploymentRequest) (*pb.Deployment, error) {
-	if req.GetConfirmDatabaseHookEnded() && strings.TrimSpace(req.GetReason()) == "" {
-		return nil, errInvalid
+	reason, err := hookEndedReason(ctx, req.GetReason(), req.GetConfirmDatabaseHookEnded(), security.PermPromote)
+	if err != nil {
+		return nil, err
 	}
-	return s.action(ctx, "PromoteDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermPromote,
+	return s.action(ctx, "PromoteDeployment", req.GetDeploymentId(), reason, req.GetIdempotencyKey(), security.PermPromote,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
 			return s.engine.PromoteAdmitted(hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded()), p.ID, actor, req.GetReason())
 		})
 }
 
 func (s *Service) RollbackDeployment(ctx context.Context, req *pb.RollbackDeploymentRequest) (*pb.Deployment, error) {
-	if req.GetConfirmDatabaseHookEnded() && strings.TrimSpace(req.GetReason()) == "" {
-		return nil, errInvalid
+	reason, err := hookEndedReason(ctx, req.GetReason(), req.GetConfirmDatabaseHookEnded(), security.PermRollback)
+	if err != nil {
+		return nil, err
 	}
-	return s.action(ctx, "RollbackDeployment", req.GetDeploymentId(), req.GetReason(), req.GetIdempotencyKey(), security.PermRollback,
+	return s.action(ctx, "RollbackDeployment", req.GetDeploymentId(), reason, req.GetIdempotencyKey(), security.PermRollback,
 		func(ctx context.Context, p plan.DeploymentPlan, _ rollout.Rollout, actor rollout.Identity) (rollout.Rollout, error) {
 			return s.deploy.RollbackDeployment(hookEndedConfirmation(ctx, req.GetConfirmDatabaseHookEnded()), p.ID, actor, req.GetReason())
 		})
+}
+
+// hookEndedReason checks a confirmation that a reviewed database hook ended
+// (#423) and returns what the idempotency fingerprint compares. Only a person
+// or CI can know that a hook nobody saw return has ended; an agent cannot,
+// whatever its role. The confirmation needs a reason, and it is part of the
+// request a key stands for: the same key with another value is a conflict.
+// A request without it keeps the fingerprint it always had.
+func hookEndedReason(ctx context.Context, reason string, confirmed bool, perm security.Permission) (string, error) {
+	if !confirmed {
+		return reason, nil
+	}
+	if who := caller(ctx); who.Kind == "agent" {
+		return "", security.ErrForbidden{Identity: who, Perm: perm}
+	}
+	if strings.TrimSpace(reason) == "" {
+		return "", errInvalid
+	}
+	return reason + "\x00confirm_database_hook_ended", nil
 }
 
 // hookEndedConfirmation carries the operator's confirmation that a reviewed

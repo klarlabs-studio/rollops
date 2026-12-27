@@ -109,15 +109,6 @@ type verifyArgs struct {
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
-// hookActionArgs are promote and rollback: an action that may confirm a
-// reviewed database hook nobody saw return has ended (#423).
-type hookActionArgs struct {
-	DeploymentID      string `json:"deployment_id" jsonschema:"required"`
-	Reason            string `json:"reason,omitempty"`
-	IdempotencyKey    string `json:"idempotency_key,omitempty"`
-	DatabaseHookEnded bool   `json:"database_hook_ended,omitempty" jsonschema:"confirm that a reviewed database hook nobody saw return has ended, so it may run again now; requires reason"`
-}
-
 type actionArgs struct {
 	DeploymentID   string `json:"deployment_id" jsonschema:"required"`
 	Reason         string `json:"reason,omitempty"`
@@ -232,14 +223,12 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 			return &pb.VerifyDeploymentRequest{DeploymentId: a.DeploymentID, IdempotencyKey: a.IdempotencyKey}
 		})
 	registerTypedTool(srv, "promote_deployment", "Promote a deployment through the verification and policy gates", service.PromoteDeployment,
-		func(a hookActionArgs) *pb.PromoteDeploymentRequest {
-			return &pb.PromoteDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey,
-				ConfirmDatabaseHookEnded: a.DatabaseHookEnded}
+		func(a actionArgs) *pb.PromoteDeploymentRequest {
+			return &pb.PromoteDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
 		})
 	registerTypedTool(srv, "rollback_deployment", "Restore the previous promoted deployment when rollback checks allow it", service.RollbackDeployment,
-		func(a hookActionArgs) *pb.RollbackDeploymentRequest {
-			return &pb.RollbackDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey,
-				ConfirmDatabaseHookEnded: a.DatabaseHookEnded}
+		func(a actionArgs) *pb.RollbackDeploymentRequest {
+			return &pb.RollbackDeploymentRequest{DeploymentId: a.DeploymentID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
 		})
 	registerTypedTool(srv, "cancel_deployment", "Stop further work on an eligible deployment and keep applied changes", service.CancelDeployment,
 		func(a actionArgs) *pb.CancelDeploymentRequest {
