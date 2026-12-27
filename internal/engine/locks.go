@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/store"
 )
@@ -90,11 +91,48 @@ func (e *Engine) checkRetirementFence(ctx context.Context, targetRef string, rea
 		return nil
 	case err == nil && active.PlanID == reactivates && !active.CompletedAt.IsZero():
 		return nil
-	case err == nil || errors.Is(err, port.ErrNotFound):
+	case err == nil:
+		return e.fenced(ctx, active)
+	case errors.Is(err, port.ErrNotFound):
 		return ErrTargetRetired
 	default:
 		return err
 	}
+}
+
+// TargetFencedError says which fence holds a target, and how it ended:
+// retired (deleted), relinquished (left as it is, #417), or a retirement
+// still pending. It is an ErrTargetRetired.
+type TargetFencedError struct {
+	TargetRef string
+	PlanID    identity.PlanID
+	// Ending is the fencing plan's operation: "retire" or "relinquish".
+	Ending  string
+	Pending bool
+}
+
+func (e *TargetFencedError) Error() string {
+	switch {
+	case e.Pending:
+		return fmt.Sprintf("target %s is fenced: a retirement by plan %s is pending; finish or renew it", e.TargetRef, e.PlanID)
+	case e.Ending == "relinquish":
+		return fmt.Sprintf("target %s is fenced: relinquished by plan %s; RollOps no longer manages it, and only a reviewed reactivation takes it back",
+			e.TargetRef, e.PlanID)
+	default:
+		return fmt.Sprintf("target %s is fenced: retired by plan %s; only a reviewed reactivation takes it back", e.TargetRef, e.PlanID)
+	}
+}
+
+func (e *TargetFencedError) Unwrap() error { return ErrTargetRetired }
+
+func (e *Engine) fenced(ctx context.Context, active deployment.RetirementIntent) error {
+	fence := &TargetFencedError{TargetRef: active.TargetRef, PlanID: active.PlanID, Ending: "retire", Pending: active.CompletedAt.IsZero()}
+	if plans, ok := e.store.(interface{ Plans() port.PlanRepository }); ok {
+		if p, err := plans.Plans().Get(ctx, active.PlanID); err == nil && len(p.Operations) == 1 {
+			fence.Ending = string(p.Operations[0].Kind)
+		}
+	}
+	return fence
 }
 
 // acquireTargetLease takes the in-process lock and the Store lease for targetRef.

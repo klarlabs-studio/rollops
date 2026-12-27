@@ -59,6 +59,9 @@ func classify(err error) failure {
 		return failure{"APPROVAL_REQUIRED", "the plan requires approval", http.StatusPreconditionFailed, codes.FailedPrecondition}
 	case errors.Is(err, deploy.ErrPolicyRefused), errors.Is(err, security.ErrFrozen), errors.Is(err, engine.ErrGovernanceDenied):
 		return failure{"POLICY_DENIED", "policy denied the operation", http.StatusForbidden, codes.PermissionDenied}
+	case errors.As(err, new(*engine.TargetFencedError)):
+		// The same code as before; the message now says which fence holds.
+		return failure{"CONFLICT", err.Error(), http.StatusConflict, codes.Aborted}
 	case errors.As(err, new(*engine.HookRunChangedError)):
 		return failure{"DATABASE_HOOK_RUN_CHANGED", err.Error(), http.StatusConflict, codes.Aborted}
 	case errors.As(err, new(*engine.HookStillRunningError)):

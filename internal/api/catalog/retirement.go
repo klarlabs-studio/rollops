@@ -9,6 +9,7 @@ import (
 	"go.klarlabs.de/rollops/internal/app/port"
 	"go.klarlabs.de/rollops/internal/domain/deployment"
 	"go.klarlabs.de/rollops/internal/domain/identity"
+	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/security"
 )
 
@@ -59,7 +60,53 @@ func (s *Service) ExecuteRetirement(ctx context.Context, req *pb.ExecuteRetireme
 	if err != nil {
 		return nil, err
 	}
-	return retirementView(receipt)
+	return retirementView(receipt, plan.OperationRetire)
+}
+
+// CreateRelinquishmentPlan reviews ending management of a promoted
+// deployment's target without deleting anything (#417). It needs the same
+// scoped permission as retirement; the policy tells the two apart.
+func (s *Service) CreateRelinquishmentPlan(ctx context.Context, req *pb.CreateRelinquishmentPlanRequest) (*pb.Plan, error) {
+	id, err := parseID(req.GetDeploymentId(), identity.ParseDeploymentID)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := s.getDeployment(ctx, string(id), security.PermRetire); err != nil {
+		return nil, err
+	}
+	return replay(ctx, s, "CreateRelinquishmentPlan", req.GetIdempotencyKey(), fingerprint(string(id)), false,
+		func(ctx context.Context) (keyedResult[*pb.Plan], error) {
+			p, err := s.deploy.PlanRelinquishment(ctx, deploy.RetirementCommand{
+				DeploymentID: id, Actor: principal(caller(ctx)), Lifetime: 30 * time.Minute,
+			}, s.targetAuthorization(ctx, security.PermRetire))
+			return keyedResult[*pb.Plan]{string(p.ID), planView(p)}, err
+		}, func(ctx context.Context, result string) (*pb.Plan, error) {
+			p, err := s.authorizedPlan(ctx, identity.PlanID(result), security.PermRetire)
+			return planView(p), err
+		})
+}
+
+// ExecuteRelinquishment admits the exact approved relinquishment plan. A
+// second call for a completed plan returns the same receipt.
+func (s *Service) ExecuteRelinquishment(ctx context.Context, req *pb.ExecuteRelinquishmentRequest) (*pb.Retirement, error) {
+	id, err := parseID(req.GetPlanId(), identity.ParsePlanID)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := parseDigest(req.GetPlanHash())
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.authorizedPlan(ctx, id, security.PermRetire); err != nil {
+		return nil, err
+	}
+	receipt, err := s.deploy.ExecuteRelinquishment(ctx, deploy.RetirementAdmission{
+		PlanID: id, Hash: hash, Actor: principal(caller(ctx)),
+	}, s.targetAuthorization(ctx, security.PermRetire))
+	if err != nil {
+		return nil, err
+	}
+	return retirementView(receipt, plan.OperationRelinquish)
 }
 
 // GetRetirement reads the receipt using the original target's scope.
@@ -89,10 +136,14 @@ func (s *Service) GetRetirement(ctx context.Context, req *pb.GetRetirementReques
 	if err := s.permit(ctx, security.PermStatus, scope); err != nil {
 		return nil, err
 	}
-	return retirementView(receipt)
+	ending := plan.OperationRetire
+	if len(p.Operations) == 1 {
+		ending = p.Operations[0].Kind
+	}
+	return retirementView(receipt, ending)
 }
 
-func retirementView(r deployment.RetirementIntent) (*pb.Retirement, error) {
+func retirementView(r deployment.RetirementIntent, ending plan.OperationKind) (*pb.Retirement, error) {
 	deploymentID, err := identity.DeploymentIDForPlan(r.PreviousPlanID)
 	if err != nil {
 		return nil, err
@@ -100,5 +151,6 @@ func retirementView(r deployment.RetirementIntent) (*pb.Retirement, error) {
 	return &pb.Retirement{
 		PlanId: string(r.PlanID), PlanHash: r.Hash.String(), DeploymentId: string(deploymentID),
 		TargetRef: r.TargetRef, SupersedesPlanId: string(r.Supersedes), AdmittedAt: stamp(r.AdmittedAt), CompletedAt: stamp(r.CompletedAt),
+		Ending: string(ending),
 	}, nil
 }

@@ -68,6 +68,11 @@ type planRetirementArgs struct {
 	IdempotencyKey   string `json:"idempotency_key,omitempty"`
 }
 
+type planRelinquishmentArgs struct {
+	DeploymentID   string `json:"deployment_id" jsonschema:"required"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
 type executeRetirementArgs struct {
 	PlanID   string `json:"plan_id" jsonschema:"required"`
 	PlanHash string `json:"plan_hash" jsonschema:"required"`
@@ -191,6 +196,14 @@ func registerCatalog(srv *mcpserver.Server, service *catalogapi.Service) {
 	registerTypedTool(srv, "execute_retirement", "Execute or resume the exact independently approved retirement plan", service.ExecuteRetirement,
 		func(a executeRetirementArgs) *pb.ExecuteRetirementRequest {
 			return &pb.ExecuteRetirementRequest{PlanId: a.PlanID, PlanHash: a.PlanHash}
+		})
+	registerTypedTool(srv, "plan_relinquishment", "Store a plan that stops managing a promoted deployment's target and leaves it running; it needs a person's approval", service.CreateRelinquishmentPlan,
+		func(a planRelinquishmentArgs) *pb.CreateRelinquishmentPlanRequest {
+			return &pb.CreateRelinquishmentPlanRequest{DeploymentId: a.DeploymentID, IdempotencyKey: a.IdempotencyKey}
+		})
+	registerTypedTool(srv, "execute_relinquishment", "Execute the exact independently approved relinquishment plan; nothing on the target changes", service.ExecuteRelinquishment,
+		func(a executeRetirementArgs) *pb.ExecuteRelinquishmentRequest {
+			return &pb.ExecuteRelinquishmentRequest{PlanId: a.PlanID, PlanHash: a.PlanHash}
 		})
 	registerTypedTool(srv, "get_retirement", "Read the pending or completed workload retirement receipt", service.GetRetirement,
 		func(a explainArgs) *pb.GetRetirementRequest {

@@ -80,7 +80,16 @@ service RollOps {
   // ExecuteRetirement executes or resumes the exact approved plan.
   rpc ExecuteRetirement(ExecuteRetirementRequest) returns (Retirement);
   // GetRetirement reads a durable retirement receipt, including pending work.
+  // It also reads a relinquishment's receipt; its ending says which it was.
   rpc GetRetirement(GetRetirementRequest) returns (Retirement);
+  // CreateRelinquishmentPlan reviews ending management of a promoted
+  // deployment's target without deleting anything (ADR-0009 amendment, #417).
+  // It asks the target nothing. A server without it answers Unimplemented,
+  // so a client can never get a retirement in its place.
+  rpc CreateRelinquishmentPlan(CreateRelinquishmentPlanRequest) returns (Plan);
+  // ExecuteRelinquishment admits the exact approved relinquishment plan and
+  // fences its target at once. It never writes to the target.
+  rpc ExecuteRelinquishment(ExecuteRelinquishmentRequest) returns (Retirement);
 
   // VerifyDeployment runs the environment's checks and returns what they found.
   // A failing verdict is a successful call: the question was answered.
@@ -128,6 +137,18 @@ message GetRetirementRequest {
   string plan_id = 1;
 }
 
+// A relinquishment never supersedes a retirement: one that has started may
+// already have deleted part of the target, so it is finished or renewed.
+message CreateRelinquishmentPlanRequest {
+  string deployment_id = 1;
+  string idempotency_key = 2;
+}
+
+message ExecuteRelinquishmentRequest {
+  string plan_id = 1;
+  string plan_hash = 2;
+}
+
 message Retirement {
   string plan_id = 1;
   string plan_hash = 2;
@@ -136,6 +157,9 @@ message Retirement {
   string supersedes_plan_id = 5;
   google.protobuf.Timestamp admitted_at = 6;
   google.protobuf.Timestamp completed_at = 7;
+  // ending is how management of the target ended: "retire" deletes the
+  // workload, "relinquish" leaves it as it is.
+  string ending = 8;
 }
 
 // SetFreezeRequest sets the global switch. Active must be explicitly supplied.

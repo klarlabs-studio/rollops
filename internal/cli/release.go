@@ -49,7 +49,7 @@ func invoke[Q, R proto.Message](ctx context.Context, ops *TypedOperations, reque
 func IsTypedCommand(name string) bool {
 	switch name {
 	case "project", "environment", "artifact", "release", "plan", "diff", "deploy", "status",
-		"verify", "promote", "rollback", "cancel", "pause", "resume", "history", "target-history", "target-drift", "recent-target-activity", "fleet", "timeline", "review", "retire", "freeze", "unfreeze":
+		"verify", "promote", "rollback", "cancel", "pause", "resume", "history", "target-history", "target-drift", "recent-target-activity", "fleet", "timeline", "review", "retire", "relinquish", "freeze", "unfreeze":
 		return true
 	default:
 		return false
@@ -179,6 +179,8 @@ func (ops *TypedOperations) run(ctx context.Context, command string, a commandAr
 		return ops.review(ctx, a)
 	case "retire":
 		return ops.retirement(ctx, a)
+	case "relinquish":
+		return ops.relinquishment(ctx, a)
 	case "freeze", "unfreeze":
 		if len(a.flags) != 0 {
 			return nil, invalid("usage: rollops " + command + " [reason...] [--output json|text]")

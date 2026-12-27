@@ -313,6 +313,9 @@ Delivery:
   retire plan <deployment-id> [--supersedes <plan-id>]
   retire apply <plan-id> --plan-hash <hash>
   retire status <plan-id>
+  relinquish plan <deployment-id>       stop managing a target, leave it running
+  relinquish apply <plan-id> --plan-hash <hash>
+  relinquish status <plan-id>
   deploy --plan-id <id> --plan-hash <hash>
   status|verify|promote|cancel|pause|resume <deployment-id>
   rollback <deployment-id|environment-id>

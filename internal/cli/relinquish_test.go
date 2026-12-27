@@ -3,7 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+
+	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // relinquish is its own command, never a flag on retire: an older server
@@ -29,6 +33,26 @@ func TestTheRelinquishCommand(t *testing.T) {
 		var cmdErr *commandError
 		if !errors.As(err, &cmdErr) || cmdErr.Code != "INVALID_ARGUMENT" {
 			t.Errorf("relinquish %v = %v, want it refused before any request", args, err)
+		}
+	}
+}
+
+// A completed relinquishment reads as relinquished, so nobody takes it for
+// a deletion; a retirement's line is unchanged.
+func TestAReceiptSaysHowManagementEnded(t *testing.T) {
+	done := timestamppb.Now()
+	for _, tc := range []struct {
+		receipt *pb.Retirement
+		want    string
+	}{
+		{&pb.Retirement{PlanId: "pln_r", Ending: "retire", CompletedAt: done}, " completed\n"},
+		{&pb.Retirement{PlanId: "pln_l", Ending: "relinquish", CompletedAt: done}, " relinquished\n"},
+		{&pb.Retirement{PlanId: "pln_p", Ending: "retire"}, " pending\n"},
+	} {
+		var out strings.Builder
+		writeResult(&out, tc.receipt)
+		if !strings.HasSuffix(out.String(), tc.want) {
+			t.Errorf("%s printed %q, want it to end with %q", tc.receipt.GetPlanId(), out.String(), tc.want)
 		}
 	}
 }
