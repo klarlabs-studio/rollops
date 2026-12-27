@@ -73,10 +73,27 @@ type hookRun struct {
 	// Returned is set when the runner came back without confirming: the hook
 	// is known to have stopped, so it may run again at once.
 	Returned bool `json:"returned,omitempty"`
-	// ConfirmedBy and ConfirmedReason name the operator who confirmed that a
+	// StartUnrecorded marks a run whose start nobody recorded: the hook
+	// started under a version without run records (v1.5.0). StartedAt is
+	// then the rollout's last change before recovery, the earliest the hook
+	// can have started (#428).
+	StartUnrecorded bool `json:"startUnrecorded,omitempty"`
+	// EndConfirmed is set when a person confirmed that this run, which
+	// nobody saw return, has ended (#428).
+	EndConfirmed bool `json:"endConfirmed,omitempty"`
+	// ConfirmedBy and ConfirmedReason name the person who confirmed that a
 	// run nobody saw return had ended, and why.
 	ConfirmedBy     string `json:"confirmedBy,omitempty"`
 	ConfirmedReason string `json:"confirmedReason,omitempty"`
+}
+
+// hookWindow is the time in which a hook nobody saw return may still run.
+type hookWindow struct {
+	stage string
+	// start is the run's recorded start or, when none was recorded, the
+	// earliest it can have started.
+	start, until  time.Time
+	startRecorded bool
 }
 
 const (
@@ -89,22 +106,29 @@ const (
 // lease period covers its last save. A run nobody saw return counts from its
 // start; a checkpoint without a start time counts from the rollout's last
 // change with the longest timeout a hook may have.
-func (p reviewedDatabaseProgress) mayStillRun(reverse bool, lastChange time.Time, leaseTTL time.Duration) (startedAt, until time.Time, running bool) {
+func (p reviewedDatabaseProgress) mayStillRun(reverse bool, lastChange time.Time, leaseTTL time.Duration) (hookWindow, bool) {
 	status, run, command := p.Forward, p.ForwardRun, p.Review.Hooks.Forward
 	if reverse {
 		status, run, command = p.Reverse, p.ReverseRun, p.Review.Hooks.Reverse
 	}
-	if status != databaseStarted || run != nil && run.Returned {
-		return time.Time{}, time.Time{}, false
+	if status != databaseStarted || run != nil && (run.Returned || run.EndConfirmed) {
+		return hookWindow{}, false
 	}
-	startedAt, timeout := lastChange, maxHookTimeout
-	if run != nil && !run.StartedAt.IsZero() {
-		startedAt, timeout = run.StartedAt, command.Timeout
+	w := hookWindow{stage: stageName(reverse), start: lastChange}
+	timeout := maxHookTimeout
+	switch {
+	case run != nil && run.StartUnrecorded:
+		w.start = run.StartedAt
+	case run != nil && !run.StartedAt.IsZero():
+		w.start, w.startRecorded, timeout = run.StartedAt, true, command.Timeout
 		if timeout == 0 {
 			timeout = defaultHookTimeout
 		}
 	}
-	return startedAt, startedAt.Add(timeout + leaseTTL), true
+	// Never shorter than the hook's own timeout plus one lease period.
+	timeout = max(timeout, command.Timeout)
+	w.until = w.start.Add(timeout + leaseTTL)
+	return w, true
 }
 
 func stageName(reverse bool) string {
@@ -118,48 +142,61 @@ func stageName(reverse bool) string {
 // deployment over it, while an earlier run of the hook may still be running
 // (#423). It is an ErrTargetBusy that says until when.
 type HookStillRunningError struct {
-	Stage     string
-	StartedAt time.Time
-	Until     time.Time
+	Stage string
+	// StartedAt is the hook's recorded start or, when StartRecorded is false,
+	// the deployment's last change before it was interrupted.
+	StartedAt     time.Time
+	StartRecorded bool
+	Until         time.Time
 }
 
 func (e *HookStillRunningError) Error() string {
-	return fmt.Sprintf("the reviewed database hook (%s) started at %s may still be running; it is repeated after %s, or earlier when an operator confirms it ended",
-		e.Stage, e.StartedAt.UTC().Format(time.RFC3339), e.Until.UTC().Format(time.RFC3339))
+	start := "started at " + e.StartedAt.UTC().Format(time.RFC3339)
+	if !e.StartRecorded {
+		start = "recorded no start time; the deployment last changed at " + e.StartedAt.UTC().Format(time.RFC3339) + ", and the hook"
+	}
+	return fmt.Sprintf("the reviewed database hook (%s) %s may still be running; it is repeated after %s, or earlier when a person confirms it ended",
+		e.Stage, start, e.Until.UTC().Format(time.RFC3339))
 }
 
 func (e *HookStillRunningError) Unwrap() error { return ErrTargetBusy }
 
-func errHookMayStillRun(stage string, startedAt, until time.Time) error {
-	return &HookStillRunningError{Stage: stage, StartedAt: startedAt, Until: until}
+func errHookMayStillRun(w hookWindow) error {
+	return &HookStillRunningError{Stage: w.stage, StartedAt: w.start, StartRecorded: w.startRecorded, Until: w.until}
 }
 
 type hookEndedKey struct{}
 
-// WithDatabaseHookEndedConfirmed marks a promote or rollback in which the
-// operator confirms that a reviewed database hook nobody saw return has
-// ended, so it may run again before its timeout window has passed. The
-// command's reason is required and recorded with the operator's name.
-func WithDatabaseHookEndedConfirmed(ctx context.Context) context.Context {
-	return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{})
+// WithDatabaseHookEndedConfirmed marks an apply, promote or rollback in
+// which a person confirms that a reviewed database hook nobody saw return
+// has ended, so that the hook, or a new deployment over it, need not wait
+// for its timeout window. The reason is required and recorded with the
+// person's name. Only a person or CI may confirm; the API refuses agents.
+func WithDatabaseHookEndedConfirmed(ctx context.Context, reason string) context.Context {
+	return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{reason: reason})
 }
 
-type hookConfirmation struct{ by string }
+type hookConfirmation struct{ by, reason string }
 
-// withHookConfirmer names the operator of a confirmed command.
+// withHookConfirmer names the person of a confirmed command.
 func withHookConfirmer(ctx context.Context, actor rollout.Identity) context.Context {
 	if c, ok := ctx.Value(hookEndedKey{}).(*hookConfirmation); ok && c.by == "" {
-		return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{by: actor.Kind + ":" + actor.Name})
+		return context.WithValue(ctx, hookEndedKey{}, &hookConfirmation{by: actor.Kind + ":" + actor.Name, reason: c.reason})
 	}
 	return ctx
 }
 
-func hookConfirmer(ctx context.Context) (string, bool) {
-	c, ok := ctx.Value(hookEndedKey{}).(*hookConfirmation)
-	if !ok || c.by == "" {
-		return "", false
+// hookConfirmer returns who confirmed a hook's end and why. A confirmation
+// without a reason is refused.
+func hookConfirmer(ctx context.Context) (by, reason string, ok bool, err error) {
+	c, found := ctx.Value(hookEndedKey{}).(*hookConfirmation)
+	if !found || c.by == "" {
+		return "", "", false, nil
 	}
-	return c.by, true
+	if strings.TrimSpace(c.reason) == "" {
+		return "", "", false, errors.Join(ErrDeploymentState, errors.New("confirming that a database hook ended needs a reason"))
+	}
+	return c.by, c.reason, true, nil
 }
 
 func loadReviewedDatabase(r rollout.Rollout) (*reviewedDatabaseProgress, error) {
@@ -250,14 +287,13 @@ func (e *Engine) runReviewedDatabase(ctx context.Context, r *rollout.Rollout, st
 		run = &state.ReverseRun
 	}
 	var confirmed *hookRun
-	if startedAt, until, running := state.mayStillRun(reverse, r.UpdatedAt, e.leaseTTL); running && e.now().Before(until) {
-		by, ok := hookConfirmer(ctx)
-		if !ok {
-			return errHookMayStillRun(stage, startedAt, until)
+	if window, running := state.mayStillRun(reverse, r.UpdatedAt, e.leaseTTL); running && e.now().Before(window.until) {
+		by, reason, ok, err := hookConfirmer(ctx)
+		if err != nil {
+			return err
 		}
-		reason, _ := ctx.Value(commandReasonKey{}).(string)
-		if strings.TrimSpace(reason) == "" {
-			return errors.Join(ErrDeploymentState, errors.New("confirming that a database hook ended needs a reason"))
+		if !ok {
+			return errHookMayStillRun(window)
 		}
 		confirmed = &hookRun{ConfirmedBy: by, ConfirmedReason: reason}
 		e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase),
@@ -354,13 +390,73 @@ func (e *Engine) checkHookSettled(ctx context.Context, ref string) error {
 		return err
 	}
 	for _, reverse := range []bool{false, true} {
-		if startedAt, until, running := database.mayStillRun(reverse, latest.UpdatedAt, e.leaseTTL); running && e.now().Before(until) {
-			return errHookMayStillRun(stageName(reverse), startedAt, until)
+		if window, running := database.mayStillRun(reverse, latest.UpdatedAt, e.leaseTTL); running && e.now().Before(window.until) {
+			if err := e.confirmHookEnded(ctx, &latest, database, reverse, window); err != nil {
+				return err
+			}
 		}
 	}
 	if latest.Phase == rollout.PhaseVerifying && database.Review.Hooks.When == release.DatabasePostPromote && database.Forward == databaseStarted {
 		return fmt.Errorf("%w: deployment %s has a post-promote database hook without a confirmed outcome; promote or roll it back first",
 			ErrTargetBusy, latest.ID)
+	}
+	return nil
+}
+
+// confirmHookEnded records, on the interrupted run itself, that a person
+// confirmed its end (#428). Without a confirmation the hook may still run,
+// and the deployment over it is refused. The caller holds the target lease.
+func (e *Engine) confirmHookEnded(ctx context.Context, r *rollout.Rollout, database *reviewedDatabaseProgress, reverse bool, window hookWindow) error {
+	by, reason, ok, err := hookConfirmer(ctx)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errHookMayStillRun(window)
+	}
+	run := &database.ForwardRun
+	if reverse {
+		run = &database.ReverseRun
+	}
+	previous := runID(*run)
+	ended := hookRun{RunID: previous, StartedAt: window.start, StartUnrecorded: !window.startRecorded}
+	if *run != nil {
+		ended = **run
+	}
+	if ended.RunID == "" {
+		ended.RunID = e.newID()
+	}
+	ended.EndConfirmed, ended.ConfirmedBy, ended.ConfirmedReason = true, by, reason
+	*run = &ended
+	if err := e.writeCheckpoint(ctx, r, *database, window.stage, previous); err != nil {
+		return err
+	}
+	e.record(audit.Entry{Action: audit.ActionApply, RolloutID: r.ID, TargetRef: r.TargetRef, Phase: string(r.Phase),
+		Actor: rollout.Identity{Name: by}, Detail: "confirmed that the reviewed database hook (" + window.stage + ") of this deployment ended: " + reason})
+	return nil
+}
+
+// pinUnrecordedStart gives a hook that started before run records existed
+// a run whose start is the rollout's last change, before recovery changes
+// it (#428): the window of such a hook counts from there, not from the
+// recovery. The caller holds the target lease.
+func (e *Engine) pinUnrecordedStart(ctx context.Context, r *rollout.Rollout) error {
+	database, err := loadReviewedDatabase(*r)
+	if err != nil || database == nil {
+		return err
+	}
+	for _, reverse := range []bool{false, true} {
+		status, run := database.Forward, &database.ForwardRun
+		if reverse {
+			status, run = database.Reverse, &database.ReverseRun
+		}
+		if status != databaseStarted || *run != nil {
+			continue
+		}
+		*run = &hookRun{RunID: e.newID(), StartedAt: r.UpdatedAt, StartUnrecorded: true}
+		if err := e.writeCheckpoint(ctx, r, *database, stageName(reverse), ""); err != nil {
+			return err
+		}
 	}
 	return nil
 }

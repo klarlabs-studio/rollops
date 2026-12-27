@@ -233,12 +233,11 @@ func TestAnOperatorCanConfirmThatAHookEnded(t *testing.T) {
 	h := newHookDeploymentWith(t, hookLeaseTTL, postPromoteHooks(0), false).applied(t)
 	h.hooks = map[string]func(context.Context) error{contractHook: diesOnFirstRun(h, contractHook)}
 	h.promoteThatDies(t)
-	confirmed := engine.WithDatabaseHookEndedConfirmed(t.Context())
-
-	if _, err := h.promoteAs(confirmed, "engine-b", ""); err == nil || h.callsOf(contractHook) != 1 {
+	const reason = "the migration job was deleted by hand"
+	if _, err := h.promoteAs(engine.WithDatabaseHookEndedConfirmed(t.Context(), " "), "engine-b", reason); err == nil || h.callsOf(contractHook) != 1 {
 		t.Fatalf("a confirmation without a reason was taken: err=%v runs=%d", err, h.callsOf(contractHook))
 	}
-	r, err := h.promoteAs(confirmed, "engine-b", "the migration job was deleted by hand")
+	r, err := h.promoteAs(engine.WithDatabaseHookEndedConfirmed(t.Context(), reason), "engine-b", reason)
 	mustDeploy(t, err)
 	if r.Phase != rollout.PhasePromoted || h.callsOf(contractHook) != 2 {
 		t.Fatalf("phase=%s runs=%d, want promoted after a confirmed second run", r.Phase, h.callsOf(contractHook))

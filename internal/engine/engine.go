@@ -1054,7 +1054,7 @@ func (e *Engine) Apply(ctx context.Context, req ApplyRequest) (*rollout.Rollout,
 	} else if found {
 		return nil, ErrTargetBusy
 	}
-	if err := e.checkHookSettled(ctx, ref); err != nil {
+	if err := e.checkHookSettled(withHookConfirmer(ctx, req.Initiator), ref); err != nil {
 		return nil, err
 	}
 	if req.RequireSettledTarget {

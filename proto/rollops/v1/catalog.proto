@@ -902,6 +902,14 @@ message ApplyPlanRequest {
 
   string idempotency_key = 3;
   string plan_hash = 4;
+
+  // confirm_database_hook_ended says a person knows that a reviewed database
+  // hook of the target's latest deployment, which nobody saw return, has
+  // ended, so this deployment need not wait for the hook's timeout window.
+  // It requires detail as the reason; an agent may not confirm. The person
+  // and reason are recorded with the interrupted hook's run. This
+  // deployment still runs its own hooks.
+  bool confirm_database_hook_ended = 5;
 }
 
 message GetDeploymentRequest {

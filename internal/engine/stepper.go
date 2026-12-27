@@ -241,6 +241,9 @@ func (e *Engine) tickLocked(ctx context.Context, r rollout.Rollout, cfg *config.
 // snapshot, or one that could not be decoded or restored.
 func (e *Engine) recoverInterrupted(ctx context.Context, r rollout.Rollout, why string) (*rollout.Rollout, error) {
 	if _, err := identity.ParsePlanID(r.ID); err == nil {
+		if err := e.pinUnrecordedStart(ctx, &r); err != nil {
+			return &r, err
+		}
 		r.Phase = rollout.PhaseFailed
 		r.StepperSnap = nil
 		r.UpdatedAt = e.now()
