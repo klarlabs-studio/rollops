@@ -100,6 +100,8 @@ export const RetirementSchema = z.object({
   deploymentId: z.string(),
   admittedAt: z.string(),
   completedAt: z.string().optional(),
+  // How management ended: 'retire' deletes, 'relinquish' leaves the target as it is.
+  ending: z.string().optional(),
 });
 
 export type Retirement = z.infer<typeof RetirementSchema>;

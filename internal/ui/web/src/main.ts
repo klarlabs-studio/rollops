@@ -335,8 +335,51 @@ const App = defineComponent({
         this.busy = false;
       }
     },
+    async planRelinquishment(deploymentId: string): Promise<void> {
+      if (this.busy || this.planLoading) return;
+      this.busy = true;
+      this.retirementError = '';
+      try {
+        const response = await this.fetchJSON('/ui/api/deployments/' + encodeURIComponent(deploymentId) + '/relinquishment-plan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const plan = PlanSchema.parse(response);
+        this.resetPlanReview();
+        this.plan = plan;
+        this.planInput = plan.id;
+        this.back();
+      } catch (e) {
+        this.retirementError = e instanceof Error ? e.message : 'Could not plan relinquishment';
+        this.flash(this.retirementError, true);
+      } finally {
+        this.busy = false;
+      }
+    },
+    async executeRelinquishment(): Promise<void> {
+      const plan = this.plan;
+      if (!plan || this.busy || this.planLoading || this.retirement?.completedAt) return;
+      if (!window.confirm('Stop managing the target of plan ' + plan.id + '? Nothing on the target is changed.')) return;
+      this.busy = true;
+      this.retirementError = '';
+      try {
+        const response = await this.fetchJSON('/ui/api/plans/' + encodeURIComponent(plan.id) + '/relinquishment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ planHash: plan.hash }),
+        });
+        this.retirement = RetirementSchema.parse(response);
+      } catch (e) {
+        this.retirementError = e instanceof Error ? e.message : 'Could not execute relinquishment';
+      } finally {
+        this.busy = false;
+        void this.refresh();
+      }
+    },
     async retirementReceipt(plan: Plan): Promise<void> {
-      if (plan.operations[0]?.kind !== 'retire') return;
+      const kind = plan.operations[0]?.kind;
+      if (kind !== 'retire' && kind !== 'relinquish') return;
       try {
         const receipt = RetirementSchema.parse(await this.fetchJSON('/ui/api/plans/' + encodeURIComponent(plan.id) + '/retirement'));
         if (this.plan?.id === plan.id) this.retirement = receipt;
