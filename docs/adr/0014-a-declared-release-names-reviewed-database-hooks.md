@@ -1,6 +1,7 @@
 # ADR-0014 — A declared release names reviewed database hooks
 
-- **Status:** proposed
+- **Status:** accepted by the owner on 2026-12-27, with both owner decisions
+  answered as recommended (see "Owner decisions")
 - **Date:** 2026-12-27
 - **Spec:** `docs/architecture/rollops-next.md` §12 · ADR-0010 · ADR-0012
 - **Invariants touched:** INV-002, INV-005, INV-011, INV-012
@@ -179,11 +180,13 @@ Not in scope:
 
 ## Owner decisions
 
+Decided by the owner on 2026-12-27.
+
 1. **Compatibility under image automation.** When the current release asserts
    `backwardCompatible: true`, automation could copy it forward unread, or
-   propose nothing and wait for a person. Recommendation: propose nothing, and
-   copy only `false`.
+   propose nothing and wait for a person. **Decided: automation proposes
+   nothing; only `false` is copied forward.**
 2. **One hook or a list.** A release names one forward and at most one reverse
-   hook, as the catalog does today, or a list of them. Recommendation: one,
-   because the known case needs one and a list can come later without breaking
-   anything.
+   hook, as the catalog does today, or a list of them. **Decided: one forward
+   hook and at most one reverse hook.** A list can come later without
+   breaking anything.

@@ -81,9 +81,9 @@ require exact plan admission, append-only events, and replay safety.
 INV-012 keeps credentials and resource contents out of the preview.
 INV-014 governs capability declaration. INV-016 governs migration.
 
-## Amendment (proposed, 2026-12-27): relinquish a target without deleting it
+## Amendment (2026-12-27, owner): relinquish a target without deleting it
 
-Status: proposed; the owner accepts or rejects it. Issue: #417.
+Status: accepted by the owner on 2026-12-27. Issue: #417.
 
 ### Context
 
