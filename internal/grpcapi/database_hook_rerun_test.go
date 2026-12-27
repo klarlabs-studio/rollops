@@ -12,7 +12,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/api"
-	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/domain/identity"
@@ -331,8 +330,7 @@ func TestTheCatalogueCarriesTheOperatorsHookConfirmation(t *testing.T) {
 	h.promoteThatDies(t)
 	rbac := security.LocalRBACPolicy()
 	rbac.Bind(h.actor.Kind+":"+h.actor.Name, security.RoleAdmin)
-	service := catalogapi.New(t.Context(), h.engine("engine-b"), h.db, rbac)
-	t.Cleanup(service.Wait)
+	service := newCatalogService(t, t.Context(), h.engine("engine-b"), h.db, rbac)
 	addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-operator": h.actor}))
 	catalog := dialCatalog(t, addr, "t-operator").Catalog()
 	ctx := t.Context()
@@ -384,8 +382,7 @@ func TestAnAgentCannotConfirmThatAHookEnded(t *testing.T) {
 	agent := rollout.Identity{Kind: "agent", Name: "release-agent"}
 	rbac := security.LocalRBACPolicy()
 	rbac.Bind("agent:release-agent", security.RoleAdmin)
-	service := catalogapi.New(t.Context(), h.engine("engine-b"), h.db, rbac)
-	t.Cleanup(service.Wait)
+	service := newCatalogService(t, t.Context(), h.engine("engine-b"), h.db, rbac)
 	addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-agent": agent}))
 	catalog := dialCatalog(t, addr, "t-agent").Catalog()
 	id, err := identity.DeploymentIDForPlan(h.plan.ID)
@@ -411,8 +408,7 @@ func TestTheHookConfirmationIsPartOfTheIdempotencyKey(t *testing.T) {
 	h.promoteThatDies(t)
 	rbac := security.LocalRBACPolicy()
 	rbac.Bind(h.actor.Kind+":"+h.actor.Name, security.RoleAdmin)
-	service := catalogapi.New(t.Context(), h.engine("engine-b"), h.db, rbac)
-	t.Cleanup(service.Wait)
+	service := newCatalogService(t, t.Context(), h.engine("engine-b"), h.db, rbac)
 	addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-operator": h.actor}))
 	catalog := dialCatalog(t, addr, "t-operator").Catalog()
 	id, err := identity.DeploymentIDForPlan(h.plan.ID)
