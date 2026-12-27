@@ -155,7 +155,7 @@ func TestStoredApprovalThroughLocalAndDaemonCLI(t *testing.T) {
 			rbac.DefineRole(security.Role{Name: "op", Grants: []security.Grant{{Perm: security.PermApprove}}})
 			rbac.Bind("human:felix", "op")
 			rbac.Bind("agent:viewer", security.RoleAgent)
-			service := catalogapi.New(ctx, eng, db, rbac)
+			service := newCatalogService(t, ctx, eng, db, rbac)
 			ops := cli.InProcess(service, actor)
 			wrongHash := digest.Of([]byte("previous revision")).String()
 			granted := true

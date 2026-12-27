@@ -129,8 +129,7 @@ func TestUnclearTimeoutAfterACrashRollsBackOnce(t *testing.T) {
 		Perm: security.PermRollback, Scope: security.Scope{TargetRef: "checkout/dev/app"},
 	}}})
 	policy.Bind("system:canary-rollback", "canary-undo")
-	api := catalog.New(t.Context(), eng, db, policy)
-	t.Cleanup(api.Wait)
+	api := newCatalogService(t, t.Context(), eng, db, policy)
 	for range 3 {
 		api.RecoverAutomaticRollbacks(t.Context())
 		mustDeploy(t, eng.RecoverStoredDeployments(t.Context()))
@@ -237,8 +236,7 @@ func TestDeploymentStatusShowsTheCanaryHold(t *testing.T) {
 	admin := catalog.WithCaller(t.Context(), rollout.Identity{Kind: "human", Name: "admin"})
 	hold := func(eng *engine.Engine, db *sqlite.Store, id identity.DeploymentID) *pb.CanaryHold {
 		t.Helper()
-		api := catalog.New(t.Context(), eng, db, policy)
-		t.Cleanup(api.Wait)
+		api := newCatalogService(t, t.Context(), eng, db, policy)
 		d, err := api.GetDeployment(admin, &pb.GetDeploymentRequest{Id: string(id)})
 		mustDeploy(t, err)
 		return d.GetCanaryHold()

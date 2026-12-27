@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/api"
-	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -101,7 +100,7 @@ func TestStoredDeploymentPlanThroughCLI(t *testing.T) {
 			rbac := security.LocalRBACPolicy()
 			rbac.Bind("human:felix", security.RoleAdmin)
 			rbac.Bind("agent:viewer", security.RoleAgent)
-			service := catalogapi.New(ctx, eng, db, rbac)
+			service := newCatalogService(t, ctx, eng, db, rbac)
 			ops := cli.InProcess(service, actor)
 			if mode == "daemon" {
 				addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{
@@ -334,7 +333,7 @@ func TestStoredDeploymentPlanRefusals(t *testing.T) {
 			}
 			rbac := security.LocalRBACPolicy()
 			rbac.Bind("human:felix", security.RoleAdmin)
-			service := catalogapi.New(ctx, eng, db, rbac)
+			service := newCatalogService(t, ctx, eng, db, rbac)
 			addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-felix": actor}))
 			remote := dialCatalog(t, addr, "t-felix")
 			if _, err := remote.Catalog().ApplyPlan(ctx, &pb.ApplyPlanRequest{PlanId: string(p.ID), PlanHash: p.Hash.String()}); status.Code(err) != tc.wantCode {

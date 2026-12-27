@@ -20,7 +20,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.klarlabs.de/rollops/internal/api"
-	catalogapi "go.klarlabs.de/rollops/internal/api/catalog"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/security"
 )
@@ -104,7 +103,7 @@ func newTestServer(t *testing.T, opts ...grpc.ServerOption) *grpc.Server {
 	db, _, eng := deploymentEngine(t)
 	policy := security.LocalRBACPolicy()
 	policy.Bind("human:felix", security.RoleAdmin)
-	svc := catalogapi.New(t.Context(), eng, db, policy)
+	svc := newCatalogService(t, t.Context(), eng, db, policy)
 	return NewGRPCServer(svc, api.TokenAuth{"t-felix": {Kind: "human", Name: "felix"}}, opts...)
 }
 
