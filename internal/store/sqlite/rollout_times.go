@@ -20,6 +20,12 @@ var migrationLog io.Writer = os.Stderr
 // time does not parse is left as it is and counted, so one damaged row
 // cannot keep the store from opening after an upgrade.
 func sortableRolloutTimes(ctx context.Context, tx *sql.Tx) error {
+	// The legacy schema creates the table on every real open; the domain
+	// migrations alone, as their own test applies them, have none.
+	var tables int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'rollouts'`).Scan(&tables); err != nil || tables == 0 {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT rowid, created_at, updated_at FROM rollouts`)
 	if err != nil {
 		return err

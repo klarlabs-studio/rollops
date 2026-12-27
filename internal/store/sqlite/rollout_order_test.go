@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -165,5 +166,81 @@ func TestTheMigrationLeavesARowItCannotParseAndSaysSo(t *testing.T) {
 	}
 	if got := said.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "1 rollout row") {
 		t.Fatalf("the migration said %q, want one line counting one row", got)
+	}
+}
+
+// A new installation: a store opened on an empty path reaches the latest
+// schema and lists rollouts in time order.
+func TestANewEmptyStoreOpensAtTheLatestSchema(t *testing.T) {
+	s, err := OpenChecked(t.Context(), filepath.Join(t.TempDir(), "rollops.db"))
+	if err != nil {
+		t.Fatalf("a new store does not open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	applied := appliedVersions(t, s.db)
+	if last, want := applied[len(applied)-1], domainMigrations[len(domainMigrations)-1].version; last != want {
+		t.Fatalf("a new store is at schema %d, want %d", last, want)
+	}
+	assertNewestFirst(t, s)
+}
+
+// The oldest store this version upgrades: the legacy schema alone, with
+// rollouts written in the trimmed form.
+func TestTheOldestSupportedStoreUpgradesToSortableTimes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollops.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := time.Date(2026, 12, 27, 12, 0, 1, 500_000_000, time.UTC)
+	newer := older.Add(50 * time.Millisecond)
+	err = func() error {
+		defer func() { _ = db.Close() }()
+		if err := applyLegacySchema(t.Context(), db); err != nil {
+			return err
+		}
+		legacy := &Store{db: db}
+		for id, at := range map[string]time.Time{"older": older, "newer": newer} {
+			if err := legacy.SaveRollout(t.Context(), rollout.Rollout{ID: id, TargetRef: "shop/prod/app", Phase: rollout.PhasePromoted, CreatedAt: at, UpdatedAt: at}); err != nil {
+				return err
+			}
+			trimmed := at.Format(time.RFC3339Nano)
+			if _, err := db.Exec(`UPDATE rollouts SET created_at = ?, updated_at = ? WHERE id = ?`, trimmed, trimmed, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := OpenChecked(t.Context(), path)
+	if err != nil {
+		t.Fatalf("the oldest supported store does not upgrade: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	var text string
+	if err := s.db.QueryRow(`SELECT updated_at FROM rollouts WHERE id = 'older'`).Scan(&text); err != nil || text != sortableTime(older) {
+		t.Fatalf("an upgraded rollout time reads %q (%v), want %q", text, err, sortableTime(older))
+	}
+	all, err := s.ListRollouts(t.Context(), 0)
+	if err != nil || len(all) != 2 || all[0].ID != "newer" {
+		t.Fatalf("after the upgrade the list is %v (%v), want newer first", ids(all), err)
+	}
+}
+
+func assertNewestFirst(t *testing.T, s *Store) {
+	t.Helper()
+	at := time.Date(2026, 12, 27, 12, 0, 1, 500_000_000, time.UTC)
+	for i, id := range []string{"older", "newer"} {
+		when := at.Add(time.Duration(i) * 50 * time.Millisecond)
+		if err := s.SaveRollout(t.Context(), rollout.Rollout{ID: id, TargetRef: "shop/prod/app", Phase: rollout.PhasePromoted, CreatedAt: when, UpdatedAt: when}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.ListRollouts(t.Context(), 0)
+	if err != nil || len(all) != 2 || all[0].ID != "newer" {
+		t.Fatalf("the list is %v (%v), want newer first", ids(all), err)
 	}
 }
