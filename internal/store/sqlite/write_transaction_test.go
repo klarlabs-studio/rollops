@@ -20,7 +20,10 @@ func TestTwoReadThenWriteTransactionsBothCommit(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	ctx := t.Context()
-	read := make(chan struct{}, 2)
+	// Each worker marks its read once, also when it fails before reading,
+	// so waiting for both marks cannot hang.
+	var reads sync.WaitGroup
+	reads.Add(2)
 	proceed := make(chan struct{})
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
@@ -28,12 +31,15 @@ func TestTwoReadThenWriteTransactionsBothCommit(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			var once sync.Once
+			markRead := func() { once.Do(reads.Done) }
+			defer markRead()
 			errs[i] = s.WithinTransaction(ctx, func(ctx context.Context) error {
 				var n int
 				if err := s.conn(ctx).QueryRowContext(ctx, `SELECT count(*) FROM rollouts`).Scan(&n); err != nil {
 					return err
 				}
-				read <- struct{}{}
+				markRead()
 				select {
 				case <-proceed:
 				case <-time.After(2 * time.Second):
@@ -43,16 +49,7 @@ func TestTwoReadThenWriteTransactionsBothCommit(t *testing.T) {
 			})
 		}()
 	}
-	// Release both writers once both have read, or after a while: a worker
-	// that failed before its read never signals, and the test must still
-	// reach its assertions instead of hanging.
-	deadline := time.After(3 * time.Second)
-	for range 2 {
-		select {
-		case <-read:
-		case <-deadline:
-		}
-	}
+	reads.Wait()
 	close(proceed)
 	wg.Wait()
 	for i, err := range errs {
