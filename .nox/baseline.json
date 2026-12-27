@@ -549,6 +549,168 @@
       "reason": "Accurate and wanted (#381). Keyless cosign needs the workflow's OIDC token: Fulcio issues the short-lived signing certificate against it, so the signature names this repository, this workflow and this tag instead of a key anybody holds. Exactly two jobs request it: goreleaser (signs checksums.txt) and sign (signs and attests the image index by digest, then verifies both). Neither runs npm or restores a cache, goreleaser runs at a pinned version, and the UI-bundle check that runs npm ci has its own job without a token. nox fingerprints this rule by content, so this entry covers every id-token: write line in release.yml; internal/stack/release_workflow_test.go is what keeps it to these two jobs and fails if a third asks for one. Re-verify if that test changes, if the workflow gains a pull_request or workflow_dispatch trigger, or if a step with a token checks out anything but the tag.",
       "owner": "felixgeelhaar",
       "created_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "fingerprint": "4b7e357754a2e9ed6f46ce6b6648438cb1c48bb37c3279e06045d44cddd7e431",
+      "rule_id": "IAC-131",
+      "file_path": "deploy/kubernetes/cluster-events.yaml",
+      "severity": "medium",
+      "reason": "Wrong finding: the policy exists. The same file declares NetworkPolicy isolate-alloy-events in namespace observability, whose podSelector app.kubernetes.io/name: alloy-events selects exactly this Deployment's pods, admitting only the observability namespace on port 12345. Reported upstream as nox-hq/nox#1538. Remove this entry when that is fixed; re-verify if the policy or the pod labels change.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "b833814cd334cd286cd0e5f76169b23cd6708c02ef10350c75ec92259cd5203b",
+      "rule_id": "IAC-131",
+      "file_path": "examples/hetero/kubernetes.yaml",
+      "severity": "low",
+      "reason": "Documentation example, not a deployed manifest: a RolloutConfig whose Deployment is a string in spec.target.spec.manifest, showing a Kubernetes target beside an SSH target. Whether a NetworkPolicy applies is a property of the cluster the example is pointed at, not of the release it rolls out; a v1 inline manifest is exactly one Deployment document (internal/target/kubernetes/inline.go), so a policy could not travel with it anyway. Same judgement as the existing entries for the other examples.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "bfbe1960e34464048cda76cdcf5569a1bf9f5d0483cf7775c4d55c66c376f4fc",
+      "rule_id": "IAC-132",
+      "file_path": "demo/rollops.yaml",
+      "severity": "medium",
+      "reason": "A PodDisruptionBudget is not part of a release. This manifest is the workload the in-cluster daemon rolls out on every change; a PDB belongs to the namespace setup, applied once, and keeping the manifest one Deployment document keeps it valid as a v1 inline manifest (internal/target/kubernetes/inline.go accepts exactly one document). Re-verify if the demo gains a namespace setup file, where a PDB would belong.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "c7d51732a4f4502b2df896abec7b121fd2d0eb755524ff1fb7e1db468255d750",
+      "rule_id": "IAC-132",
+      "file_path": "examples/canary-with-feature-flags.example.yaml",
+      "severity": "low",
+      "reason": "A PodDisruptionBudget is not part of a release. The manifest in this RolloutConfig is the workload a canary rolls out, and a v1 inline manifest is exactly one Deployment document (internal/target/kubernetes/inline.go); a PDB belongs to the namespace setup, applied once and not moved by each release. The example shows the canary and feature-flag fields; its pod spec carries requests, limits, probes and a security context.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "c6325dd215cc76e9f956020faabdd286b7ff4e11e6cbc75378154f143be7c5af",
+      "rule_id": "IAC-139",
+      "file_path": "examples/hetero/kubernetes.yaml",
+      "severity": "low",
+      "reason": "No liveness probe is possible: the container is registry.k8s.io/pause:3.9, which listens on no port and runs nothing a probe could test (its image config exposes no ports). The manifest says so in a comment and tells readers to probe a real workload on the port it serves. Re-verify if the example image changes.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "1162ebdb9057407ef6a384704fa9835b19aeeff5a83694dad187c35adc478172",
+      "rule_id": "IAC-139",
+      "file_path": "examples/kubernetes-rollout.example.yaml",
+      "severity": "low",
+      "reason": "No liveness probe is possible: the container is registry.k8s.io/pause:3.9, which listens on no port and runs nothing a probe could test. The image is pinned by three CLI tests that rewrite it (internal/cli/migrate_test.go, migrate_tcp_probe_test.go). The manifest says so in a comment and tells readers to probe a real workload. Re-verify if the example image changes.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "eb7bb5ad768d063d903583cb2bbca84d9a9872fe2cd61d99d80a1814d72d1628",
+      "rule_id": "IAC-140",
+      "file_path": "examples/hetero/kubernetes.yaml",
+      "severity": "low",
+      "reason": "No readiness probe is possible: the container is registry.k8s.io/pause:3.9, which listens on no port and serves nothing (its image config exposes no ports). The manifest says so in a comment and tells readers to probe a real workload on the port it serves. Re-verify if the example image changes.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "243f468f1cb9130edb84698c0c0d970de2e8e64ad205918d0a795bb3f0e40543",
+      "rule_id": "IAC-140",
+      "file_path": "examples/kubernetes-rollout.example.yaml",
+      "severity": "low",
+      "reason": "No readiness probe is possible: the container is registry.k8s.io/pause:3.9, which listens on no port and serves nothing. The image is pinned by three CLI tests that rewrite it (internal/cli/migrate_test.go, migrate_tcp_probe_test.go). The manifest says so in a comment and tells readers to probe a real workload. Re-verify if the example image changes.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "25d25702373c06c163af148cbb809c48ff64b0850d73fe72ebaa60432a4d3a9a",
+      "rule_id": "IAC-141",
+      "file_path": "deploy/kubernetes/cluster-events.yaml",
+      "severity": "medium",
+      "reason": "One replica by design, stated in the manifest: alloy-events watches the Kubernetes event API and ships each event to Loki; two watchers would ship every event twice, which is why the strategy is Recreate. A gap of a few seconds during a restart is covered by the storage path, which remembers the last shipped event. Re-verify if the collector gains leader election.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "96fa1d5d08d99e0b4ee6503ad7b2e24b6994930a9908725abd856a463a638242",
+      "rule_id": "IAC-141",
+      "file_path": "examples/hetero/kubernetes.yaml",
+      "severity": "low",
+      "reason": "Documentation example of a Kubernetes target paired with an SSH target on a one-node minikube; the replica count is not what it demonstrates, and a second pause replica would add no availability. Same judgement as the existing entry for examples/kubernetes-rollout.example.yaml.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "efffd45e45bdf218052ebd23a0a2fc2295219290f6341d868fed455c871b6993",
+      "rule_id": "IAC-155",
+      "file_path": ".github/workflows/nox-remediate.yml",
+      "severity": "medium",
+      "reason": "workflow_dispatch here runs exactly what the weekly schedule runs, the shared klarlabs-studio remediation, and only people with write access can dispatch it. The job calls a reusable workflow, and a job that calls one cannot name an environment (GitHub allows only name, uses, with, secrets, needs, if, permissions, concurrency and strategy there), so the approval the rule asks for would have to live in the shared workflow. Re-verify if the shared workflow changes what it may do.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "be245a4499fe01a73e9664baf0ed8c855e243ef4da2b278bd541e113a9dfae2e",
+      "rule_id": "IAC-306",
+      "file_path": ".github/workflows/release.yml",
+      "severity": "medium",
+      "reason": "Second occurrence, the sign job: keyless cosign needs the workflow's OIDC token so Fulcio can issue a short-lived certificate naming this repository, workflow and tag (#381); it signs the image, attests SLSA provenance and the per-platform SBOMs (#414). The first occurrence (goreleaser job, signing checksums.txt) has its own entry. The workflow runs only on tag pushes.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "603d6538d4e71b7d4058db610cfc0e512f84f3e7f587695a04148e49e25895f7",
+      "rule_id": "IAC-314",
+      "file_path": ".github/workflows/provenance-main.yml",
+      "severity": "medium",
+      "reason": "contents: write is how the attest job pushes refs/notes/warden, the provenance note for commits the forge created (squash merges); GitHub has no narrower permission for pushing a notes ref. The workflow runs on pushes to main only, serialised, and its other job steps read. Re-verify if the job starts pushing anything besides the notes ref.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "67d1566bc98dd13ba7ce93f32980089dd18f1516c29d70443f17566e2ea4dea6",
+      "rule_id": "IAC-315",
+      "file_path": ".github/workflows/release.yml",
+      "severity": "low",
+      "reason": "The sign job writes to GHCR: cosign stores the image signature, the SLSA provenance attestation and the per-platform SBOM attestations next to the image in the registry. Without packages: write there is nowhere to put them. The workflow runs only on tag pushes.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "67d1566bc98dd13ba7ce93f32980089dd18f1516c29d70443f17566e2ea4dea6",
+      "rule_id": "IAC-315",
+      "file_path": ".github/workflows/release.yml",
+      "severity": "low",
+      "reason": "The latest job moves the :latest tag in GHCR to the signed index, after the sign job verified it; moving a tag is a registry write. It runs only for stable tags. The workflow runs only on tag pushes.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "c230330d93503486093882bb8cf4c65f81f82532664833e67b023a15f4840863",
+      "rule_id": "IAC-370",
+      "file_path": "deploy/kubernetes/cluster-events.yaml",
+      "severity": "low",
+      "reason": "Deliberate: fsGroup 473 equals runAsUser and runAsGroup 473, the collector's own user, so the emptyDir mounted at /var/lib/alloy (the last-shipped event position) is writable to it under readOnlyRootFilesystem. Re-verify if the image's user changes.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "cbfaa748974e233f4ea08d98e90cad364961b355217c0c6922239e10e71f5d77",
+      "rule_id": "IAC-390",
+      "file_path": "examples/canary-with-feature-flags.example.yaml",
+      "severity": "info",
+      "reason": "The soft form is deliberate: a required anti-affinity rule leaves replicas unschedulable whenever there are fewer nodes than replicas, which during a canary means the new pods may never start. Preferred spreads them where the topology allows. Same judgement as the entry for demo/rollops.yaml.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "fingerprint": "61d3e741dec4105c662ee50117b3386280419e75c115e43dd38441dcab631034",
+      "rule_id": "SEC-162",
+      "file_path": "internal/target/ssh/host_key_test.go",
+      "severity": "medium",
+      "reason": "Wrong finding: the string is an OpenSSH public key in authorized_keys format (ssh-ed25519 ... other), the second key TestADifferentHostKeyIsRefused pins to prove a mismatched host key is refused. A public key is not a secret. Reported upstream as nox-hq/nox#1537; remove this entry when that is fixed.",
+      "owner": "felixgeelhaar",
+      "created_at": "2026-12-27T00:00:00Z"
     }
   ]
 }

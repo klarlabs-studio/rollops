@@ -28,8 +28,25 @@ spec:
             metadata:
               labels: {app: web}
             spec:
+              securityContext:
+                runAsNonRoot: true
+                # The pause image's own user (USER 65535:65535).
+                runAsUser: 65535
+                runAsGroup: 65535
+                seccompProfile: { type: RuntimeDefault }
               containers:
                 - name: pause
                   image: registry.k8s.io/pause:3.9
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities:
+                      drop: ["ALL"]
+                  resources:
+                    requests: { cpu: 1m, memory: 4Mi }
+                    limits: { cpu: 10m, memory: 8Mi }
+                  # No probes: pause listens on nothing and does nothing, so
+                  # a probe could only test itself. Give a real workload
+                  # readiness and liveness probes on the port it serves.
   strategy:
     type: rolling
