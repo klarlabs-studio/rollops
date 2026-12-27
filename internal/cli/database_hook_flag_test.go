@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"go.klarlabs.de/rollops/internal/domain/identity"
@@ -34,6 +35,27 @@ func TestTheDatabaseHookEndedFlag(t *testing.T) {
 		var cmdErr *commandError
 		if !errors.As(err, &cmdErr) || cmdErr.Code != "INVALID_ARGUMENT" {
 			t.Errorf("%s %v = %v, want it refused before any request", tc.command, tc.args, err)
+		}
+	}
+}
+
+// deploy takes the same confirmation, with --detail as its reason (#428).
+func TestDeployTakesTheDatabaseHookEndedFlag(t *testing.T) {
+	ops := &TypedOperations{}
+	for _, args := range [][]string{
+		{"--plan-id=pln_x", "--plan-hash=sha256:x", "--database-hook-ended=maybe", "--detail=backup host rebooted"},
+		{"--plan-id=pln_x", "--plan-hash=sha256:x", "--database-hook-ended=true"},
+		{"--plan-id=pln_x", "--plan-hash=sha256:x", "--database-hook-ended=true", "--detail= "},
+	} {
+		a, err := parseCommandArgs(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ops.deploy(context.Background(), a)
+		var cmdErr *commandError
+		if !errors.As(err, &cmdErr) || cmdErr.Code != "INVALID_ARGUMENT" || !strings.Contains(cmdErr.Message, "database-hook-ended") ||
+			strings.Contains(cmdErr.Message, "unknown option") {
+			t.Errorf("deploy %v = %v, want it refused before any request, naming the flag", args, err)
 		}
 	}
 }

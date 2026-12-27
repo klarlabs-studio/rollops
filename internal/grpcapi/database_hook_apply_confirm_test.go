@@ -9,10 +9,12 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"go.klarlabs.de/rollops/internal/api"
 	pb "go.klarlabs.de/rollops/internal/api/catalog/rollopscatalogv1"
 	"go.klarlabs.de/rollops/internal/app/deploy"
+	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/rollout"
 	"go.klarlabs.de/rollops/internal/security"
 )
@@ -92,5 +94,34 @@ func TestAPersonCanConfirmAtApplyThatAnInterruptedHookEnded(t *testing.T) {
 	}
 	if _, err = operator.ApplyPlan(t.Context(), apply(reason, false, "apply-after-confirm")); status.Code(err) != codes.Aborted {
 		t.Fatalf("the same key without the confirmation = %v, want a conflict", err)
+	}
+}
+
+// Only a person present at the apply can know that a hook ended: a
+// scheduled apply cannot carry the confirmation.
+func TestAScheduledApplyCannotConfirmThatAHookEnded(t *testing.T) {
+	ctx := t.Context()
+	db, target, eng := deploymentEngine(t)
+	actor := rollout.Identity{Kind: "human", Name: "release-operator"}
+	env, rel, _ := seedDeployment(t, db, identity.Principal{ID: actor.Name, Type: identity.PrincipalHuman})
+	rbac := security.LocalRBACPolicy()
+	rbac.Bind(actor.Kind+":"+actor.Name, security.RoleAdmin)
+	service := newCatalogService(t, ctx, eng, db, rbac)
+	addr := listenCatalog(t, NewGRPCServer(service, api.TokenAuth{"t-operator": actor}))
+	operator := dialCatalog(t, addr, "t-operator").Catalog()
+	reviewed, err := operator.CreatePlan(ctx, &pb.CreatePlanRequest{EnvironmentId: string(env.ID), ReleaseId: string(rel.ID),
+		Strategy: pb.Strategy_STRATEGY_ROLLING, ScheduledFor: timestamppb.New(time.Now().Add(time.Hour))})
+	mustDeploy(t, err)
+	_, err = operator.ApplyPlan(ctx, &pb.ApplyPlanRequest{PlanId: reviewed.GetId(), PlanHash: reviewed.GetHash(),
+		Detail: "the backup host was rebooted", ConfirmDatabaseHookEnded: true})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a scheduled apply with a confirmation = %v, want InvalidArgument", err)
+	}
+	if d, err := operator.GetDeployment(ctx, &pb.GetDeploymentRequest{Id: reviewed.GetId()}); err == nil && d.GetStatus() == pb.DeploymentStatus_DEPLOYMENT_STATUS_QUEUED {
+		t.Fatal("the refused apply queued the schedule")
+	}
+	service.Wait()
+	if len(target.applied) != 0 {
+		t.Fatalf("the refused schedule wrote the target %d times", len(target.applied))
 	}
 }

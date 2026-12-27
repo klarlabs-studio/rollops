@@ -30,19 +30,27 @@ func TestHookRunWindow(t *testing.T) {
 		{name: "old checkpoint: the longest timeout from the last change", running: true,
 			progress:  reviewedDatabaseProgress{Forward: databaseStarted},
 			wantStart: lastChange, wantUntil: lastChange.Add(maxHookTimeout + ttl)},
+		{name: "unrecorded start pinned before recovery: the longest timeout from there", running: true,
+			progress:  reviewedDatabaseProgress{Forward: databaseStarted, ForwardRun: &hookRun{RunID: "a", StartedAt: started, StartUnrecorded: true}},
+			wantStart: started, wantUntil: started.Add(maxHookTimeout + ttl)},
+		{name: "a person confirmed the end",
+			progress: reviewedDatabaseProgress{Forward: databaseStarted, ForwardRun: &hookRun{RunID: "a", StartedAt: started, EndConfirmed: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.progress.Review.Hooks = hooks
-			start, until, running := tc.progress.mayStillRun(false, lastChange, ttl)
-			if running != tc.running || !start.Equal(tc.wantStart) || !until.Equal(tc.wantUntil) {
-				t.Fatalf("mayStillRun = %v %v %v, want %v %v %v", start, until, running, tc.wantStart, tc.wantUntil, tc.running)
+			w, running := tc.progress.mayStillRun(false, lastChange, ttl)
+			if running != tc.running || !w.start.Equal(tc.wantStart) || !w.until.Equal(tc.wantUntil) {
+				t.Fatalf("mayStillRun = %+v %v, want %v %v %v", w, running, tc.wantStart, tc.wantUntil, tc.running)
+			}
+			if running && w.startRecorded != (tc.progress.ForwardRun != nil && !tc.progress.ForwardRun.StartUnrecorded) {
+				t.Fatalf("startRecorded = %v for %+v", w.startRecorded, tc.progress.ForwardRun)
 			}
 		})
 	}
 
 	unset := reviewedDatabaseProgress{Forward: databaseStarted, ForwardRun: &hookRun{RunID: "a", StartedAt: started}}
 	unset.Review.Hooks = release.DatabaseHooks{Forward: release.DatabaseCommand{Command: "contract"}}
-	if _, until, _ := unset.mayStillRun(false, lastChange, ttl); !until.Equal(started.Add(defaultHookTimeout + ttl)) {
-		t.Fatalf("a hook without a timeout runs at most the default %s: until = %v", defaultHookTimeout, until)
+	if w, _ := unset.mayStillRun(false, lastChange, ttl); !w.until.Equal(started.Add(defaultHookTimeout + ttl)) {
+		t.Fatalf("a hook without a timeout runs at most the default %s: until = %v", defaultHookTimeout, w.until)
 	}
 }
