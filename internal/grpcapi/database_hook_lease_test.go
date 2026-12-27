@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,8 +56,13 @@ type hookDeployment struct {
 	plan   plan.DeploymentPlan
 	svc    deploy.DeploymentService
 	actor  rollout.Identity
-	// hook is what the registered command does when the engine runs it.
-	hook func(ctx context.Context) error
+	cmd    deploy.PlanCommand
+	// hook is what the registered command does when the engine runs it;
+	// hooks, by command path, overrides it for one command.
+	hook  func(ctx context.Context) error
+	hooks map[string]func(ctx context.Context) error
+	// calls counts runs per command path.
+	calls sync.Map
 	// leaseFaults counts down: while positive, each lease renewal fails
 	// once. Negative fails every renewal.
 	leaseFaults atomic.Int64
@@ -67,14 +73,33 @@ type hookDeployment struct {
 // target, as two rollopsd processes would.
 func newHookDeployment(t *testing.T, leaseTTL, hookTimeout time.Duration) *hookDeployment {
 	t.Helper()
-	t.Setenv(config.DatabaseCommandsEnv, `{"backup":{"`+hookTarget+`":["/usr/bin/backup","private-arguments"]}}`)
+	return newHookDeploymentWith(t, leaseTTL, release.DatabaseHooks{
+		Forward:            release.DatabaseCommand{Command: "backup", Timeout: hookTimeout},
+		When:               release.DatabasePreDeploy,
+		BackwardCompatible: true,
+	}, false)
+}
+
+// newHookDeploymentWith is newHookDeployment for any reviewed hooks. The
+// registered commands are /usr/bin/<name>.
+func newHookDeploymentWith(t *testing.T, leaseTTL time.Duration, hooks release.DatabaseHooks, automaticRollback bool) *hookDeployment {
+	t.Helper()
+	t.Setenv(config.DatabaseCommandsEnv, `{`+
+		`"backup":{"`+hookTarget+`":["/usr/bin/backup","private-arguments"]},`+
+		`"contract":{"`+hookTarget+`":["/usr/bin/contract","private-arguments"]},`+
+		`"restore":{"`+hookTarget+`":["/usr/bin/restore","private-arguments"]}}`)
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "deploy.db"))
 	mustDeploy(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	h := &hookDeployment{db: db, target: &recordingDeploymentTarget{trackAppliedFingerprint: true}}
 	reg := itarget.NewRegistry()
 	reg.Register("kubernetes", testtarget.Factory("kubernetes", func(config.Target) (testtarget.Double, error) { return h.target, nil }))
-	runner := databaseRunnerFunc(func(ctx context.Context, _ []string) error {
+	runner := databaseRunnerFunc(func(ctx context.Context, args []string) error {
+		n, _ := h.calls.LoadOrStore(args[0], new(atomic.Int64))
+		n.(*atomic.Int64).Add(1)
+		if run, ok := h.hooks[args[0]]; ok {
+			return run(ctx)
+		}
 		if h.hook == nil {
 			return errors.New("no hook expected")
 		}
@@ -105,16 +130,14 @@ func newHookDeployment(t *testing.T, leaseTTL, hookTimeout time.Duration) *hookD
 	mustDeploy(t, err)
 
 	next := registerNextDeploymentRelease(t, db, principal, initial)
-	next.Database = release.DatabaseHooks{
-		Forward:            release.DatabaseCommand{Command: "backup", Timeout: hookTimeout},
-		When:               release.DatabasePreDeploy,
-		BackwardCompatible: true,
-	}
+	next.Database = hooks
 	next.ID, next.Version = "", "1.1.1"
 	next, err = release.New(identity.NewGenerator(), identity.NewSystemClock(), principal, next)
 	mustDeploy(t, err)
 	mustDeploy(t, db.Releases().Create(ctx, next))
 	cmd.ReleaseID = next.ID
+	cmd.AutomaticRollback = automaticRollback
+	h.cmd = cmd
 	h.plan, err = h.svc.PlanDeployment(ctx, cmd, nil)
 	mustDeploy(t, err)
 	if len(h.target.applied) != 1 {
@@ -124,6 +147,15 @@ func newHookDeployment(t *testing.T, leaseTTL, hookTimeout time.Duration) *hookD
 }
 
 func allowAnyTarget(config.Target) error { return nil }
+
+// callsOf is how often the registered command at path ran.
+func (h *hookDeployment) callsOf(path string) int64 {
+	n, ok := h.calls.Load(path)
+	if !ok {
+		return 0
+	}
+	return n.(*atomic.Int64).Load()
+}
 
 // requireNoNewWrite fails unless the target still holds only the baseline.
 func (h *hookDeployment) requireNoNewWrite(t *testing.T) {
@@ -341,4 +373,61 @@ func TestCancellingTheCallerDuringTheHookStopsBeforeAnyWrite(t *testing.T) {
 	mustDeploy(t, h.engine("engine-b").RecoverStoredDeployments(t.Context()))
 	h.requireNoNewWrite(t)
 	h.requirePhase(t, rollout.PhaseFailed)
+}
+
+const (
+	contractHook = "/usr/bin/contract"
+	restoreHook  = "/usr/bin/restore"
+	backupHook   = "/usr/bin/backup"
+)
+
+func postPromoteHooks(timeout time.Duration) release.DatabaseHooks {
+	return release.DatabaseHooks{
+		Forward:            release.DatabaseCommand{Command: "contract", Timeout: timeout},
+		When:               release.DatabasePostPromote,
+		BackwardCompatible: true,
+	}
+}
+
+func reverseHooks() release.DatabaseHooks {
+	return release.DatabaseHooks{
+		Forward:            release.DatabaseCommand{Command: "backup"},
+		Reverse:            release.DatabaseCommand{Command: "restore"},
+		When:               release.DatabasePreDeploy,
+		BackwardCompatible: true,
+	}
+}
+
+// applied applies the planned deployment; it is then verifying.
+func (h *hookDeployment) applied(t *testing.T) *hookDeployment {
+	t.Helper()
+	_, err := h.svc.ApplyStoredPlan(t.Context(), h.plan.ID, h.actor, allowAnyTarget)
+	mustDeploy(t, err)
+	return h
+}
+
+func (h *hookDeployment) promoteAs(ctx context.Context, owner, reason string) (rollout.Rollout, error) {
+	return h.engine(owner).PromoteAdmitted(ctx, h.plan.ID, h.actor, reason)
+}
+
+func (h *hookDeployment) checkpoint(t *testing.T) string {
+	t.Helper()
+	r, err := h.db.LoadRollout(t.Context(), string(h.plan.ID))
+	mustDeploy(t, err)
+	return string(r.ReviewedDatabase)
+}
+
+// stealLease gives the target to engine-b while engine-a still works.
+func (h *hookDeployment) stealLease(ctx context.Context, t *testing.T) {
+	if err := h.db.ReleaseLease(ctx, hookLeaseKey, "engine-a"); err != nil {
+		t.Error(err)
+	}
+	if taken, err := h.db.AcquireLease(ctx, hookLeaseKey, "engine-b", time.Hour, time.Now().UTC()); err != nil || !taken {
+		t.Errorf("engine-b could not take the free target: taken=%v err=%v", taken, err)
+	}
+}
+
+func (h *hookDeployment) freeLease(t *testing.T, owner string) {
+	t.Helper()
+	mustDeploy(t, h.db.ReleaseLease(t.Context(), hookLeaseKey, owner))
 }
