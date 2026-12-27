@@ -59,7 +59,7 @@ func sortableRolloutTimes(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	if unparsed > 0 {
-		_, _ = fmt.Fprintf(migrationLog, "sqlite: %d rollout row(s) kept a time that does not parse; only their order in the rollout lists may be wrong (#438)\n", unparsed)
+		_, _ = fmt.Fprintf(migrationLog, "sqlite: %d rollout row(s) have a time that does not parse and were left as they are; such a row cannot be read, and the rollout lists fail on it until it is repaired (#438)\n", unparsed)
 	}
 	return nil
 }
