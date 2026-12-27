@@ -114,7 +114,8 @@ object.
 - **Same review and authority as retirement.** It uses the same permission
   (`rollouts.retire`) and the same scoped policy decision point; the policy
   input names the operation, so a policy can allow one and forbid the
-  other. It requires approval like every retirement plan. An agent may plan
+  other. A policy that forbids `retire` therefore does not forbid
+  `relinquish`; to forbid both, it must name both. It requires approval like every retirement plan. An agent may plan
   a relinquishment, but cannot execute one that no person has approved.
 - **Settled targets only.** Execution takes the target lease. It refuses
   while a deployment, pause or rollback is in flight on the target, or while

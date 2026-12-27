@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -24,10 +25,20 @@ import (
 
 const relinquishedState = "relinquished"
 
+// errRetirementStarted refuses a relinquishment over a retirement that has
+// been admitted: it may already have deleted part of the workload, so
+// "leave it running as it is" would not be true, and nobody would be left to
+// finish the deletion. The person finishes or renews the retirement first.
+var errRetirementStarted = fmt.Errorf("%w: a retirement of this target has started and may have deleted part of it; "+
+	"finish or renew that retirement instead of relinquishing", engine.ErrTargetRetired)
+
 // PlanRelinquishment reviews ending management of a promoted deployment's
 // target without deleting anything. Planning reads; it changes no target.
 func (s DeploymentService) PlanRelinquishment(ctx context.Context, cmd RetirementCommand,
 	authorize func(config.Target) error) (plan.DeploymentPlan, error) {
+	if cmd.Supersedes != "" {
+		return plan.DeploymentPlan{}, errRetirementStarted
+	}
 	return s.planEnding(ctx, cmd, authorize, s.reviewRelinquishOperation)
 }
 
@@ -59,8 +70,7 @@ func (s DeploymentService) ExecuteRelinquishment(ctx context.Context, cmd Retire
 		return deployment.RetirementIntent{}, ErrUnsupportedPlan
 	}
 	op := p.Operations[0]
-	supersedes, err := retirementPredecessor(op, relinquishmentChanges)
-	if err != nil || op.Diff.Changes[0].Path != retirementDeploymentPath {
+	if len(op.Diff.Changes) != relinquishmentChanges || op.Diff.Changes[0].Path != retirementDeploymentPath {
 		return deployment.RetirementIntent{}, ErrUnsupportedPlan
 	}
 	previous := identity.DeploymentID(op.Diff.Changes[0].From)
@@ -98,8 +108,9 @@ func (s DeploymentService) ExecuteRelinquishment(ctx context.Context, cmd Retire
 		case !errors.Is(err, port.ErrNotFound):
 			return err
 		}
+		// Any fence on the target, a started retirement included, refuses.
 		current, err := intents.Active(ctx, target.Ref)
-		if err := checkRetirementPredecessor(current, err, previousPlanID, supersedes); err != nil {
+		if err := checkRetirementPredecessor(current, err, previousPlanID, ""); err != nil {
 			return err
 		}
 		if err := p.CheckApplicable(s.clock.Now(), env.Revision); err != nil {
@@ -120,13 +131,12 @@ func (s DeploymentService) ExecuteRelinquishment(ctx context.Context, cmd Retire
 		if err != nil {
 			return err
 		}
-		bindRetirementPredecessor(&reviewed, supersedes)
 		if reviewed.ID != op.ID || reviewed.Target != op.Target || !slices.Equal(reviewed.Diff.Changes, op.Diff.Changes) {
 			return plan.ErrPlanStale
 		}
 		now := s.clock.Now().UTC()
 		intent := deployment.RetirementIntent{PlanID: p.ID, Hash: p.Hash, PreviousPlanID: previousPlanID,
-			TargetRef: target.Ref, Supersedes: supersedes, AdmittedAt: now}
+			TargetRef: target.Ref, AdmittedAt: now}
 		err = s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
 			admitted, err := intents.Admit(ctx, intent)
 			if err != nil {
