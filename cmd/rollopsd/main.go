@@ -9,7 +9,9 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -52,27 +54,71 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := runWith(os.Args[1:], os.Stdout, os.Stderr)
+	switch code := exitCode(err); code {
+	case 0:
+	case 2: // the usage is already on stderr
+		os.Exit(code)
+	default:
 		fmt.Fprintln(os.Stderr, "rollopsd:", err)
-		os.Exit(1)
+		os.Exit(code)
 	}
 }
 
-func run(args []string) error {
-	if len(args) > 0 && (args[0] == "version" || args[0] == "--version") {
-		_, _ = fmt.Fprintln(os.Stdout, version.String())
-		return nil
-	}
+const usage = `usage: rollopsd                       start the server (configured by ROLLOPS_* environment variables)
+       rollopsd version               print the version
+       rollopsd backup <destination>  write a consistent copy of the store
+       rollopsd help                  print this help
+`
 
+// usageError is an argument rollopsd does not know. It ends with exit code 2
+// before anything is opened, bound or cloned (#446).
+type usageError struct{ arg string }
+
+func (e usageError) Error() string { return fmt.Sprintf("unknown argument %q", e.arg) }
+
+func exitCode(err error) int {
+	var unknown usageError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &unknown):
+		return 2
+	default:
+		return 1
+	}
+}
+
+func run(args []string) error { return runWith(args, os.Stdout, os.Stderr) }
+
+// runWith reads the arguments before anything else: only no argument at all
+// starts the server, so help or a typing error beside a running server
+// touches nothing (#446).
+func runWith(args []string, stdout, stderr io.Writer) error {
 	dbPath := envOr("ROLLOPS_DB", "rollops.db")
-	if len(args) > 0 && args[0] == "backup" {
+	switch {
+	case len(args) == 0:
+		return serve(dbPath)
+	case len(args) == 1 && (args[0] == "version" || args[0] == "--version"):
+		_, _ = fmt.Fprintln(stdout, version.String())
+		return nil
+	case args[0] == "backup":
 		if len(args) != 2 || args[1] == "" {
 			return fmt.Errorf("usage: rollopsd backup <destination>")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		return backupStore(ctx, dbPath, args[1])
+	case len(args) == 1 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help"):
+		_, _ = fmt.Fprint(stdout, usage)
+		return nil
+	default:
+		_, _ = fmt.Fprint(stderr, usage)
+		return usageError{arg: args[0]}
 	}
+}
+
+func serve(dbPath string) error {
 	addr := envOr("ROLLOPS_ADDR", ":8080")
 
 	// Zero-trust transport: TLS 1.3 on every non-loopback listener, mTLS on the
@@ -82,6 +128,39 @@ func run(args []string) error {
 	tlsCfg, err := servertls.FromEnv()
 	if err != nil {
 		return err
+	}
+
+	// Bind the listeners before the store is opened and before anything is
+	// cloned: a second rollopsd beside a running one ends here, without a
+	// trace (#446). Fail closed on plaintext exposure first: a non-loopback
+	// bind ships bearer tokens and the UI password in cleartext. Native TLS is
+	// required for any non-loopback bind (no override); loopback binds may stay
+	// plaintext for a same-host reverse proxy / in-pod sidecar-mesh hop.
+	if err := ensureTransportSecure(addr, "HTTP", tlsCfg); err != nil {
+		return err
+	}
+	grpcAddr, mcpAddr := os.Getenv("ROLLOPS_GRPC_ADDR"), os.Getenv("ROLLOPS_MCP_ADDR")
+	if grpcAddr != "" {
+		if err := ensureTransportSecure(grpcAddr, "gRPC", tlsCfg); err != nil {
+			return err
+		}
+	}
+	if mcpAddr != "" {
+		if err := ensureTransportSecure(mcpAddr, "MCP", tlsCfg); err != nil {
+			return err
+		}
+	}
+	httpLis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = httpLis.Close() }()
+	var grpcLis net.Listener
+	if grpcAddr != "" {
+		if grpcLis, err = net.Listen("tcp", grpcAddr); err != nil {
+			return err
+		}
+		defer func() { _ = grpcLis.Close() }()
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -212,14 +291,6 @@ func run(args []string) error {
 	// certs. See requireClientCertIfConfigured.
 	top.Handle("/", requireClientCertIfConfigured(api.Handler(catalog, httpAuth), tlsCfg))
 
-	// Fail closed on plaintext exposure: a non-loopback bind ships bearer tokens
-	// and the UI password in cleartext. Native TLS is required for any
-	// non-loopback bind (no override); loopback binds may stay plaintext for a
-	// same-host reverse proxy / in-pod sidecar-mesh hop.
-	if err := ensureTransportSecure(addr, "HTTP", tlsCfg); err != nil {
-		return err
-	}
-
 	// Timeouts bound slow/idle clients (pre-auth slowloris protection). The read
 	// header timeout is tight; overall read/write are generous enough for large
 	// config uploads and streamed responses.
@@ -315,10 +386,7 @@ func run(args []string) error {
 	// MCP agent surface, embedded by default when an address is configured. It is
 	// a machine control-plane surface, so it gets TLS + mTLS (require client cert
 	// when a CA is set) exactly like gRPC.
-	if mcpAddr := os.Getenv("ROLLOPS_MCP_ADDR"); mcpAddr != "" {
-		if err := ensureTransportSecure(mcpAddr, "MCP", tlsCfg); err != nil {
-			return err
-		}
+	if mcpAddr != "" {
 		// Per-caller bearer auth: each MCP caller presents a token that resolves to
 		// a distinct identity, so RBAC applies per caller instead of authorizing
 		// every connection as one fixed agent. mTLS (below) still proves a trusted
@@ -342,14 +410,7 @@ func run(args []string) error {
 
 	// Typed gRPC surface (CLI daemon mode + agents) on its own port. Machine
 	// control plane: TLS + mTLS (require client cert when a CA is set).
-	if grpcAddr := os.Getenv("ROLLOPS_GRPC_ADDR"); grpcAddr != "" {
-		if err := ensureTransportSecure(grpcAddr, "gRPC", tlsCfg); err != nil {
-			return err
-		}
-		lis, err := net.Listen("tcp", grpcAddr)
-		if err != nil {
-			return err
-		}
+	if grpcLis != nil {
 		var grpcOpts []grpc.ServerOption
 		if tlsCfg != nil {
 			tc, err := tlsCfg.ServerTLS(tlsCfg.HasClientCA())
@@ -366,7 +427,7 @@ func run(args []string) error {
 		go func() {
 			fmt.Fprintf(os.Stderr, "rollopsd: gRPC on %s (TLS=%s mTLS=%s)\n",
 				grpcAddr, onOff(tlsCfg != nil), onOff(tlsCfg.HasClientCA()))
-			_ = gs.Serve(lis)
+			_ = gs.Serve(grpcLis)
 		}()
 	}
 
@@ -378,15 +439,15 @@ func run(args []string) error {
 	}()
 
 	fmt.Fprintf(os.Stderr, "rollopsd: listening on %s (db %s) HTTP TLS=%s mTLS(api)=%s\n",
-		addr, dbPath, onOff(tlsCfg != nil), onOff(tlsCfg.HasClientCA()))
+		httpLis.Addr(), dbPath, onOff(tlsCfg != nil), onOff(tlsCfg.HasClientCA()))
 
-	// certs come from the GetCertificate callback, so ListenAndServeTLS is called
-	// with empty cert/key paths.
+	// certs come from the GetCertificate callback, so ServeTLS is called with
+	// empty cert/key paths.
 	var serveErr error
 	if tlsCfg != nil {
-		serveErr = srv.ListenAndServeTLS("", "")
+		serveErr = srv.ServeTLS(httpLis, "", "")
 	} else {
-		serveErr = srv.ListenAndServe()
+		serveErr = srv.Serve(httpLis)
 	}
 	if serveErr != nil && serveErr != http.ErrServerClosed {
 		return serveErr

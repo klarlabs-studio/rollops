@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Fixed:
+
+- **`rollopsd --help` or a mistyped argument no longer starts a second
+  server** (#446). Only `rollopsd` without arguments starts the server.
+  `help`, `-h` and `--help` print the usage and exit 0; any other unknown
+  argument prints it to stderr and exits 2. Nothing is opened or cloned
+  for them. The server now binds its HTTP and gRPC listeners before it
+  opens the store or clones a watched repository, so a second server
+  beside a running one ends at the taken address and touches nothing.
+  `rollopsd version extra` is now refused like any unknown argument.
+
 ## v1.7.0 - A target can leave RollOps' management; concurrent writes wait their turn
 
 Released 2026-12-27.
