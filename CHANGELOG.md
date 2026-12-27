@@ -14,6 +14,14 @@ Changed:
   the same flags, the same version stamp and CGO off, as before; the runtime
   stage, its checksum-verified tools, the signature, the provenance and the
   SBOMs are unchanged.
+- **One command verifies a published release:** `scripts/verify-release.sh
+  <tag>`, read-only. It checks the image's signature and provenance, the
+  signed checksums of the binaries, the SBOMs, and that the release notes are
+  the tag's CHANGELOG section. A negative check passes only when cosign
+  refuses for the reason the check is about; any other error fails as "could
+  not be judged". The downloaded binary runs only after its checksums and
+  their signature passed. It exits non-zero when any check fails. The release
+  checklist runs it before a pin.
 
 ## v1.6.0 - A database hook runs once and keeps its target; every release carries SBOMs
 

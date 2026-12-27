@@ -83,6 +83,17 @@ release workflow's identity for the tag, and fails if either does not verify.
 PR, against the index digest you will pin. Never pin a digest that fails
 these checks.
 
+One read-only command runs all of them, and the negative checks that must
+fail, and compares the release notes with the tag's CHANGELOG section. It
+prints one line per check, names its download directory, and exits non-zero
+when any check fails:
+
+```sh
+scripts/verify-release.sh "$TAG"
+```
+
+The commands below are what it runs, for reading and for checking by hand.
+
 ```sh
 TAG=v1.5.0
 DIGEST=sha256:...   # the multi-arch index: docker buildx imagetools inspect ghcr.io/klarlabs-studio/rollopsd:$TAG
