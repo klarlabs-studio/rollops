@@ -84,26 +84,30 @@ type Store struct {
 
 // Open opens (creating if needed) the database at path and applies migrations.
 // It is safe to call on an existing database; migrations are idempotent.
-func Open(path string) (*Store, error) {
-	return open(context.Background(), path, nil)
+func Open(path string, opts ...OpenOption) (*Store, error) {
+	return open(context.Background(), path, nil, opts...)
 }
 
 // OpenChecked checks the existing database before applying migrations. A
 // failed check leaves the database at its original path for operator recovery.
-func OpenChecked(ctx context.Context, path string) (*Store, error) {
-	return open(ctx, path, checkStartupIntegrity)
+func OpenChecked(ctx context.Context, path string, opts ...OpenOption) (*Store, error) {
+	return open(ctx, path, checkStartupIntegrity, opts...)
 }
 
 // OpenForV1 checks for unfinished original rollouts and queued schedules before applying any migrations.
-func OpenForV1(ctx context.Context, path string) (*Store, error) {
-	return open(ctx, path, checkV1Startup)
+func OpenForV1(ctx context.Context, path string, opts ...OpenOption) (*Store, error) {
+	return open(ctx, path, checkV1Startup, opts...)
 }
 
 func checkStartupIntegrity(ctx context.Context, db *sql.DB) error {
 	return checkIntegrity(db.QueryRowContext(ctx, "PRAGMA integrity_check(1)"), "integrity_check")
 }
 
-func open(ctx context.Context, path string, check func(context.Context, *sql.DB) error) (*Store, error) {
+func open(ctx context.Context, path string, check func(context.Context, *sql.DB) error, opts ...OpenOption) (*Store, error) {
+	var cfg openConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 	// Busy timeout + WAL keep the single-writer daemon and one-shot CLI from
 	// tripping over each other on the same file.
 	// _txlock=immediate: a write transaction takes the write lock when it
@@ -126,6 +130,14 @@ func open(ctx context.Context, path string, check func(context.Context, *sql.DB)
 			return nil, err
 		}
 	}
+	// A store a migration will change is copied first, under the lock the
+	// migration below then runs in (#444).
+	release, err := prepareMigration(ctx, db, path, cfg.backup)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	defer release()
 	if err := applyLegacySchema(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err

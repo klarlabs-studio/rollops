@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+Upgrade notes:
+
+- **Free space before an update that migrates the store:** the data volume
+  needs at least twice the size of the store and its `-wal` file free, or
+  rollopsd stops before migrating and says so (#444).
+
+Added:
+
+- **rollopsd copies the store before a schema migration** (#444). The copy
+  is written with the code of `rollopsd backup`, checked, and named with a
+  running number, the schema it holds and the schema the upgrade goes to;
+  only then does the migration run. It lies beside the store, or in
+  `ROLLOPS_MIGRATION_BACKUP_DIR`, with mode `0600`. Three are kept: the
+  oldest copy of the upgrade under way and the two newest. If the copy cannot be written, nothing is migrated and the
+  start stops. `ROLLOPS_MIGRATION_BACKUP=off` migrates without a copy on
+  purpose. The `rollops` CLI does the same when it opens a store in-process.
+  See docs/sqlite-backup.md for the way back.
+
 ## v1.7.1 - rollopsd starts only when asked to
 
 Released 2026-12-28.

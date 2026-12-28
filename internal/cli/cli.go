@@ -197,7 +197,11 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 		if dbPath == "" {
 			dbPath = "rollops.db"
 		}
-		db, err := sqlite.Open(dbPath)
+		backup, err := sqlite.MigrationBackupFromEnv(os.Getenv)
+		var db *sqlite.Store
+		if err == nil {
+			db, err = sqlite.Open(dbPath, sqlite.WithMigrationBackup(backup))
+		}
 		if err != nil {
 			_, _ = fmt.Fprintf(a.Out, "database: fail (%v)\n", err)
 			failed = append(failed, "database")

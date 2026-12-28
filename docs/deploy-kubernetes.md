@@ -106,6 +106,20 @@ kubectl -n rollops-system port-forward svc/rollopsd 8080:80   # open http://loca
 when the check fails. `/livez` checks for process-slot headroom. It lets
 Kubernetes restart a pod whose cgroup has exhausted its PID allowance.
 
+### Room on the data volume
+
+Before an update that migrates the schema, rollopsd copies the store beside
+it on the data volume, and it keeps 3 such copies: the oldest of the upgrade
+under way and the two newest. At the next such update the volume holds the
+store and three kept copies, and needs room for one more copy and the
+migration's growth before one is removed: size it for about six times the
+store and its `-wal` file. The copy and the migration run before rollopsd
+answers `/livez`, so they count towards the startup probe's 5 minutes
+(`failureThreshold: 30` × `periodSeconds: 10`); with a large store, raise
+`failureThreshold` before the update. A backup job that copies the whole
+volume carries the copies too. They are mode `0600`, so a job running as
+another user than rollopsd (uid 10001) cannot read them.
+
 ### Recover a corrupt SQLite store
 
 At startup, rollopsd checks database integrity before applying migrations or
@@ -155,6 +169,8 @@ reconciliation. [SQLite recovery documentation](https://www.sqlite.org/recovery.
 |-----|---------|---------|
 | `ROLLOPS_DB` | `rollops.db` | sqlite path (mount a PVC) |
 | `ROLLOPS_SQLITE_RECOVERY` | — | Set to `stage` to salvage a corrupt store at startup for operator review. Single-writer stores only. |
+| `ROLLOPS_MIGRATION_BACKUP_DIR` | the store's folder | Folder for the copy written before a schema migration; must exist on persistent storage. See [the copy before a schema migration](sqlite-backup.md#the-copy-before-a-schema-migration). |
+| `ROLLOPS_MIGRATION_BACKUP` | — | `off` migrates without that copy, on purpose. Any other value stops the start. |
 | `ROLLOPS_ADDR` | `:8080` | UI/REST listen address |
 | `ROLLOPS_WATCH` | — | path to the watch JSON |
 | `ROLLOPS_RECONCILE_INTERVAL` | — | reconcile cadence (e.g. `60s`) |

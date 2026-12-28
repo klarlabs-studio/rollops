@@ -65,6 +65,56 @@ command in a process with access to the live database and its WAL and
 shared-memory files. Respect the source PVC access mode and write the snapshot
 to independent storage.
 
+## The copy before a schema migration
+
+When a new version must migrate the store's schema, rollopsd and the
+`rollops` CLI first write a copy of the store with the same code as
+`rollopsd backup`, check it, and only then migrate. A normal start, with no
+migration pending, writes nothing new.
+
+- **Name and place:** `<store>.pre-migration-<n>-<from>-to-<to>.db` beside
+  the store, for example `rollops.db.pre-migration-4-v35-to-v37.db`. `<n>`
+  is a running number, one above the highest copy in the folder; `<from>`
+  is the schema the copy holds (`v35`, or `legacy` for a store from before
+  versioned migrations), and `<to>` the schema the upgrade goes to. The
+  number alone gives the order; file times do not count. `ROLLOPS_MIGRATION_BACKUP_DIR` names
+  another folder; it must exist, on persistent storage. An `emptyDir` such
+  as the pod's `/tmp` is lost at the next restart. Give each store its own
+  folder: copies are told apart by the store's file name, so two stores
+  named `rollops.db` sharing one folder would prune each other's copies.
+- **Mode `0600`,** owned by the user rollopsd runs as, even when the store
+  itself is readable by others. A backup job that runs as another user
+  cannot read the copies.
+- **Room:** the copy needs free space of the store and its `-wal` file in
+  its folder, and the migration as much again beside the store; twice that
+  where both share a volume. Without it, rollopsd stops before migrating
+  and says so.
+- **Kept:** 3 copies in that folder: the oldest copy of the upgrade under
+  way (the same `<to>`), then the highest numbers. So when one migration
+  step commits and a later one fails at every start, the copy from before
+  the upgrade stays, beside the two newest. Older ones are removed once the new copy is checked, before
+  the migration runs, so a migration that fails at every start does not
+  fill the volume. `rollopsd backup` files and other files are not touched.
+- **When the copy fails** (no room, a folder that cannot be written, a
+  failed check): rollopsd does not migrate and does not start. Free space,
+  set `ROLLOPS_MIGRATION_BACKUP_DIR` to a folder with room, or set
+  `ROLLOPS_MIGRATION_BACKUP=off` to migrate without a copy on purpose. `off`
+  is the only accepted value; any other stops the start.
+- **Two processes at once:** every opener takes `<store>.migrate.lock`
+  around the check, the copy and the migration (and around creating a new
+  store), so a copy is never taken of a store another process is changing.
+  The empty lock file stays; it is never followed through a symlink.
+- **A crash** after the copy and before the migration leaves a complete
+  copy; the next start copies again and migrates. A crash during the copy
+  can leave a `.rollops-backup-*` folder, as an interrupted
+  `rollopsd backup` can; delete it once no backup is running.
+
+To go back with a copy: stop every writer, move `rollops.db` and its
+`-wal` and `-shm` files aside together, copy the pre-migration file to
+`rollops.db` with the daemon's ownership, and start the version that wrote
+that schema, the one before the upgrade. Starting the new version on the
+restored copy migrates it again and writes a new copy.
+
 ## Drill a restore
 
 Choose a historical backup and a rollout ID known to predate it. Restore the

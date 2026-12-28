@@ -164,7 +164,8 @@ func TestTheMigrationLeavesARowItCannotParseAndSaysSo(t *testing.T) {
 	if texts["damaged"] != "yesterday" || texts["readable"] != sortableTime(when) {
 		t.Fatalf("rows after the migration = %v; want the damaged one as it was and the other rewritten", texts)
 	}
-	if got := said.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "1 rollout row") {
+	// The copy before the migration (#444) has its own line.
+	if got := said.String(); strings.Count(got, "rollout row") != 1 || !strings.Contains(got, "1 rollout row") {
 		t.Fatalf("the migration said %q, want one line counting one row", got)
 	}
 }
