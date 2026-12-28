@@ -109,9 +109,10 @@ Kubernetes restart a pod whose cgroup has exhausted its PID allowance.
 ### Room on the data volume
 
 Before an update that migrates the schema, rollopsd copies the store beside
-it on the data volume, and it keeps the newest 3 such copies. Size the
-volume for the store, three copies, and the migration's headroom: about five
-times the store and its `-wal` file. A backup job that copies the whole
+it on the data volume, and it keeps the newest 3 such copies. At the next
+such update the volume holds the store and three kept copies, and needs room
+for one more copy and the migration's growth before the oldest is removed:
+size it for about six times the store and its `-wal` file. A backup job that copies the whole
 volume carries the copies too. They are mode `0600`, so a job running as
 another user than rollopsd (uid 10001) cannot read them.
 

@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -70,19 +72,23 @@ func prepareMigration(ctx context.Context, db *sql.DB, store string, b Migration
 		return func() {}, err
 	}
 	afterPendingCheck()
-	release, err = lockMigration(store)
+	// One lock per store file, however it is reached.
+	if resolved, err := filepath.EvalSymlinks(store); err == nil {
+		store = resolved
+	}
+	release, err = lockMigration(ctx, store)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: lock the store for its migration: %w", err)
 	}
 	// Check again under the lock: another opener may have migrated the store
 	// meanwhile, and a copy taken now must be of the schema it is named after.
 	from, pending, err := pendingMigration(ctx, db)
-	if err != nil || !pending {
+	if err != nil || !pending || from == "" {
 		if err != nil {
 			release()
 			return nil, err
 		}
-		return release, nil
+		return release, nil // nothing to do, or a new store: nothing to copy
 	}
 	if b.Off {
 		_, _ = fmt.Fprintf(migrationLog, "sqlite: migrating %s from schema %s without a copy (ROLLOPS_MIGRATION_BACKUP=off); only an earlier backup leads back\n", store, from)
@@ -104,8 +110,10 @@ func prepareMigration(ctx context.Context, db *sql.DB, store string, b Migration
 	return release, nil
 }
 
-// pendingMigration reports whether opening the store will migrate it, and
-// from which schema. A file without tables is a new store: nothing to copy.
+// pendingMigration reports whether opening the store will change its schema,
+// and from which schema. A file without tables is a new store: its schema is
+// created under the lock too, so that no other opener copies it half made,
+// but from is empty because there is nothing to copy.
 func pendingMigration(ctx context.Context, db *sql.DB) (from string, pending bool, err error) {
 	var tables, versioned int
 	if err := db.QueryRowContext(ctx, `
@@ -114,7 +122,7 @@ func pendingMigration(ctx context.Context, db *sql.DB) (from string, pending boo
 		return "", false, fmt.Errorf("sqlite: read the schema: %w", err)
 	}
 	if tables == 0 {
-		return "", false, nil
+		return "", true, nil
 	}
 	if versioned == 0 {
 		return "legacy", true, nil
@@ -139,16 +147,8 @@ func pendingMigration(ctx context.Context, db *sql.DB) (from string, pending boo
 // the code of `rollopsd backup`, named after the schema it holds and the
 // time. It never overwrites: a name taken in the same second gets a suffix.
 func writePreMigrationCopy(ctx context.Context, store, dir, from string) (string, error) {
-	need, err := copyRoom(store)
-	if err != nil {
+	if err := checkRoom(store, dir); err != nil {
 		return "", err
-	}
-	avail, known, err := freeSpace(dir)
-	if err != nil {
-		return "", fmt.Errorf("free space in %s: %w", dir, err)
-	}
-	if known && avail < need {
-		return "", fmt.Errorf("%s has %d bytes free; the copy and the migration need about %d", dir, avail, need)
 	}
 	stem := filepath.Base(store) + ".pre-migration-" + from + "-" + now().UTC().Format("20060102T150405Z")
 	for n := 1; n <= 9; n++ {
@@ -169,9 +169,35 @@ func writePreMigrationCopy(ctx context.Context, store, dir, from string) (string
 	return "", fmt.Errorf("nine copies named %s already exist", stem)
 }
 
-// copyRoom is the space a copy and the migration after it need: the store
-// and its WAL once for the copy, and once more for the migration's growth.
-func copyRoom(store string) (uint64, error) {
+// checkRoom checks free space for the copy in dir and for the migration's
+// growth beside the store: each needs about the store and its WAL, both
+// together where the two share a filesystem.
+func checkRoom(store, dir string) error {
+	size, err := storeSize(store)
+	if err != nil {
+		return err
+	}
+	needs := map[string]uint64{dir: size}
+	storeDir := filepath.Dir(store)
+	if sameFilesystem(dir, storeDir) {
+		needs[dir] += size
+	} else {
+		needs[storeDir] = size
+	}
+	for _, d := range slices.Sorted(maps.Keys(needs)) {
+		avail, known, err := freeSpace(d)
+		if err != nil {
+			return fmt.Errorf("free space in %s: %w", d, err)
+		}
+		if known && avail < needs[d] {
+			return fmt.Errorf("%s has %d bytes free; the copy and the migration need about %d there", d, avail, needs[d])
+		}
+	}
+	return nil
+}
+
+// storeSize is the size of the store and its WAL.
+func storeSize(store string) (uint64, error) {
 	var size int64
 	for _, part := range []string{store, store + "-wal"} {
 		info, err := os.Stat(part)
@@ -183,12 +209,16 @@ func copyRoom(store string) (uint64, error) {
 		}
 		size += info.Size()
 	}
-	return 2 * uint64(size), nil
+	return uint64(size), nil //nolint:gosec // file sizes are not negative
 }
 
-// pruneCopies keeps the newest keptCopies copies of the store in dir and
-// never removes the one just written. Other files are not touched. A failed
-// removal is logged and does not stop the start.
+// copyName matches only the names writePreMigrationCopy gives.
+var copyName = regexp.MustCompile(`^\.pre-migration-(legacy|v[0-9]+)-[0-9]{8}T[0-9]{6}Z(-[0-9])?\.db$`)
+
+// pruneCopies keeps the one just written and the newest keptCopies-1 other
+// copies of the store in dir. Only names writePreMigrationCopy gives count;
+// other files are not touched. A failed removal is logged and does not stop
+// the start.
 func pruneCopies(dir, storeName, written string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -202,22 +232,21 @@ func pruneCopies(dir, storeName, written string) {
 	var copies []found
 	for _, e := range entries {
 		name := e.Name()
-		if !e.Type().IsRegular() || !strings.HasPrefix(name, storeName+".pre-migration-") || !strings.HasSuffix(name, ".db") {
+		rest, ok := strings.CutPrefix(name, storeName)
+		path := filepath.Join(dir, name)
+		if !ok || !e.Type().IsRegular() || !copyName.MatchString(rest) || path == written {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		copies = append(copies, found{filepath.Join(dir, name), info.ModTime()})
+		copies = append(copies, found{path, info.ModTime()})
 	}
 	slices.SortFunc(copies, func(a, b found) int {
 		return cmp.Or(b.mod.Compare(a.mod), strings.Compare(b.path, a.path))
 	})
-	for _, c := range copies[min(keptCopies, len(copies)):] {
-		if c.path == written {
-			continue
-		}
+	for _, c := range copies[min(keptCopies-1, len(copies)):] {
 		if err := os.Remove(c.path); err != nil {
 			_, _ = fmt.Fprintf(migrationLog, "sqlite: could not remove the older copy %s: %v\n", c.path, err)
 			continue

@@ -59,9 +59,15 @@ func lastVersion() int { return domainMigrations[len(domainMigrations)-1].versio
 
 func copiesIn(t *testing.T, dir string) []string {
 	t.Helper()
-	found, err := filepath.Glob(filepath.Join(dir, "rollops.db.pre-migration-*.db"))
+	matches, err := filepath.Glob(filepath.Join(dir, "rollops.db.pre-migration-*.db"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	var found []string
+	for _, m := range matches {
+		if copyName.MatchString(strings.TrimPrefix(filepath.Base(m), "rollops.db")) {
+			found = append(found, m)
+		}
 	}
 	slices.Sort(found)
 	return found
@@ -309,7 +315,10 @@ func TestOnlyTheNewestThreeCopiesAreKept(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	unrelated := []string{"rollops-before-v1.7.0.db", "notes.txt", "other.db.pre-migration-v30-20261201T000000Z.db"}
+	unrelated := []string{
+		"rollops-before-v1.7.0.db", "notes.txt", "other.db.pre-migration-v30-20261201T000000Z.db",
+		"rollops.db.pre-migration-manual.db", "rollops.db.pre-migration-v30-20261201T000000Z.db.bak",
+	}
 	for _, name := range unrelated {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("keep me"), 0o600); err != nil {
 			t.Fatal(err)
@@ -420,7 +429,7 @@ func TestTwoCopiesInTheSameSecondKeepBoth(t *testing.T) {
 func TestASecondOpenerChecksAgainUnderTheLock(t *testing.T) {
 	dir := t.TempDir()
 	path := storeOneBehind(t, dir)
-	held, err := lockMigration(path)
+	held, err := lockMigration(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,5 +494,93 @@ func TestConcurrentStartupsCopyOnce(t *testing.T) {
 	}
 	if got := copiesIn(t, dir); len(got) != 1 {
 		t.Errorf("copies = %v, want exactly one", got)
+	}
+}
+
+// The copy just written is kept even when older copies carry later times,
+// for example after the clock was set back, and no more than three remain.
+func TestTheNewCopyIsKeptWhenTheClockWentBack(t *testing.T) {
+	dir := t.TempDir()
+	path := storeOneBehind(t, dir)
+	later := time.Now().Add(time.Hour)
+	for i, name := range []string{
+		"rollops.db.pre-migration-v32-20270101T000000Z.db",
+		"rollops.db.pre-migration-v33-20270102T000000Z.db",
+		"rollops.db.pre-migration-v34-20270103T000000Z.db",
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("a copy from a later clock"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, later.Add(time.Duration(i)*time.Minute), later.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := OpenForV1(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	got := copiesIn(t, dir)
+	if len(got) != 3 || !slices.ContainsFunc(got, func(p string) bool { return strings.Contains(p, "pre-migration-v35-") }) {
+		t.Fatalf("kept %v, want three with the new one among them", got)
+	}
+}
+
+func TestWaitingForTheMigrationLockEndsWithTheContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollops.db")
+	held, err := lockMigration(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := lockMigration(ctx, path); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lock while held = %v, want the context's end", err)
+	}
+}
+
+func TestTheMigrationLockIsNotFollowedThroughASymlink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollops.db")
+	elsewhere := filepath.Join(t.TempDir(), "planted")
+	if err := os.Symlink(elsewhere, path+".migrate.lock"); err != nil {
+		t.Fatal(err)
+	}
+	if release, err := lockMigration(t.Context(), path); err == nil {
+		release()
+		t.Fatal("the lock was taken through a symlink")
+	}
+	if _, err := os.Lstat(elsewhere); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the symlink's target was created: %v", err)
+	}
+}
+
+// New stores are set up under the lock too, so a second opener never copies
+// one half made.
+func TestConcurrentStartupsOnANewStoreCopyNothing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollops.db")
+	start := make(chan struct{})
+	errs := make(chan error, 6)
+	for range 6 {
+		go func() {
+			<-start
+			s, err := OpenForV1(context.Background(), path)
+			if err == nil {
+				_ = s.Close()
+			}
+			errs <- err
+		}()
+	}
+	close(start)
+	for range 6 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if got := copiesIn(t, dir); len(got) != 0 {
+		t.Errorf("copies of a new store = %v, want none", got)
 	}
 }

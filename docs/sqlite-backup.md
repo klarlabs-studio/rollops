@@ -77,15 +77,17 @@ migration pending, writes nothing new.
   `<schema>` is the schema the copy holds (`v35`, or `legacy` for a store
   from before versioned migrations). `ROLLOPS_MIGRATION_BACKUP_DIR` names
   another folder; it must exist, on persistent storage. An `emptyDir` such
-  as the pod's `/tmp` is lost at the next restart.
+  as the pod's `/tmp` is lost at the next restart. Give each store its own
+  folder: copies are told apart by the store's file name, so two stores
+  named `rollops.db` sharing one folder would prune each other's copies.
 - **Mode `0600`,** owned by the user rollopsd runs as, even when the store
   itself is readable by others. A backup job that runs as another user
   cannot read the copies.
-- **Room:** the copy's folder needs free space of twice the store and its
-  `-wal` file: once for the copy, once for the migration. Without it,
-  rollopsd stops before migrating and says so.
-- **Kept:** the newest 3 copies of the store in that folder, the new one
-  included. Older ones are removed once the new copy is checked, before
+- **Room:** the copy needs free space of the store and its `-wal` file in
+  its folder, and the migration as much again beside the store; twice that
+  where both share a volume. Without it, rollopsd stops before migrating
+  and says so.
+- **Kept:** the new copy and the 2 newest older ones in that folder. Older ones are removed once the new copy is checked, before
   the migration runs, so a migration that fails at every start does not
   fill the volume. `rollopsd backup` files and other files are not touched.
 - **When the copy fails** (no room, a folder that cannot be written, a
@@ -94,8 +96,9 @@ migration pending, writes nothing new.
   `ROLLOPS_MIGRATION_BACKUP=off` to migrate without a copy on purpose. `off`
   is the only accepted value; any other stops the start.
 - **Two processes at once:** every opener takes `<store>.migrate.lock`
-  around the check, the copy and the migration, so a copy is never taken
-  of a store another process is migrating. The empty lock file stays.
+  around the check, the copy and the migration (and around creating a new
+  store), so a copy is never taken of a store another process is changing.
+  The empty lock file stays; it is never followed through a symlink.
 - **A crash** after the copy and before the migration leaves a complete
   copy; the next start copies again and migrates. A crash during the copy
   can leave a `.rollops-backup-*` folder, as an interrupted
