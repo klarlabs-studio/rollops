@@ -72,10 +72,12 @@ When a new version must migrate the store's schema, rollopsd and the
 `rollopsd backup`, check it, and only then migrate. A normal start, with no
 migration pending, writes nothing new.
 
-- **Name and place:** `<store>.pre-migration-<schema>-<UTC time>.db` beside
-  the store, for example `rollops.db.pre-migration-v35-20261228T061500Z.db`.
-  `<schema>` is the schema the copy holds (`v35`, or `legacy` for a store
-  from before versioned migrations). `ROLLOPS_MIGRATION_BACKUP_DIR` names
+- **Name and place:** `<store>.pre-migration-<n>-<from>-to-<to>.db` beside
+  the store, for example `rollops.db.pre-migration-4-v35-to-v37.db`. `<n>`
+  is a running number, one above the highest copy in the folder; `<from>`
+  is the schema the copy holds (`v35`, or `legacy` for a store from before
+  versioned migrations), and `<to>` the schema the upgrade goes to. The
+  number alone gives the order; file times do not count. `ROLLOPS_MIGRATION_BACKUP_DIR` names
   another folder; it must exist, on persistent storage. An `emptyDir` such
   as the pod's `/tmp` is lost at the next restart. Give each store its own
   folder: copies are told apart by the store's file name, so two stores
@@ -87,10 +89,10 @@ migration pending, writes nothing new.
   its folder, and the migration as much again beside the store; twice that
   where both share a volume. Without it, rollopsd stops before migrating
   and says so.
-- **Kept:** 3 copies in that folder: the new one, then the newest copy of
-  each other schema, then the newest of the rest. So when one migration
-  commits and a later one fails at every start, the copy from before the
-  upgrade stays. Older ones are removed once the new copy is checked, before
+- **Kept:** 3 copies in that folder: the oldest copy of the upgrade under
+  way (the same `<to>`), then the highest numbers. So when one migration
+  step commits and a later one fails at every start, the copy from before
+  the upgrade stays, beside the two newest. Older ones are removed once the new copy is checked, before
   the migration runs, so a migration that fails at every start does not
   fill the volume. `rollopsd backup` files and other files are not touched.
 - **When the copy fails** (no room, a folder that cannot be written, a

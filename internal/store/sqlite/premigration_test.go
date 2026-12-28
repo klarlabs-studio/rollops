@@ -183,8 +183,8 @@ func TestAStoreBehindIsCopiedBeforeItMigrates(t *testing.T) {
 				t.Fatalf("copies = %v, want exactly one", copies)
 			}
 			name := filepath.Base(copies[0])
-			if !strings.HasPrefix(name, "rollops.db.pre-migration-"+tc.from+"-") {
-				t.Errorf("copy %q does not name the schema it was taken from (%s)", name, tc.from)
+			if want := fmt.Sprintf("rollops.db.pre-migration-1-%s-to-v%d.db", tc.from, lastVersion()); name != want {
+				t.Errorf("copy %q, want %q: the first number, the schema it holds and the target", name, want)
 			}
 			info, err := os.Stat(copies[0])
 			if err != nil || info.Mode().Perm() != 0o600 {
@@ -321,28 +321,23 @@ func TestMigrationBackupFromTheEnvironment(t *testing.T) {
 	}
 }
 
-func TestOnlyTheNewestThreeCopiesAreKept(t *testing.T) {
+func TestOnlyThreeCopiesAreKeptByNumber(t *testing.T) {
 	dir := t.TempDir()
 	path := storeOneBehind(t, dir)
-	old := time.Now().Add(-time.Hour)
-	for i, name := range []string{
-		"rollops.db.pre-migration-v30-20261201T000000Z.db",
-		"rollops.db.pre-migration-v31-20261202T000000Z.db",
-		"rollops.db.pre-migration-v32-20261203T000000Z.db",
-		"rollops.db.pre-migration-v33-20261204T000000Z.db",
+	for _, name := range []string{
+		"rollops.db.pre-migration-1-v30-to-v31.db",
+		"rollops.db.pre-migration-2-v31-to-v32.db",
+		"rollops.db.pre-migration-3-v32-to-v33.db",
+		"rollops.db.pre-migration-4-v33-to-v34.db",
 	} {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte("an older copy"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(p, old.Add(time.Duration(i)*time.Minute), old.Add(time.Duration(i)*time.Minute)); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("an older copy"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	unrelated := []string{
-		"rollops-before-v1.7.0.db", "notes.txt", "other.db.pre-migration-v30-20261201T000000Z.db",
-		"rollops.db.pre-migration-manual.db", "rollops.db.pre-migration-v30-20261201T000000Z.db.bak",
-		"rollops.db.pre-migration-v30-20261201T000000Z-1.db",
+		"rollops-before-v1.7.0.db", "notes.txt", "other.db.pre-migration-1-v30-to-v31.db",
+		"rollops.db.pre-migration-manual.db", "rollops.db.pre-migration-2-v31-to-v32.db.bak",
+		"rollops.db.pre-migration-0-v30-to-v31.db", "rollops.db.pre-migration-v30-20261201T000000Z.db",
 	}
 	for _, name := range unrelated {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("keep me"), 0o600); err != nil {
@@ -356,13 +351,13 @@ func TestOnlyTheNewestThreeCopiesAreKept(t *testing.T) {
 	}
 	_ = s.Close()
 
-	got := copiesIn(t, dir)
 	want := []string{
-		filepath.Join(dir, "rollops.db.pre-migration-v32-20261203T000000Z.db"),
-		filepath.Join(dir, "rollops.db.pre-migration-v33-20261204T000000Z.db"),
+		filepath.Join(dir, "rollops.db.pre-migration-3-v32-to-v33.db"),
+		filepath.Join(dir, "rollops.db.pre-migration-4-v33-to-v34.db"),
+		filepath.Join(dir, fmt.Sprintf("rollops.db.pre-migration-5-v35-to-v%d.db", lastVersion())),
 	}
-	if len(got) != 3 || !slices.Equal(got[:2], want) || !strings.Contains(got[2], "pre-migration-v35-") {
-		t.Fatalf("kept %v, want the two newest older copies and the new one", got)
+	if got := copiesIn(t, dir); !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want %v", got, want)
 	}
 	for _, name := range unrelated {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
@@ -376,7 +371,7 @@ func TestOnlyTheNewestThreeCopiesAreKept(t *testing.T) {
 func TestAMigrationThatAlwaysFailsKeepsAtMostThreeCopies(t *testing.T) {
 	dir := t.TempDir()
 	path := storeOneBehind(t, dir)
-	beforeTheUpgrade := fmt.Sprintf("pre-migration-v%d-", lastVersion()-1)
+	beforeTheUpgrade := fmt.Sprintf("-v%d-to-", lastVersion()-1)
 	previous := domainMigrations
 	domainMigrations = append(slices.Clone(previous), migration{
 		version: lastVersion() + 1, name: "always_fails",
@@ -414,7 +409,7 @@ func TestAMigrationThatAlwaysFailsKeepsAtMostThreeCopies(t *testing.T) {
 func TestACopyWithoutItsMigrationDoesNotStopTheNextStart(t *testing.T) {
 	dir := t.TempDir()
 	path := storeOneBehind(t, dir)
-	if err := Backup(t.Context(), path, filepath.Join(dir, "rollops.db.pre-migration-v35-20261228T000000Z.db")); err != nil {
+	if err := Backup(t.Context(), path, filepath.Join(dir, fmt.Sprintf("rollops.db.pre-migration-1-v35-to-v%d.db", lastVersion()))); err != nil {
 		t.Fatal(err)
 	}
 	s, err := OpenForV1(t.Context(), path)
@@ -430,26 +425,23 @@ func TestACopyWithoutItsMigrationDoesNotStopTheNextStart(t *testing.T) {
 	}
 }
 
-func TestTwoCopiesInTheSameSecondKeepBoth(t *testing.T) {
+func TestACopyNeverOverwritesATakenName(t *testing.T) {
 	dir := t.TempDir()
 	path := storeOneBehind(t, dir)
-	previous := now
-	fixed := time.Date(2026, 12, 28, 6, 15, 0, 0, time.UTC)
-	now = func() time.Time { return fixed }
-	t.Cleanup(func() { now = previous })
-
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
 	var names []string
 	for range 2 {
-		written, err := writePreMigrationCopy(t.Context(), path, dir, "v35")
+		name, err := writePreMigrationCopy(t.Context(), root, path, "v35", "v36")
 		if err != nil {
 			t.Fatal(err)
 		}
-		names = append(names, filepath.Base(written))
+		names = append(names, name)
 	}
-	want := []string{
-		"rollops.db.pre-migration-v35-20261228T061500Z.db",
-		"rollops.db.pre-migration-v35-20261228T061500Z-2.db",
-	}
+	want := []string{"rollops.db.pre-migration-1-v35-to-v36.db", "rollops.db.pre-migration-2-v35-to-v36.db"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("names = %v, want %v", names, want)
 	}
@@ -529,22 +521,23 @@ func TestConcurrentStartupsCopyOnce(t *testing.T) {
 	}
 }
 
-// The copy just written is kept even when older copies carry later times,
-// for example after the clock was set back, and no more than three remain.
-func TestTheNewCopyIsKeptWhenTheClockWentBack(t *testing.T) {
+// The order comes from the running number, never from a clock: copies with
+// later times but lower numbers are the older ones.
+func TestTheOrderIgnoresFileTimes(t *testing.T) {
 	dir := t.TempDir()
 	path := storeOneBehind(t, dir)
 	later := time.Now().Add(time.Hour)
 	for i, name := range []string{
-		"rollops.db.pre-migration-v32-20270101T000000Z.db",
-		"rollops.db.pre-migration-v33-20270102T000000Z.db",
-		"rollops.db.pre-migration-v34-20270103T000000Z.db",
+		"rollops.db.pre-migration-1-v32-to-v33.db",
+		"rollops.db.pre-migration-2-v33-to-v34.db",
+		"rollops.db.pre-migration-3-v34-to-v35.db",
 	} {
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, []byte("a copy from a later clock"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chtimes(p, later.Add(time.Duration(i)*time.Minute), later.Add(time.Duration(i)*time.Minute)); err != nil {
+		at := later.Add(time.Duration(3-i) * time.Minute)
+		if err := os.Chtimes(p, at, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -553,9 +546,13 @@ func TestTheNewCopyIsKeptWhenTheClockWentBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.Close()
-	got := copiesIn(t, dir)
-	if len(got) != 3 || !slices.ContainsFunc(got, func(p string) bool { return strings.Contains(p, "pre-migration-v35-") }) {
-		t.Fatalf("kept %v, want three with the new one among them", got)
+	want := []string{
+		filepath.Join(dir, "rollops.db.pre-migration-2-v33-to-v34.db"),
+		filepath.Join(dir, "rollops.db.pre-migration-3-v34-to-v35.db"),
+		filepath.Join(dir, fmt.Sprintf("rollops.db.pre-migration-4-v35-to-v%d.db", lastVersion())),
+	}
+	if got := copiesIn(t, dir); !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want %v", got, want)
 	}
 }
 

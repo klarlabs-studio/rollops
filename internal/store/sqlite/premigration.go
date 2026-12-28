@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -58,7 +59,6 @@ func WithMigrationBackup(b MigrationBackup) OpenOption {
 }
 
 var (
-	now       = time.Now
 	freeSpace = diskFree
 	// afterPendingCheck lets a test act between the first check and the lock.
 	afterPendingCheck = func() {}
@@ -98,23 +98,38 @@ func prepareMigration(ctx context.Context, db *sql.DB, store string, b Migration
 		return release, nil
 	}
 	dir := cmp.Or(b.Dir, filepath.Dir(store))
-	// Read, write and prune in the one folder the path names on disk.
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
-	}
+	to := fmt.Sprintf("v%d", domainMigrations[len(domainMigrations)-1].version)
 	started := time.Now()
-	written, err := writePreMigrationCopy(ctx, store, dir, from)
+	written, err := writeAndPrune(ctx, store, dir, from, to)
 	if err != nil {
 		release()
 		return nil, fmt.Errorf("sqlite: the store needs a schema migration and its copy could not be written, so nothing was migrated: %w; "+
 			"free space in %s, set ROLLOPS_MIGRATION_BACKUP_DIR to a folder with room, or set ROLLOPS_MIGRATION_BACKUP=off to migrate without a copy", err, dir)
 	}
-	_, _ = fmt.Fprintf(migrationLog, "sqlite: copied the store to %s before migrating it from schema %s (%s)\n",
-		written, from, time.Since(started).Round(time.Millisecond))
-	// Prune before the migration: a migration that fails at every start must
-	// not leave one more copy each time.
-	pruneCopies(dir, filepath.Base(store), written)
+	_, _ = fmt.Fprintf(migrationLog, "sqlite: copied the store to %s before migrating it from schema %s to %s (%s)\n",
+		written, from, to, time.Since(started).Round(time.Millisecond))
 	return release, nil
+}
+
+// writeAndPrune opens the copy folder once, writes the copy, and prunes in
+// that same open folder before the migration runs: a migration that fails at
+// every start must not leave one more copy each time.
+func writeAndPrune(ctx context.Context, store, dir, from, to string) (string, error) {
+	if err := checkRoom(store, dir); err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	storeName := filepath.Base(store)
+	written, err := writePreMigrationCopy(ctx, root, store, from, to)
+	if err != nil {
+		return "", err
+	}
+	pruneCopies(root, storeName, to)
+	return filepath.Join(dir, written), nil
 }
 
 // inMemory reports whether path names an in-memory SQLite database.
@@ -159,30 +174,34 @@ func pendingMigration(ctx context.Context, db *sql.DB) (from string, pending boo
 	return "", false, nil
 }
 
-// writePreMigrationCopy writes a validated copy of the store into dir with
-// the code of `rollopsd backup`, named after the schema it holds and the
-// time. It never overwrites: a name taken in the same second gets a suffix.
-func writePreMigrationCopy(ctx context.Context, store, dir, from string) (string, error) {
-	if err := checkRoom(store, dir); err != nil {
+// writePreMigrationCopy writes a validated copy of the store into root with
+// the code of `rollopsd backup` and returns its name. The name carries a
+// running number, one above the highest copy there, the schema the copy holds
+// and the schema the upgrade goes to:
+// <store>.pre-migration-<n>-<from>-to-<to>.db. Order comes from the number
+// alone, never from a clock. A name taken meanwhile is never overwritten.
+func writePreMigrationCopy(ctx context.Context, root *os.Root, store, from, to string) (string, error) {
+	copies, err := listCopies(root, filepath.Base(store))
+	if err != nil {
 		return "", err
 	}
-	stem := filepath.Base(store) + ".pre-migration-" + from + "-" + now().UTC().Format("20060102T150405Z")
-	for n := 1; n <= 9; n++ {
-		name := stem + ".db"
-		if n > 1 {
-			name = fmt.Sprintf("%s-%d.db", stem, n)
-		}
-		dest := filepath.Join(dir, name)
-		err := Backup(ctx, store, dest)
+	next := 1
+	if len(copies) > 0 {
+		next = copies[len(copies)-1].n + 1
+	}
+	for range 9 {
+		name := fmt.Sprintf("%s.pre-migration-%d-%s-to-%s.db", filepath.Base(store), next, from, to)
+		err := Backup(ctx, store, filepath.Join(root.Name(), name))
 		if errors.Is(err, os.ErrExist) {
+			next++
 			continue
 		}
 		if err != nil {
 			return "", err
 		}
-		return dest, nil
+		return name, nil
 	}
-	return "", fmt.Errorf("nine copies named %s already exist", stem)
+	return "", fmt.Errorf("nine copy names after number %d are taken", next-9)
 }
 
 // checkRoom checks free space for the copy in dir and for the migration's
@@ -229,65 +248,68 @@ func storeSize(store string) (uint64, error) {
 }
 
 // copyName matches only the names writePreMigrationCopy gives.
-var copyName = regexp.MustCompile(`^\.pre-migration-(legacy|v[0-9]+)-[0-9]{8}T[0-9]{6}Z(-[2-9])?\.db$`)
+var copyName = regexp.MustCompile(`^\.pre-migration-([1-9][0-9]{0,8})-(legacy|v[0-9]+)-to-(v[0-9]+)\.db$`)
 
-// pruneCopies keeps the one just written and keptCopies-1 other copies of
-// the store in dir: first the newest copy of each other schema, then the
-// newest of the rest. So a migration that fails at every start after an
-// earlier one committed keeps the copy from before the upgrade. Only names
-// writePreMigrationCopy gives count; other files are not touched. A failed
-// removal is logged and does not stop the start.
-func pruneCopies(dir, storeName, written string) {
-	entries, err := os.ReadDir(dir)
+type preMigrationCopy struct {
+	name string
+	n    int
+	to   string
+}
+
+// listCopies returns the store's copies in root, lowest number first.
+func listCopies(root *os.Root, storeName string) ([]preMigrationCopy, error) {
+	folder, err := root.Open(".")
 	if err != nil {
-		_, _ = fmt.Fprintf(migrationLog, "sqlite: could not list %s to prune older copies: %v\n", dir, err)
-		return
+		return nil, err
 	}
-	type found struct {
-		path, schema     string
-		mod              time.Time
-		firstOfItsSchema bool
+	entries, err := folder.ReadDir(-1)
+	_ = folder.Close()
+	if err != nil {
+		return nil, err
 	}
-	writtenSchema := ""
-	if m := copyName.FindStringSubmatch(strings.TrimPrefix(filepath.Base(written), storeName)); m != nil {
-		writtenSchema = m[1]
-	}
-	var copies []found
+	var copies []preMigrationCopy
 	for _, e := range entries {
-		name := e.Name()
-		rest, ok := strings.CutPrefix(name, storeName)
-		path := filepath.Join(dir, name)
+		rest, ok := strings.CutPrefix(e.Name(), storeName)
 		m := copyName.FindStringSubmatch(rest)
-		if !ok || !e.Type().IsRegular() || m == nil || path == written {
+		if !ok || m == nil || !e.Type().IsRegular() {
 			continue
 		}
-		info, err := e.Info()
+		n, err := strconv.Atoi(m[1])
 		if err != nil {
 			continue
 		}
-		copies = append(copies, found{path: path, schema: m[1], mod: info.ModTime()})
+		copies = append(copies, preMigrationCopy{name: e.Name(), n: n, to: m[3]})
 	}
-	newestFirst := func(a, b found) int { return cmp.Or(b.mod.Compare(a.mod), strings.Compare(b.path, a.path)) }
-	slices.SortFunc(copies, newestFirst)
-	seen := map[string]bool{writtenSchema: true}
-	for i := range copies {
-		copies[i].firstOfItsSchema = !seen[copies[i].schema]
-		seen[copies[i].schema] = true
+	slices.SortFunc(copies, func(a, b preMigrationCopy) int { return cmp.Compare(a.n, b.n) })
+	return copies, nil
+}
+
+// pruneCopies keeps keptCopies copies of the store in root: the oldest copy
+// of the upgrade under way (the copy from before it, even when a later start
+// copied a store an earlier migration step had already changed), then the
+// highest numbers. Only names writePreMigrationCopy gives count; other files
+// are not touched. A failed removal is logged and does not stop the start.
+func pruneCopies(root *os.Root, storeName, to string) {
+	copies, err := listCopies(root, storeName)
+	if err != nil {
+		_, _ = fmt.Fprintf(migrationLog, "sqlite: could not list %s to prune older copies: %v\n", root.Name(), err)
+		return
 	}
-	slices.SortStableFunc(copies, func(a, b found) int {
-		switch {
-		case a.firstOfItsSchema && !b.firstOfItsSchema:
-			return -1
-		case b.firstOfItsSchema && !a.firstOfItsSchema:
-			return 1
-		}
-		return 0
-	})
-	for _, c := range copies[min(keptCopies-1, len(copies)):] {
-		if err := os.Remove(c.path); err != nil {
-			_, _ = fmt.Fprintf(migrationLog, "sqlite: could not remove the older copy %s: %v\n", c.path, err)
+	keep := map[string]bool{}
+	if i := slices.IndexFunc(copies, func(c preMigrationCopy) bool { return c.to == to }); i >= 0 {
+		keep[copies[i].name] = true
+	}
+	for i := len(copies) - 1; i >= 0 && len(keep) < keptCopies; i-- {
+		keep[copies[i].name] = true
+	}
+	for _, c := range copies {
+		if keep[c.name] {
 			continue
 		}
-		_, _ = fmt.Fprintf(migrationLog, "sqlite: removed the older copy %s; %d are kept\n", c.path, keptCopies)
+		if err := root.Remove(c.name); err != nil {
+			_, _ = fmt.Fprintf(migrationLog, "sqlite: could not remove the older copy %s: %v\n", c.name, err)
+			continue
+		}
+		_, _ = fmt.Fprintf(migrationLog, "sqlite: removed the older copy %s; %d are kept\n", c.name, keptCopies)
 	}
 }
