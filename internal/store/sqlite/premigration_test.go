@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -318,6 +319,7 @@ func TestOnlyTheNewestThreeCopiesAreKept(t *testing.T) {
 	unrelated := []string{
 		"rollops-before-v1.7.0.db", "notes.txt", "other.db.pre-migration-v30-20261201T000000Z.db",
 		"rollops.db.pre-migration-manual.db", "rollops.db.pre-migration-v30-20261201T000000Z.db.bak",
+		"rollops.db.pre-migration-v30-20261201T000000Z-1.db",
 	}
 	for _, name := range unrelated {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("keep me"), 0o600); err != nil {
@@ -351,6 +353,7 @@ func TestOnlyTheNewestThreeCopiesAreKept(t *testing.T) {
 func TestAMigrationThatAlwaysFailsKeepsAtMostThreeCopies(t *testing.T) {
 	dir := t.TempDir()
 	path := storeOneBehind(t, dir)
+	beforeTheUpgrade := fmt.Sprintf("pre-migration-v%d-", lastVersion()-1)
 	previous := domainMigrations
 	domainMigrations = append(slices.Clone(previous), migration{
 		version: lastVersion() + 1, name: "always_fails",
@@ -363,8 +366,14 @@ func TestAMigrationThatAlwaysFailsKeepsAtMostThreeCopies(t *testing.T) {
 			t.Fatalf("start %d = %v, want the failing migration", start+1, err)
 		}
 	}
-	if got := copiesIn(t, dir); len(got) > 3 || len(got) == 0 {
+	got := copiesIn(t, dir)
+	if len(got) > 3 || len(got) == 0 {
 		t.Errorf("copies after five failing starts = %v, want one to three", got)
+	}
+	// The first start committed the last real migration before the failing
+	// one; the copy from before the upgrade must survive the later starts.
+	if !slices.ContainsFunc(got, func(p string) bool { return strings.Contains(p, beforeTheUpgrade) }) {
+		t.Errorf("copies %v lost the one from before the upgrade (%s)", got, beforeTheUpgrade)
 	}
 	domainMigrations = previous
 	s, err := OpenForV1(t.Context(), path)
@@ -562,6 +571,16 @@ func TestTheMigrationLockIsNotFollowedThroughASymlink(t *testing.T) {
 func TestConcurrentStartupsOnANewStoreCopyNothing(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rollops.db")
+	// A WAL file without tables, as TestConcurrentStartupAppliesDomainMigrationOnce
+	// prepares one: several processes creating the file itself at once is
+	// SQLite's own matter and not what this test is about.
+	empty, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(empty.Ping(), empty.Close()); err != nil {
+		t.Fatal(err)
+	}
 	start := make(chan struct{})
 	errs := make(chan error, 6)
 	for range 6 {

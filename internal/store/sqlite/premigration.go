@@ -213,12 +213,14 @@ func storeSize(store string) (uint64, error) {
 }
 
 // copyName matches only the names writePreMigrationCopy gives.
-var copyName = regexp.MustCompile(`^\.pre-migration-(legacy|v[0-9]+)-[0-9]{8}T[0-9]{6}Z(-[0-9])?\.db$`)
+var copyName = regexp.MustCompile(`^\.pre-migration-(legacy|v[0-9]+)-[0-9]{8}T[0-9]{6}Z(-[2-9])?\.db$`)
 
-// pruneCopies keeps the one just written and the newest keptCopies-1 other
-// copies of the store in dir. Only names writePreMigrationCopy gives count;
-// other files are not touched. A failed removal is logged and does not stop
-// the start.
+// pruneCopies keeps the one just written and keptCopies-1 other copies of
+// the store in dir: first the newest copy of each other schema, then the
+// newest of the rest. So a migration that fails at every start after an
+// earlier one committed keeps the copy from before the upgrade. Only names
+// writePreMigrationCopy gives count; other files are not touched. A failed
+// removal is logged and does not stop the start.
 func pruneCopies(dir, storeName, written string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -226,31 +228,50 @@ func pruneCopies(dir, storeName, written string) {
 		return
 	}
 	type found struct {
-		path string
-		mod  time.Time
+		path, schema     string
+		mod              time.Time
+		firstOfItsSchema bool
+	}
+	writtenSchema := ""
+	if m := copyName.FindStringSubmatch(strings.TrimPrefix(filepath.Base(written), storeName)); m != nil {
+		writtenSchema = m[1]
 	}
 	var copies []found
 	for _, e := range entries {
 		name := e.Name()
 		rest, ok := strings.CutPrefix(name, storeName)
 		path := filepath.Join(dir, name)
-		if !ok || !e.Type().IsRegular() || !copyName.MatchString(rest) || path == written {
+		m := copyName.FindStringSubmatch(rest)
+		if !ok || !e.Type().IsRegular() || m == nil || path == written {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		copies = append(copies, found{path, info.ModTime()})
+		copies = append(copies, found{path: path, schema: m[1], mod: info.ModTime()})
 	}
-	slices.SortFunc(copies, func(a, b found) int {
-		return cmp.Or(b.mod.Compare(a.mod), strings.Compare(b.path, a.path))
+	newestFirst := func(a, b found) int { return cmp.Or(b.mod.Compare(a.mod), strings.Compare(b.path, a.path)) }
+	slices.SortFunc(copies, newestFirst)
+	seen := map[string]bool{writtenSchema: true}
+	for i := range copies {
+		copies[i].firstOfItsSchema = !seen[copies[i].schema]
+		seen[copies[i].schema] = true
+	}
+	slices.SortStableFunc(copies, func(a, b found) int {
+		switch {
+		case a.firstOfItsSchema && !b.firstOfItsSchema:
+			return -1
+		case b.firstOfItsSchema && !a.firstOfItsSchema:
+			return 1
+		}
+		return 0
 	})
 	for _, c := range copies[min(keptCopies-1, len(copies)):] {
 		if err := os.Remove(c.path); err != nil {
 			_, _ = fmt.Fprintf(migrationLog, "sqlite: could not remove the older copy %s: %v\n", c.path, err)
 			continue
 		}
-		_, _ = fmt.Fprintf(migrationLog, "sqlite: removed the older copy %s; the newest %d are kept\n", c.path, keptCopies)
+		_, _ = fmt.Fprintf(migrationLog, "sqlite: removed the older copy %s; %d are kept\n", c.path, keptCopies)
 	}
 }
