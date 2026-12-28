@@ -95,6 +95,10 @@ func prepareMigration(ctx context.Context, db *sql.DB, store string, b Migration
 		return release, nil
 	}
 	dir := cmp.Or(b.Dir, filepath.Dir(store))
+	// Read, write and prune in the one folder the path names on disk.
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
 	started := time.Now()
 	written, err := writePreMigrationCopy(ctx, store, dir, from)
 	if err != nil {
