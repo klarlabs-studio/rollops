@@ -119,7 +119,11 @@ func prepareMigration(ctx context.Context, db *sql.DB, store string, b Migration
 
 // inMemory reports whether path names an in-memory SQLite database.
 func inMemory(path string) bool {
-	return path == ":memory:" || strings.HasPrefix(path, "file::memory:") || strings.Contains(path, "mode=memory")
+	if path == ":memory:" || strings.HasPrefix(path, "file::memory:") {
+		return true
+	}
+	_, query, isURI := strings.Cut(path, "?")
+	return strings.HasPrefix(path, "file:") && isURI && slices.Contains(strings.Split(query, "&"), "mode=memory")
 }
 
 // pendingMigration reports whether opening the store will change its schema,

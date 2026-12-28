@@ -628,3 +628,18 @@ func TestConcurrentStartupsOnANewStoreCopyNothing(t *testing.T) {
 		t.Errorf("copies of a new store = %v, want none", got)
 	}
 }
+
+func TestOnlySQLiteMemoryNamesCountAsInMemory(t *testing.T) {
+	for path, want := range map[string]bool{
+		":memory:":                         true,
+		"file::memory:?cache=shared":       true,
+		"file:shared?mode=memory&cache=x":  true,
+		"/data/mode=memory/rollops.db":     false,
+		"/var/lib/rollops/rollops.db":      false,
+		"file:/var/lib/rollops/rollops.db": false,
+	} {
+		if got := inMemory(path); got != want {
+			t.Errorf("inMemory(%q) = %t, want %t", path, got, want)
+		}
+	}
+}
