@@ -15,9 +15,10 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-      - uses: klarlabs-studio/warden/.github/actions/warden-verify@73636d8b76f10c9499fee546adf5b1745f660896 # v0.53.0
+      - uses: klarlabs-studio/warden/.github/actions/warden-verify@3e1296f0c7a22a4ac227679cd237f2bb36e2ed9a # v0.58.0
         with:
           commit: ${{ github.event.pull_request.head.sha }}
           # The same release provenance-main.yml installs; pinned so that no
-          # latest-release lookup can fail the check. Bump both together.
-          warden-version: v0.56.1
+          # latest-release lookup can fail the check. Bump this, the action ref above
+          # and the pins in provenance-main.yml together; internal/stack checks it.
+          warden-version: v0.58.0

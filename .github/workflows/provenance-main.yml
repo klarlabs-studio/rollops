@@ -67,7 +67,8 @@ jobs:
       # no "latest" lookup is needed. GitHub sometimes answers 5xx for a
       # moment: the download and the install (whose own downloads do not
       # retry) are retried after a short pause instead of failing the job.
-      # Bump the commit, the sha256 and the version together.
+      # Bump the commit, the sha256 and the version together, with the two pins in
+      # provenance.yml; internal/stack checks that all four name one release.
       - name: Install warden
         run: |
           script="$RUNNER_TEMP/install-warden.sh"
@@ -83,9 +84,9 @@ jobs:
           done
           exit 1
         env:
-          WARDEN_SCRIPT_COMMIT: 64c072da22e2d0af852b5e2857cd1ec9b0c612ab # v0.56.1
+          WARDEN_SCRIPT_COMMIT: 3e1296f0c7a22a4ac227679cd237f2bb36e2ed9a # v0.58.0
           WARDEN_SCRIPT_SHA256: b5f0c8fb131fbd6809f0f78e93bb877aaa6ed3fdcf3fddf9be83965aeb069ba9
-          WARDEN_VERSION: 0.56.1
+          WARDEN_VERSION: 0.58.0
 
       - name: Fetch existing notes
         run: git fetch origin 'refs/notes/warden:refs/notes/warden' || true
