@@ -630,6 +630,8 @@ func TestOnlySQLiteMemoryNamesCountAsInMemory(t *testing.T) {
 	for path, want := range map[string]bool{
 		":memory:":                         true,
 		"file::memory:?cache=shared":       true,
+		"file::memory:":                    true,
+		"file::memory:production.db":       false,
 		"file:shared?mode=memory&cache=x":  true,
 		"/data/mode=memory/rollops.db":     false,
 		"/var/lib/rollops/rollops.db":      false,
@@ -638,5 +640,43 @@ func TestOnlySQLiteMemoryNamesCountAsInMemory(t *testing.T) {
 		if got := inMemory(path); got != want {
 			t.Errorf("inMemory(%q) = %t, want %t", path, got, want)
 		}
+	}
+}
+
+// A table whose name merely starts with "sqlite" is a table of the store,
+// not one of SQLite's own, so the store is not taken for a new one.
+func TestATableNamedLikeSQLitesOwnStillCounts(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rollops.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE sqliteData (id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	from, pending, err := pendingMigration(t.Context(), db)
+	_ = db.Close()
+	if err != nil || !pending || from != "legacy" {
+		t.Fatalf("pending = %q, %t, %v; want a legacy store with a pending migration", from, pending, err)
+	}
+}
+
+// A number longer than nine digits is still a copy of the store and counts
+// for the next number.
+func TestALongNumberStillCounts(t *testing.T) {
+	dir := t.TempDir()
+	path := storeOneBehind(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "rollops.db.pre-migration-9999999999-v34-to-v35.db"), []byte("an older copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenForV1(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	want := fmt.Sprintf("rollops.db.pre-migration-10000000000-v35-to-v%d.db", lastVersion())
+	if _, err := os.Stat(filepath.Join(dir, want)); err != nil {
+		t.Fatalf("the next copy is not %s: %v", want, err)
 	}
 }

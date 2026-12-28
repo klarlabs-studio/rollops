@@ -134,7 +134,7 @@ func writeAndPrune(ctx context.Context, store, dir, from, to string) (string, er
 
 // inMemory reports whether path names an in-memory SQLite database.
 func inMemory(path string) bool {
-	if path == ":memory:" || strings.HasPrefix(path, "file::memory:") {
+	if path == ":memory:" || path == "file::memory:" || strings.HasPrefix(path, "file::memory:?") {
 		return true
 	}
 	_, query, isURI := strings.Cut(path, "?")
@@ -149,7 +149,7 @@ func pendingMigration(ctx context.Context, db *sql.DB) (from string, pending boo
 	var tables, versioned int
 	if err := db.QueryRowContext(ctx, `
 		SELECT count(*), count(*) FILTER (WHERE name = 'schema_migrations')
-		FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables, &versioned); err != nil {
+		FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`).Scan(&tables, &versioned); err != nil {
 		return "", false, fmt.Errorf("sqlite: read the schema: %w", err)
 	}
 	if tables == 0 {
@@ -248,7 +248,7 @@ func storeSize(store string) (uint64, error) {
 }
 
 // copyName matches only the names writePreMigrationCopy gives.
-var copyName = regexp.MustCompile(`^\.pre-migration-([1-9][0-9]{0,8})-(legacy|v[0-9]+)-to-(v[0-9]+)\.db$`)
+var copyName = regexp.MustCompile(`^\.pre-migration-([1-9][0-9]*)-(legacy|v[0-9]+)-to-(v[0-9]+)\.db$`)
 
 type preMigrationCopy struct {
 	name string
