@@ -5,24 +5,20 @@ import (
 	"encoding/json"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 // untouched sets up a store path and a clone folder that a run must leave
-// absent, and a watch spec that would clone into that folder (#446).
+// absent, and a watch spec whose clone would create that folder (#446).
 func untouched(t *testing.T) (store, workdir string) {
 	t.Helper()
 	dir := t.TempDir()
 	store, workdir = filepath.Join(dir, "rollops.db"), filepath.Join(dir, "repos")
+	// A watch the server would clone at startup. The repository is never
+	// created: the test runs no git, so a hook's GIT_DIR cannot reach it.
 	repo := filepath.Join(dir, "source")
-	for _, args := range [][]string{{"init", "-q", "-b", "main", repo}, {"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "seed"}} {
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
 	spec, err := json.Marshal([]map[string]string{{"name": "app", "url": "file://" + repo, "branch": "main", "path": ".", "catalogEnvironmentId": "env_00000000-0000-7000-8000-000000000001"}})
 	if err != nil {
 		t.Fatal(err)
