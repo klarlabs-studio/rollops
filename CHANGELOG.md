@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v1.7.1 - rollopsd starts only when asked to
+
+Released 2026-12-28.
+
+Upgrade notes:
+
+- **Only `rollopsd` without arguments starts the server.** `help`, `-h`
+  and `--help` print the usage and exit 0. Any other argument besides
+  `version` and `backup` prints the usage to stderr and exits 2, and so
+  does `version` with extra words. A script or unit that started rollopsd
+  with an extra argument, which was ignored before, now stops at once:
+  remove the argument.
+- **No store migration.** Going back to v1.7.0 is possible as it is.
+
 Fixed:
 
 - **`rollopsd --help` or a mistyped argument no longer starts a second
