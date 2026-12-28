@@ -133,5 +133,7 @@ done
 ```
 
 The pin PR names the digest and says that all four checks passed: signature,
-provenance, binaries and SBOMs. v1.5.0 and earlier carry no SBOMs. The
+provenance, binaries and SBOMs. Merging the pin PR does not update a running
+rollopsd: rollopsd does not deploy itself, so apply the merged manifest by hand,
+after the backup the release's upgrade notes ask for. v1.5.0 and earlier carry no SBOMs. The
 image's BuildKit provenance inside the index is unsigned and is not relied on.
