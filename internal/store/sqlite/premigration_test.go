@@ -628,14 +628,11 @@ func TestConcurrentStartupsOnANewStoreCopyNothing(t *testing.T) {
 
 func TestOnlySQLiteMemoryNamesCountAsInMemory(t *testing.T) {
 	for path, want := range map[string]bool{
-		":memory:":                         true,
-		"file::memory:?cache=shared":       true,
-		"file::memory:":                    true,
-		"file::memory:production.db":       false,
-		"file:shared?mode=memory&cache=x":  true,
-		"/data/mode=memory/rollops.db":     false,
-		"/var/lib/rollops/rollops.db":      false,
-		"file:/var/lib/rollops/rollops.db": false,
+		":memory:":                     true,
+		"file::memory:":                false, // open makes this file:file::memory:, a file
+		"file::memory:production.db":   false,
+		"/data/mode=memory/rollops.db": false,
+		"/var/lib/rollops/rollops.db":  false,
 	} {
 		if got := inMemory(path); got != want {
 			t.Errorf("inMemory(%q) = %t, want %t", path, got, want)

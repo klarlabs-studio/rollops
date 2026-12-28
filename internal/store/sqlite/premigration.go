@@ -132,14 +132,10 @@ func writeAndPrune(ctx context.Context, store, dir, from, to string) (string, er
 	return filepath.Join(dir, written), nil
 }
 
-// inMemory reports whether path names an in-memory SQLite database.
-func inMemory(path string) bool {
-	if path == ":memory:" || path == "file::memory:" || strings.HasPrefix(path, "file::memory:?") {
-		return true
-	}
-	_, query, isURI := strings.Cut(path, "?")
-	return strings.HasPrefix(path, "file:") && isURI && slices.Contains(strings.Split(query, "&"), "mode=memory")
-}
+// inMemory reports whether path names an in-memory SQLite database. open
+// puts "file:" in front of every path, so only ":memory:" is one; a path
+// that is itself a URI names a file.
+func inMemory(path string) bool { return path == ":memory:" }
 
 // pendingMigration reports whether opening the store will change its schema,
 // and from which schema. A file without tables is a new store: its schema is
