@@ -68,6 +68,9 @@ var (
 // returns with the migration lock held; the caller migrates and then calls
 // release. A normal start, with nothing pending, takes no lock.
 func prepareMigration(ctx context.Context, db *sql.DB, store string, b MigrationBackup) (release func(), err error) {
+	if inMemory(store) {
+		return func() {}, nil // nothing on disk to copy or to lock
+	}
 	if _, pending, err := pendingMigration(ctx, db); err != nil || !pending {
 		return func() {}, err
 	}
@@ -112,6 +115,11 @@ func prepareMigration(ctx context.Context, db *sql.DB, store string, b Migration
 	// not leave one more copy each time.
 	pruneCopies(dir, filepath.Base(store), written)
 	return release, nil
+}
+
+// inMemory reports whether path names an in-memory SQLite database.
+func inMemory(path string) bool {
+	return path == ":memory:" || strings.HasPrefix(path, "file::memory:") || strings.Contains(path, "mode=memory")
 }
 
 // pendingMigration reports whether opening the store will change its schema,

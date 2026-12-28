@@ -87,7 +87,10 @@ migration pending, writes nothing new.
   its folder, and the migration as much again beside the store; twice that
   where both share a volume. Without it, rollopsd stops before migrating
   and says so.
-- **Kept:** the new copy and the 2 newest older ones in that folder. Older ones are removed once the new copy is checked, before
+- **Kept:** 3 copies in that folder: the new one, then the newest copy of
+  each other schema, then the newest of the rest. So when one migration
+  commits and a later one fails at every start, the copy from before the
+  upgrade stays. Older ones are removed once the new copy is checked, before
   the migration runs, so a migration that fails at every start does not
   fill the volume. `rollopsd backup` files and other files are not touched.
 - **When the copy fails** (no room, a folder that cannot be written, a

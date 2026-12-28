@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +55,28 @@ func storeOneBehind(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// onlyWhereTheLockExists skips a test of the lock itself where the platform
+// has none (see premigration_other.go).
+func onlyWhereTheLockExists(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no migration lock on " + runtime.GOOS)
+	}
+}
+
+// An in-memory store has nothing on disk: no copy and no lock file.
+func TestAnInMemoryStoreLeavesNoLockFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if left, _ := filepath.Glob("*.migrate.lock"); len(left) != 0 {
+		t.Fatalf("an in-memory store left %v", left)
+	}
 }
 
 func lastVersion() int { return domainMigrations[len(domainMigrations)-1].version }
@@ -537,6 +560,7 @@ func TestTheNewCopyIsKeptWhenTheClockWentBack(t *testing.T) {
 }
 
 func TestWaitingForTheMigrationLockEndsWithTheContext(t *testing.T) {
+	onlyWhereTheLockExists(t)
 	path := filepath.Join(t.TempDir(), "rollops.db")
 	held, err := lockMigration(t.Context(), path)
 	if err != nil {
@@ -551,6 +575,7 @@ func TestWaitingForTheMigrationLockEndsWithTheContext(t *testing.T) {
 }
 
 func TestTheMigrationLockIsNotFollowedThroughASymlink(t *testing.T) {
+	onlyWhereTheLockExists(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rollops.db")
 	elsewhere := filepath.Join(t.TempDir(), "planted")
