@@ -93,7 +93,11 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 
-	db, err := sqlite.OpenForV1(ctx, dbPath)
+	backup, err := sqlite.MigrationBackupFromEnv(os.Getenv)
+	if err != nil {
+		return cli.StartupError(args, err, err.Error())
+	}
+	db, err := sqlite.OpenForV1(ctx, dbPath, sqlite.WithMigrationBackup(backup))
 	if errors.Is(err, sqlite.ErrOriginalWorkPending) {
 		return cli.StartupError(args, err, err.Error())
 	}

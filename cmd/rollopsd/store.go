@@ -11,7 +11,11 @@ import (
 )
 
 func openStartupStore(ctx context.Context, path string, stageRecovery bool) (*sqlite.Store, error) {
-	db, err := sqlite.OpenForV1(ctx, path)
+	backup, err := sqlite.MigrationBackupFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sqlite.OpenForV1(ctx, path, sqlite.WithMigrationBackup(backup))
 	if !stageRecovery || !errors.Is(err, sqlite.ErrCorruptStore) {
 		return db, err
 	}

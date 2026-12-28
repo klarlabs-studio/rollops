@@ -131,3 +131,15 @@ func TestRunRequiresOriginalRolloutDrain(t *testing.T) {
 		t.Fatalf("original rollout phase = %q, %v", phase, err)
 	}
 }
+
+// A misspelled ROLLOPS_MIGRATION_BACKUP stops the start before the store is
+// opened: only "off" skips the copy before a migration (#444).
+func TestAMisspelledMigrationBackupSettingStopsTheStart(t *testing.T) {
+	store, workdir := untouched(t)
+	t.Setenv("ROLLOPS_MIGRATION_BACKUP", "of")
+	err := run(nil)
+	if err == nil || !strings.Contains(err.Error(), "ROLLOPS_MIGRATION_BACKUP") {
+		t.Fatalf("run = %v, want the setting refused", err)
+	}
+	assertAbsent(t, store, workdir)
+}
