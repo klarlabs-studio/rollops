@@ -1,0 +1,20 @@
+{
+  "format": 2,
+  "groups": [
+    {"name":"Type","description":"What kind of work it is"}
+  ],
+  "labels": [
+    {"name":"Bug","group":"Type","description":"Something does not work as it should"},
+    {"name":"Feature","group":"Type","description":"Something new"},
+    {"name":"Improvement","group":"Type","description":"Something that exists gets better"},
+    {"name":"Maintenance","group":"Type","description":"Upkeep: dependencies, docs, tooling"},
+    {"name":"Security","group":"Type","description":"Protects the project or its users"}
+  ],
+  "tasks": {
+    "task-gh-394": {"labels":["Feature"],"triage":{"status":"accepted","since":"2026-12-30T05:10:00.919817Z","accepted_by":"agent:supervisor","accepted_at":"2026-12-30T05:10:00.919817Z"}},
+    "task-gh-398": {"labels":["Improvement"],"triage":{"status":"accepted","since":"2026-12-30T05:10:00.999166Z","accepted_by":"agent:supervisor","accepted_at":"2026-12-30T05:10:00.999166Z"}},
+    "task-gh-401": {"labels":["Feature"],"triage":{"status":"accepted","since":"2026-12-30T05:10:01.091422Z","accepted_by":"agent:supervisor","accepted_at":"2026-12-30T05:10:01.091422Z"}},
+    "task-gh-402": {"labels":["Feature"],"triage":{"status":"accepted","since":"2026-12-30T05:10:01.210318Z","accepted_by":"agent:supervisor","accepted_at":"2026-12-30T05:10:01.210318Z"}},
+    "task-gh-442": {"labels":["Feature"],"triage":{"status":"accepted","since":"2026-12-30T05:08:12.534247Z","accepted_by":"agent:supervisor","accepted_at":"2026-12-30T05:08:12.534247Z"}}
+  }
+}

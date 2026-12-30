@@ -1896,9 +1896,75 @@
       ],
       "feature_id": "engine-library",
       "source": {}
+    },
+    {
+      "id": "task-gh-442",
+      "title": "Say in version and doctor when a newer release is out",
+      "description": "**Today:** nobody learns from rollops itself that a newer release exists. An old version stays in use until somebody happens to look, also when the newer one fixes a security problem.\n\n**Wanted:** `rollops version` and, where there is one, the `doctor` command add one line when a newer release exists, for example \"1.5.0 is out, you have 1.4.2\", and say when a release in between contains a security fix.\n\n- [ ] It only tells. It never downloads or installs anything\n- [ ] One setting and one environment variable switch it off\n- [ ] It asks at most once a day and keeps the answer locally; without a network, or when the answer is slow or unreadable, it says nothing and the command works as before\n- [ ] It asks only the public release source and sends nothing about the user, the machine or the project\n- [ ] It never asks in CI, without a terminal, or while rollops does its actual work (a rollout)\n- [ ] The line goes to stderr, so output that other programs read stays the same; JSON output gets a field of its own\n- [ ] \"Up to date\" is said only after a check that worked; otherwise the state is \"not checked\"\n- [ ] A development build and a prerelease are compared correctly, or not at all\n- [ ] The answer from the network is treated as untrusted: only a valid version number is shown\n- [ ] rollops does this on its own and needs no other tool for it\n- [ ] The documentation says what is asked, when, and how to switch it off\n\nNot urgent: known bugs come first.\n\nhttps://claude.ai/code/session_01G8EVVoE5BLLcZpq93PtTqf",
+      "priority": "low",
+      "estimate": "",
+      "depends_on": [],
+      "feature_id": "",
+      "origin": "issue",
+      "source": {
+        "doc": "https://github.com/klarlabs-studio/rollops/issues/442"
+      }
+    },
+    {
+      "id": "task-gh-402",
+      "title": "Next features after core complete",
+      "description": "After \"core complete\". Each gets its own issue when it starts.\n\n- [ ] `target verify` for plugins, with examples\n- [ ] A guide for people coming from Flux or Argo\n- [ ] More options for plugin signatures\n- [ ] A web interface with approval chains\n\n\nhttps://claude.ai/code/session_01G8EVVoE5BLLcZpq93PtTqf",
+      "priority": "low",
+      "estimate": "",
+      "depends_on": [],
+      "feature_id": "",
+      "origin": "issue",
+      "source": {
+        "doc": "https://github.com/klarlabs-studio/rollops/issues/402"
+      }
+    },
+    {
+      "id": "task-gh-401",
+      "title": "Gradual traffic switching with Traefik",
+      "description": "Part of \"core complete\" (owner's decision, 2026-12-25: first make the core parts of the factory bug-free and finish what their own promise needs). Known bugs come first.\n\nADR 0011 names it; there is no code for it.\n\n- [ ] Weights change step by step and are read back\n- [ ] A failed step returns all traffic to the old version\n- [ ] Tested on a throwaway cluster\n\n\nhttps://claude.ai/code/session_01G8EVVoE5BLLcZpq93PtTqf",
+      "priority": "medium",
+      "estimate": "",
+      "depends_on": [],
+      "feature_id": "",
+      "origin": "issue",
+      "source": {
+        "doc": "https://github.com/klarlabs-studio/rollops/issues/401"
+      }
+    },
+    {
+      "id": "task-gh-398",
+      "title": "Nox grade A, kept there",
+      "description": "Goal, set by the owner on 2026-12-25: main branch green, CI passing, and nox grade A, kept there.\n\nNow: main is green, grade F (63 points), nox 1.73.0.\n\n**Why it matters:** A means zero open points. Every finding is either fixed or reviewed and recorded with its reason; nothing is waived only for the grade.\n\n- [x] `nox badge -explain` on a clean checkout shows score 0. Done in #424: on main dbe08f2, 0 findings (87 suppressed), score 0, grade A (nox 1.73.0).\n- [x] Dependencies and base images with a known fix are updated: Go 1.27.5 and golang.org/x/net (#382), Alpine 3.25 (#355), and the image's busybox fixes recorded as VEX (#407). govulncheck is clean in the pre-push gate, and nox reports no open dependency finding.\n- [x] Each remaining finding is judged one by one; a wrong one becomes a nox issue, not a silent waiver. Done in #424: 11 fixed, 18 recorded with a reason each. The two wrong ones are reported as Nox-HQ/nox#1537 and Nox-HQ/nox#1538.\n- [ ] CI fails on a new finding, so the grade cannot slip unnoticed.\n\nDon't post details of an unfixed vulnerability here; use the security policy.\n\nhttps://claude.ai/code/session_01G8EVVoE5BLLcZpq93PtTqf",
+      "priority": "medium",
+      "estimate": "",
+      "depends_on": [],
+      "feature_id": "",
+      "origin": "issue",
+      "source": {
+        "doc": "https://github.com/klarlabs-studio/rollops/issues/398"
+      }
+    },
+    {
+      "id": "task-gh-394",
+      "title": "Git-declared releases can't carry database hooks, so a pre-deploy backup can't move to v1",
+      "description": "Dogfood finding (2026-12-18, tokenops-team).\n\ntokenops-team's v0 `deploy/rollops.yaml` runs a pre-deploy Postgres backup job (`database.migrate`, `when: pre-deploy`, `backwardCompatible: false`, no automatic rollback across a migration). Its `.rollops/v1/tokenops-team.json` is still the cutover `releaseId` form, so new images never reach production (tokenops-team#136): v0.6.13 is published and signed, but prod runs 0.6.10.\n\nMoving it to a declared release (ADR-0010) plus workload (ADR-0012) drops the backup, because ADR-0010 §1 says database hooks are not declarable yet (\"adding them belongs in a later ADR\"). rollopsd also has no `ROLLOPS_DATABASE_HOOKS` registry configured.\n\nAsk: the follow-up ADR that lets a DesiredRelease name reviewed, operator-registered database hooks (forward/reverse, when, backwardCompatible), so a service with migrations can use GitOps-native releases without losing its pre-deploy backup.\n\nhttps://claude.ai/code/session_01G8EVVoE5BLLcZpq93PtTqf",
+      "priority": "medium",
+      "estimate": "",
+      "depends_on": [],
+      "feature_id": "",
+      "origin": "issue",
+      "source": {
+        "doc": "https://github.com/klarlabs-studio/rollops/issues/394"
+      }
     }
   ],
   "approval_status": "approved",
   "created_at": "2026-06-08T16:36:09.998175+02:00",
-  "updated_at": "2026-08-15T16:22:32.930253931Z"
+  "updated_at": "2026-12-30T06:10:01.227592+01:00",
+  "version": 5
 }
