@@ -43,9 +43,8 @@ GitOps controller, a hosted CI SaaS, a YAML DSL framework, or an AI wrapper.
   `--no-verify`.
 - Memory is **mnemos**, not files in the repo. The old `memory/` directory was
   removed in the revamp; do not recreate it.
-- Roady is the planning tracker, but **its current plan is stale** — 161/161
-  tasks verified against the superseded v0.x spec. Regenerate it against the
-  phases in the architecture doc before trusting `roady status`.
+- Roady is the planning tracker: the old plan (161 verified tasks) is finished
+  history, and the open tasks are the ones imported from the GitHub issues.
 
 ## Architectural Invariants (spec §40)
 
