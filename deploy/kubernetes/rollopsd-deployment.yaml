@@ -69,7 +69,8 @@ spec:
           # running, and carries signed SBOMs (see the v1.6.0 upgrade notes);
           # v1.7.0 can relinquish a target, lets concurrent writes wait their
           # turn, and migrates the store once at its first start: back it up
-          # first (see the v1.7.0 upgrade notes).
+          # first (see the v1.7.0 upgrade notes); v1.8.0 knows the database hooks
+          # a declaration names, and copies the store before it migrates it.
           # A DesiredRelease with "workload" needs v1.2.0 or later, and v1.2.1 or later
           # in a catalogBatch watch; a watch with admissionKeyFile needs v1.2.2, and a
           # declaration with imagePolicy.merge needs v1.2.3. The digest is the
@@ -80,7 +81,7 @@ spec:
           # Rollback: re-apply v1.0.0@sha256:88fb1a73ea366f70a635f14eaa1cc8577584dd4040fb21e9fff2d03ce3582373
           # without the four ADR-0010 env entries, after removing any
           # catalog.declare grant (see the ADR).
-          image: ghcr.io/klarlabs-studio/rollopsd:v1.7.0@sha256:dfa7ad324acc770bbd05b947ed173bd29313ed0efc8dbc01cb26a2dea2fe4b35
+          image: ghcr.io/klarlabs-studio/rollopsd:v1.8.0@sha256:5af2a4c18b43a394bedb4f9ac6446af79358e39814f14283a9e8d29f5fc91039
           # Container hardening. The pod already runs as uid 10001; these remove the
           # privileges that a non-root process can still acquire or retain.
           #
