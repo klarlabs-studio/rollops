@@ -252,6 +252,125 @@ func TestDeclaredDatabaseImageProposal(t *testing.T) {
 	}
 }
 
+func TestImageProposalRespectsCatalogHooksAndVersion(t *testing.T) {
+	const version = "1.0.2"
+	for _, tt := range []struct {
+		name, current, registered, required string
+		existing, otherImage, digestOnly    bool
+		unregisterHook                      bool
+		awaitID, awaitInline                bool
+		wantReason                          string
+	}{
+		{name: "registered release adds a hook", existing: true, registered: backupDatabase, awaitInline: true, wantReason: "database hooks differ"},
+		{name: "registered release supplies required hook", existing: true, registered: backupDatabase, required: requiredBackup, awaitInline: true, wantReason: "database hooks differ"},
+		{name: "registered release removes a hook", existing: true, current: backupDatabase, awaitInline: true, wantReason: "database hooks differ"},
+		{name: "registered release removes required hook", existing: true, current: backupDatabase, required: requiredBackup, awaitID: true, awaitInline: true, wantReason: "requires database hook"},
+		{name: "registered release changes required timing", existing: true, current: backupDatabase, registered: strings.Replace(backupDatabase, "pre-deploy", "post-promote", 1), required: requiredBackup, awaitID: true, awaitInline: true, wantReason: "requires database hook"},
+		{name: "matching hooks are no longer registered for the target", existing: true, current: backupDatabase, registered: backupDatabase, unregisterHook: true, awaitID: true, awaitInline: true, wantReason: "not registered for this target"},
+		{name: "registered release keeps hooks", existing: true, current: restoreDatabase, registered: restoreDatabase, required: requiredBackup},
+		{name: "registered release and current have no hooks", existing: true},
+		{name: "new release carries hooks", current: restoreDatabase, required: requiredBackup},
+		{name: "new release without hooks"},
+		{name: "new release lacks required hook", required: requiredBackup, awaitID: true, awaitInline: true, wantReason: "requires database hook"},
+		{name: "version belongs to another image", existing: true, otherImage: true, awaitID: true, awaitInline: true, wantReason: "already registered"},
+		{name: "unregistered digest would reuse current version", digestOnly: true, awaitID: true, awaitInline: true, wantReason: "already registered"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(config.DatabaseCommandsEnv, registeredBackup)
+			t.Setenv(config.DatabaseHooksRequiredEnv, "")
+			ctx := t.Context()
+			db, _, eng := deploymentEngine(t)
+			by := identity.Principal{ID: "gitops:example", Type: identity.PrincipalSystem}
+			env, _, image := seedDeployment(t, db, by)
+			svc := deploy.New(eng, db)
+			declare := func(desired config.DesiredRelease) identity.ReleaseID {
+				t.Helper()
+				id, err := svc.DeclareRelease(ctx, env.ID, desired, by, allowAnyTarget, databaseAdmission{}, deploy.DeclarationOrigin{})
+				mustDeploy(t, err)
+				return id
+			}
+			current := desiredWithDatabase(t, image, tt.current)
+			current.ReleaseID = declare(current)
+			nextDigest := digest.Of([]byte("next image"))
+			var existing identity.ReleaseID
+			if tt.existing {
+				registeredDigest := nextDigest
+				if tt.otherImage {
+					registeredDigest = digest.Of([]byte("other image"))
+				}
+				registered := desiredWithDatabase(t, "example.com/checkout@"+registeredDigest.String(), tt.registered)
+				registered.Release.Version = version
+				existing = declare(registered)
+			}
+			t.Setenv(config.DatabaseHooksRequiredEnv, tt.required)
+			if tt.unregisterHook {
+				t.Setenv(config.DatabaseCommandsEnv, "")
+			}
+			candidate := deploy.ImageCandidate{Digest: nextDigest, Version: "v" + version}
+			wantVersion := version
+			if tt.digestOnly {
+				candidate.Version = ""
+				wantVersion = current.Release.Version
+			}
+			var proposals []config.DesiredRelease
+			for _, form := range []struct {
+				name  string
+				id    bool
+				await bool
+			}{
+				{name: "release ID", id: true, await: tt.awaitID},
+				{name: "inline release", await: tt.awaitInline},
+			} {
+				t.Run(form.name, func(t *testing.T) {
+					desired := current
+					if form.id {
+						desired.Release = nil
+					}
+					proposal, err := svc.ProposeDesiredImage(ctx, env.ID, desired, allowAnyTarget, func(string, string, digest.Digest) (deploy.ImageCandidate, error) {
+						return candidate, nil
+					}, databaseAdmission{})
+					mustDeploy(t, err)
+					if form.await {
+						if proposal.Status != deploy.ImageAwaiting || proposal.Desired.ReleaseID != current.ReleaseID || proposal.Desired.Release != desired.Release ||
+							!strings.Contains(proposal.AwaitingReason, wantVersion) || !strings.Contains(proposal.AwaitingReason, tt.wantReason) {
+							t.Fatalf("proposal = %+v, want to wait for version %s with reason %q", proposal, wantVersion, tt.wantReason)
+						}
+						return
+					}
+					if proposal.Status != deploy.ImageProposed {
+						t.Fatalf("proposal = %+v, want a proposal", proposal)
+					}
+					if form.id && existing != "" {
+						if proposal.Desired.ReleaseID != existing || proposal.Desired.Release != nil || proposal.DatabaseHooksChanged != (tt.current != tt.registered) {
+							t.Fatalf("proposal = %+v, want registered release %s by ID", proposal, existing)
+						}
+						return
+					}
+					if proposal.Desired.ReleaseID != "" || proposal.Desired.Release == nil || proposal.Desired.Release.Version != version {
+						t.Fatalf("proposal = %+v, want inline release %s", proposal, version)
+					}
+					got, err := proposal.Desired.Release.Database.Hooks()
+					mustDeploy(t, err)
+					want, err := current.Release.Database.Hooks()
+					mustDeploy(t, err)
+					if got != want {
+						t.Fatalf("proposed hooks = %+v, want %+v", got, want)
+					}
+					proposals = append(proposals, proposal.Desired)
+				})
+			}
+			for _, proposed := range proposals {
+				id := declare(proposed)
+				if existing == "" {
+					existing = id
+				} else if id != existing {
+					t.Fatalf("proposal registered %s, want existing release %s", id, existing)
+				}
+			}
+		})
+	}
+}
+
 func TestDeclaredDatabaseRecoveryAroundPreDeploy(t *testing.T) {
 	t.Setenv(config.DatabaseCommandsEnv, registeredBackup)
 	t.Setenv(requiredHooksEnv, "")

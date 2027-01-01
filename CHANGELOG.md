@@ -30,6 +30,13 @@ Added:
   purpose. The `rollops` CLI does the same when it opens a store in-process.
   See docs/sqlite-backup.md for the way back.
 
+Fixed:
+
+- Image automation waits when an inline update would change reviewed database
+  hooks, reuse a registered version, or miss a target's required hook. Updates
+  by release ID use the registered release's hooks and flag any hook change
+  in the commit or pull request title.
+
 ## v1.7.1 - rollopsd starts only when asked to
 
 Released 2026-12-28.

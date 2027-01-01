@@ -57,6 +57,9 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 		return ImageOutcomeError, "", err
 	}
 	msg := "chore(rollops): advance desired release to " + next
+	if proposal.DatabaseHooksChanged {
+		msg += " (database hooks change)"
+	}
 	if policy.Writeback != config.WritebackPush {
 		head := "rollops/release/" + digest.Of([]byte(r.src.Branch() + "\x00" + path)).String()[7:31]
 		body := "Advance the v1 GitOps declaration from `" + previous + "` to `" + next + "`. Rollops will reconcile the release after the tracked branch includes this change."

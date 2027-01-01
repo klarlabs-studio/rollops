@@ -158,27 +158,29 @@ daemon before adding it.
 When the registry offers a newer image, image automation proposes the change
 in Git:
 
-- If the catalog already holds a matching release, the watch proposes it. A
-  file that uses `releaseId` gets the new ID, and a file that declares content
-  gets the new content.
+- If the catalog already holds a matching release, a file that uses
+  `releaseId` gets the new ID. The commit or pull request title calls out
+  changes to its reviewed database hooks. A file that declares content gets
+  the new content when its hooks match.
 - Otherwise, rollopsd verifies the candidate image and reads the source commit
   from its provenance. It then writes a digest-pinned `release` declaration.
   Nothing is registered until the change reaches the tracked branch: merging
   the pull request is the gate.
 - A candidate that fails verification reports `refused`, and no change is
   proposed.
-- A watch without admission reports `awaiting-release` when no matching
-  catalog release exists.
+- A watch without admission reports `awaiting-release` when a version is
+  available but no matching catalog release exists.
 
 The candidate must use the same OCI repository as the current release. Its
 provenance must name the current release's source repository.
 
-A proposal carries the current release's [reviewed database hooks](api-v1.md#reviewed-database-hooks)
-with `backwardCompatible: false`. When the current release says
-`backwardCompatible: true`, the watch reports `awaiting`. A person needs to
-review and declare compatibility for the next image. When a proposal with
-hooks would reuse a version already registered with different release content,
-the watch also reports `awaiting` and gives the reason.
+An inline proposal keeps the current release's [reviewed database hooks](api-v1.md#reviewed-database-hooks).
+The watch reports `awaiting` and names the version when a registered candidate
+has different hooks from the inline declaration, the target's hook
+requirements are unmet, or a new declaration would reuse a registered version.
+When the current release says `backwardCompatible: true`, a person needs to
+review and declare compatibility for the next image, and the watch reports
+`awaiting`.
 
 - Run the watch in `reconcile` mode with `ROLLOPS_IMAGE_AUTOMATION` enabled.
   Set `ROLLOPS_CATALOG_IMAGE_REGISTRIES` to a comma-separated list of trusted
@@ -190,8 +192,8 @@ the watch also reports `awaiting` and gives the reason.
 - `patch`, `minor`, `major`, and `any` select a higher stable semantic version
   relative to the current catalog release version. A leading `v` is optional.
   `digest` follows an explicit `tag`. It matches the digest to an unambiguous
-  registered release, or, with admission configured, declares the new digest
-  under the current release version.
+  registered release. For a digest without a matching release, the watch
+  waits for a release with its own version.
 - `pull-request` is the default. Set `writeback` to `push` for a branch Rollops
   can push directly. When commit signatures are required, direct writeback
   must produce a signature the watcher trusts. Rollops reconciles the new
