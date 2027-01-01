@@ -371,6 +371,61 @@ func TestImageProposalRespectsCatalogHooksAndVersion(t *testing.T) {
 	}
 }
 
+// A watch on a digest has no version to choose by. When two versions hold the
+// new image, the one that keeps the current hooks is taken; between two that
+// both keep them, or none, nothing is guessed.
+func TestDigestProposalPrefersTheReleaseThatKeepsTheHooks(t *testing.T) {
+	for _, tt := range []struct {
+		name, current string
+		registered    [2]string
+		want          int // index of the release to take, -1 for none
+	}{
+		{name: "one keeps the hook", current: backupDatabase, registered: [2]string{"", backupDatabase}, want: 1},
+		{name: "one keeps having none", registered: [2]string{"", backupDatabase}, want: 0},
+		{name: "both keep the hook", current: backupDatabase, registered: [2]string{backupDatabase, backupDatabase}, want: -1},
+		{name: "neither keeps the hook", current: backupDatabase, registered: [2]string{"", ""}, want: -1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(config.DatabaseCommandsEnv, registeredBackup)
+			t.Setenv(config.DatabaseHooksRequiredEnv, "")
+			ctx := t.Context()
+			db, _, eng := deploymentEngine(t)
+			by := identity.Principal{ID: "gitops:example", Type: identity.PrincipalSystem}
+			env, _, image := seedDeployment(t, db, by)
+			svc := deploy.New(eng, db)
+			declare := func(desired config.DesiredRelease) identity.ReleaseID {
+				t.Helper()
+				id, err := svc.DeclareRelease(ctx, env.ID, desired, by, allowAnyTarget, databaseAdmission{}, deploy.DeclarationOrigin{})
+				mustDeploy(t, err)
+				return id
+			}
+			current := desiredWithDatabase(t, image, tt.current)
+			current.ReleaseID = declare(current)
+			next := digest.Of([]byte("next image"))
+			var ids [2]identity.ReleaseID
+			for i, database := range tt.registered {
+				registered := desiredWithDatabase(t, "example.com/checkout@"+next.String(), database)
+				registered.Release.Version = []string{"1.0.2", "1.0.3"}[i]
+				ids[i] = declare(registered)
+			}
+			current.Release = nil
+			proposal, err := svc.ProposeDesiredImage(ctx, env.ID, current, allowAnyTarget, func(string, string, digest.Digest) (deploy.ImageCandidate, error) {
+				return deploy.ImageCandidate{Digest: next}, nil
+			}, databaseAdmission{})
+			if tt.want < 0 {
+				if err == nil || !strings.Contains(err.Error(), "multiple matching releases") {
+					t.Fatalf("proposal = %+v, error %v, want the ambiguity refused", proposal, err)
+				}
+				return
+			}
+			mustDeploy(t, err)
+			if proposal.Status != deploy.ImageProposed || proposal.Desired.ReleaseID != ids[tt.want] || proposal.DatabaseHooksChanged {
+				t.Fatalf("proposal = %+v, want release %s with unchanged hooks", proposal, ids[tt.want])
+			}
+		})
+	}
+}
+
 func TestDeclaredDatabaseRecoveryAroundPreDeploy(t *testing.T) {
 	t.Setenv(config.DatabaseCommandsEnv, registeredBackup)
 	t.Setenv(requiredHooksEnv, "")

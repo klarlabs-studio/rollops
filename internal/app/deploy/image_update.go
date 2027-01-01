@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -227,6 +228,7 @@ func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identi
 	if err != nil {
 		return imageResolution{}, err
 	}
+	var matches []release.Release
 	for _, next := range releases {
 		id, _ := next.ArtifactFor("app")
 		if id != published.ID || len(next.Artifacts) != 1 ||
@@ -236,10 +238,18 @@ func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identi
 		if desired.Release != nil && (next.Source.Provider != current.Source.Provider || next.Source.Repository != current.Source.Repository) {
 			continue
 		}
-		if res.release.ID != "" {
+		matches = append(matches, next)
+	}
+	// Two versions can hold the same image: the one that keeps the current
+	// hooks goes first. Nothing is guessed between equals.
+	if len(matches) > 1 {
+		matches = slices.DeleteFunc(matches, func(r release.Release) bool { return r.Database != current.Database })
+		if len(matches) != 1 {
 			return imageResolution{}, errors.New("image automation found multiple matching releases")
 		}
-		res.release = next
+	}
+	if len(matches) == 1 {
+		res.release = matches[0]
 	}
 	return res, nil
 }
