@@ -208,6 +208,7 @@ func newReleaseClient() *http.Client {
 	return &http.Client{
 		Timeout: checkTimeout,
 		Transport: &http.Transport{
+			Proxy:                  http.ProxyFromEnvironment,
 			DisableKeepAlives:      true,
 			MaxResponseHeaderBytes: 16 << 10,
 		},

@@ -301,3 +301,10 @@ func TestUpdateSkipsDevelopmentVersionsAndOptOut(t *testing.T) {
 		t.Error("lack of terminal did not stop check")
 	}
 }
+
+func TestUpdateUsesTheConfiguredProxy(t *testing.T) {
+	transport, ok := newReleaseClient().Transport.(*http.Transport)
+	if !ok || transport.Proxy == nil {
+		t.Fatal("the update check ignores HTTPS_PROXY and NO_PROXY")
+	}
+}
