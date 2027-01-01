@@ -2,33 +2,46 @@
 
 ## Unreleased
 
+## v1.8.0 - A release in Git can name its backup step; the store is copied before it changes
+
+Released 2027-01-01.
+
 Upgrade notes:
 
-- **Free space before an update that migrates the store:** the data volume
-  needs at least twice the size of the store and its `-wal` file free, or
-  rollopsd stops before migrating and says so (#444).
+- **Nobody has to change a setting, and the store is not migrated** (it stays
+  at schema 36). Going back to v1.7.1 is possible as it is, as long as no
+  watched declaration names a database hook and no release with one was
+  declared from Git.
+- **Upgrade rollopsd before the first declaration names a hook:** v1.7.1
+  refuses a declaration with `release.database`.
+- **Free space before a later update that migrates the store:** the data
+  volume needs at least twice the size of the store and its `-wal` file free,
+  or rollopsd stops before migrating and says so (#444).
+- **`rollops version` and `rollops doctor` ask GitHub for the latest release,**
+  at most once a day and only in a terminal outside CI. Turn it off with
+  `updateCheck: false` or `ROLLOPS_UPDATE_CHECK=off`.
 
 Added:
 
-- **`rollops version` and `rollops doctor` report newer stable releases**
-  (#442). The check runs in a terminal outside CI and uses a local cache.
-  Turn it off with `updateCheck: false` in `~/.rollops/config.yaml` or
-  `ROLLOPS_UPDATE_CHECK=off`.
-
-- Git-declared releases can name reviewed database hooks (#394). Operators can
-  require a forward hook and its timing for a target. Plans show when a release
-  drops a hook, and image automation waits for a person when the current release
-  asserts backward compatibility.
-
+- **A release declared in Git can name reviewed database hooks** (#394,
+  ADR-0014), for example a backup before every rollout. Git names the hook,
+  the operator keeps the command in `ROLLOPS_DATABASE_HOOKS`.
+  `ROLLOPS_DATABASE_HOOKS_REQUIRED` requires a hook and its timing for a
+  target, so a change in Git alone cannot drop it. Plans show when a release
+  drops a hook. Image automation waits for a person when the current release
+  says it is backward compatible. Changing only the hook needs a new version.
+- **`rollops version` and `rollops doctor` say when a newer stable release is
+  out** (#442). The answer is kept in a local file, and nothing is installed.
 - **rollopsd copies the store before a schema migration** (#444). The copy
   is written with the code of `rollopsd backup`, checked, and named with a
   running number, the schema it holds and the schema the upgrade goes to;
   only then does the migration run. It lies beside the store, or in
   `ROLLOPS_MIGRATION_BACKUP_DIR`, with mode `0600`. Three are kept: the
-  oldest copy of the upgrade under way and the two newest. If the copy cannot be written, nothing is migrated and the
-  start stops. `ROLLOPS_MIGRATION_BACKUP=off` migrates without a copy on
-  purpose. The `rollops` CLI does the same when it opens a store in-process.
-  See docs/sqlite-backup.md for the way back.
+  oldest copy of the upgrade under way and the two newest. If the copy
+  cannot be written, nothing is migrated and the start stops.
+  `ROLLOPS_MIGRATION_BACKUP=off` migrates without a copy on purpose. The
+  `rollops` CLI does the same when it opens a store in-process. See
+  docs/sqlite-backup.md for the way back.
 
 Fixed:
 
