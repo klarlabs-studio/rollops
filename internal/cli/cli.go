@@ -25,7 +25,9 @@ import (
 type App struct {
 	Typed         *TypedOperations
 	Out           io.Writer
-	Interactive   bool // Out is a terminal that can display the help mark.
+	ErrOut        io.Writer
+	Interactive   bool                                 // Out is a terminal that can display the help mark.
+	CheckUpdate   func(context.Context) version.Update // optional for version and doctor
 	Doctor        Doctor
 	PluginFetcher PluginFetcher                                                          // overrides plugin source retrieval (tests)
 	CosignRun     func(ctx context.Context, name string, args ...string) (string, error) // overrides the cosign runner (tests)
@@ -105,13 +107,18 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		}
 		return errors.New("use rollops migrate config <file> to translate a RolloutConfig and rollops target-history to inspect saved rollouts")
 	case "doctor":
-		return a.doctor(ctx, rest)
+		if requestsJSON(rest) {
+			return a.doctorJSON(ctx, rest)
+		}
+		err := a.doctor(ctx, rest)
+		a.printUpdate(ctx)
+		return err
 	case "plugin":
 		return a.plugin(ctx, rest)
 	case "migrate":
 		return a.migrate(ctx, rest)
 	case "version", "--version":
-		return a.version()
+		return a.version(ctx, rest)
 	case "help", "-h", "--help":
 		return a.usage()
 	case "apply":
@@ -340,11 +347,6 @@ Pass --output json for machine output, or --help to see command usage.
   migrate state <database>               inventory unfinished original rollout work
   version                                print build version
 `)
-	return nil
-}
-
-func (a *App) version() error {
-	_, _ = fmt.Fprintln(a.Out, version.String())
 	return nil
 }
 

@@ -49,10 +49,14 @@ func run(ctx context.Context, args []string) error {
 	}
 	daemonAddr := os.Getenv("ROLLOPS_DAEMON")
 	token := os.Getenv("ROLLOPS_TOKEN")
+	interactive := os.Getenv("TERM") != "dumb" && isTerminal(os.Stdout)
 	app := &cli.App{
-		Out: os.Stdout,
-		Interactive: os.Getenv("TERM") != "dumb" &&
-			(isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())),
+		Out:         os.Stdout,
+		ErrOut:      os.Stderr,
+		Interactive: interactive,
+		CheckUpdate: func(ctx context.Context) version.Update {
+			return version.CheckForUpdate(ctx, interactive && isTerminal(os.Stdin) && isTerminal(os.Stderr))
+		},
 		Doctor: cli.Doctor{
 			DBPath:     dbPath,
 			DaemonAddr: daemonAddr,
@@ -124,6 +128,10 @@ func run(ctx context.Context, args []string) error {
 	defer service.Wait()
 	app.Typed = cli.InProcess(service, actor)
 	return app.Run(ctx, args)
+}
+
+func isTerminal(file *os.File) bool {
+	return isatty.IsTerminal(file.Fd()) || isatty.IsCygwinTerminal(file.Fd())
 }
 
 func probeDaemon(ctx context.Context, addr, token string) (string, error) {

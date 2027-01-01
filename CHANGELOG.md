@@ -10,6 +10,11 @@ Upgrade notes:
 
 Added:
 
+- **`rollops version` and `rollops doctor` report newer stable releases**
+  (#442). The check runs in a terminal outside CI and uses a local cache.
+  Turn it off with `updateCheck: false` in `~/.rollops/config.yaml` or
+  `ROLLOPS_UPDATE_CHECK=off`.
+
 - **rollopsd copies the store before a schema migration** (#444). The copy
   is written with the code of `rollopsd backup`, checked, and named with a
   running number, the schema it holds and the schema the upgrade goes to;
