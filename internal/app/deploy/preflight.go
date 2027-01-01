@@ -33,6 +33,9 @@ func (s DeploymentService) PreflightDesiredRelease(ctx context.Context, envID id
 	if err := authorize(cfg.Spec.Target); err != nil {
 		return err
 	}
+	if _, _, err := bindDatabaseHooks(cfg, rel.Database); err != nil {
+		return err
+	}
 	if desired.ActivateAfterDeployment != "" {
 		ready, err := s.watchSchedulePromoted(ctx, env.ID, desired, cfg.Spec.Target.Ref)
 		if err != nil || !ready {

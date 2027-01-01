@@ -12,6 +12,7 @@ import (
 	"go.klarlabs.de/rollops/internal/app/catalog"
 	"go.klarlabs.de/rollops/internal/app/deploy"
 	"go.klarlabs.de/rollops/internal/app/port"
+	"go.klarlabs.de/rollops/internal/config"
 	"go.klarlabs.de/rollops/internal/domain/plan"
 	"go.klarlabs.de/rollops/internal/domain/policy"
 	"go.klarlabs.de/rollops/internal/engine"
@@ -37,6 +38,7 @@ type failure struct {
 
 func classify(err error) failure {
 	var forbidden security.ErrForbidden
+	var requiredHook *config.RequiredDatabaseHookError
 	switch {
 	case errors.Is(err, ErrUnauthenticated):
 		return unauthorized()
@@ -77,6 +79,8 @@ func classify(err error) failure {
 		return failure{"TARGET_UNAVAILABLE", "the deployment target could not be reached", http.StatusServiceUnavailable, codes.Unavailable}
 	case errors.Is(err, engine.ErrExecutionFailed):
 		return failure{"EXECUTION_FAILED", "the target operation did not complete", http.StatusBadGateway, codes.FailedPrecondition}
+	case errors.As(err, &requiredHook):
+		return failure{"CAPABILITY_UNSUPPORTED", requiredHook.Error(), http.StatusUnprocessableEntity, codes.FailedPrecondition}
 	case errors.Is(err, deploy.ErrUnsupportedPlan), errors.Is(err, engine.ErrUnsupported), targetv1.IsUnsupported(err):
 		return failure{"CAPABILITY_UNSUPPORTED", "the requested combination is unsupported", http.StatusUnprocessableEntity, codes.FailedPrecondition}
 	case errors.Is(err, deploy.ErrCrossProject):

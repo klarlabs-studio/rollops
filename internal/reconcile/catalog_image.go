@@ -17,7 +17,7 @@ import (
 var repositoryPath = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$`)
 
 func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired config.DesiredRelease,
-	authorizeStatus, authorizeMutation func(config.Target) error) (ImageOutcome, error) {
+	authorizeStatus, authorizeMutation func(config.Target) error) (ImageOutcome, string, error) {
 	authorize := func(t config.Target) error {
 		if err := authorizeStatus(t); err != nil {
 			return err
@@ -32,28 +32,34 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 		}, w.admissionFor(r))
 	switch {
 	case errors.Is(err, deploy.ErrDeclarationRefused):
-		return ImageOutcomeRefused, err
+		return ImageOutcomeRefused, "", err
 	case err != nil:
-		return ImageOutcomeError, err
+		return ImageOutcomeError, "", err
 	case proposal.Status == deploy.ImageCurrent:
-		return ImageOutcomeCurrent, nil
+		return ImageOutcomeCurrent, "", nil
 	case proposal.Status == deploy.ImageAwaiting:
-		return ImageOutcomeAwaitingRelease, nil
+		if proposal.AwaitingReason != "" {
+			return ImageOutcomeAwaiting, proposal.AwaitingReason, nil
+		}
+		return ImageOutcomeAwaitingRelease, "", nil
 	}
 	next := describeDeclaration(proposal.Desired)
 	content, err := json.MarshalIndent(proposal.Desired, "", "  ")
 	if err != nil {
-		return ImageOutcomeError, err
+		return ImageOutcomeError, "", err
 	}
 	content = append(content, '\n')
 	if len(content) > desiredReleaseMaxBytes {
-		return ImageOutcomeError, errors.New("image automation would exceed the desired release file size limit")
+		return ImageOutcomeError, "", errors.New("image automation would exceed the desired release file size limit")
 	}
 	path := r.spec.Ref.Path
 	if err := r.src.RequireTrackedFile(ctx, path); err != nil {
-		return ImageOutcomeError, err
+		return ImageOutcomeError, "", err
 	}
 	msg := "chore(rollops): advance desired release to " + next
+	if proposal.DatabaseHooksChanged {
+		msg += " (database hooks change)"
+	}
 	if policy.Writeback != config.WritebackPush {
 		head := "rollops/release/" + digest.Of([]byte(r.src.Branch() + "\x00" + path)).String()[7:31]
 		body := "Advance the v1 GitOps declaration from `" + previous + "` to `" + next + "`. Rollops will reconcile the release after the tracked branch includes this change."
@@ -62,17 +68,17 @@ func (w *Watcher) advanceCatalogImage(ctx context.Context, r *watched, desired c
 		}
 		outcome, err := proposeGitUpdate(ctx, r.src, path, head, content, msg, body, policy.AutoMerge())
 		if err != nil {
-			return ImageOutcomeError, errors.New("image automation could not publish the desired release proposal")
+			return ImageOutcomeError, "", errors.New("image automation could not publish the desired release proposal")
 		}
-		return outcome, nil
+		return outcome, "", nil
 	}
 	if _, _, err := r.src.CommitFile(ctx, path, content, msg); err != nil {
-		return ImageOutcomeError, errors.New("image automation could not commit desired release")
+		return ImageOutcomeError, "", errors.New("image automation could not commit desired release")
 	}
 	if err := r.src.Push(ctx); err != nil {
-		return ImageOutcomeError, errors.New("image automation could not push desired release")
+		return ImageOutcomeError, "", errors.New("image automation could not push desired release")
 	}
-	return ImageOutcomeBumped, nil
+	return ImageOutcomeBumped, "", nil
 }
 
 // describeDeclaration names what a declaration points at, for commit messages

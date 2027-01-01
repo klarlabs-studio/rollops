@@ -140,6 +140,13 @@ func (s DeploymentService) planDeployment(ctx context.Context, cmd PlanCommand, 
 		return plan.DeploymentPlan{}, err
 	}
 	checks = append(checks, databaseChanges...)
+	removedHook, err := s.databaseDrop(ctx, env, cfg.Spec.Target.Ref, rel.Database)
+	if err != nil {
+		return plan.DeploymentPlan{}, err
+	}
+	if removedHook.Path != "" {
+		checks = append(checks, removedHook)
+	}
 	if cmd.AutomaticRollback && rel.Database.Forward.Command != "" && !rel.Database.BackwardCompatible && rel.Database.Reverse.Command == "" {
 		return plan.DeploymentPlan{}, ErrUnsupportedPlan
 	}
@@ -353,6 +360,13 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 		return nil, fmt.Errorf("%w: %w", plan.ErrPlanStale, err)
 	}
 	checks = append(checks, databaseChanges...)
+	removedHook, err := s.databaseDrop(ctx, env, cfg.Spec.Target.Ref, rel.Database)
+	if err != nil {
+		return nil, err
+	}
+	if removedHook.Path != "" {
+		checks = append(checks, removedHook)
+	}
 	if !planChecksMatch(changes, checks) {
 		return nil, plan.ErrPlanStale
 	}
@@ -437,6 +451,16 @@ func (s DeploymentService) applyStoredPlan(ctx context.Context, id identity.Plan
 			return s.checkPlanPolicy(ctx, p, current)
 		},
 		CheckPlanRevision: func(ctx context.Context) error {
+			if err := config.CheckRequiredDatabaseHook(cfg.Spec.Target.Ref, rel.Database); err != nil {
+				return fmt.Errorf("%w: %w", plan.ErrPlanStale, err)
+			}
+			currentDrop, err := s.databaseDrop(ctx, env, cfg.Spec.Target.Ref, rel.Database)
+			if err != nil {
+				return err
+			}
+			if currentDrop != removedHook {
+				return plan.ErrPlanStale
+			}
 			current, err := s.repos.Environments().Get(ctx, env.ID)
 			if err != nil {
 				return err

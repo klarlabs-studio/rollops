@@ -86,7 +86,7 @@ func planChecksMatch(reviewed, current []plan.Change) bool {
 	for _, change := range reviewed {
 		switch change.Path {
 		case prometheusDigestPath, metricPluginDigestPath, httpProbeDigestPath, tcpProbeDigestPath, commandCheckDigestPath, riskConditionDigestPath, kubernetesConditionPath, kubernetesDriftExclusionsPath, kubernetesClusterPath,
-			"database.forward.command", "database.forward.digest", "database.forward.when", "database.forward.backward-compatible",
+			forwardCommandPath, "database.forward.digest", "database.forward.when", "database.forward.backward-compatible",
 			"database.reverse.command", "database.reverse.digest":
 			if reviewedCount == len(current) || change != current[reviewedCount] {
 				return false

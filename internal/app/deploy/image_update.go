@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.klarlabs.de/rollops/internal/app/port"
@@ -13,6 +14,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/digest"
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/release"
+	"go.klarlabs.de/rollops/internal/engine"
 	"go.klarlabs.de/rollops/internal/imageupdate"
 )
 
@@ -28,12 +30,11 @@ type ImageCandidate struct {
 }
 
 // ResolveDesiredImageRelease matches a registry observation to an existing
-// immutable release for the same project and OCI repository. It distinguishes
-// a registry change that lacks a release from one that can advance Git.
+// immutable release for the same project and OCI repository.
 func (s DeploymentService) ResolveDesiredImageRelease(ctx context.Context, envID identity.EnvironmentID, desired config.DesiredRelease,
 	authorize func(config.Target) error, resolve func(repository, version string, current digest.Digest) (ImageCandidate, error)) (identity.ReleaseID, bool, error) {
 	res, err := s.resolveDesiredImage(ctx, envID, desired, authorize, resolve)
-	return res.release, res.changed, err
+	return res.release.ID, res.changed, err
 }
 
 // ImageStatus is what image automation found for a declaration.
@@ -51,6 +52,10 @@ type ImageProposal struct {
 	Desired config.DesiredRelease
 	// Verdict is the admission verdict for a newly declared release.
 	Verdict string
+	// AwaitingReason explains why a newer image needs a person to act.
+	AwaitingReason string
+	// DatabaseHooksChanged marks a move to a catalog ID with different hooks.
+	DatabaseHooksChanged bool
 }
 
 // ProposeDesiredImage turns a newer registry image into the declaration to
@@ -65,18 +70,62 @@ func (s DeploymentService) ProposeDesiredImage(ctx context.Context, envID identi
 	if err != nil || !res.changed {
 		return ImageProposal{Status: ImageCurrent, Desired: desired}, err
 	}
+	if res.current.Database.BackwardCompatible {
+		return ImageProposal{Status: ImageAwaiting, Desired: desired,
+			AwaitingReason: "the current release asserts a backward-compatible migration; only a person can confirm compatibility for the next release"}, nil
+	}
+	database := config.DeclareDatabase(res.current.Database)
+	if desired.Release != nil {
+		hooks, err := desired.Release.Database.Hooks()
+		if err != nil || hooks != res.current.Database {
+			return ImageProposal{}, ErrDeclarationMismatch
+		}
+		database = desired.Release.Database
+	}
+	version := res.current.Version
+	if res.candidate.Version != "" {
+		version = strings.TrimPrefix(res.candidate.Version, "v")
+	}
+	hooks := res.current.Database
+	if res.release.ID != "" {
+		version, hooks = res.release.Version, res.release.Database
+	}
+	await := func(reason string) (ImageProposal, error) {
+		return ImageProposal{Status: ImageAwaiting, Desired: desired,
+			AwaitingReason: fmt.Sprintf("release version %q: %s", version, reason)}, nil
+	}
+	if err := config.CheckRequiredDatabaseHook(res.targetRef, hooks); err != nil {
+		return await(err.Error())
+	}
+	hooksChanged := hooks != res.current.Database
+	if desired.Release != nil && hooksChanged {
+		return await("database hooks differ from the current declaration")
+	}
+	if _, err := engine.ReviewDatabase(res.targetRef, hooks); err != nil {
+		return await(err.Error())
+	}
+
 	next := desired
-	if res.release != "" {
+	if res.release.ID != "" {
 		if desired.Release == nil {
-			next.ReleaseID = res.release
-			return ImageProposal{Status: ImageProposed, Desired: next}, nil
+			next.ReleaseID = res.release.ID
+			return ImageProposal{Status: ImageProposed, Desired: next, DatabaseHooksChanged: hooksChanged}, nil
 		}
 		decl, err := s.declarationOf(ctx, res.release)
 		if err != nil {
 			return ImageProposal{}, err
 		}
+		decl.Database = database
 		next.Release, next.ReleaseID = &decl, ""
 		return ImageProposal{Status: ImageProposed, Desired: next}, nil
+	}
+	// A new declaration needs a free version, even when it carries no hooks.
+	_, err = s.repos.Releases().GetByVersion(ctx, res.current.ProjectID, version)
+	if err == nil {
+		return await("already registered in this project")
+	}
+	if !errors.Is(err, port.ErrNotFound) {
+		return ImageProposal{}, err
 	}
 	if admission == nil {
 		return ImageProposal{Status: ImageAwaiting, Desired: desired}, nil
@@ -89,14 +138,11 @@ func (s DeploymentService) ProposeDesiredImage(ctx context.Context, envID identi
 	if err != nil {
 		return ImageProposal{}, fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
 	}
-	version := res.current.Version
-	if res.candidate.Version != "" {
-		version = strings.TrimPrefix(res.candidate.Version, "v")
-	}
 	decl := config.DeclaredRelease{
 		Version:   version,
 		Source:    config.DeclaredSource{Provider: config.DeclaredSourceProvider, Repository: res.current.Source.Repository, Revision: revision},
 		Artifacts: []config.DeclaredArtifact{{Role: "app", Kind: config.DeclaredArtifactKind, Locator: locator}},
+		Database:  database,
 	}
 	if err := decl.Validate(); err != nil {
 		return ImageProposal{}, fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
@@ -106,17 +152,10 @@ func (s DeploymentService) ProposeDesiredImage(ctx context.Context, envID identi
 }
 
 // declarationOf renders a catalog release as a Git declaration.
-func (s DeploymentService) declarationOf(ctx context.Context, id identity.ReleaseID) (config.DeclaredRelease, error) {
-	rel, err := s.repos.Releases().Get(ctx, id)
-	if err != nil {
-		return config.DeclaredRelease{}, err
-	}
-	if rel.Database != (release.DatabaseHooks{}) {
-		return config.DeclaredRelease{}, errors.New("image automation cannot declare a release with database hooks")
-	}
+func (s DeploymentService) declarationOf(ctx context.Context, rel release.Release) (config.DeclaredRelease, error) {
 	decl := config.DeclaredRelease{Version: rel.Version, Source: config.DeclaredSource{
 		Provider: rel.Source.Provider, Repository: rel.Source.Repository, Revision: rel.Source.Revision,
-	}}
+	}, Database: config.DeclareDatabase(rel.Database)}
 	for _, ra := range rel.Artifacts {
 		a, err := s.repos.Artifacts().Get(ctx, ra.ArtifactID)
 		if err != nil {
@@ -130,11 +169,12 @@ func (s DeploymentService) declarationOf(ctx context.Context, id identity.Releas
 }
 
 type imageResolution struct {
-	release    identity.ReleaseID
+	release    release.Release
 	changed    bool
 	candidate  ImageCandidate
 	repository string
 	current    release.Release
+	targetRef  string
 }
 
 func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identity.EnvironmentID, desired config.DesiredRelease,
@@ -170,7 +210,10 @@ func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identi
 	if err != nil || candidate.Digest.IsZero() || candidate.Digest == app.Digest {
 		return imageResolution{}, err
 	}
-	res := imageResolution{changed: true, candidate: candidate, repository: repo, current: current}
+	res := imageResolution{changed: true, candidate: candidate, repository: repo, current: current, targetRef: cfg.Spec.Target.Ref}
+	if current.Database.BackwardCompatible {
+		return res, nil
+	}
 	published, err := s.repos.Artifacts().GetByDigest(ctx, env.ProjectID, artifact.KindOCIImage, candidate.Digest.String())
 	if errors.Is(err, port.ErrNotFound) {
 		return res, nil
@@ -185,16 +228,28 @@ func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identi
 	if err != nil {
 		return imageResolution{}, err
 	}
+	var matches []release.Release
 	for _, next := range releases {
 		id, _ := next.ArtifactFor("app")
 		if id != published.ID || len(next.Artifacts) != 1 ||
 			(candidate.Version != "" && strings.TrimPrefix(next.Version, "v") != strings.TrimPrefix(candidate.Version, "v")) {
 			continue
 		}
-		if res.release != "" {
+		if desired.Release != nil && (next.Source.Provider != current.Source.Provider || next.Source.Repository != current.Source.Repository) {
+			continue
+		}
+		matches = append(matches, next)
+	}
+	// Two versions can hold the same image: the one that keeps the current
+	// hooks goes first. Nothing is guessed between equals.
+	if len(matches) > 1 {
+		matches = slices.DeleteFunc(matches, func(r release.Release) bool { return r.Database != current.Database })
+		if len(matches) != 1 {
 			return imageResolution{}, errors.New("image automation found multiple matching releases")
 		}
-		res.release = next.ID
+	}
+	if len(matches) == 1 {
+		res.release = matches[0]
 	}
 	return res, nil
 }

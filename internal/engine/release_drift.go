@@ -29,6 +29,12 @@ type ReleaseDrift struct {
 // Only provider-safe digests are recorded. A failed record never fails the
 // check; it is returned in RecordErr.
 func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, staged *StagedArtifact, markerOnly bool) (ReleaseDrift, error) {
+	return e.ObserveCatalogReleaseDrift(ctx, cfg, staged, markerOnly, false)
+}
+
+// ObserveCatalogReleaseDrift also accounts for a reviewed release whose hooks
+// have yet to be reconciled, even when the target already has its payload.
+func (e *Engine) ObserveCatalogReleaseDrift(ctx context.Context, cfg *config.Config, staged *StagedArtifact, markerOnly, releasePending bool) (ReleaseDrift, error) {
 	started := e.now()
 	desired, err := e.releaseManifest(cfg, rootFromContext(ctx), staged)
 	if err != nil {
@@ -62,6 +68,7 @@ func (e *Engine) ObserveReleaseDrift(ctx context.Context, cfg *config.Config, st
 	if err := ctx.Err(); err != nil {
 		return ReleaseDrift{}, err
 	}
+	result.Drifted = result.Drifted || releasePending
 	if _, err := e.store.SaveWatchObservation(ctx, rollout.WatchObservation{
 		TargetRef: cfg.Spec.Target.Ref, Drifted: result.Drifted, PayloadCompared: payloadCompared,
 		Expected: result.Expected, Observed: result.Observed, StartedAt: started,

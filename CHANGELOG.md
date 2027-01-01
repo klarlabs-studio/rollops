@@ -15,6 +15,11 @@ Added:
   Turn it off with `updateCheck: false` in `~/.rollops/config.yaml` or
   `ROLLOPS_UPDATE_CHECK=off`.
 
+- Git-declared releases can name reviewed database hooks (#394). Operators can
+  require a forward hook and its timing for a target. Plans show when a release
+  drops a hook, and image automation waits for a person when the current release
+  asserts backward compatibility.
+
 - **rollopsd copies the store before a schema migration** (#444). The copy
   is written with the code of `rollopsd backup`, checked, and named with a
   running number, the schema it holds and the schema the upgrade goes to;
@@ -24,6 +29,13 @@ Added:
   start stops. `ROLLOPS_MIGRATION_BACKUP=off` migrates without a copy on
   purpose. The `rollops` CLI does the same when it opens a store in-process.
   See docs/sqlite-backup.md for the way back.
+
+Fixed:
+
+- Image automation waits when an inline update would change reviewed database
+  hooks, reuse a registered version, or miss a target's required hook. Updates
+  by release ID use the registered release's hooks and flag any hook change
+  in the commit or pull request title.
 
 ## v1.7.1 - rollopsd starts only when asked to
 

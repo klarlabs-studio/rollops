@@ -347,6 +347,22 @@ func (e *Engine) LatestTargetRollout(ctx context.Context, ref string) (rollout.R
 	return history[0], true, nil
 }
 
+// PromotedTargetRollout returns the target's last promotion, including the
+// restored promotion after a rollback.
+func (e *Engine) PromotedTargetRollout(ctx context.Context, ref string) (rollout.Rollout, bool, error) {
+	history, err := e.targetHistory(ctx, ref)
+	if err != nil {
+		return rollout.Rollout{}, false, err
+	}
+	for i, r := range history {
+		if r.Phase == rollout.PhasePromoted || r.Phase == rollout.PhaseRolledBack {
+			prior, ok := previousStoredBaseline(history[i:], "")
+			return prior, ok, nil
+		}
+	}
+	return rollout.Rollout{}, false, nil
+}
+
 func (e *Engine) targetHistory(ctx context.Context, ref string) ([]rollout.Rollout, error) {
 	rs, err := e.store.ListRollouts(ctx, 0)
 	if err != nil {
