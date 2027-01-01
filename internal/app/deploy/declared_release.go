@@ -15,6 +15,7 @@ import (
 	"go.klarlabs.de/rollops/internal/domain/identity"
 	"go.klarlabs.de/rollops/internal/domain/provenance"
 	"go.klarlabs.de/rollops/internal/domain/release"
+	"go.klarlabs.de/rollops/internal/engine"
 )
 
 var (
@@ -85,12 +86,23 @@ func (s DeploymentService) DeclareRelease(ctx context.Context, envID identity.En
 	if err := authorize(target); err != nil {
 		return "", err
 	}
-	id, err := s.findDeclared(ctx, env.ProjectID, decl)
+	hooks, err := decl.Database.Hooks()
+	if err != nil {
+		return "", err
+	}
+	if err := config.CheckRequiredDatabaseHook(target.Ref, hooks); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
+	}
+	if _, err := engine.ReviewDatabase(target.Ref, hooks); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
+	}
+	content := release.Release{ProjectID: env.ProjectID, Version: decl.Version, Source: declaredSource(decl), Database: hooks}
+	id, err := s.findDeclared(ctx, content, decl.Artifacts)
 	if err != nil {
 		return "", err
 	}
 	if id == "" {
-		id, err = s.admitAndRegister(ctx, env.ProjectID, decl, by, admission, origin)
+		id, err = s.admitAndRegister(ctx, content, decl.Artifacts, by, admission, origin)
 		if err != nil {
 			return "", err
 		}
@@ -101,15 +113,14 @@ func (s DeploymentService) DeclareRelease(ctx context.Context, envID identity.En
 	return id, nil
 }
 
-func (s DeploymentService) admitAndRegister(ctx context.Context, project identity.ProjectID, decl config.DeclaredRelease,
+func (s DeploymentService) admitAndRegister(ctx context.Context, content release.Release, artifacts []config.DeclaredArtifact,
 	by identity.Principal, admission Admission, origin DeclarationOrigin) (identity.ReleaseID, error) {
 	if admission == nil {
 		return "", fmt.Errorf("%w: admission is not configured (set ROLLOPS_COSIGN_KEY and ROLLOPS_PROVENANCE_BUILDERS)", ErrDeclarationRefused)
 	}
-	source := declaredSource(decl)
-	verdicts := make([]string, 0, len(decl.Artifacts))
-	for _, a := range decl.Artifacts {
-		verdict, err := admission.Admit(ctx, a.Locator, source)
+	verdicts := make([]string, 0, len(artifacts))
+	for _, a := range artifacts {
+		verdict, err := admission.Admit(ctx, a.Locator, content.Source)
 		if err != nil {
 			return "", fmt.Errorf("%w: %s: %w", ErrDeclarationRefused, a.Role, err)
 		}
@@ -119,12 +130,12 @@ func (s DeploymentService) admitAndRegister(ctx context.Context, project identit
 	err := s.repos.WithinTransaction(ctx, func(ctx context.Context) error {
 		// Another replica may have registered the same content since the
 		// lookup outside the transaction.
-		existing, err := s.findDeclared(ctx, project, decl)
+		existing, err := s.findDeclared(ctx, content, artifacts)
 		if err != nil || existing != "" {
 			id = existing
 			return err
 		}
-		rel, err := s.registerDeclared(ctx, project, decl, by)
+		rel, err := s.registerDeclared(ctx, content, artifacts, by)
 		if err != nil {
 			return err
 		}
@@ -148,18 +159,17 @@ func (s DeploymentService) admitAndRegister(ctx context.Context, project identit
 
 // registerDeclared registers each declared artifact, reusing one already
 // recorded for the same digest, and returns the release to create.
-func (s DeploymentService) registerDeclared(ctx context.Context, project identity.ProjectID, decl config.DeclaredRelease,
+func (s DeploymentService) registerDeclared(ctx context.Context, rel release.Release, artifacts []config.DeclaredArtifact,
 	by identity.Principal) (release.Release, error) {
-	rel := release.Release{ProjectID: project, Version: decl.Version, Source: declaredSource(decl)}
-	for _, declared := range decl.Artifacts {
+	for _, declared := range artifacts {
 		d, err := declared.Digest()
 		if err != nil {
 			return release.Release{}, err
 		}
-		a, err := s.repos.Artifacts().GetByDigest(ctx, project, artifact.KindOCIImage, d.String())
+		a, err := s.repos.Artifacts().GetByDigest(ctx, rel.ProjectID, artifact.KindOCIImage, d.String())
 		if errors.Is(err, port.ErrNotFound) {
 			a, err = artifact.New(s.ids, s.clock, artifact.Artifact{
-				ProjectID: project, Kind: artifact.KindOCIImage, Digest: d, Locator: "oci://" + declared.Locator,
+				ProjectID: rel.ProjectID, Kind: artifact.KindOCIImage, Digest: d, Locator: "oci://" + declared.Locator,
 			})
 			if err != nil {
 				return release.Release{}, err
@@ -180,14 +190,13 @@ func (s DeploymentService) registerDeclared(ctx context.Context, project identit
 
 // findDeclared returns the release holding exactly the declared content, or
 // "" when the catalog has none. Content identity is the release fingerprint.
-func (s DeploymentService) findDeclared(ctx context.Context, project identity.ProjectID, decl config.DeclaredRelease) (identity.ReleaseID, error) {
-	candidate := release.Release{ProjectID: project, Version: decl.Version, Source: declaredSource(decl)}
-	for _, declared := range decl.Artifacts {
+func (s DeploymentService) findDeclared(ctx context.Context, candidate release.Release, artifacts []config.DeclaredArtifact) (identity.ReleaseID, error) {
+	for _, declared := range artifacts {
 		d, err := declared.Digest()
 		if err != nil {
 			return "", err
 		}
-		a, err := s.repos.Artifacts().GetByDigest(ctx, project, artifact.KindOCIImage, d.String())
+		a, err := s.repos.Artifacts().GetByDigest(ctx, candidate.ProjectID, artifact.KindOCIImage, d.String())
 		if errors.Is(err, port.ErrNotFound) {
 			return "", nil
 		}
@@ -196,14 +205,12 @@ func (s DeploymentService) findDeclared(ctx context.Context, project identity.Pr
 		}
 		candidate.Artifacts = append(candidate.Artifacts, release.Artifact{ArtifactID: a.ID, Role: declared.Role})
 	}
-	matches, err := s.repos.Releases().FindByFingerprint(ctx, project, candidate.Fingerprint().String())
+	matches, err := s.repos.Releases().FindByFingerprint(ctx, candidate.ProjectID, candidate.Fingerprint().String())
 	if err != nil {
 		return "", err
 	}
-	for _, rel := range matches { // ordered by id, so the first registration wins
-		if rel.Database == (release.DatabaseHooks{}) {
-			return rel.ID, nil
-		}
+	if len(matches) > 0 { // ordered by id, so the first registration wins
+		return matches[0].ID, nil
 	}
 	return "", nil
 }

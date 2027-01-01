@@ -17,6 +17,7 @@ type DeclaredRelease struct {
 	Version   string             `json:"version"`
 	Source    DeclaredSource     `json:"source"`
 	Artifacts []DeclaredArtifact `json:"artifacts"`
+	Database  *DeclaredDatabase  `json:"database,omitempty"`
 }
 
 // DeclaredSource is the commit the release was built from.
@@ -79,7 +80,8 @@ func (d DeclaredRelease) Validate() error {
 		}
 		roles[a.Role] = struct{}{}
 	}
-	return nil
+	_, err := d.Database.Hooks()
+	return err
 }
 
 func (a DeclaredArtifact) validate() error {

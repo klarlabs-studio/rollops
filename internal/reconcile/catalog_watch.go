@@ -217,8 +217,8 @@ func (w *Watcher) tickCatalogRelease(ctx context.Context, r *watched, desired co
 	}
 	if err == nil && observation.Target.Ref != "" && !observation.Drifted && w.imageAuto != nil && desired.ImagePolicy != nil && r.spec.CatalogMode == config.CatalogReconcile {
 		var imageErr error
-		out.ImageAutomation, imageErr = w.advanceCatalogImage(ctx, r, desired, authorize, authorizeMutation)
-		w.reportImageAutomation(r, out.ImageAutomation, imageErr)
+		out.ImageAutomation, out.ImageAutomationReason, imageErr = w.advanceCatalogImage(ctx, r, desired, authorize, authorizeMutation)
+		w.reportImageAutomation(r, out.ImageAutomation, imageErr, out.ImageAutomationReason)
 	}
 	return out
 }

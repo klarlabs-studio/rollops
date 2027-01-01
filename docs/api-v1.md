@@ -820,15 +820,44 @@ credentials via the existing confined environment allowlist.
 }
 ```
 
-Plans and deployment records carry the registration name and digest. A changed
-registration invalidates admission before either the target or database is
-changed. Commands use a five-minute default timeout and a maximum of 30 minutes.
+For a Git-declared release, put the same `database` object under `release`.
+It names one forward hook and can name one reverse hook. Each command must
+be registered for the watch's exact target ref when the watch reads the
+declaration, even if the release is already in the catalog. The hook's
+executable and arguments come from the operator registry. Upgrade rollopsd
+before adding `release.database` to a watched file.
+
+Set `ROLLOPS_DATABASE_HOOKS_REQUIRED` to require a forward hook and its timing
+for an exact target ref. For example, the following requires the registered
+`checkout-expand` hook before deployment on one target.
+
+```json
+{
+  "checkout/prod/app": {"command": "checkout-expand", "when": "pre-deploy"}
+}
+```
+
+The watch refuses a declaration that omits the required hook or changes its
+name or timing. Deployment planning checks the same requirement for every
+catalog release. If a target has no requirement and its promoted release
+carried a forward hook, the plan shows `database.forward.command` changing
+from the old command to `(none)` when the next release drops it. A forward hook
+is scored as a schema change. Automatic rollback requires a reverse hook if
+the forward hook is declared incompatible.
+
+Hooks are part of the release fingerprint. Publish a new version to change
+the hooks of a registered release. Each project reserves a version for one
+release, even if the image and source commit stay the same.
+
+Plans and deployment records carry the registration name and digest. Changing
+a registration makes a saved plan stale before apply can change the target or
+database. Commands use a five-minute default timeout and a maximum of 30 minutes.
 A `pre-deploy` forward hook completes under the target lease before target
 apply. A `post-promote` hook runs after the promotion gates and any reviewed
 traffic changes, before Rollops records promotion. Once the post-promotion
 hook starts, retry promotion or initiate a reviewed rollback. An interrupted
-pre-deploy hook blocks
-target execution and leaves the deployment eligible for its reviewed rollback.
+pre-deploy hook blocks target execution. Recovery marks the deployment failed
+if target apply had yet to start.
 
 Every hook keeps the target lease while it runs: Rollops renews it when the
 hook starts, every half lease period, and once more when it returns. If the
@@ -875,7 +904,10 @@ of what an idempotency key stands for. A confirmation says only that the
 earlier run has ended, not what it did: the deployment that follows still runs
 its own hooks, each under its own `ROLLOPS_DATABASE_OPERATION_ID`, so a
 command must recognise a change that the interrupted run may already have
-made. A hook that started under v1.5.0 recorded no start time; its window
+made. If a command starts external work, name that work with the operation ID
+or wait for it to finish before the command returns. After an interrupted
+pre-deploy hook, rerun it through a new deployment with a new operation ID.
+A hook that started under v1.5.0 recorded no start time; its window
 counts from the deployment's last change before recovery, with the longest
 timeout a hook may have, and the error says that no start time was recorded.
 A deployment whose post-promote hook has no confirmed outcome also blocks new

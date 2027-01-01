@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -13,8 +14,48 @@ import (
 // DatabaseCommandsEnv names the operator's database command registry.
 const DatabaseCommandsEnv = "ROLLOPS_DATABASE_HOOKS"
 
+// DatabaseHooksRequiredEnv names the operator's forward hook requirements.
+const DatabaseHooksRequiredEnv = "ROLLOPS_DATABASE_HOOKS_REQUIRED"
+
 // DatabaseCommands maps a command name to exact target references and argv.
 type DatabaseCommands map[string]map[string][]string
+
+// RequiredDatabaseHookError reports the reviewed name and timing a target requires.
+type RequiredDatabaseHookError struct {
+	command string
+	when    release.DatabaseTiming
+}
+
+func (e *RequiredDatabaseHookError) Error() string {
+	return fmt.Sprintf("target requires database hook %q at %s", e.command, e.when)
+}
+
+// CheckRequiredDatabaseHook checks the release against the operator's exact
+// target-to-hook mapping.
+func CheckRequiredDatabaseHook(ref string, hooks release.DatabaseHooks) error {
+	raw := os.Getenv(DatabaseHooksRequiredEnv)
+	if raw == "" {
+		return nil
+	}
+	var requirements map[string]struct {
+		Command string                 `json:"command"`
+		When    release.DatabaseTiming `json:"when"`
+	}
+	invalid := fmt.Errorf("invalid %s registration", DatabaseHooksRequiredEnv)
+	if err := json.Unmarshal([]byte(raw), &requirements); err != nil || requirements == nil {
+		return invalid
+	}
+	for target, required := range requirements {
+		expected := release.DatabaseHooks{Forward: release.DatabaseCommand{Command: required.Command}, When: required.When}
+		if !validTargetReference(target) || required.Command == "" || expected.Validate() != nil {
+			return invalid
+		}
+	}
+	if required, ok := requirements[ref]; ok && (hooks.Forward.Command != required.Command || hooks.When != required.When) {
+		return &RequiredDatabaseHookError{command: required.Command, when: required.When}
+	}
+	return nil
+}
 
 func ParseDatabaseCommands(raw string) (DatabaseCommands, error) {
 	if raw == "" {

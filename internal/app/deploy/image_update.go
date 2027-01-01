@@ -51,6 +51,8 @@ type ImageProposal struct {
 	Desired config.DesiredRelease
 	// Verdict is the admission verdict for a newly declared release.
 	Verdict string
+	// AwaitingReason explains why a newer image needs a person to act.
+	AwaitingReason string
 }
 
 // ProposeDesiredImage turns a newer registry image into the declaration to
@@ -65,6 +67,18 @@ func (s DeploymentService) ProposeDesiredImage(ctx context.Context, envID identi
 	if err != nil || !res.changed {
 		return ImageProposal{Status: ImageCurrent, Desired: desired}, err
 	}
+	if res.current.Database.BackwardCompatible {
+		return ImageProposal{Status: ImageAwaiting, Desired: desired,
+			AwaitingReason: "the current release asserts a backward-compatible migration; only a person can confirm compatibility for the next release"}, nil
+	}
+	database := config.DeclareDatabase(res.current.Database)
+	if desired.Release != nil {
+		hooks, err := desired.Release.Database.Hooks()
+		if err != nil || hooks != res.current.Database {
+			return ImageProposal{}, ErrDeclarationMismatch
+		}
+		database = desired.Release.Database
+	}
 	next := desired
 	if res.release != "" {
 		if desired.Release == nil {
@@ -75,6 +89,7 @@ func (s DeploymentService) ProposeDesiredImage(ctx context.Context, envID identi
 		if err != nil {
 			return ImageProposal{}, err
 		}
+		decl.Database = database
 		next.Release, next.ReleaseID = &decl, ""
 		return ImageProposal{Status: ImageProposed, Desired: next}, nil
 	}
@@ -84,19 +99,32 @@ func (s DeploymentService) ProposeDesiredImage(ctx context.Context, envID identi
 	if res.current.Source.Provider != config.DeclaredSourceProvider {
 		return ImageProposal{}, errors.New("image automation can declare a release only for a git source")
 	}
+	version := res.current.Version
+	if res.candidate.Version != "" {
+		version = strings.TrimPrefix(res.candidate.Version, "v")
+	}
+	if database != nil {
+		// The catalog assigns one release per project and version. A
+		// declaration with different hooks cannot replace that release.
+		_, err := s.repos.Releases().GetByVersion(ctx, res.current.ProjectID, version)
+		if err == nil {
+			return ImageProposal{Status: ImageAwaiting, Desired: desired,
+				AwaitingReason: fmt.Sprintf("release version %q is already registered in this project", version)}, nil
+		}
+		if !errors.Is(err, port.ErrNotFound) {
+			return ImageProposal{}, err
+		}
+	}
 	locator := res.repository + "@" + res.candidate.Digest.String()
 	revision, verdict, err := admission.AdmitBuilt(ctx, locator, res.current.Source.Repository)
 	if err != nil {
 		return ImageProposal{}, fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
 	}
-	version := res.current.Version
-	if res.candidate.Version != "" {
-		version = strings.TrimPrefix(res.candidate.Version, "v")
-	}
 	decl := config.DeclaredRelease{
 		Version:   version,
 		Source:    config.DeclaredSource{Provider: config.DeclaredSourceProvider, Repository: res.current.Source.Repository, Revision: revision},
 		Artifacts: []config.DeclaredArtifact{{Role: "app", Kind: config.DeclaredArtifactKind, Locator: locator}},
+		Database:  database,
 	}
 	if err := decl.Validate(); err != nil {
 		return ImageProposal{}, fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
@@ -111,12 +139,9 @@ func (s DeploymentService) declarationOf(ctx context.Context, id identity.Releas
 	if err != nil {
 		return config.DeclaredRelease{}, err
 	}
-	if rel.Database != (release.DatabaseHooks{}) {
-		return config.DeclaredRelease{}, errors.New("image automation cannot declare a release with database hooks")
-	}
 	decl := config.DeclaredRelease{Version: rel.Version, Source: config.DeclaredSource{
 		Provider: rel.Source.Provider, Repository: rel.Source.Repository, Revision: rel.Source.Revision,
-	}}
+	}, Database: config.DeclareDatabase(rel.Database)}
 	for _, ra := range rel.Artifacts {
 		a, err := s.repos.Artifacts().Get(ctx, ra.ArtifactID)
 		if err != nil {
@@ -171,6 +196,9 @@ func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identi
 		return imageResolution{}, err
 	}
 	res := imageResolution{changed: true, candidate: candidate, repository: repo, current: current}
+	if current.Database.BackwardCompatible {
+		return res, nil
+	}
 	published, err := s.repos.Artifacts().GetByDigest(ctx, env.ProjectID, artifact.KindOCIImage, candidate.Digest.String())
 	if errors.Is(err, port.ErrNotFound) {
 		return res, nil
@@ -187,8 +215,11 @@ func (s DeploymentService) resolveDesiredImage(ctx context.Context, envID identi
 	}
 	for _, next := range releases {
 		id, _ := next.ArtifactFor("app")
-		if id != published.ID || len(next.Artifacts) != 1 ||
+		if id != published.ID || len(next.Artifacts) != 1 || next.Database != current.Database ||
 			(candidate.Version != "" && strings.TrimPrefix(next.Version, "v") != strings.TrimPrefix(candidate.Version, "v")) {
+			continue
+		}
+		if desired.Release != nil && (next.Source.Provider != current.Source.Provider || next.Source.Repository != current.Source.Repository) {
 			continue
 		}
 		if res.release != "" {

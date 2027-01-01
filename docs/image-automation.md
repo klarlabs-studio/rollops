@@ -173,6 +173,13 @@ in Git:
 The candidate must use the same OCI repository as the current release. Its
 provenance must name the current release's source repository.
 
+A proposal carries the current release's [reviewed database hooks](api-v1.md#reviewed-database-hooks)
+with `backwardCompatible: false`. When the current release says
+`backwardCompatible: true`, the watch reports `awaiting`. A person needs to
+review and declare compatibility for the next image. When a proposal with
+hooks would reuse a version already registered with different release content,
+the watch also reports `awaiting` and gives the reason.
+
 - Run the watch in `reconcile` mode with `ROLLOPS_IMAGE_AUTOMATION` enabled.
   Set `ROLLOPS_CATALOG_IMAGE_REGISTRIES` to a comma-separated list of trusted
   registry hosts. The optional `allowedRegistries` in Git can narrow that list.

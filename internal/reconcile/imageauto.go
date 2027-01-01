@@ -24,6 +24,8 @@ const (
 	ImageOutcomePending         ImageOutcome = "pending"
 	ImageOutcomeError           ImageOutcome = "error"
 	ImageOutcomeAwaitingRelease ImageOutcome = "awaiting-release"
+	// ImageOutcomeAwaiting reports why an image update needs a person.
+	ImageOutcomeAwaiting ImageOutcome = "awaiting"
 	// ImageOutcomeRefused reports a newer image that failed admission (ADR-0010).
 	ImageOutcomeRefused ImageOutcome = "refused"
 )

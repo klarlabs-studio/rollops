@@ -71,7 +71,8 @@ func (s DeploymentService) planReconciliation(ctx context.Context, env identity.
 		Actor: by, Strategy: observation.Strategy, AutomaticRollback: observation.AutomaticRollback, Lifetime: 30 * time.Minute}, authorize,
 		func(_ context.Context, req PolicyRequest) (policy.Decision, error) {
 			changes := req.Operations[0].Diff.Changes
-			if changes[0].From == changes[0].To && (observation.MarkerOnly || changes[len(changes)-1] != releaseRepairChange()) {
+			if !observation.databasePending && changes[0].From == changes[0].To &&
+				(observation.MarkerOnly || changes[len(changes)-1] != releaseRepairChange()) {
 				return policy.Decision{}, plan.ErrPlanStale
 			}
 			return policy.Decision{Allowed: true}, nil
@@ -108,6 +109,24 @@ func (s DeploymentService) executeReconciliation(ctx context.Context, p plan.Dep
 		applied, err := s.applyStoredPlan(ctx, p.ID, actor, authorize, nil, func(ctx context.Context, t config.Target) error {
 			if err := s.checkReconcileIncident(ctx, p, observation, true); err != nil {
 				return err
+			}
+			changes := p.Operations[0].Diff.Changes
+			if changes[0].From == changes[0].To && changes[len(changes)-1] != releaseRepairChange() {
+				env, err := s.repos.Environments().Get(ctx, p.EnvironmentID)
+				if err != nil {
+					return err
+				}
+				rel, err := s.repos.Releases().Get(ctx, p.ReleaseID)
+				if err != nil {
+					return err
+				}
+				pending, err := s.databaseReleasePending(ctx, env, t.Ref, rel)
+				if err != nil {
+					return err
+				}
+				if !pending {
+					return plan.ErrPlanStale
+				}
 			}
 			return authorize(t)
 		})

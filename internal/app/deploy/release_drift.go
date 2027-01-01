@@ -27,7 +27,8 @@ type DriftObservation struct {
 	Target            config.Target
 	// RecordErr is set when the check's result could not be recorded for the
 	// drift report. The check and its drift transition stand (#353).
-	RecordErr error
+	RecordErr       error
+	databasePending bool
 }
 
 // ObserveDesiredRelease checks an explicitly declared catalog release and
@@ -78,7 +79,11 @@ func (s DeploymentService) ObserveDesiredRelease(ctx context.Context, envID iden
 		if err != nil {
 			return err
 		}
-		result, err := s.Engine.ObserveReleaseDrift(ctx, cfg, staged, markerOnly)
+		observation.databasePending, err = s.databaseReleasePending(ctx, env, cfg.Spec.Target.Ref, rel)
+		if err != nil {
+			return err
+		}
+		result, err := s.Engine.ObserveCatalogReleaseDrift(ctx, cfg, staged, markerOnly, observation.databasePending)
 		if err != nil {
 			return err
 		}

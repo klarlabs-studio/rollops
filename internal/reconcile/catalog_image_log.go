@@ -23,16 +23,16 @@ import (
 type imageReports struct {
 	mu       sync.Mutex
 	failures *failStreak
-	status   map[string]ImageOutcome
+	status   map[string]string
 }
 
 func newImageReports() *imageReports {
-	return &imageReports{failures: newFailStreak(stuckAfterCycles), status: map[string]ImageOutcome{}}
+	return &imageReports{failures: newFailStreak(stuckAfterCycles), status: map[string]string{}}
 }
 
 // reportImageAutomation records one declaration's image automation result on
 // the failing gauge, and logs it when it is news.
-func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err error) {
+func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err error, reason ...string) {
 	key := r.spec.Name + "/" + r.spec.Ref.Path
 	if w.metrics != nil {
 		w.metrics.SetImageAutomationFailing(key, err != nil)
@@ -71,9 +71,13 @@ func (w *Watcher) reportImageAutomation(r *watched, outcome ImageOutcome, err er
 		delete(reports.status, key)
 		w.logf("image automation %s: %s", declaration, outcome)
 	default:
-		if reports.status[key] != outcome {
-			reports.status[key] = outcome
-			w.logf("image automation %s: %s", declaration, outcome)
+		status := string(outcome)
+		if len(reason) > 0 && reason[0] != "" {
+			status += " (" + reason[0] + ")"
+		}
+		if reports.status[key] != status {
+			reports.status[key] = status
+			w.logf("image automation %s: %s", declaration, status)
 		}
 	}
 }
