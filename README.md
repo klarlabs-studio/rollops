@@ -28,6 +28,25 @@ the release before promotion.
 - [See what shipped and read the production cutover results](docs/v1-release.md).
 - [Explore the architecture](docs/architecture/rollops-next.md).
 
+### Release notices
+
+On Linux and macOS, `rollops version` and `rollops doctor` check for a newer
+stable release when run in a terminal outside CI. Development and prerelease
+builds skip the check. The CLI asks only
+`https://api.github.com/repos/klarlabs-studio/rollops/releases/latest`, with a
+generic User-Agent and no token, installed version, or project details.
+It waits at most two seconds and keeps the result in
+`~/.rollops/release-check.json`. Failed attempts also count toward the
+one-request-per-24-hours limit.
+
+A newer version appears on stderr. With `--output json`, the result is in
+`update_check`, with status `update_available`, `up_to_date`, or `not_checked`.
+The check never downloads release files or installs anything.
+
+To turn it off, set `updateCheck: false` in your user settings at
+`~/.rollops/config.yaml`, alongside the `~/.rollops/plugins` directory, or set
+`ROLLOPS_UPDATE_CHECK=off` in your environment.
+
 ## What v1 brings
 
 - Releases bind a source revision to digest-pinned artifacts so the same build can move between environments.
